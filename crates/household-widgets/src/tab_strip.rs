@@ -330,6 +330,7 @@ pub struct Tab<'a, M> {
 }
 
 type Decorate<'a, M> = Rc<dyn Fn(TabId, Element<'a, M>) -> Element<'a, M> + 'a>;
+type CloseControl<'a, M> = Box<dyn Fn(TabId, M) -> Element<'a, M> + 'a>;
 
 /// The strip. Build one each view.
 pub struct TabStrip<'a, M, R> {
@@ -339,6 +340,7 @@ pub struct TabStrip<'a, M, R> {
     roots: (R, R),
     on_reorder: Option<Rc<dyn Fn(TabId, usize) -> M + 'a>>,
     decorate: Option<Decorate<'a, M>>,
+    close_control: Option<(f32, CloseControl<'a, M>)>,
     title_size: f32,
     height: f32,
     editor: Option<Id>,
@@ -368,6 +370,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             roots: (left, right),
             on_reorder: None,
             decorate: None,
+            close_control: None,
             title_size: 14.0,
             height: TAB_HEIGHT,
             editor: None,
@@ -398,6 +401,19 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
         decorate: impl Fn(TabId, Element<'a, M>) -> Element<'a, M> + 'a,
     ) -> Self {
         self.decorate = Some(Rc::new(decorate));
+        self
+    }
+
+    /// Supply a close control with a known width for tabs that have a close
+    /// action. The caller can attach its localised tooltip and control ID.
+    /// The strip reserves that width even at the minimum tab size.
+    pub fn close_control(
+        mut self,
+        width: f32,
+        control: impl Fn(TabId, M) -> Element<'a, M> + 'a,
+    ) -> Self {
+        assert!(width.is_finite() && width > 0.0);
+        self.close_control = Some((width, Box::new(control)));
         self
     }
 
@@ -463,32 +479,38 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             }
             parts.push(Element::new(title));
             if let Some(close) = tab.on_close {
-                let mut button =
-                    widget::button::icon(widget::icon::from_name("window-close-symbolic").handle())
-                        .icon_size(ICON_SIZE as u16)
-                        .padding(0)
-                        .on_press(close);
-                {
-                    // The control is in its tab's content colour, as its
-                    // icon is
-                    let colour = line_colour;
-                    let style = move |theme: &Theme| {
-                        let colour = content_colour(theme, selected, colour);
-                        widget::button::Style {
-                            icon_color: Some(colour),
-                            text_color: Some(colour),
-                            ..widget::button::Style::new()
-                        }
-                    };
-                    button = button.class(cosmic::theme::Button::Custom {
-                        active: Box::new(move |_, theme| style(theme)),
-                        disabled: Box::new(move |theme| style(theme)),
-                        hovered: Box::new(move |_, theme| style(theme)),
-                        pressed: Box::new(move |_, theme| style(theme)),
-                    });
+                if let Some((width, control)) = &self.close_control {
+                    parts.push(control(tab.id, close));
+                    least += width + gap;
+                } else {
+                    let mut button = widget::button::icon(
+                        widget::icon::from_name("window-close-symbolic").handle(),
+                    )
+                    .icon_size(ICON_SIZE as u16)
+                    .padding(0)
+                    .on_press(close);
+                    {
+                        // The control is in its tab's content colour, as its
+                        // icon is
+                        let colour = line_colour;
+                        let style = move |theme: &Theme| {
+                            let colour = content_colour(theme, selected, colour);
+                            widget::button::Style {
+                                icon_color: Some(colour),
+                                text_color: Some(colour),
+                                ..widget::button::Style::new()
+                            }
+                        };
+                        button = button.class(cosmic::theme::Button::Custom {
+                            active: Box::new(move |_, theme| style(theme)),
+                            disabled: Box::new(move |theme| style(theme)),
+                            hovered: Box::new(move |_, theme| style(theme)),
+                            pressed: Box::new(move |_, theme| style(theme)),
+                        });
+                    }
+                    parts.push(button.into());
+                    least += ICON_SIZE + gap;
                 }
-                parts.push(button.into());
-                least += ICON_SIZE + gap;
                 end = CLOSE_INSET;
             }
             least += end;
