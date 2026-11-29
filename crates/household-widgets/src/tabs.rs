@@ -333,7 +333,7 @@ impl<Message: Clone + 'static> Widget<Message, Theme, Renderer> for NamedTabs<'_
             state.hovered = hovered;
             self.content = compact_with_tip(self.model, hovered, self.on_select, self.compact);
             tree.diff_children(std::slice::from_mut(&mut self.content));
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],

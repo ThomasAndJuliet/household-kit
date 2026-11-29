@@ -855,7 +855,11 @@ mod resting {
                     } else if state.since.is_none() {
                         let now = std::time::Instant::now();
                         state.since = Some(now);
-                        shell.request_redraw_at(now + SUBMENU_DELAY);
+                        crate::frames::request(
+                            shell,
+                            crate::frames::Kind::Timer,
+                            now + SUBMENU_DELAY,
+                        );
                     }
                 }
                 Event::Mouse(mouse::Event::CursorLeft) => *state = RestingState::default(),
@@ -868,7 +872,11 @@ mod resting {
                             state.done = true;
                             shell.publish(self.message.clone());
                         } else {
-                            shell.request_redraw_at(since + SUBMENU_DELAY);
+                            crate::frames::request(
+                                shell,
+                                crate::frames::Kind::Timer,
+                                since + SUBMENU_DELAY,
+                            );
                         }
                     }
                 }

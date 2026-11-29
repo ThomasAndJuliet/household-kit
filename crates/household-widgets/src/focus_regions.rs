@@ -174,7 +174,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                     state.owned = Some(id.clone());
                     probe.focused = Some(id);
                     focused_group = Some(index);
-                    shell.request_redraw();
+                    crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             } else {
                 // The old control remains present but was unfocused by
@@ -312,7 +312,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             }
             target(&id);
             shell.capture_event();
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
     }
 }

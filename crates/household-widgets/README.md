@@ -457,6 +457,18 @@ The field is `text_menu(field, &words, style).history(TextMenuHistory::of(&short
 
 **The kinds** are libcosmic's own constructors, one function each, giving one widget, `Field`: the look of each stays libcosmic's, and everything else is the same code. What an input method commits is typing, part of the run going on.
 
+### The busy mark and the frame policy
+
+**`busy`**: libcosmic's indeterminate spinner and bar (its own look; this crate paints nothing) moving in steps of `busy::RATE` (10) a second instead of at the display's rate, and standing still while their window is behind others. Every busy mark steps on one grid, so several in a window share each frame.
+
+| Call | Is |
+| --- | --- |
+| `busy::spinner()` | libcosmic's `indeterminate_circular`, 16 px (an icon's size); `.size`, `.bar_height`, `.track_color` are libcosmic's |
+| `busy::bar(None)` | libcosmic's `indeterminate_linear`, stepped; `.width`, `.girth` are libcosmic's |
+| `busy::bar(Some(fraction))` | libcosmic's `determinate_linear` as it is: its chase to a new value is a short run of frames that settles |
+
+**`frames`**: which frames a window draws, applied by the window owner (`WindowUi::mount`, and the wrapper round its popups) to every update pass, so an app that mounts its windows through it has the policy with nothing else to wrap. Each window's two facts, in front (it or one of its own popups has the keyboard) and suspended, are kept once, in the owner's `Presence`, written only by the owner from the events iced hands the window itself, which are never dropped; the app reads them (`WindowUi::presence()`, thread-safe), hands the owner a reader for its platform's window-state event (`WindowUi::read_suspension`), and wraps each native popup's view in `frames::popup_of(parent_presence, view)`. Household widgets declare their frames, they do not demand them (Juliet, 29 Nov): every widget here asks only through `frames::request(shell, kind, at)` or `frames::redraw(shell, kind)`, and a clippy `disallowed-methods` rule (`clippy.toml`) fails the build on any other call of the shell's redraw methods outside `frames`. A busy mark's frames (`Kind::Motion`) keep their rate while the window is in front, and stand still behind others or hidden, woken when it is in front and shown again; what changes at a known moment (`Kind::Timer`: a running time, a tooltip's or submenu's opening delay) and what has just changed (`Kind::Change`) are drawn as asked. Anything unclaimed, a text field's caret blinking among it, is drawn as asked (Juliet, 29 Nov: "Let cursors blink"); nothing draws while the window is hidden. `WindowUi::set_focused_for_tests` and `set_suspended_for_tests` exist only with the `test-support` feature, for an app's tests. The module's comment has the whole table and a worked example.
+
 ## Depending on it
 
 ```toml

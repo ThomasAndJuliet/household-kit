@@ -265,6 +265,131 @@ impl<'a, Message: 'a> Host<'a, Message> {
     fn enter(&self) -> Option<crate::window::Scope> {
         self.window.as_ref().map(crate::window::Binding::enter)
     }
+    /// The root's own handling of an event, inside its window's frame
+    /// policy (`Widget::update`)
+    #[allow(clippy::too_many_arguments)]
+    fn update_window(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) where
+        Message: Clone,
+    {
+        if let Some(window) = &self.window {
+            window.begin_event();
+        }
+        if self.panels.is_empty()
+            && let Some(missing) = self.window.as_ref().and_then(|w| w.missing_chain.as_ref())
+        {
+            shell.publish(missing.clone());
+        }
+        if matches!(event, Event::Window(cosmic::iced::window::Event::Unfocused)) {
+            self.anchors.deactivate();
+            tree.state.downcast_mut::<State>().keyboard_entry = None;
+            if !self.panels.is_empty()
+                && let Some(message) = &self.dismiss
+            {
+                shell.publish(message.clone());
+            }
+        } else if matches!(event, Event::Window(cosmic::iced::window::Event::Focused)) {
+            self.anchors.activate();
+        }
+        // Tab leaves a menu through the same native group route as the
+        // surrounding controls. Restore its opener before the base wrapper
+        // handles this event; the close rebuild must not override that move.
+        let state = tree.state.downcast_mut::<State>();
+        if state.forward_tab {
+            state.forward_tab = false;
+            if let Some(source) = state
+                .active_source
+                .clone()
+                .or_else(|| state.return_focus.clone())
+            {
+                self.content.as_widget_mut().operate(
+                    &mut tree.children[0],
+                    layout,
+                    renderer,
+                    &mut operation::focusable::focus::<()>(source),
+                );
+            }
+        }
+        // Only keys need the focus. A protected input (an embedded page
+        // that gets the keys the tree leaves) takes every key.
+        let keys = matches!(event, Event::Keyboard(_)) && !self.protected_keys;
+        let probe = |content: &mut Element<'a, Message>, tree: &mut Tree| {
+            let mut probe = FocusProbe::default();
+            if keys {
+                content
+                    .as_widget_mut()
+                    .operate(tree, layout, renderer, &mut probe);
+            }
+            probe.focused
+        };
+        let before = probe(&mut self.content, &mut tree.children[0]);
+        if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
+            let state = tree.state.downcast_mut::<State>();
+            state.keyboard_entry = None;
+            if self.panels.is_empty()
+                && is_opening_event(event)
+                && before
+                    .as_ref()
+                    .is_some_and(|id| self.anchors.focused_trigger(id))
+            {
+                state.keyboard_entry = Some(0);
+            }
+        }
+        if keys && self.anchors.dismiss_keyboard_card(event, shell) {
+            return;
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        let after = probe(&mut self.content, &mut tree.children[0]);
+        if keys && is_navigation_event(event) && before != after {
+            if let Some(id) = &after {
+                self.anchors.keyboard_target(id);
+            } else {
+                self.anchors.leave_keyboard_target();
+            }
+        }
+        // Native children first: an editor that acted on Escape (left, or
+        // captured it) keeps it, and a card the pointer owns stays until the
+        // pointer leaves. Otherwise Escape dismisses it and Alt+H opens the
+        // focused control's information.
+        let native_escape = anchor::is_escape(event) && before != after;
+        if keys && !shell.is_event_captured() && !native_escape {
+            self.anchors.information_key(event, after.as_ref(), shell);
+        }
+        // F10 opens the window's first top menu, as on the desktop; an
+        // input that takes F10 itself (a terminal) has it first
+        if keys
+            && !shell.is_event_captured()
+            && is_first_menu_key(event)
+            && self
+                .window
+                .as_ref()
+                .is_some_and(crate::window::Binding::open_first_menu)
+        {
+            shell.capture_event();
+        }
+        self.anchors.update_timer(event, shell);
+        if let Some(window) = &self.window {
+            window.flush(shell);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -467,113 +592,20 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         viewport: &Rectangle,
     ) {
         let _window = self.enter();
-        if let Some(window) = &self.window {
-            window.begin_event();
+        // A window's root applies its frame policy to all the frames its
+        // event asks for (`crate::frames`)
+        let frames = self.window.as_ref().map(crate::window::Binding::frames);
+        // The window's focus and suspension, as iced tells the window
+        // itself (`crate::frames`)
+        if let Some(frames) = &frames {
+            frames.observe(event);
         }
-        if self.panels.is_empty()
-            && let Some(missing) = self.window.as_ref().and_then(|w| w.missing_chain.as_ref())
-        {
-            shell.publish(missing.clone());
-        }
-        if matches!(event, Event::Window(cosmic::iced::window::Event::Unfocused)) {
-            self.anchors.deactivate();
-            tree.state.downcast_mut::<State>().keyboard_entry = None;
-            if !self.panels.is_empty()
-                && let Some(message) = &self.dismiss
-            {
-                shell.publish(message.clone());
-            }
-        } else if matches!(event, Event::Window(cosmic::iced::window::Event::Focused)) {
-            self.anchors.activate();
-        }
-        // Tab leaves a menu through the same native group route as the
-        // surrounding controls. Restore its opener before the base wrapper
-        // handles this event; the close rebuild must not override that move.
-        let state = tree.state.downcast_mut::<State>();
-        if state.forward_tab {
-            state.forward_tab = false;
-            if let Some(source) = state
-                .active_source
-                .clone()
-                .or_else(|| state.return_focus.clone())
-            {
-                self.content.as_widget_mut().operate(
-                    &mut tree.children[0],
-                    layout,
-                    renderer,
-                    &mut operation::focusable::focus::<()>(source),
-                );
-            }
-        }
-        // Only keys need the focus. A protected input (an embedded page
-        // that gets the keys the tree leaves) takes every key.
-        let keys = matches!(event, Event::Keyboard(_)) && !self.protected_keys;
-        let probe = |content: &mut Element<'a, Message>, tree: &mut Tree| {
-            let mut probe = FocusProbe::default();
-            if keys {
-                content
-                    .as_widget_mut()
-                    .operate(tree, layout, renderer, &mut probe);
-            }
-            probe.focused
-        };
-        let before = probe(&mut self.content, &mut tree.children[0]);
-        if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
-            let state = tree.state.downcast_mut::<State>();
-            state.keyboard_entry = None;
-            if self.panels.is_empty()
-                && is_opening_event(event)
-                && before
-                    .as_ref()
-                    .is_some_and(|id| self.anchors.focused_trigger(id))
-            {
-                state.keyboard_entry = Some(0);
-            }
-        }
-        if keys && self.anchors.dismiss_keyboard_card(event, shell) {
-            return;
-        }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
+        let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
+        self.update_window(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        let after = probe(&mut self.content, &mut tree.children[0]);
-        if keys && is_navigation_event(event) && before != after {
-            if let Some(id) = &after {
-                self.anchors.keyboard_target(id);
-            } else {
-                self.anchors.leave_keyboard_target();
-            }
-        }
-        // Native children first: an editor that acted on Escape (left, or
-        // captured it) keeps it, and a card the pointer owns stays until the
-        // pointer leaves. Otherwise Escape dismisses it and Alt+H opens the
-        // focused control's information.
-        let native_escape = anchor::is_escape(event) && before != after;
-        if keys && !shell.is_event_captured() && !native_escape {
-            self.anchors.information_key(event, after.as_ref(), shell);
-        }
-        // F10 opens the window's first top menu, as on the desktop; an
-        // input that takes F10 itself (a terminal) has it first
-        if keys
-            && !shell.is_event_captured()
-            && is_first_menu_key(event)
-            && self
-                .window
-                .as_ref()
-                .is_some_and(crate::window::Binding::open_first_menu)
-        {
-            shell.capture_event();
-        }
-        self.anchors.update_timer(event, shell);
-        if let Some(window) = &self.window {
-            window.flush(shell);
+        if let (Some(frames), Some(begun)) = (frames, begun) {
+            frames.end(begun, shell);
         }
     }
     fn layout(
@@ -1492,7 +1524,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             self.anchors.update_timer(event, shell);
             shell.capture_event();
             shell.invalidate_layout();
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         } else if let Some(target) = current
             .as_ref()
             .and_then(|id| targets.iter().find(|target| &target.id == id))

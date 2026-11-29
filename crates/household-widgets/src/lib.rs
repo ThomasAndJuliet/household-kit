@@ -19,6 +19,13 @@
 //! - [`segmented_control`]: native single-choice controls in the household style.
 //! - [`tab_strip`]: the user-content tab strip (tabs the user opens and
 //!   closes), distinct from the fixed-section [`tabs`].
+//! - [`busy`]: the busy mark, libcosmic's spinner and indeterminate bar
+//!   moving in steps of ten a second, still while their window is behind
+//!   others.
+//! - [`frames`]: which frames a window draws, the frame policy its window
+//!   owner applies: busy marks held while the window is behind others,
+//!   nothing while it is hidden; and its one record of whether it is in
+//!   front and whether it is hidden.
 //! - `content` (feature `content`): the content boxes, inline text and
 //!   formulas from household-kit's content model.
 //!
@@ -27,10 +34,12 @@
 
 #[macro_use]
 mod forward;
+pub mod busy;
 #[cfg(feature = "content")]
 pub mod content;
 pub mod dropdown;
 pub mod focus_regions;
+pub mod frames;
 #[doc(hidden)]
 pub mod history;
 pub mod hover_card;

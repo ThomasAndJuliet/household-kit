@@ -468,7 +468,7 @@ impl Anchors {
         if keyboard_card && is_escape(event) {
             self.dismiss_information();
             shell.invalidate_layout();
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
             shell.capture_event();
             return true;
         }
@@ -507,10 +507,11 @@ impl Anchors {
         let (changed, deadline) = self.advance(now);
         if changed {
             shell.invalidate_layout();
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
+        // The card opens when its delay is over
         if let Some(at) = deadline {
-            shell.request_redraw_at(at);
+            crate::frames::request(shell, crate::frames::Kind::Timer, at);
         }
     }
     /// Opens the information of the focused control's source at once; false
@@ -561,14 +562,14 @@ impl Anchors {
             let opened = focused.is_some_and(|id| self.open_information_for(id));
             if opened {
                 shell.invalidate_layout();
-                shell.request_redraw();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
                 shell.capture_event();
             }
             return opened;
         }
         if is_escape(event) && self.dismiss_information() {
             shell.invalidate_layout();
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
             shell.capture_event();
             return true;
         }

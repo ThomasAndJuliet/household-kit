@@ -143,6 +143,36 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         Self::default()
     }
 
+    /// How the window's own events say it was hidden or shown, in its
+    /// platform's form (Wayland's `WindowState`): the owner records its
+    /// suspension from them (`crate::frames`, "What a window is doing")
+    pub fn read_suspension(&self, reader: crate::frames::SuspensionReader) {
+        self.context.frames.read_suspension(reader);
+    }
+
+    /// For tests that cannot hand the window its own events: record that
+    /// it came to the front or went behind another. The owner records this
+    /// itself, from the window's own events; an app never calls it
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_focused_for_tests(&self, focused: bool) {
+        self.context.frames.presence().set_window_focused(focused);
+    }
+
+    /// For tests that cannot hand the window its own events: record that
+    /// it was hidden or shown. An app installs [`Self::read_suspension`]
+    /// instead
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_suspended_for_tests(&self, suspended: bool) {
+        self.context.frames.presence().set_suspended(suspended);
+    }
+
+    /// Whether the window is in front and whether it is hidden, as its
+    /// owner records them: a handle the app keeps to read them, from any
+    /// thread
+    pub fn presence(&self) -> crate::frames::Presence {
+        self.context.frames.presence().clone()
+    }
+
     /// Apply an action this window published. An action of an earlier chain
     /// session is ignored, so a late action cannot close or steer a newer one.
     pub fn apply(&mut self, action: WindowAction<R>) {
@@ -503,6 +533,8 @@ pub(crate) struct Context {
     /// What F10 opens: the first of the window's menu bar's menus, as the
     /// first menu bar traversed declares it
     first_menu: Rc<RefCell<Option<FirstMenu>>>,
+    /// Which frames the window draws (`crate::frames`)
+    frames: Rc<crate::frames::Frames>,
 }
 
 /// What F10 queues: the opening of the window's first top menu
@@ -545,6 +577,11 @@ impl Context {
 
 fn current() -> Option<Context> {
     CURRENT.with(|stack| stack.borrow().last().cloned())
+}
+
+/// The current window's frame state, for `crate::frames`
+pub(crate) fn current_frames() -> Option<Rc<crate::frames::Frames>> {
+    CURRENT.with(|stack| stack.borrow().last().map(|context| context.frames.clone()))
 }
 
 /// Open `root` in the current window unless it is the one open
@@ -647,6 +684,10 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     pub(crate) fn enter(&self) -> Scope {
         self.context.enter()
     }
+    /// The window's frame state (`crate::frames`)
+    pub(crate) fn frames(&self) -> Rc<crate::frames::Frames> {
+        self.context.frames.clone()
+    }
     /// An event begins: no right press is claimed yet
     pub(crate) fn begin_event(&self) {
         self.context.claimed.set(false);
@@ -715,7 +756,7 @@ pub(crate) fn forward_status<A, B>(from: &Shell<'_, A>, to: &mut Shell<'_, B>) {
     if from.is_event_captured() {
         to.capture_event();
     }
-    to.request_redraw_at(from.redraw_request());
+    crate::frames::forward_request(from, to);
     if from.is_layout_invalid() {
         to.invalidate_layout();
     }
@@ -765,9 +806,39 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         shell: &mut Shell<'_, Message>,
     ) {
         let _scope = self.context.enter();
-        self.inner
-            .as_overlay_mut()
-            .update(event, layout, cursor, renderer, clipboard, shell);
+        // The window's frame policy, for its popups' frames as for its own
+        let begun = self.context.frames.begin(event, shell);
+        if matches!(
+            event,
+            Event::Window(
+                cosmic::iced::window::Event::Focused | cosmic::iced::window::Event::Unfocused
+            )
+        ) {
+            // A window focus event goes on to the window's root whatever a
+            // popup does with it: the root follows the window's focus from
+            // every one, in order (`crate::frames`)
+            let mut messages = Vec::new();
+            let mut own = Shell::new(&mut messages);
+            self.inner
+                .as_overlay_mut()
+                .update(event, layout, cursor, renderer, clipboard, &mut own);
+            crate::frames::forward_request(&own, shell);
+            if own.is_layout_invalid() {
+                shell.invalidate_layout();
+            }
+            if own.are_widgets_invalid() {
+                shell.invalidate_widgets();
+            }
+            shell.request_input_method(own.input_method());
+            for message in messages {
+                shell.publish(message);
+            }
+        } else {
+            self.inner
+                .as_overlay_mut()
+                .update(event, layout, cursor, renderer, clipboard, shell);
+        }
+        self.context.frames.end(begun, shell);
         flush(&self.context, self.publish.as_ref(), shell);
     }
     fn mouse_interaction(

@@ -1365,7 +1365,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
                 self.operate_child(tree, layout, renderer, child, &mut show);
             }
         }
-        shell.request_redraw();
+        crate::frames::redraw(shell, crate::frames::Kind::Change);
     }
 
     /// The list's own keys, when one of its items has the keyboard's focus
@@ -1519,7 +1519,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
         }
         if offset.is_some() || !built {
             shell.invalidate_layout();
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
         shell.capture_event();
     }

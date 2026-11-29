@@ -174,7 +174,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
         }
         if state.redraw {
             state.redraw = false;
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
         if shell.is_event_captured() || !state.focused {
             return;

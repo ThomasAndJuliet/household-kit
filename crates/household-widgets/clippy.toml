@@ -1,0 +1,10 @@
+# Household widgets declare their frames; they do not demand them (Juliet,
+# 29 Nov 2026). Only the frames module (src/frames.rs) asks iced's shell for
+# frames; every other widget asks through `frames::request` / `frames::redraw`
+# with a kind, so that the window's frame policy decides. The test stand-ins
+# for libcosmic's widgets are allowed by name in their tests.
+disallowed-methods = [
+    { path = "iced_core::shell::Shell::request_redraw", reason = "ask through frames::redraw(shell, kind): the window's frame policy decides" },
+    { path = "iced_core::shell::Shell::request_redraw_at", reason = "ask through frames::request(shell, kind, at): the window's frame policy decides" },
+    { path = "iced_core::shell::Shell::replace_redraw_request", reason = "set aside other widgets' requests with frames::ignoring_requests" },
+]

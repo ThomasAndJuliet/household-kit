@@ -243,7 +243,7 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Title<'_, M, R> {
                 crate::window::queue_open(self.root.clone(), Entry::Pointer);
             }
             // The wash follows the pointer
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],

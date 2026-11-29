@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The busy mark: libcosmic's spinner and indeterminate bar, moving in
+//! steps of [`RATE`] a second instead of at the display's rate, and still
+//! while their window is behind others.
+//!
+//! # Why
+//!
+//! libcosmic's indeterminate spinner and bar ask for the next frame on
+//! every frame they see, and iced redraws the whole window for it. A busy
+//! mark shown for as long as an agent works (hours) kept a window and the
+//! compositor drawing 30 to 40 frames a second (measured 28 Nov 2026 on
+//! vulcan: about 60% of a low-clocked GPU, against 16% with nothing
+//! running).
+//!
+//! # How
+//!
+//! [`spinner`] and [`bar`] are libcosmic's own widgets, drawn as they
+//! are: this module paints nothing. Round each one is a stepper that hands
+//! it a frame (`RedrawRequested`) only at a step: a moment `EPOCH + k/RATE`
+//! on one grid shared by every busy mark in the process, so that several
+//! marks in a window share each frame rather than each asking for its own.
+//! At a step the stepper asks the window's frame policy for the next one,
+//! as [`Kind::Motion`](crate::frames::Kind::Motion) (see [`crate::frames`]):
+//!
+//! - granted (the window is in front, idle or not): it hands libcosmic's
+//!   widget the frame, so the widget moves on, and replaces the widget's
+//!   own request for the next frame by the claimed step;
+//! - refused (the window is behind others, or hidden): it asks for nothing,
+//!   and the mark rests at one pose: the first refused step sets libcosmic's
+//!   widget to a fresh state handed a single frame `POSE` on, a legible
+//!   arc (or bar) rather than wherever the last step left it, which at the
+//!   turn of the spinner's arc is a dot. When the window comes to the front
+//!   again, its owner asks for a frame, and the mark moves on from the pose.
+//!
+//! A frame the window draws for another reason between steps (terminal
+//! output, a caret) reaches the stepper too; it hands it on to nothing and
+//! asks for its step again, so the mark still moves only at steps.
+//!
+//! libcosmic's indeterminate animation advances by the time between the
+//! frames it is handed (`progress_bar::animation::Animation::
+//! timed_transition`), so at ten steps a second it follows the same path
+//! in coarser steps: a turn of the spinner's arc takes two seconds, about
+//! 18° a step. Its determinate bar is different: it chases a new value by
+//! at most 1/60 s a frame, so it would move six times slower if stepped.
+//! [`bar`] with a fraction is therefore libcosmic's determinate bar as it
+//! is: its chase is a short run of frames that ends when it settles.
+//!
+//! # Example (checked by `busy_tests::the_steps_are_on_one_grid`)
+//!
+//! With [`RATE`] 10, a mark first drawn 1 234 ms after `EPOCH` claims
+//! 1 300 ms; a frame at 1 250 ms (output) hands libcosmic nothing and asks
+//! for 1 300 again; the frame at 1 300 hands it on and claims 1 400.
+//! Another mark added at 1 260 ms claims 1 300 as well, so the two share it.
+
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use cosmic::iced::advanced::layout::{self, Layout};
+use cosmic::iced::advanced::renderer;
+use cosmic::iced::advanced::widget::{Operation, Tree, Widget, tree};
+use cosmic::iced::advanced::{Clipboard, Shell, mouse, overlay};
+use cosmic::iced::{Color, Event, Length, Rectangle, Size, Vector, window};
+use cosmic::widget::progress_bar::{circular::Circular, linear::Linear};
+use cosmic::{Element, Renderer, Theme};
+
+use crate::frames::{self, Kind};
+
+/// The busy mark's steps a second
+pub const RATE: u32 = 10;
+
+/// The spinner's size: an icon's (household ICONS.md 21)
+pub const SPINNER_SIZE: f32 = 16.0;
+
+/// How far into libcosmic's animation, from its start, a held mark rests:
+/// a little past halfway through its first expansion (1.5 s, libcosmic's
+/// cycle, for the spinner and the bar alike), where the spinner's arc is
+/// about half its ring and the bar about half its track. libcosmic's
+/// animation runs by the time of the frames it is handed, from when its
+/// state was made, so a fresh state handed one frame this far on is at this
+/// pose: drawn by libcosmic, as every step is
+/// (`busy_tests::a_held_mark_rests_at_a_legible_pose` measures it)
+const POSE: Duration = Duration::from_millis(820);
+
+/// The time between steps
+const STEP: Duration = Duration::from_nanos(1_000_000_000 / RATE as u64);
+
+/// Where every busy mark's grid of steps starts: once per process
+static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// The first step after `now` on the grid that starts at `epoch`
+fn next_step(epoch: Instant, now: Instant) -> Instant {
+    let step = STEP.as_nanos();
+    let steps = now.saturating_duration_since(epoch).as_nanos() / step + 1;
+    epoch + Duration::from_nanos(u64::try_from(steps * step).unwrap_or(u64::MAX))
+}
+
+/// libcosmic's indeterminate spinner, as a busy mark: see the module's
+/// description. [`SPINNER_SIZE`] unless sized.
+#[must_use]
+pub struct Spinner {
+    inner: Circular<Theme>,
+}
+
+/// The busy mark as a spinner
+pub fn spinner() -> Spinner {
+    Spinner {
+        inner: Circular::new().size(SPINNER_SIZE),
+    }
+}
+
+impl Spinner {
+    /// libcosmic's [`Circular::size`]
+    pub fn size(self, size: f32) -> Self {
+        Self {
+            inner: self.inner.size(size),
+        }
+    }
+
+    /// libcosmic's [`Circular::bar_height`]
+    pub fn bar_height(self, height: f32) -> Self {
+        Self {
+            inner: self.inner.bar_height(height),
+        }
+    }
+
+    /// libcosmic's [`Circular::track_color`]
+    pub fn track_color(self, color: impl Into<Color>) -> Self {
+        Self {
+            inner: self.inner.track_color(color),
+        }
+    }
+}
+
+impl<'a, M: Clone + 'a> From<Spinner> for Element<'a, M> {
+    fn from(spinner: Spinner) -> Self {
+        Element::new(Stepped {
+            content: spinner.inner.into(),
+        })
+    }
+}
+
+/// libcosmic's progress bar: indeterminate, as a busy mark, when the
+/// fraction done is not known; determinate, as libcosmic has it, when it is
+#[must_use]
+pub struct Bar {
+    inner: Linear<Theme>,
+    busy: bool,
+}
+
+/// A bar for `progress`, the fraction done (0 to 1) if known: see [`Bar`]
+pub fn bar(progress: Option<f32>) -> Bar {
+    match progress {
+        Some(done) => Bar {
+            inner: Linear::new().progress(done),
+            busy: false,
+        },
+        None => Bar {
+            inner: Linear::new(),
+            busy: true,
+        },
+    }
+}
+
+impl Bar {
+    /// libcosmic's [`Linear::width`]
+    pub fn width(self, width: impl Into<Length>) -> Self {
+        Self {
+            inner: self.inner.width(width),
+            ..self
+        }
+    }
+
+    /// libcosmic's [`Linear::girth`]
+    pub fn girth(self, girth: impl Into<Length>) -> Self {
+        Self {
+            inner: self.inner.girth(girth),
+            ..self
+        }
+    }
+}
+
+impl<'a, M: Clone + 'a> From<Bar> for Element<'a, M> {
+    fn from(bar: Bar) -> Self {
+        if bar.busy {
+            Element::new(Stepped {
+                content: bar.inner.into(),
+            })
+        } else {
+            bar.inner.into()
+        }
+    }
+}
+
+/// A libcosmic animation handed frames only at the busy mark's steps
+struct Stepped<'a, M> {
+    content: Element<'a, M>,
+}
+
+/// The step a mark waits for (`None` until its first frame), and whether
+/// it is holding still at its resting pose
+#[derive(Clone, Copy, Debug, Default)]
+struct Due(Option<Instant>, bool);
+
+impl<M> Widget<M, Theme, Renderer> for Stepped<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Due>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Due::default())
+    }
+
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, draw, mouse_interaction, overlay, drag_destinations);
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        let Event::Window(window::Event::RedrawRequested(now)) = event else {
+            return;
+        };
+        let due = tree.state.downcast_mut::<Due>();
+        // Between steps, the step waited for is asked for again, as this
+        // frame took the request; at a step (or the first frame), the next
+        let between = due.0.filter(|step| now < step);
+        let next = between.unwrap_or_else(|| next_step(*EPOCH, *now));
+        if frames::request(shell, Kind::Motion, next) {
+            // At a step: libcosmic's widget moves on, and the next step is
+            // asked for in place of its own next frame
+            if between.is_none() {
+                due.0 = Some(next);
+                due.1 = false;
+                frames::ignoring_requests(shell, |shell| {
+                    self.content.as_widget_mut().update(
+                        &mut tree.children[0],
+                        event,
+                        layout,
+                        cursor,
+                        renderer,
+                        clipboard,
+                        shell,
+                        viewport,
+                    );
+                });
+            }
+        } else if !due.1 {
+            // Held from now on: at the resting pose, not wherever the last
+            // step left it (a dot, at the turn of its arc)
+            due.1 = true;
+            tree.children[0] = Tree::new(&self.content);
+            let posed = Event::Window(window::Event::RedrawRequested(Instant::now() + POSE));
+            frames::ignoring_requests(shell, |shell| {
+                self.content.as_widget_mut().update(
+                    &mut tree.children[0],
+                    &posed,
+                    layout,
+                    cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "busy_tests.rs"]
+mod busy_tests;

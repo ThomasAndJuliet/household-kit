@@ -901,7 +901,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             if (moved - state.offset).abs() > f32::EPSILON {
                 state.offset = moved;
                 shell.invalidate_layout();
-                shell.request_redraw();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
             }
             shell.capture_event();
             return;
@@ -947,7 +947,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                     press.dragging = self.on_reorder.is_some();
                 }
                 if state.press.is_some() {
-                    shell.request_redraw();
+                    crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
@@ -966,7 +966,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                         shell.publish(self.selects[press.tab].clone());
                         shell.capture_event();
                     }
-                    shell.request_redraw();
+                    crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             }
             _ => {}
@@ -1152,7 +1152,7 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
     ) {
         let over = cursor.is_over(layout.bounds());
         if over != self.hovered.replace(over) {
-            shell.request_redraw();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],

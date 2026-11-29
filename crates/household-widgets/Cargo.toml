@@ -22,6 +22,10 @@ a11y = ["libcosmic/a11y", "dep:iced_accessibility"]
 # household-kit's content model. Gated so that apps using these widgets
 # only for controls build no Markdown, RaTeX or syntect
 content = ["dep:household-content", "dep:household-type"]
+# What only an app's tests need: recording a window's focus and suspension
+# without handing it its own events (WindowUi::set_focused_for_tests and
+# set_suspended_for_tests); an app enables it as a dev-dependency feature
+test-support = []
 
 [dependencies]
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false }

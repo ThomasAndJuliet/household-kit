@@ -333,7 +333,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
             }
             if was != anchors.hover_is_owner(&source) {
                 shell.invalidate_layout();
-                shell.request_redraw();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
             }
             anchors.update_timer(event, shell);
         }
