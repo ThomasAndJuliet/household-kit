@@ -1042,6 +1042,27 @@ fn a_page_forward_after_a_scroll_up_scrolls_by_a_page() {
 }
 
 #[test]
+fn two_queued_pages_reach_and_follow_the_end() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    window.show(&mut state, |state| convo(state, 50), None);
+    let mut to = Look::scroll_to(&state, 1800.0);
+    window.show(&mut state, |state| convo(state, 50), Some(&mut to));
+    window.show(&mut state, |state| convo(state, 50), None);
+    // Both are requested at 1800, where one 450 px page falls short of 2524.
+    let first = state.scroll_pages::<()>(1.0);
+    let second = state.scroll_pages::<()>(1.0);
+    assert_eq!(window.run(&mut state, |state| convo(state, 50), first), 1);
+    assert_eq!(window.run(&mut state, |state| convo(state, 50), second), 1);
+    let mut look = Look::at(&state);
+    window.show(&mut state, |state| convo(state, 50), Some(&mut look));
+    assert_pinned(&state, &look, "the second queued page reached the end");
+    let mut look = Look::at(&state);
+    window.show(&mut state, |state| convo(state, 60), Some(&mut look));
+    assert_pinned(&state, &look, "then ten items arrived");
+}
+
+#[test]
 fn a_page_forward_short_of_the_end_does_not_follow_it() {
     let mut window = Window::new();
     let mut state = ListState::new();

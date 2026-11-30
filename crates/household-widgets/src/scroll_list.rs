@@ -356,17 +356,14 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         }
         let by = pages * page;
         let (start, content, view) = self.stands();
-        if pages > 0.0 && start + by >= content - view - 0.5 {
-            // The page lands at the end, as the view last stood. One
-            // operation decides when it reaches the scrollable, against
-            // what it shows then: output laid out before it cannot leave
-            // the page short of the end, a scroll since is not undone, and
-            // nothing changes if it never runs. The list follows the end
-            // once told it is pinned there
+        if pages > 0.0 {
+            // Decide against the live scrollable, including earlier queued
+            // pages. Preserve a predicted arrival across content growth only
+            // while the scrollable still stands at that predicted origin.
             return cosmic::iced::runtime::task::widget(PageToEnd {
                 id: self.id.clone(),
                 axis: self.axis,
-                from: start,
+                from: (start + by >= content - view - 0.5).then_some(start),
                 by,
             });
         }
@@ -1521,14 +1518,13 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
     }
 }
 
-/// A page forward that landed at the end of the view it was asked from:
-/// if the scrollable `id` still stands at `from`, it goes to its end and
-/// is pinned there; else it scrolls `by`, and is pinned if that meets the
-/// end. Nothing inside it is visited
+/// A page forward: if it was predicted to reach the end and the scrollable
+/// still stands at that origin, pin it. Otherwise scroll from its current
+/// position and pin if that reaches the end. Nothing inside it is visited
 struct PageToEnd {
     id: Id,
     axis: Axis,
-    from: f32,
+    from: Option<f32>,
     by: f32,
 }
 
@@ -1552,7 +1548,7 @@ impl<T> Operation<T> for PageToEnd {
         let at = axis.of(translation);
         let end = (axis.main(content.size()) - axis.main(bounds.size())).max(0.0);
         // The translation is rounded, where it stood may not be
-        if (at - self.from).abs() > 0.75 {
+        if !self.from.is_some_and(|from| (at - from).abs() <= 0.75) {
             state.scroll_by(axis.by(self.by), bounds, content);
             if at + self.by < end - 0.5 {
                 return;
