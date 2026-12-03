@@ -1083,6 +1083,34 @@ mod report_preparation_tests {
     }
 
     #[test]
+    fn a_partial_hover_tree_rebuilds_its_missing_body() {
+        let renderer = renderer();
+        let anchors = Anchors::default();
+        let snapshot = Snapshot {
+            revision: 1,
+            expected_revision: 1,
+            full: "Full explanation",
+            extra: "Extra detail",
+        };
+        let mut hover = hover(
+            &anchors,
+            Id::new("partial-source"),
+            snapshot,
+            Inputs::default(),
+        );
+        let mut tree = Tree::new(&hover as &dyn Widget<(), Theme, Renderer>);
+        tree.children.truncate(1);
+
+        tree.diff(&mut hover as &mut dyn Widget<(), Theme, Renderer>);
+        let node =
+            accepted_overlay(&mut hover, &mut tree, &renderer, Size::new(200.0, 200.0)).unwrap();
+        assert_eq!(
+            native_texts(&mut hover, &mut tree, &renderer, &node),
+            ["Full explanation", "Extra detail"]
+        );
+    }
+
+    #[test]
     fn the_drawn_card_is_flush_with_its_source_and_centred_on_it() {
         let renderer = renderer();
         let anchors = Anchors::default();
