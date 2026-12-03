@@ -1277,6 +1277,11 @@ impl<M> Emphasis<'_, M> {
 }
 
 impl<M> Widget<M, Theme, Renderer> for Emphasis<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        struct EmphasisTree;
+        tree::Tag::of::<EmphasisTree>()
+    }
+
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.normal), Tree::new(&self.strong)]
     }
