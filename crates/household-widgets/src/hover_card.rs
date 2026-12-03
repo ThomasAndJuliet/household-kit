@@ -5,7 +5,7 @@ use crate::layout::{AnchorCandidate, Attachment, HoverRetained, Stage, commit_ho
 use crate::popup::Anchors;
 use crate::popup::Ident;
 use crate::window::Owner;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
@@ -291,6 +291,12 @@ struct Hover<'a, Message> {
     retained: HoverRetained,
 }
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
+    fn tag(&self) -> tree::Tag {
+        // The target and overlay have separate trees even though Hover has
+        // no state of its own.
+        struct HoverTree;
+        tree::Tag::of::<HoverTree>()
+    }
     fn children(&self) -> Vec<Tree> {
         vec![
             Tree::new(self.content.as_widget()),
@@ -298,7 +304,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
         ]
     }
     fn diff(&mut self, tree: &mut Tree) {
+        if tree.children.len() != 2 {
+            tree.children = self.children();
+        }
         tree.children[0].diff(self.content.as_widget_mut());
+        // Overlay layout reconciles the body against the newly committed
+        // stage. Keep its child tree across view rebuilds.
         self.retained.clear();
     }
     forward_widget!(Message, Theme, Renderer; size, layout, draw, operate, mouse_interaction, drag_destinations);
@@ -1045,6 +1056,61 @@ mod report_preparation_tests {
     }
 
     #[test]
+    fn one_child_view_can_be_replaced_by_a_visible_hover() {
+        let renderer = renderer();
+        let anchors = Anchors::default();
+        let source = Id::new("reconciled-source");
+        let previous: Element<'_, ()> =
+            widget::row::with_children(vec![widget::space().into()]).into();
+        let mut tree = Tree::new(previous.as_widget());
+        let previous_tag = tree.tag;
+        let snapshot = Snapshot {
+            revision: 1,
+            expected_revision: 1,
+            full: "Full explanation",
+            extra: "Extra detail",
+        };
+        let mut hover = hover(&anchors, source, snapshot, Inputs::default());
+
+        tree.diff(&mut hover as &mut dyn Widget<(), Theme, Renderer>);
+        let node =
+            accepted_overlay(&mut hover, &mut tree, &renderer, Size::new(200.0, 200.0)).unwrap();
+        assert_eq!(
+            native_texts(&mut hover, &mut tree, &renderer, &node),
+            ["Full explanation", "Extra detail"]
+        );
+        assert_ne!(tree.tag, previous_tag);
+    }
+
+    #[test]
+    fn a_partial_hover_tree_rebuilds_its_missing_body() {
+        let renderer = renderer();
+        let anchors = Anchors::default();
+        let snapshot = Snapshot {
+            revision: 1,
+            expected_revision: 1,
+            full: "Full explanation",
+            extra: "Extra detail",
+        };
+        let mut hover = hover(
+            &anchors,
+            Id::new("partial-source"),
+            snapshot,
+            Inputs::default(),
+        );
+        let mut tree = Tree::new(&hover as &dyn Widget<(), Theme, Renderer>);
+        tree.children.truncate(1);
+
+        tree.diff(&mut hover as &mut dyn Widget<(), Theme, Renderer>);
+        let node =
+            accepted_overlay(&mut hover, &mut tree, &renderer, Size::new(200.0, 200.0)).unwrap();
+        assert_eq!(
+            native_texts(&mut hover, &mut tree, &renderer, &node),
+            ["Full explanation", "Extra detail"]
+        );
+    }
+
+    #[test]
     fn the_drawn_card_is_flush_with_its_source_and_centred_on_it() {
         let renderer = renderer();
         let anchors = Anchors::default();
@@ -1122,7 +1188,7 @@ mod report_preparation_tests {
             extra: "Extra two",
         };
         hover = self::hover(&anchors, source.clone(), second, inputs.clone());
-        hover.diff(&mut tree);
+        tree.diff(&mut hover as &mut dyn Widget<(), Theme, Renderer>);
         let updated =
             accepted_overlay(&mut hover, &mut tree, &renderer, Size::new(200.0, 200.0)).unwrap();
         assert_eq!(
@@ -1135,7 +1201,7 @@ mod report_preparation_tests {
         );
         let calls = inputs.borrow().len();
         hover.content = widget::space().width(0).height(0).into();
-        hover.diff(&mut tree);
+        tree.diff(&mut hover as &mut dyn Widget<(), Theme, Renderer>);
         assert!(
             accepted_overlay(&mut hover, &mut tree, &renderer, Size::new(200.0, 200.0)).is_none()
         );

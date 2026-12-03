@@ -13,6 +13,38 @@ use cosmic::iced::widget as native;
 use cosmic::iced::{Font, Pixels, window as native_window};
 use std::time::Instant;
 
+#[test]
+fn inserting_a_tab_icon_does_not_leave_the_old_title_tree_under_it() {
+    let view = |with_icon| -> Element<'static, ()> {
+        let mut parts = Vec::new();
+        if with_icon {
+            parts.push(widget::icon::from_name("folder-symbolic").icon().into());
+        }
+        parts.push(Element::new(Emphasis {
+            normal: widget::text("Tab").into(),
+            strong: widget::text("Tab").into(),
+            minimum: 20.0,
+            selected: with_icon,
+            hovered: Rc::new(Cell::new(false)),
+        }));
+        widget::row::with_children(parts).into()
+    };
+
+    let mut tree = Tree::new(view(false).as_widget());
+    assert_eq!(tree.children[0].children.len(), 2);
+
+    tree.diff(view(true).as_widget_mut());
+    assert!(
+        tree.children[0].children.is_empty(),
+        "the icon inherited the old title trees"
+    );
+    assert_eq!(tree.children[1].children.len(), 2);
+
+    tree.diff(view(false).as_widget_mut());
+    assert_eq!(tree.children.len(), 1);
+    assert_eq!(tree.children[0].children.len(), 2);
+}
+
 // --- Pure rules -------------------------------------------------------------
 
 #[test]
