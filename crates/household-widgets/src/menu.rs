@@ -10,9 +10,20 @@ use cosmic::iced::{Font, Length};
 use cosmic::widget::{self, icon, menu::key_bind::KeyBind};
 use cosmic::{Element, theme};
 
+use crate::spacing::Kind;
+
 /// The minimum canvas for menu icons, marks and submenu indicators.
 pub const ICON_SIZE: f32 = 16.0;
-const PADDING: f32 = 16.0;
+/// The room a menu row's width estimate leaves at each side of its content,
+/// beyond the icon and mark columns. The row itself takes only its side
+/// inset ([`Kind::MenuRow`]: `space_xxs`); the estimate adds one more of the
+/// row's gaps (also `space_xxs`) as slack, so a row measured to fit is never
+/// laid out against its edge. Together: `space_s` at Standard density, the
+/// 16 px the estimate has always used
+fn side_room() -> f32 {
+    let spacing = theme::spacing();
+    Kind::MenuRow.inset(&spacing).left + Kind::MenuRow.gap(&spacing)
+}
 pub const MENU_MIN_WIDTH: u16 = 240;
 
 /// A check box or one choice among radio options.
@@ -226,7 +237,7 @@ impl MenuRow {
         } else {
             measured_width(&self.shortcut, 14.0, cosmic::font::default())
         };
-        2.0 * PADDING
+        2.0 * side_room()
             + Self::label_indent(self.reserve_mark)
             + label
             + if self.folder || !self.shortcut.is_empty() {

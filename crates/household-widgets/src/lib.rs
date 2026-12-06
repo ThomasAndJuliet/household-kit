@@ -12,6 +12,9 @@
 //!   Shift+click, and its selection drawn dimmed while unfocused.
 //! - [`short_text_box`]: the one-line text box, [`ShortTextBox`] and its
 //!   widget, sharing the text box's history, steps and keys.
+//! - [`spacing`]: the padding system: each container has a kind, and the
+//!   kind decides its inset and the gap between its children, in COSMIC's
+//!   density-following steps. The widgets here use no pixel values for layout.
 //! - [`dropdown`]: a dropdown whose list is the window's one menu chain.
 //! - [`outlined_list`]: rows in a form field with empty content and an error outline.
 //! - [`scroll_list`]: a scrollable list of boxes, optionally virtualised,
@@ -67,6 +70,7 @@ pub mod scroll_intent;
 pub mod scroll_list;
 pub mod segmented_control;
 pub mod short_text_box;
+pub mod spacing;
 mod switch;
 pub mod tab_strip;
 pub mod tabs;
