@@ -12,6 +12,11 @@
 //!   Shift+click, and its selection drawn dimmed while unfocused.
 //! - [`short_text_box`]: the one-line text box, [`ShortTextBox`] and its
 //!   widget, sharing the text box's history, steps and keys.
+//! - [`button`]: the one button every look is, [`Button`]: Primary,
+//!   Secondary, Tertiary, Destructive, TertiaryDestructive, Icon and Plain
+//!   differ only in paint and side inset; height, width in its largest
+//!   state, the compact square, washes, fade, keyboard-target outline and
+//!   tooltip are shared.
 //! - [`spacing`]: the padding system: each container has a kind, and the
 //!   kind decides its inset and the gap between its children, in COSMIC's
 //!   density-following steps. The widgets here use no pixel values for layout.
@@ -38,6 +43,7 @@
 #[macro_use]
 mod forward;
 pub mod busy;
+pub mod button;
 #[cfg(feature = "content")]
 pub mod content;
 pub mod dropdown;
@@ -76,11 +82,11 @@ pub mod tab_strip;
 pub mod tabs;
 
 pub mod text_box;
-mod text_button;
 pub mod text_menu;
 mod tooltip;
 pub mod window;
 
+pub use button::{Button, ButtonLook, button_height};
 pub use history::{Turn, Undoable};
 pub use level::{LEVEL_CAP, Level};
 pub use look::Look;
@@ -88,11 +94,11 @@ pub use scroll::horizontal_scroll;
 pub use short_text_box::{PasswordBox, ShortTextBox};
 pub use switch::{SwitchItem, Toggler, muted_colours, switch, switch_maybe, toggler};
 pub use text_box::TextBox;
-pub use text_button::{BUTTON_HEIGHT, Tertiary, TextButton, button_padding};
 pub use text_menu::{TextMenu, TextMenuHistory, TextMenuWords, text_menu};
 pub(crate) use tooltip::native_tooltip;
 pub use tooltip::{
-    TIP_WIDTH, Tip, link_tooltip, tip_bubble, tip_padding, tooltip_at, tooltip_unless, tooltip_with,
+    TIP_WIDTH, Tip, link_tooltip, tip_bubble, tip_padding, tooltip_at, tooltip_unless,
+    tooltip_when_cut, tooltip_with,
 };
 
 #[cfg(test)]

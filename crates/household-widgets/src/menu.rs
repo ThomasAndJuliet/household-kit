@@ -284,10 +284,27 @@ fn width<M>(rows: &[Row<M>]) -> f32 {
         .fold(f32::from(MENU_MIN_WIDTH), f32::max)
 }
 
-type Widths = HashMap<(u32, Font, String), f32>;
+type Widths = HashMap<(u32, Font, String, cosmic::iced::advanced::text::Shaping), f32>;
 static WIDTHS: LazyLock<Mutex<Widths>> = LazyLock::new(Default::default);
 /// Shapes text at the requested size and font, retaining at most 4096 widths.
 pub fn measured_width(content: &str, size: f32, font: Font) -> f32 {
+    measured_width_shaped(
+        content,
+        size,
+        font,
+        cosmic::iced::advanced::text::Shaping::Advanced,
+    )
+}
+
+/// [`measured_width`] shaped as `shaping`. The shaping decides the width
+/// (a pixel or more a label), so a measurement that must equal a widget's
+/// layout shapes as the widget does ([`crate::button::label_width`])
+pub(crate) fn measured_width_shaped(
+    content: &str,
+    size: f32,
+    font: Font,
+    shaping: cosmic::iced::advanced::text::Shaping,
+) -> f32 {
     use cosmic::iced::advanced::text::{self, Paragraph as _};
     if content.is_empty() {
         return 0.0;
@@ -297,8 +314,12 @@ pub fn measured_width(content: &str, size: f32, font: Font) -> f32 {
     // fallback font would outlive the pinning
     #[cfg(test)]
     crate::test_fonts::pin();
-    let key = (size.to_bits(), font, content.to_owned());
-    if let Some(width) = WIDTHS.lock().unwrap().get(&key) {
+    let key = (size.to_bits(), font, content.to_owned(), shaping);
+    if let Some(width) = WIDTHS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+    {
         return *width;
     }
     let paragraph = <<cosmic::Renderer as text::Renderer>::Paragraph as text::Paragraph>::with_text(
@@ -310,13 +331,15 @@ pub fn measured_width(content: &str, size: f32, font: Font) -> f32 {
             font,
             align_x: text::Alignment::Default,
             align_y: cosmic::iced::alignment::Vertical::Top,
-            shaping: text::Shaping::Advanced,
+            shaping,
             wrapping: text::Wrapping::None,
             ellipsize: text::Ellipsize::default(),
         },
     );
     let result = paragraph.min_bounds().width;
-    let mut widths = WIDTHS.lock().unwrap();
+    let mut widths = WIDTHS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if widths.len() >= 4096 {
         widths.clear();
     }
