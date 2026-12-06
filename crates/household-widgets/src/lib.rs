@@ -106,6 +106,8 @@ pub use tooltip::{
 };
 
 #[cfg(test)]
+mod evidence_tests;
+#[cfg(test)]
 mod menu_fixture_tests;
 #[cfg(test)]
 mod menu_parts_tests;
