@@ -39,19 +39,40 @@ bubble, cursor-following link bubble, and stable widget shape when a bubble is
 hidden. An app supplies its body-text element to `tooltip_with`, and can use
 `tooltip_unless` when a menu or list covers the bubble.
 
-`TextButton<M>` and `Tertiary<M>` own the text, icon, row and button layout for
-the household's three button levels. An app passes its `theme::Button` class,
-so its palette and any faded-window state remain under its control. `Tertiary`
-accepts `.leading_element(element)` for a custom mark (which takes precedence
-over `.leading_icon(...)`), `.height(32.0)` for a 32 px target, and
-`.icon_only(true)` for a square target showing only that leading mark. Its
-original label remains the native accessible name when the `a11y` feature is
-enabled. The default height and labelled layout remain unchanged. `Level<M>`
+`Button<M>` (module `button`) is the one button for every action look:
+`ButtonLook::{Primary, Secondary, Tertiary, Destructive, TertiaryDestructive,
+Icon, Plain}`. Every labelled look has the same box, `space_l` tall with
+`space_s` at each side, and a whole-pixel width measured in its largest state
+(`other_labels` for a label that changes with state); only the paint differs.
+A disabled button (no message) is faded. `button::label_width` measures a
+button without a renderer, in the label's own font and shaping, so a parent
+can size a row before drawing it; it equals `Button::natural_width`. A label given less room than it needs ends in an ellipsis
+and shows its full text in a tooltip, only while it is cut. `.compact(true)`
+and the Icon look are the `space_l` square; `.fill_colours(..)` gives a filled
+look an app's own colours (a window behind others). Borders, and the
+household keyboard-target outline for focus, are drawn inside the button's
+edge and take no layout room.
+
+`SplitButton<M, R>` joins a button's action to a menu opener in one pill of
+the same look, with a divider between the parts. The menu part is a trigger of
+the window's menu chain, so its menu opens below it; pointer on it lights the
+whole pill.
+
+`spacing` holds the padding system: a container picks a `spacing::Kind`, whose
+`inset` and `gap` are COSMIC's density-following spacing steps; children set
+no space. A toolbar's buttons touch (`Kind::Toolbar` gap 0) and its groups are
+`space_m` apart. `control_height` is `space_l`; `TOGGLE_HEIGHT` is 26 px.
+
+`Level<M>`
 aligns a settings-row control with the first two text lines; its body-line
 callback is read during layout, so a changed interface size takes effect.
 
 `menu::Menu<M>` holds resolved menu rows, with app messages, icon handles,
-shortcuts, marks and disabled reasons. The app supplies bundled mark icons and
+shortcuts, marks, disabled reasons and an optional `detail` line under a row's
+label (`MenuItem::new(label, message).detail(text)`). `Menu::more(label, rest)`
+adds a "show the rest" row, drawn as a Tertiary action, that reveals `rest` in
+its place without closing or widening the menu (the surface needs
+`MenuSurface::disclosures`). The app supplies bundled mark icons and
 its body-text constructor in `MenuStyle` when converting the menu into native
 trees. `width()` includes submenus; `map()` adapts messages without rebuilding
 menu metadata. `MenuRow` also supplies the row contents and measured width

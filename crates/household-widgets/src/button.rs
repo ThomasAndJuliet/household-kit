@@ -459,7 +459,6 @@ fn style(
 
 /// The solid fill `look` shows in `state` (its fill and any wash over it),
 /// which the keyboard-target outline resolves its contrast against
-#[cfg(test)]
 pub(crate) fn displayed_fill(
     look: ButtonLook,
     selected: bool,
@@ -774,6 +773,24 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     /// button's parts are joined so)
     pub fn corners(mut self, radii: [f32; 4]) -> Self {
         self.corners = Some(radii);
+        self
+    }
+
+    /// The button is one of boxes joined with no gap, so it draws no border
+    /// of its own: its parent draws one outline round the group and any
+    /// lines between the boxes ([`crate::spacing`], Borders; it is
+    /// [`crate::split_button`]'s). Fill, washes, label colours and the
+    /// keyboard-target outline are the look's as ever
+    pub(crate) fn joined(mut self, joined: bool) -> Self {
+        self.joined = joined;
+        self
+    }
+
+    /// The button is drawn in `state` whatever the pointer does (a disabled
+    /// button stays disabled): a part of [`crate::split_button`] whose menu
+    /// is open is drawn pressed, as the whole button is
+    pub(crate) fn shown_as(mut self, state: Option<State>) -> Self {
+        self.shown = state;
         self
     }
 

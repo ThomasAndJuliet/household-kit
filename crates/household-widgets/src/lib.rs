@@ -17,6 +17,8 @@
 //!   differ only in paint and side inset; height, width in its largest
 //!   state, the compact square, washes, fade, keyboard-target outline and
 //!   tooltip are shared.
+//! - [`split_button`]: [`SplitButton`], a button's action joined to a menu
+//!   opener in one pill of the same look.
 //! - [`spacing`]: the padding system: each container has a kind, and the
 //!   kind decides its inset and the gap between its children, in COSMIC's
 //!   density-following steps. The widgets here use no pixel values for layout.
@@ -77,6 +79,7 @@ pub mod scroll_list;
 pub mod segmented_control;
 pub mod short_text_box;
 pub mod spacing;
+pub mod split_button;
 mod switch;
 pub mod tab_strip;
 pub mod tabs;
@@ -92,6 +95,7 @@ pub use level::{LEVEL_CAP, Level};
 pub use look::Look;
 pub use scroll::horizontal_scroll;
 pub use short_text_box::{PasswordBox, ShortTextBox};
+pub use split_button::SplitButton;
 pub use switch::{SwitchItem, Toggler, muted_colours, switch, switch_maybe, toggler};
 pub use text_box::TextBox;
 pub use text_menu::{TextMenu, TextMenuHistory, TextMenuWords, text_menu};
