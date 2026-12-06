@@ -45,6 +45,7 @@ pub mod frames;
 pub mod history;
 pub mod hover_card;
 mod kept;
+mod keyboard_target;
 pub mod layout;
 mod level;
 pub mod list_navigation;
