@@ -343,9 +343,9 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
     let wide = trigger_width(&options(&["On", "Off", "Only when the window is in front"]));
     assert!(wide > narrow + 80.0, "{narrow} {wide}");
     let mut app = App::new();
-    // libcosmic's dropdown: 8 px padding round a 14 px label in 1.2 line height
+    // A control: `space_l` tall
     let face = app.visible(&Id::new("sizes")).expect("the trigger");
-    assert!((face.height - (14.0 * 1.2 + 16.0)).abs() < 0.5, "{face:?}");
+    assert!((face.height - 32.0).abs() < 0.5, "{face:?}");
     app.click(app.trigger());
     assert!(app.is_dropdown_open());
     let list = app.window.anchors().surfaces();
@@ -460,7 +460,7 @@ fn preferred_width_includes_hidden_icons_and_ignores_width_overrides() {
 }
 
 #[test]
-fn text_size_controls_the_trigger_height_and_preferred_width() {
+fn text_size_controls_the_preferred_width_and_the_trigger_stays_a_control() {
     let mut app = App::new();
     let source = Id::new("sizes");
     let default = app.visible(&source).unwrap();
@@ -474,7 +474,11 @@ fn text_size_controls_the_trigger_height_and_preferred_width() {
             .text_size(text_size);
     assert_eq!(large.width, sizes.preferred_width());
     assert!(large.width > default.width);
-    assert!((large.height - (1.2 * text_size + 2.0 * PADDING)).abs() < 0.5);
+    // A control is `space_l` tall whatever its text size, while the line fits
+    let control = f32::from(cosmic::theme::spacing().space_l);
+    assert!(1.2 * text_size < control);
+    assert!((large.height - control).abs() < 0.5, "{large:?}");
+    assert!((default.height - control).abs() < 0.5, "{default:?}");
 }
 
 #[test]
@@ -500,13 +504,16 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
 
     let (normal, parts) = layout_at(200.0);
     let icon = parts.leading.unwrap();
-    assert_eq!(icon.x, normal.x + PADDING);
+    assert_eq!(
+        icon.x,
+        normal.x + f32::from(cosmic::theme::spacing().space_xxs)
+    );
     assert_eq!(parts.label.x - (icon.x + icon.width), icon_gap());
 
     let (narrow, parts) = layout_at(CARET + prefix_width);
     assert!(parts.leading.is_none());
     assert!(parts.label.width >= prefix_width);
-    assert!(parts.label.x < narrow.x + PADDING);
+    assert!(parts.label.x < narrow.x + f32::from(cosmic::theme::spacing().space_xxs));
     let caret = parts.caret.unwrap();
     assert!(caret.x >= parts.label.x + parts.label.width);
     assert!(caret.x + caret.width <= narrow.x + narrow.width);
@@ -683,4 +690,71 @@ fn locking_an_open_dropdown_removes_its_menu_and_activation() {
     app.named(Named::Enter);
     assert!(app.window.chain().is_none());
     assert!(app.app.is_empty());
+}
+
+/// Pin (Standard density): the trigger is its text, a 4 px gap and a 16 px
+/// caret, inside 8 px at the sides, and `space_l` (32) tall (was 32.8: a
+/// 16.8 line in 8 above and below)
+#[test]
+fn pin_standard_density_trigger_geometry() {
+    use cosmic::iced::advanced::layout::Limits;
+    use cosmic::iced::advanced::widget::Tree;
+    let option = DropdownOption {
+        label: "Medium".into(),
+        disabled_reason: None,
+    };
+    let text = measured_width("Medium", TEXT_SIZE, cosmic::font::default());
+    assert_eq!(trigger_width(&[option]), (text + 4.0 + 16.0 + 16.0).ceil());
+    let renderer = crate::test_fonts::renderer().expect("headless renderer");
+    let mut face = Face::new(
+        "Medium".into(),
+        None,
+        Length::Shrink,
+        TEXT_SIZE,
+        Some(Toggle),
+    );
+    let node = Widget::layout(
+        &mut face,
+        &mut Tree::empty(),
+        &renderer,
+        &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
+    );
+    assert_eq!(node.size().width, text.round() + 4.0 + 16.0 + 16.0);
+    assert_eq!(node.size().height, 32.0);
+}
+
+/// At Compact density the trigger follows the steps: `space_xxs` is 4 and
+/// `space_xxxs` 4 there, and it is `space_l` (24) tall
+#[test]
+fn the_trigger_follows_the_density() {
+    use cosmic::cosmic_theme::{Density, Spacing};
+    use cosmic::iced::advanced::layout::Limits;
+    use cosmic::iced::advanced::widget::Tree;
+    let compact = Spacing::from(Density::Compact);
+    let option = DropdownOption {
+        label: "Medium".into(),
+        disabled_reason: None,
+    };
+    let text = measured_width("Medium", TEXT_SIZE, cosmic::font::default());
+    assert_eq!(
+        trigger_width_in(&[option], &compact),
+        (text + 4.0 + 16.0 + 8.0).ceil()
+    );
+    let renderer = crate::test_fonts::renderer().expect("headless renderer");
+    let mut face = Face::new(
+        "Medium".into(),
+        None,
+        Length::Shrink,
+        TEXT_SIZE,
+        Some(Toggle),
+    )
+    .in_spacing(compact);
+    let node = Widget::layout(
+        &mut face,
+        &mut Tree::empty(),
+        &renderer,
+        &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
+    );
+    assert_eq!(node.size().width, text.round() + 4.0 + 16.0 + 8.0);
+    assert_eq!(node.size().height, 24.0);
 }

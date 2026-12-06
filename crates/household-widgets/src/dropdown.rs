@@ -14,14 +14,21 @@
 //! as wide as the trigger ([`DropdownMenu::width`]), the keyboard's target
 //! the selected option ([`DropdownMenu::selected`]).
 //!
-//! The trigger ([`Face`]) is libcosmic's dropdown as it draws today: the
-//! theme's pick-list style at rest and hovered, 8 px padding, the label at
-//! 14 px by default in 1.2 line height, the 16 px `pan-down-symbolic` caret 4 px from
-//! the right edge.
+//! The trigger ([`Face`]) is a control, so it is [`control_height`] tall
+//! (`space_l`) with its label and caret centred in that, as every control is.
+//! It is not the shared [`Button`](crate::button::Button): its paint is the
+//! theme's pick-list style at rest and hovered (a field's, not a button
+//! look's), which no look draws, and it keeps that. Its sides are
+//! `space_xxs` and the 16 px `pan-down-symbolic` caret sits `space_xxxs`
+//! from the right edge; the label is 14 px by default in 1.2 line height.
+//! A label larger than the control's line makes the face taller, never
+//! clipped, and a narrow form may give the face less than its height.
 
 use crate::menu::{ICON_SIZE, Menu, MenuItem, MenuMark, Row, measured_width};
+use crate::spacing::control_height;
 use crate::window::{ChainRequest, Declaration, Declared, Toggle, UiEvent, menu_button};
 use cosmic::Element;
+use cosmic::cosmic_theme::Spacing;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{
     Clipboard, Layout, Shell, Widget, image, layout, mouse, renderer, svg, text,
@@ -33,8 +40,6 @@ use cosmic::{Renderer, Theme};
 use std::marker::PhantomData;
 
 const TEXT_SIZE: f32 = 14.0;
-const PADDING: f32 = 8.0;
-const GAP: f32 = 4.0;
 const CARET: f32 = 16.0;
 const REVEAL: usize = 0;
 
@@ -119,18 +124,36 @@ pub struct DropdownOption {
 /// The width a trigger needs to show any of `labels` whole: the widest, the
 /// caret, and the padding
 pub fn trigger_width(labels: &[DropdownOption]) -> f32 {
+    trigger_width_in(labels, &cosmic::theme::spacing())
+}
+
+/// [`trigger_width`] at the given spacing steps
+pub fn trigger_width_in(labels: &[DropdownOption], spacing: &Spacing) -> f32 {
     choice_width(
         labels.iter().map(|option| (option.label.as_str(), 0.0)),
         TEXT_SIZE,
+        spacing,
     )
 }
 
-fn choice_width<'a>(choices: impl Iterator<Item = (&'a str, f32)>, text_size: f32) -> f32 {
+fn choice_width<'a>(
+    choices: impl Iterator<Item = (&'a str, f32)>,
+    text_size: f32,
+    spacing: &Spacing,
+) -> f32 {
+    let (padding, gap) = face_space(spacing);
     let font = cosmic::font::default();
     let text = choices
         .map(|(label, leading_width)| measured_width(label, text_size, font) + leading_width)
         .fold(0.0, f32::max);
-    (text + GAP + CARET + 2.0 * PADDING).ceil()
+    (text + gap + CARET + 2.0 * padding).ceil()
+}
+
+/// The face's side room and the gap its caret sits in: `space_xxs` and
+/// `space_xxxs` (the Field kind's steps). A control's vertical room is not a
+/// padding: the face is [`control_height`] tall and centres its content
+fn face_space(spacing: &Spacing) -> (f32, f32) {
+    (f32::from(spacing.space_xxs), f32::from(spacing.space_xxxs))
 }
 
 fn leading_width() -> f32 {
@@ -245,6 +268,7 @@ impl<'a, M, R, T> Dropdown<'a, M, R, T> {
                 (choice.option.label.as_str(), leading)
             }),
             self.text_size,
+            &cosmic::theme::spacing(),
         )
     }
 
@@ -385,6 +409,8 @@ pub struct Face<M = Toggle> {
     leading_width: f32,
     width: Length,
     on_press: Option<M>,
+    /// The steps it was built with: its padding, gap and height
+    spacing: Spacing,
     caret: Option<svg::Handle>,
 }
 
@@ -420,8 +446,16 @@ impl<M> Face<M> {
             leading,
             width,
             on_press,
+            spacing: cosmic::theme::spacing(),
             caret,
         }
+    }
+
+    /// The face at the given spacing steps rather than the theme's
+    #[cfg(test)]
+    pub(crate) fn in_spacing(mut self, spacing: Spacing) -> Self {
+        self.spacing = spacing;
+        self
     }
 
     fn line_height(&self) -> f32 {
@@ -431,9 +465,10 @@ impl<M> Face<M> {
     fn parts(&self, bounds: Rectangle) -> FaceParts {
         // Reserve a readable prefix and ellipsis before showing the caret.
         // Measure the same prefix for every choice at this text size.
+        let (inset, gap) = face_space(&self.spacing);
         let caret_fits = bounds.width >= CARET + self.prefix_width && bounds.height >= CARET;
-        let (caret_width, edge_gap) = if caret_fits { (CARET, GAP) } else { (0.0, 0.0) };
-        let padding = 2.0 * PADDING + edge_gap;
+        let (caret_width, edge_gap) = if caret_fits { (CARET, gap) } else { (0.0, 0.0) };
+        let padding = 2.0 * inset + edge_gap;
         let room = bounds.width - caret_width;
         let leading_fits = self.leading.is_some()
             && bounds.height >= ICON_SIZE
@@ -446,7 +481,7 @@ impl<M> Face<M> {
         let room = room - leading_width;
         // Give a narrow label extra room by reducing all horizontal insets.
         let inset_scale = ((room - self.label_width) / padding).clamp(0.0, 1.0);
-        let start = bounds.x + PADDING * inset_scale;
+        let start = bounds.x + inset * inset_scale;
         FaceParts {
             label: Rectangle {
                 x: start + leading_width,
@@ -461,7 +496,7 @@ impl<M> Face<M> {
                 height: ICON_SIZE,
             }),
             caret: caret_fits.then_some(Rectangle {
-                x: bounds.x + bounds.width - GAP * inset_scale - CARET,
+                x: bounds.x + bounds.width - gap * inset_scale - CARET,
                 y: bounds.center_y() - CARET / 2.0,
                 width: CARET,
                 height: CARET,
@@ -487,9 +522,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             Length::Shrink => self.label_width.round(),
             _ => 0.0,
         };
+        let (inset, gap) = face_space(&self.spacing);
         let intrinsic = Size::new(
-            text + self.leading_width + GAP + CARET + 2.0 * PADDING,
-            self.line_height() + 2.0 * PADDING,
+            text + self.leading_width + gap + CARET + 2.0 * inset,
+            control_height(&self.spacing).max(self.line_height()),
         );
         layout::Node::new(limits.resolve(self.width, Length::Shrink, intrinsic))
     }
