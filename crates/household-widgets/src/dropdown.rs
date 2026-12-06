@@ -73,11 +73,13 @@ impl<M: Clone> DropdownMenu<M> {
                 mark: item.mark,
                 disabled_reason: item.disabled_reason.clone(),
                 destructive: item.destructive,
+                detail: item.detail.clone(),
             }),
             Row::Divider => menu.divider(),
             Row::Folder(label, submenu) => {
                 menu.folder(label.clone(), submenu.clone().map(application))
             }
+            Row::More(label, rest) => menu.more(label.clone(), rest.clone().map(application)),
         });
         if request.is_expanded(REVEAL) {
             let hidden = hidden.clone().map(application);
@@ -100,6 +102,7 @@ impl<M: Clone> DropdownMenu<M> {
                 mark: None,
                 disabled_reason: None,
                 destructive: false,
+                detail: None,
             })
         }
     }
@@ -175,6 +178,7 @@ fn choice_item<M>(
         mark: Some(MenuMark::Radio(selected)),
         disabled_reason: option.disabled_reason,
         destructive: false,
+        detail: None,
     }
 }
 
