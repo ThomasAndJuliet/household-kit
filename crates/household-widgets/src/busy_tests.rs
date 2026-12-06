@@ -5,22 +5,17 @@
 
 use super::*;
 use crate::window::WindowUi;
-use cosmic::iced::advanced::renderer::Headless;
+use cosmic::iced::Point;
+use cosmic::iced::advanced::renderer::Headless as _;
 use cosmic::iced::advanced::widget::Id;
 use cosmic::iced::runtime::{UserInterface, user_interface};
-use cosmic::iced::{Font, Pixels, Point};
 use std::cell::Cell;
 use std::rc::Rc;
 
 type Message = ();
 
 fn renderer() -> Renderer {
-    cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .unwrap()
+    crate::test_fonts::renderer().unwrap()
 }
 
 /// A stand-in for libcosmic's animation: counts the frames it is handed,

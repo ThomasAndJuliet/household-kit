@@ -12,11 +12,10 @@ use crate::menu::{Menu, MenuItem, MenuStyle};
 use crate::menu_surface::row_key;
 use crate::popup::{FocusProbe, Panel};
 use crate::window::{UiEvent, WindowAction, WindowUi};
-use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
-use cosmic::iced::{Font, Pixels, Point, keyboard, window as native_window};
+use cosmic::iced::{Point, keyboard, window as native_window};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,12 +174,7 @@ struct App {
 
 impl App {
     fn new(width: f32) -> Self {
-        let renderer = cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-            Font::default(),
-            Pixels(14.0),
-            Some("tiny-skia"),
-        ))
-        .expect("headless renderer");
+        let renderer = crate::test_fonts::renderer().expect("headless renderer");
         let mut app = Self {
             window: WindowUi::new(),
             size: Size::new(width, 400.0),

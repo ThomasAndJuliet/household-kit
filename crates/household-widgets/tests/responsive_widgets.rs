@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use cosmic::iced::advanced::renderer::{Headless, Style};
+#[path = "../src/test_fonts.rs"]
+mod test_fonts;
+
+use cosmic::iced::advanced::renderer::{Headless as _, Style};
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{Layout, Renderer as _, Widget, layout as native_layout, mouse};
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Font, Length, Pixels, Rectangle, Size};
-use cosmic::{Renderer, Theme, widget};
+use cosmic::iced::{Length, Rectangle, Size};
+use cosmic::{Theme, widget};
 use household_widgets::{form, layout, segmented_control};
 
 #[test]
 fn a_form_can_present_the_same_choices_and_editable_path_at_wide_and_narrow_widths() {
     let theme = Theme::light();
-    let mut renderer = cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("headless tiny-skia renderer");
+    let mut renderer = crate::test_fonts::renderer().expect("headless tiny-skia renderer");
     let machines = layout::child(|_| {
         segmented_control::view(
             vec![

@@ -41,19 +41,14 @@ pub fn outlined_list<'a, Message: 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cosmic::Theme;
     use cosmic::iced::advanced::renderer::{Headless, Style};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    use cosmic::iced::{Font, Pixels, Size, mouse};
-    use cosmic::{Renderer, Theme};
+    use cosmic::iced::{Size, mouse};
 
     #[test]
     fn validation_changes_the_outline_and_tints_the_list() {
-        let mut renderer = cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-            Font::default(),
-            Pixels(14.0),
-            Some("tiny-skia"),
-        ))
-        .expect("headless renderer");
+        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
         let theme = Theme::dark();
         let mut render = |invalid| {
             let empty = widget::Space::new().height(24.0).into();

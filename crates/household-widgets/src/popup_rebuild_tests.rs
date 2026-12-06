@@ -6,10 +6,9 @@
 
 use super::*;
 use crate::layout::{Alignment, AnchorCandidate, Level, Side, child};
-use cosmic::iced::advanced::renderer::Headless;
+use cosmic::iced::Point;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
-use cosmic::iced::{Font, Pixels, Point};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Message {
@@ -129,12 +128,7 @@ fn click(
 
 #[test]
 fn named_popup_buttons_survive_per_event_rebuilds_and_expansion_requeries_geometry() {
-    let mut renderer = cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("headless tiny-skia renderer");
+    let mut renderer = crate::test_fonts::renderer().expect("headless tiny-skia renderer");
     let anchors = Anchors::default();
     let (cache, expand) = bounds(
         &anchors,
@@ -177,12 +171,7 @@ fn named_popup_buttons_survive_per_event_rebuilds_and_expansion_requeries_geomet
 
 #[test]
 fn a_popup_that_outgrows_its_old_width_keeps_the_pressed_named_button() {
-    let mut renderer = cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("headless tiny-skia renderer");
+    let mut renderer = crate::test_fonts::renderer().expect("headless tiny-skia renderer");
     let anchors = Anchors::default();
     let (mut cache, button) = bounds(
         &anchors,
@@ -300,12 +289,7 @@ fn operate(
 /// menu bar's tests, in Open Sans, where an open row is semibold and wider).
 #[test]
 fn a_menu_grown_wider_as_its_submenu_opens_keeps_its_named_controls_state() {
-    let mut renderer = cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("headless tiny-skia renderer");
+    let mut renderer = crate::test_fonts::renderer().expect("headless tiny-skia renderer");
     let anchors = Anchors::default();
     let mut cache = user_interface::Cache::new();
     for _ in 0..2 {

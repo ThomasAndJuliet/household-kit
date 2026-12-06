@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface::Cache};
-use cosmic::iced::{Font, Pixels, keyboard, window};
+use cosmic::iced::{keyboard, window};
 use std::time::Instant;
 
 fn renderer() -> Renderer {
-    cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(TEXT_SIZE),
-        Some("tiny-skia"),
-    ))
-    .expect("native renderer")
+    crate::test_fonts::renderer().expect("native renderer")
 }
 
 fn choices(middle: Option<usize>) -> Vec<Choice<usize>> {

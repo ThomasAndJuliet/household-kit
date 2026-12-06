@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{Widget, layout as native_layout};
-use cosmic::iced::{Font, Length, Pixels, Size};
+use cosmic::iced::{Length, Size};
 use cosmic::{Element, Renderer};
 
 fn renderer() -> Renderer {
-    cosmic::iced::futures::executor::block_on(<Renderer as Headless>::new(
-        Font::default(),
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("headless tiny-skia renderer")
+    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
 }
 
 fn path_input(id: widget::Id) -> Child<'static, String> {
