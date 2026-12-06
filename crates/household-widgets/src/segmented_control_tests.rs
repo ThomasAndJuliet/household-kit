@@ -37,6 +37,21 @@ fn lay_out(
     )
 }
 
+/// A toggle, not a button: 26 px tall ("Let's go for 26px for everything",
+/// Juliet, 22 Nov 2026)
+#[test]
+fn the_bar_is_a_toggles_height() {
+    assert_eq!(TOGGLE_HEIGHT, 26.0);
+    let renderer = renderer();
+    let mut tree = Tree::empty();
+    let mut control = view(choices(None), Some(0), None, false, TEXT_SIZE);
+    let node = lay_out(&mut control, &mut tree, &renderer, 900.0);
+    assert_eq!(node.size().height, 26.0);
+    for part in Layout::new(&node).children().skip(1) {
+        assert_eq!(part.bounds().height, 26.0);
+    }
+}
+
 #[test]
 fn segment_bounds_fill_the_bar_and_scale_down_with_it() {
     let renderer = renderer();
@@ -44,14 +59,29 @@ fn segment_bounds_fill_the_bar_and_scale_down_with_it() {
     let mut control = view(choices(None), Some(0), Some(70.0), true, TEXT_SIZE);
     for (available, expected) in [(400.0, 210.0), (111.0, 111.0), (0.0, 0.0)] {
         let node = lay_out(&mut control, &mut tree, &renderer, available);
-        assert_eq!(node.size(), Size::new(expected, 32.0));
+        assert_eq!(node.size(), Size::new(expected, TOGGLE_HEIGHT));
+        // The parts share the room inside the bar's outline equally; their
+        // regions (tooltips, hover) tile the whole bar, over the outline
+        let part = (expected - 2.0 * OUTLINE).max(0.0) / 3.0;
         let regions: Vec<_> = Layout::new(&node).children().skip(1).collect();
         assert_eq!(regions.len(), 3);
+        let mut end = 0.0;
         for (index, region) in regions.iter().enumerate() {
             let bounds = region.bounds();
-            assert_eq!(bounds.x, index as f32 * expected / 3.0);
-            assert_eq!(bounds.width, expected / 3.0);
+            assert_eq!(bounds.x, end, "{index}");
+            assert_eq!(bounds.y, 0.0);
+            assert_eq!(bounds.height, TOGGLE_HEIGHT);
+            let inner = if index == 0 || index == 2 {
+                bounds.width - OUTLINE
+            } else {
+                bounds.width
+            };
+            if expected > 0.0 {
+                assert!((inner - part).abs() < 0.01, "{index}: {bounds:?}");
+            }
+            end = bounds.x + bounds.width;
         }
+        assert_eq!(end, expected);
     }
     for count in [0, 1] {
         let mut control = view(
@@ -62,7 +92,7 @@ fn segment_bounds_fill_the_bar_and_scale_down_with_it() {
             TEXT_SIZE,
         );
         let node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-        assert_eq!(node.size(), Size::new(count as f32 * 70.0, 32.0));
+        assert_eq!(node.size(), Size::new(count as f32 * 70.0, TOGGLE_HEIGHT));
     }
 }
 
@@ -140,7 +170,7 @@ fn disabled_choice_keeps_its_own_hover_region_at_narrow_width() {
         Cache::default(),
         &mut renderer,
     );
-    let position = Point::new(55.0, 16.0);
+    let position = Point::new(55.0, TOGGLE_HEIGHT / 2.0);
     let cursor = mouse::Cursor::Available(position);
     let mut messages = Vec::new();
     let start = Instant::now();
@@ -163,7 +193,11 @@ fn disabled_choice_keeps_its_own_hover_region_at_narrow_width() {
     assert!(anchors.information_visible(&source));
     assert_eq!(
         anchors.visible(&source),
-        Some(Rectangle::new(Point::new(37.0, 0.0), Size::new(37.0, 32.0)))
+        // The second of three parts sharing 111 px inside the outline
+        Some(Rectangle::new(
+            Point::new(OUTLINE + (111.0 - 2.0 * OUTLINE) / 3.0, 0.0),
+            Size::new((111.0 - 2.0 * OUTLINE) / 3.0, TOGGLE_HEIGHT)
+        ))
     );
 }
 
@@ -218,7 +252,7 @@ fn native_pointer_and_keyboard_use_current_availability() {
     let mut tree = Tree::empty();
     let mut control = view(choices(Some(2)), Some(0), Some(70.0), false, TEXT_SIZE);
     let mut node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-    let at = |x| mouse::Cursor::Available(Point::new(x, 16.0));
+    let at = |x| mouse::Cursor::Available(Point::new(x, TOGGLE_HEIGHT / 2.0));
     let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     let key = keyboard::Key::Named(keyboard::key::Named::Enter);

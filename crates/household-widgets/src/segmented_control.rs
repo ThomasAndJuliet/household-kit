@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Native conjoined choices for forms.
+//!
+//! The bar is a toggle, so it is [`TOGGLE_HEIGHT`] (26 px) tall, not a
+//! button's height (Juliet, 22 Nov 2026: "Let's go for 26px for
+//! everything"). Its [`OUTLINE`] is drawn by the bar inside its own edge
+//! and takes no layout room (household padding system: "the iced approach
+//! of considering the border as drawn inside the box"): the native parts are
+//! laid out one outline's width inside the bar, so a chosen end part's fill
+//! meets the outline and the outline never covers a part's fill or its
+//! keyboard focus, which libcosmic draws on the part's own edge. The chosen
+//! part is the muted accent with its label semibold, and every part is
+//! measured in both weights, so choosing one moves nothing.
 
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
@@ -16,12 +27,17 @@ use cosmic::{Element, Renderer, Theme, theme, widget};
 use crate::hover_card::{TEXT_MIN_WIDTH, hover_box_owned};
 use crate::layout::{self as household_layout, AnchorCandidate, Side};
 use crate::menu::measured_width;
+use crate::spacing::TOGGLE_HEIGHT;
 use crate::window::Owner;
 use crate::{TIP_WIDTH, Tip, muted_colours, tooltip_with};
 
-const HEIGHT: u16 = 32;
+/// Every toggle's height ([`TOGGLE_HEIGHT`], 26 px), not a button's: "Let's
+/// go for 26px for everything" (Juliet, 22 Nov 2026)
+const HEIGHT: u16 = TOGGLE_HEIGHT as u16;
 const TEXT_SIZE: f32 = 14.0;
 const ICON_SIZE: u16 = 16;
+/// The stroke round the bar, inside its edge: a line, not a layout size
+pub const OUTLINE: f32 = 1.0;
 
 /// One choice in a bar. A missing message disables activation.
 pub struct Choice<M> {
@@ -213,7 +229,8 @@ impl<M: Clone + 'static> Control<M> {
         let only = self.model.len() == 1;
         let mut control = widget::segmented_control::horizontal(&self.model)
             .width(Length::Fill)
-            .button_height(HEIGHT)
+            // The parts, inside the bar's outline
+            .button_height(HEIGHT - 2 * OUTLINE as u16)
             .minimum_button_width(0)
             .button_alignment(Alignment::Start)
             .button_padding([inset, 0, inset, 0])
@@ -234,8 +251,8 @@ impl<M: Clone + 'static> Control<M> {
                     Some(Color::from(theme.cosmic().icon_button.pressed).into());
                 look.hover.text_color = look.inactive.text_color;
                 look.pressed.text_color = look.inactive.text_color;
-                look.border.width = 1.0;
-                look.border.color = theme.cosmic().bg_divider().into();
+                // The bar draws its own outline, round the parts
+                look.border.width = 0.0;
                 if only {
                     for status in [
                         &mut look.active,
@@ -326,11 +343,24 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         let size = limits.resolve(Length::Shrink, self.size().height, preferred);
         self.fit_icons(size.width / count);
 
+        // The parts inside the outline, which takes no room of the bar's
+        let inner = Size::new(
+            (size.width - 2.0 * OUTLINE).max(0.0),
+            (size.height - 2.0 * OUTLINE).max(0.0),
+        );
         let native_tree = &mut tree.children[0];
-        let mut native = self.native(Some(native_tree), size.width);
+        let mut native = self.native(Some(native_tree), inner.width);
         native.diff(native_tree);
-        let control = native.layout(native_tree, renderer, &layout::Limits::new(size, size));
-        let size = control.size();
+        let control = native
+            .layout(native_tree, renderer, &layout::Limits::new(inner, inner))
+            .move_to(Point::new(OUTLINE, OUTLINE));
+        // The bar is the parts and its outline round them; a bar given no
+        // room has no parts and no outline
+        let size = if control.size().width > 0.0 {
+            Size::new(control.size().width + 2.0 * OUTLINE, size.height)
+        } else {
+            size
+        };
 
         // The drag hook reports visible rectangles in model order, including
         // disabled segments, without entity IDs. Positional matching relies
@@ -340,13 +370,23 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         native.drag_destinations(native_tree, Layout::new(&control), renderer, &mut geometry);
         let mut children = Vec::with_capacity(1 + self.tips.len());
         children.push(control);
-        for destination in geometry.as_ref() {
+        let last = geometry.as_ref().len().saturating_sub(1);
+        for (index, destination) in geometry.as_ref().iter().enumerate() {
             let bounds = &destination.rectangle;
-            let size = Size::new(bounds.width as f32, bounds.height as f32);
             // The tooltip source is a filling Space. Its tree has no layout
-            // state and shares the segment's exact rectangle.
+            // state and shares the segment's rectangle, reaching out over the
+            // outline to the bar's edge, so the parts' regions tile the bar.
+            let start = if index == 0 { 0.0 } else { bounds.x as f32 };
+            let end = if index == last {
+                size.width
+            } else {
+                (bounds.x + bounds.width) as f32
+            };
+            let start = start.clamp(0.0, size.width);
+            let end = end.clamp(start, size.width);
             children.push(
-                layout::Node::new(size).move_to(Point::new(bounds.x as f32, bounds.y as f32)),
+                layout::Node::new(Size::new(end - start, size.height))
+                    .move_to(Point::new(start, 0.0)),
             );
         }
         if !self.disabled_reasons.is_empty()
@@ -366,7 +406,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         operation: &mut dyn Operation,
     ) {
         let native_tree = &mut tree.children[0];
-        self.native(Some(native_tree), layout.bounds().width)
+        self.native(Some(native_tree), layout.child(0).bounds().width)
             .operate(native_tree, layout.child(0), renderer, operation);
     }
 
@@ -384,7 +424,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         let native_tree = &mut tree.children[0];
         let mut activated = Vec::new();
         let mut native_shell = Shell::new(&mut activated);
-        self.native(Some(native_tree), layout.bounds().width)
+        self.native(Some(native_tree), layout.child(0).bounds().width)
             .update(
                 native_tree,
                 event,
@@ -424,7 +464,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let native_tree = &tree.children[0];
-        self.native(Some(native_tree), layout.bounds().width)
+        self.native(Some(native_tree), layout.child(0).bounds().width)
             .mouse_interaction(native_tree, layout.child(0), cursor, viewport, renderer)
     }
 
@@ -445,7 +485,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
             return;
         };
         let native_tree = &tree.children[0];
-        let native = self.native(Some(native_tree), bounds.width);
+        let native = self.native(Some(native_tree), layout.child(0).bounds().width);
         renderer.with_layer(clip, |renderer| {
             native.draw(
                 native_tree,
@@ -505,6 +545,20 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
                 }
                 prev_active = active;
             }
+            // The bar's outline, inside its edge, round the parts
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds,
+                    border: Border {
+                        radius: radius.into(),
+                        width: OUTLINE,
+                        color: theme.cosmic().bg_divider().into(),
+                    },
+                    shadow: Default::default(),
+                    snap: true,
+                },
+                Color::TRANSPARENT,
+            );
         });
     }
 

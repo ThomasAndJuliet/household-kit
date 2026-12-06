@@ -22,7 +22,7 @@ The muted switch, rule 6: a switch that is on uses the muted accent ("yes use th
 
 | Call | Is |
 | --- | --- |
-| `switch(on, message)` | a switch; `message` gets the new state |
+| `switch(on, message)` | a switch, 52 by 26 px (`spacing::TOGGLE_HEIGHT`); `message` gets the new state |
 | `switch_maybe(on, Some(message))` | the same, disabled with `None` |
 | `toggler(on)` | libcosmic's `widget::toggler` in the muted accent, for a switch with options, e.g. `toggler(on).label(label).spacing(8).on_toggle(message)` |
 | `item.switch(on, message)`, `item.switch_maybe(on, message)` | libcosmic's `settings::item::builder(title).toggler(..)` and `.toggler_maybe(..)`, the whole row clickable; import `household_widgets::SwitchItem` |
@@ -30,8 +30,8 @@ The muted switch, rule 6: a switch that is on uses the muted accent ("yes use th
 
 ### Form controls
 
-- `dropdown` uses the window's shared menu. The caller supplies choices, the selected index, and the selection message. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling and the shared text button's gap between icon and label. Apps can supply their interface text size and use the resulting preferred width for aligned fields.
-- `segmented_control` uses libcosmic's native single-selection control with the household muted accent on the selected part. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
+- `dropdown` uses the window's shared menu. The caller supplies choices, the selected index, and the selection message. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height` (`space_l`) tall, with `space_xxs` at its sides and its caret `space_xxxs` from the edge. It is deliberately not a `Button`. Apps can supply their interface text size and use the resulting preferred width for aligned fields.
+- `segmented_control` uses libcosmic's native single-selection control with the household muted accent and a semibold label on the selected part. It is a toggle, `spacing::TOGGLE_HEIGHT` (26 px) tall, and draws its outline inside its own edge round the parts. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
 The shared tooltip functions own the 320 px wrap limit, theme spacing, bounded
