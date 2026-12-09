@@ -53,6 +53,10 @@
 //! for 1 300 again; the frame at 1 300 hands it on and claims 1 400.
 //! Another mark added at 1 260 ms claims 1 300 as well, so the two share it.
 
+/// GPU-generated spinner coverage for independent native presentation.
+#[cfg(feature = "spinner-gpu")]
+pub mod raster;
+
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -65,6 +69,68 @@ use cosmic::widget::progress_bar::{circular::Circular, linear::Linear};
 use cosmic::{Element, Renderer, Theme};
 
 use crate::frames::{self, Kind};
+
+/// Number of 60 Hz poses in the spinner’s closed 24-second cycle.
+pub const SPINNER_FRAME_COUNT: usize = 1440;
+
+/// Select the same 60 Hz pose for native and fallback presenters. The full
+/// animation closes after 24 seconds, including the accumulated arc offsets.
+pub fn frame_index(elapsed: Duration) -> usize {
+    ((elapsed.as_nanos() % 24_000_000_000) * 60 / 1_000_000_000) as usize
+}
+
+/// Start angle and sweep, in radians, for a sampled pose. The start is
+/// measured clockwise from the positive x axis in screen coordinates and
+/// normalized to [-π, π). The minimum nonzero sweep retains a round-cap dot.
+pub fn arc_at_frame(index: usize) -> (f32, f32) {
+    let tick = (index % SPINNER_FRAME_COUNT) as f32;
+    let t = tick / 60.0;
+    let cycle = (t / 1.5).floor() as u32;
+    let fraction = (t / 1.5).fract();
+    let easing = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
+    let sweep = 0.875 * easing;
+    let offset = t / 2.0 + (cycle / 2) as f32 * 0.875;
+    let expanding = cycle.is_multiple_of(2);
+    let start = std::f32::consts::TAU * (offset + if expanding { 0.0 } else { sweep })
+        - std::f32::consts::FRAC_PI_2;
+    let span =
+        std::f32::consts::TAU * ((if expanding { sweep } else { 0.875 - sweep }) + f32::EPSILON);
+    (
+        (start + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI,
+        span,
+    )
+}
+
+#[cfg(test)]
+mod spinner_phase_tests {
+    use super::{arc_at_frame, frame_index};
+    use std::{f32::consts::PI, time::Duration};
+
+    #[test]
+    fn sampled_arc_follows_known_expansion_and_contraction_poses() {
+        // Halfway through expansion the smootherstep is 1/2; halfway
+        // through contraction the leading end has advanced by the same amount.
+        for (frame, expected_start, expected_sweep) in [
+            (0, -0.5 * PI, 0.0),
+            (45, 0.25 * PI, 0.875 * PI),
+            (90, PI, 1.75 * PI),
+            (135, 2.625 * PI, 0.875 * PI),
+        ] {
+            let (start, sweep) = arc_at_frame(frame);
+            let difference = (start - expected_start + PI).rem_euclid(2.0 * PI) - PI;
+            assert!(difference.abs() < 0.0001, "frame {frame}");
+            assert!((sweep - expected_sweep).abs() < 0.0001, "frame {frame}");
+        }
+        assert_eq!(frame_index(Duration::from_secs(24)), 0);
+        assert_eq!(frame_index(Duration::from_millis(23_999)), 1439);
+        assert_eq!(arc_at_frame(1440), arc_at_frame(0));
+        for frame in 0..super::SPINNER_FRAME_COUNT {
+            let (start, sweep) = arc_at_frame(frame);
+            assert!((-PI..PI).contains(&start), "frame {frame}: {start}");
+            assert!(start + sweep > start, "frame {frame} loses its dot");
+        }
+    }
+}
 
 /// The busy mark's steps a second
 pub const RATE: u32 = 10;
@@ -87,6 +153,12 @@ const STEP: Duration = Duration::from_nanos(1_000_000_000 / RATE as u64);
 
 /// Where every busy mark's grid of steps starts: once per process
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// The next shared busy-mark frame, for custom indicators that share these
+/// redraws while choosing their own window frame policy.
+pub fn next_step_at(now: Instant) -> Instant {
+    next_step(*EPOCH, now)
+}
 
 /// The first step after `now` on the grid that starts at `epoch`
 fn next_step(epoch: Instant, now: Instant) -> Instant {
@@ -231,7 +303,7 @@ impl<M> Widget<M, Theme, Renderer> for Stepped<'_, M> {
         // Between steps, the step waited for is asked for again, as this
         // frame took the request; at a step (or the first frame), the next
         let between = due.0.filter(|step| now < step);
-        let next = between.unwrap_or_else(|| next_step(*EPOCH, *now));
+        let next = between.unwrap_or_else(|| next_step_at(*now));
         if frames::request(shell, Kind::Motion, next) {
             // At a step: libcosmic's widget moves on, and the next step is
             // asked for in place of its own next frame

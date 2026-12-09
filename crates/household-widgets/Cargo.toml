@@ -18,6 +18,8 @@ repository = "https://github.com/ThomasAndJuliet/household-kit"
 # these widgets need; the app's own are added to them.
 [features]
 a11y = ["libcosmic/a11y", "dep:iced_accessibility"]
+# Off-thread GPU rasterization for independently presented busy spinners.
+spinner-gpu = ["libcosmic/wgpu"]
 # The content boxes (`content`): inline text and formulas, from
 # household-kit's content model. Gated so that apps using these widgets
 # only for controls build no Markdown, RaTeX or syntect
