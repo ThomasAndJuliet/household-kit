@@ -1274,6 +1274,31 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
                 .drag_destinations(state, child_layout, renderer, dnd_rectangles);
         }
     }
+
+    /// The nodes of the children built, joined, as the toolkit's column
+    /// answers
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        let offset = layout.virtual_offset();
+        iced_accessibility::A11yTree::join(
+            self.children
+                .iter()
+                .zip(&tree.children)
+                .zip(layout.children())
+                .map(|((child, state), child_layout)| {
+                    child.as_widget().a11y_nodes(
+                        child_layout.with_virtual_offset(offset),
+                        state,
+                        cursor,
+                    )
+                }),
+        )
+    }
 }
 
 /// Whether any focusable widget it visits has the keyboard's focus
