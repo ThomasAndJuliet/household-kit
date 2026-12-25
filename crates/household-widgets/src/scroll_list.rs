@@ -835,19 +835,13 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
         } else {
             0..len
         };
-        // The keyboard's target stays built out of view, so that its focus
-        // and whatever is being typed into it outlive a scroll away
-        let target = {
-            let geometry = self.state.geometry.borrow();
-            geometry
-                .target
-                .and_then(|key| geometry.index_of(key))
-                .filter(|index| !window.contains(index))
-        };
+        // In their order, with the items kept built outside the window
+        let mut indices: Vec<usize> = self.state.geometry.borrow().kept_built().collect();
+        indices.retain(|index| !window.contains(index));
+        indices.extend(window);
+        indices.sort_unstable();
         let mut built = 0;
-        let before = target.filter(|&index| index < window.start);
-        let after = target.filter(|&index| index >= window.end);
-        for index in before.into_iter().chain(window).chain(after) {
+        for index in indices {
             if !self.state.geometry.borrow().item(index).shown {
                 continue;
             }
@@ -1391,31 +1385,32 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
     ) {
         // Which item holds the focus, if any: a click or Tab into a row
         // makes it the target
-        let items: Vec<(usize, usize)> = self
+        let items: Vec<(usize, usize, K)> = self
             .roles
             .iter()
+            .zip(&self.keys)
             .enumerate()
-            .filter_map(|(child, role)| match role {
-                Role::Item(index, _) => Some((child, *index)),
+            .filter_map(|(child, (role, key))| match (role, key) {
+                (Role::Item(index, _), Key::Item(key)) => Some((child, *index, *key)),
                 _ => None,
             })
             .collect();
-        let mut focused = None;
-        for (child, index) in items {
+        let focused = items.into_iter().find(|&(child, ..)| {
             let mut probe = FocusProbe::default();
             self.operate_child(tree, layout, renderer, child, &mut probe);
-            if probe.focused {
-                focused = Some(index);
-                break;
-            }
-        }
-        if let Some(index) = focused {
+            probe.focused
+        });
+        {
             let mut geometry = self.geometry.borrow_mut();
+            geometry.focused = focused.map(|(_, _, key)| key);
             // Not while the focus is on its way to a target not yet built
-            if geometry.navigable(index) && !geometry.focus_pending {
-                geometry.target = Some(geometry.item(index).key);
+            if focused.is_some_and(|(_, index, _)| geometry.navigable(index))
+                && !geometry.focus_pending
+            {
+                geometry.target = geometry.focused;
             }
         }
+        let focused = focused.map(|(_, index, _)| index);
         // A target moved to out of view takes the focus once it is built
         let pending = {
             let geometry = self.geometry.borrow();

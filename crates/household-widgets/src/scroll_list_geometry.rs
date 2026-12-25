@@ -233,6 +233,9 @@ pub(crate) struct Geometry<K> {
     /// The keyboard's target: the item arrow keys move from, which keeps
     /// its child built while it is out of view
     pub target: Option<K>,
+    /// The item that has the keyboard's focus somewhere inside it, target or
+    /// not, as the list last heard: its child stays built too
+    pub focused: Option<K>,
     /// Whether the target's child is to take the keyboard's focus once it
     /// is built
     pub focus_pending: bool,
@@ -263,6 +266,7 @@ impl<K> Default for Geometry<K> {
             moved: 0.0,
             counts: Counts::default(),
             target: None,
+            focused: None,
             focus_pending: false,
             revealing: None,
             scrolling_up: false,
@@ -482,6 +486,16 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             .find(|&i| self.navigable(i))
             .or_else(|| (0..from).rev().find(|&i| self.navigable(i)));
         self.target = next.map(|i| self.items[i].key);
+    }
+
+    /// The items built out of view: the one that has the focus, so that it
+    /// and what is being typed into it outlive a scroll away, and the
+    /// keyboard's target, which the arrow keys go on from
+    pub fn kept_built(&self) -> impl Iterator<Item = usize> {
+        let focused = self.focused.and_then(|key| self.index_of(key));
+        let target = self.target.and_then(|key| self.index_of(key));
+        let target = target.filter(|_| target != focused);
+        focused.into_iter().chain(target)
     }
 
     /// The navigable item after (`forward`) or before item `index`
