@@ -12,10 +12,15 @@ mod test_fonts;
 #[cfg(feature = "spec")]
 use household_widgets::spec as test_fonts;
 
-use cosmic::iced::advanced::clipboard;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use cosmic::iced::advanced::layout::{Layout, Limits, Node};
+use cosmic::iced::advanced::renderer::Style;
+use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::widget::operation::Scrollable;
 use cosmic::iced::advanced::widget::operation::{self, Focusable};
 use cosmic::iced::advanced::widget::{Id, Operation};
+use cosmic::iced::advanced::{Shell, Widget, clipboard};
 use cosmic::iced::keyboard;
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
 use cosmic::iced::widget::scrollable::AbsoluteOffset;
@@ -1303,4 +1308,175 @@ fn a_virtualised_list_follows_its_end_as_new_items_are_measured() {
         "its exact extent counts: {}",
         state.content_extent()
     );
+}
+
+// What an application's code may do while the list is built and laid out.
+
+/// Everything a list says of itself, read as an application may
+fn read(state: &ListState<u64>) -> f32 {
+    let _ = (state.target(), state.place(), state.place_at(10.0));
+    let _ = (state.window(), state.on_screen(0), state.stands());
+    let _ = (state.index_of(0), state.start_of(0), state.any_shown());
+    let _ = (state.measured_keys(), state.counts(), state.page_extent());
+    state.view_start() + state.content_extent()
+}
+
+/// How often each piece of an application's code read the list's state
+static READS: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+const READERS: [&str; 8] = [
+    "an item's spec",
+    "an item's estimate",
+    "a child being made",
+    "a child being laid out",
+    "the content being placed",
+    "an operation on a child",
+    "an event given to a child",
+    "an action being reported",
+];
+
+/// A child whose widget reads the list's state whenever it is called
+struct Reading<'a, F> {
+    child: Element<'a, Message>,
+    read_by: F,
+}
+
+impl<F: Fn(usize)> Widget<Message, cosmic::Theme, Renderer> for Reading<'_, F> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.child)]
+    }
+
+    fn diff(&mut self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_mut(&mut self.child));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.child.as_widget().size()
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &Limits) -> Node {
+        (self.read_by)(3);
+        let child = self.child.as_widget_mut();
+        let node = child.layout(&mut tree.children[0], renderer, limits);
+        Node::with_children(node.size(), vec![node])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        (self.read_by)(5);
+        let layout = layout.children().next().expect("the child's");
+        let child = self.child.as_widget_mut();
+        child.operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &cosmic::iced::Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn clipboard::Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        (self.read_by)(6);
+        let layout = layout.children().next().expect("the child's");
+        self.child.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        _: &mut Renderer,
+        _: &cosmic::Theme,
+        _: &Style,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+    }
+}
+
+/// A list whose closures, and whose children's widgets, read its state
+fn read_throughout(state: &ListState<u64>) -> Element<'_, Message> {
+    let read_by = move |reader: usize| {
+        assert!(read(state) >= 0.0);
+        READS[reader].fetch_add(1, Ordering::Relaxed);
+    };
+    scroll_list(state)
+        .virtualised(true)
+        .items(
+            1,
+            100,
+            |i| {
+                read_by(0);
+                ItemSpec {
+                    key: i as u64,
+                    revision: 1,
+                    class: EstimateClass(0),
+                    gap: 0.0,
+                    shown: true,
+                    navigable: true,
+                }
+            },
+            |_| {
+                read_by(1);
+                Estimate::Fixed { ems: 2.0 }
+            },
+            |i| {
+                read_by(2);
+                let space = widget::Space::new().width(Length::Fill).height(40);
+                let child = widget::button::custom(space).id(row_id(i)).into();
+                ListChild::new(Element::new(Reading { child, read_by }))
+            },
+        )
+        .map_content(move |content| {
+            read_by(4);
+            content
+        })
+        .on_action(move |action| {
+            read_by(7);
+            Message::List(action)
+        })
+        .into()
+}
+
+/// An application's code runs while nothing of the list's is borrowed: the
+/// closures it gives, and its items' own widgets
+#[test]
+fn a_closure_and_a_child_may_read_the_lists_state() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    window.show(&mut state, read_throughout, None);
+    let mut focus = operation::focusable::focus(row_id(0));
+    window.show(&mut state, read_throughout, Some(&mut focus));
+    // A redraw reports where the view stands; these keys report the rest
+    let none = keyboard::Modifiers::default();
+    let keys = [keyboard::key::Named::ArrowUp, keyboard::key::Named::Tab];
+    let keys = keys.map(|key| named(key, none));
+    let reported = window.send(&mut state, read_throughout, None, &keys);
+    assert!(
+        matches!(
+            reported[..],
+            [ListAction::PastStart, ListAction::Leave { forward: true }]
+        ),
+        "{reported:?}"
+    );
+    for (reader, reads) in READERS.iter().zip(&READS) {
+        assert!(reads.load(Ordering::Relaxed) > 0, "{reader} read it");
+    }
 }

@@ -18,9 +18,11 @@
 //! offset moves by the difference, so what is in view stays put. A place
 //! is the same along either axis, so it also survives the list turning.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::estimate::{Estimate, EstimateClass, TextMetrics};
 
@@ -66,7 +68,7 @@ pub(crate) struct Item<K> {
     /// needs no estimate
     previous: Option<(f32, f32)>,
     revision: u64,
-    estimate: Estimate,
+    estimate: Rc<Estimate>,
     /// Its content's extent, as laid out elsewhere at the current cross size, if
     /// told: an estimate then needs only the room around it
     content: Option<f32>,
@@ -316,41 +318,61 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         };
     }
 
-    /// Bring the items up to date, unless `revision` says nothing changed
-    /// since last time. `spec` describes item `i`; `estimate` is asked only
-    /// for items whose revision changed. Without `leading` children before
-    /// them, the first shown item has no gap. A pass over the specs,
-    /// without allocating, when only content changed; rebuilt when items
-    /// came, went or moved
+    /// Bring the items of `geometry` up to date, unless `revision` says
+    /// nothing changed since last time. `spec` describes item `i`;
+    /// `estimate` is asked only for items whose revision changed. Without
+    /// `leading` children before them, the first shown item has no gap.
+    ///
+    /// Both are the application's code, which may read the list's state:
+    /// they are asked first, with nothing borrowed, and the items are
+    /// changed once every answer is in
     pub fn sync(
-        &mut self,
+        geometry: &RefCell<Self>,
         revision: u64,
         len: usize,
         leading: bool,
-        told: impl Fn(usize) -> ItemSpec<K>,
+        spec: impl Fn(usize) -> ItemSpec<K>,
         estimate: impl Fn(usize) -> Estimate,
     ) {
-        if self.synced == Some(revision) {
+        if geometry.borrow().synced == Some(revision) {
             return;
         }
+        let mut told = Vec::with_capacity(len);
+        let mut first = !leading;
+        for i in 0..len {
+            let mut spec = spec(i);
+            if spec.shown && std::mem::take(&mut first) {
+                spec.gap = 0.0;
+            }
+            let kept = geometry.borrow().estimate_for(i, &spec);
+            told.push((spec, kept.unwrap_or_else(|| Rc::new(estimate(i)))));
+        }
+        geometry.borrow_mut().update(revision, told);
+    }
+
+    /// The estimate of item `spec`, now the list's `i`th, if it is one of
+    /// the items already and its content is the same
+    fn estimate_for(&self, i: usize, spec: &ItemSpec<K>) -> Option<Rc<Estimate>> {
+        let here = self.items.get(i).filter(|item| item.key == spec.key);
+        let item = here.or_else(|| self.items.get(self.index_of(spec.key)?))?;
+        let same = item.revision == spec.revision && item.class == spec.class;
+        same.then(|| item.estimate.clone())
+    }
+
+    /// The items are now those `told`, each with its estimate: a pass over
+    /// them when only content changed, rebuilt when items came, went or
+    /// moved
+    fn update(&mut self, revision: u64, told: Vec<(ItemSpec<K>, Rc<Estimate>)>) {
         self.synced = Some(revision);
         let target_was = self.target.and_then(|key| self.index_of(key));
-        // In order, so that the first shown is known as it is reached
-        let first = std::cell::Cell::new(!leading);
-        let spec = |i: usize| {
-            let spec = told(i);
-            if spec.shown && first.replace(false) {
-                ItemSpec { gap: 0.0, ..spec }
-            } else {
-                spec
-            }
-        };
-        let same_order =
-            len == self.items.len() && (0..len).all(|i| self.items[i].key == told(i).key);
+        let same_order = told.len() == self.items.len()
+            && told
+                .iter()
+                .zip(&self.items)
+                .all(|((s, _), item)| s.key == item.key);
         if same_order {
             let mut changed = false;
-            for i in 0..len {
-                let s = spec(i);
+            for (i, (s, estimate)) in told.into_iter().enumerate() {
                 let item = &self.items[i];
                 if item.revision == s.revision
                     && item.class == s.class
@@ -362,8 +384,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                 }
                 changed = true;
                 let content = item.revision != s.revision || item.class != s.class;
-                let estimate = content.then(|| estimate(i));
-                self.update_item(i, s, estimate);
+                self.update_item(i, s, content.then_some(estimate));
             }
             if changed {
                 self.counts.passes += 1;
@@ -376,9 +397,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             .into_iter()
             .map(|item| (item.key, item))
             .collect();
-        let mut items = Vec::with_capacity(len);
-        for i in 0..len {
-            let s = spec(i);
+        let mut items = Vec::with_capacity(told.len());
+        for (s, estimate) in told {
             let item = match old.remove(&s.key) {
                 Some(mut item) if item.revision == s.revision && item.class == s.class => {
                     item.navigable = s.navigable;
@@ -412,7 +432,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                         class: s.class,
                         previous: None,
                         revision: s.revision,
-                        estimate: estimate(i),
+                        estimate,
                         content: None,
                     };
                     if item.shown {
@@ -507,7 +527,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         self.start_of(key)
     }
 
-    fn update_item(&mut self, i: usize, s: ItemSpec<K>, estimate: Option<Estimate>) {
+    fn update_item(&mut self, i: usize, s: ItemSpec<K>, estimate: Option<Rc<Estimate>>) {
         let item = &mut self.items[i];
         item.navigable = s.navigable;
         let old_gap = item.gap;
@@ -557,7 +577,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// The extent `item` is estimated to take at the current cross size
     fn estimate_of(&self, item: &Item<K>) -> f32 {
         let size = self.metrics.size;
-        let extent = match &item.estimate {
+        let extent = match &*item.estimate {
             Estimate::Fixed { ems } => self
                 .learned
                 .in_pixels
@@ -662,7 +682,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         }
         // What estimates of its class are off by
         let class = item.class;
-        match &item.estimate {
+        match &*item.estimate {
             Estimate::Fixed { .. } => {
                 self.learned
                     .in_pixels
@@ -678,7 +698,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                 }
             }
         }
-        if let (Some(content), Estimate::Content { .. }) = (item.content, &item.estimate) {
+        if let (Some(content), Estimate::Content { .. }) = (item.content, &*item.estimate) {
             let around = (extent - item.gap - content).max(0.0);
             let known = &mut self.learned.in_pixels.around;
             let old = known.get(&class).copied().unwrap_or(around);
@@ -852,6 +872,19 @@ mod tests {
         }
     }
 
+    fn sync(
+        geometry: &mut Geometry<u64>,
+        revision: u64,
+        len: usize,
+        leading: bool,
+        spec: impl Fn(usize) -> ItemSpec<u64>,
+        estimate: impl Fn(usize) -> Estimate,
+    ) {
+        let shared = RefCell::new(std::mem::take(geometry));
+        Geometry::sync(&shared, revision, len, leading, spec, estimate);
+        *geometry = shared.into_inner();
+    }
+
     fn prose(chars: u32) -> Estimate {
         Estimate::Content {
             summary: ContentSummary {
@@ -889,7 +922,7 @@ mod tests {
     fn heights_change_one_item_at_a_time() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 5000, true, spec, |_| prose(400));
+        sync(&mut geometry, 1, 5000, true, spec, |_| prose(400));
         let passes = geometry.counts.passes;
         let before = geometry.offset_of(4000);
         let old = geometry.item(10).extent;
@@ -903,7 +936,7 @@ mod tests {
             geometry.counts.passes, passes,
             "a measurement is not a pass over the items"
         );
-        geometry.sync(1, 5000, true, spec, |_| prose(400));
+        sync(&mut geometry, 1, 5000, true, spec, |_| prose(400));
         assert_eq!(
             geometry.counts.passes, passes,
             "nothing changed: no pass at all"
@@ -914,7 +947,7 @@ mod tests {
     fn the_window_covers_a_screen_either_side() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 1000, true, spec, |_| prose(200));
+        sync(&mut geometry, 1, 1000, true, spec, |_| prose(200));
         for i in 0..1000 {
             geometry.measured(i, 50.0);
         }
@@ -932,7 +965,7 @@ mod tests {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.lead = 24.0;
-        geometry.sync(1, 100, true, spec, |_| prose(200));
+        sync(&mut geometry, 1, 100, true, spec, |_| prose(200));
         for i in 0..100 {
             geometry.measured(i, 60.0);
         }
@@ -958,7 +991,7 @@ mod tests {
     fn layouts_keep_the_place_unless_scrolled() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 100, true, spec, |_| prose(200));
+        sync(&mut geometry, 1, 100, true, spec, |_| prose(200));
         for i in 0..100 {
             geometry.measured(i, 60.0);
         }
@@ -982,7 +1015,7 @@ mod tests {
     fn going_back_to_a_cross_size_takes_its_extents_back() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 3, true, spec, |_| prose(2000));
+        sync(&mut geometry, 1, 3, true, spec, |_| prose(2000));
         geometry.measured(0, 200.0);
         geometry.set_cross(300.0, TextMetrics::default(), UNDER);
         assert!(!geometry.item(0).exact);
@@ -1005,7 +1038,7 @@ mod tests {
     fn extents_do_not_outlast_what_they_were_laid_out_under() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 3, true, spec, |_| prose(2000));
+        sync(&mut geometry, 1, 3, true, spec, |_| prose(2000));
         geometry.measured(0, 200.0);
         geometry.set_cross(300.0, TextMetrics::default(), UNDER);
         geometry.measured(0, 390.0);
@@ -1046,15 +1079,16 @@ mod tests {
         let fresh = |metrics: TextMetrics| {
             let mut never = Geometry::default();
             never.set_cross(600.0, metrics, UNDER);
-            never.sync(1, 3, true, spec, |_| prose(2000));
+            sync(&mut never, 1, 3, true, spec, |_| prose(2000));
             never.item(1).extent - 10.0
         };
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 3, true, spec, |_| prose(2000));
+        sync(&mut geometry, 1, 3, true, spec, |_| prose(2000));
         // The first item is half as high again as its estimate
         geometry.measured(0, fresh(TextMetrics::default()) * 1.5 + 10.0);
-        geometry.sync(
+        sync(
+            &mut geometry,
             2,
             3,
             true,
@@ -1093,7 +1127,9 @@ mod tests {
         ] {
             let mut geometry = Geometry::default();
             geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-            geometry.sync(1, 3, true, closed, |_| Estimate::Fixed { ems: 2.0 });
+            sync(&mut geometry, 1, 3, true, closed, |_| Estimate::Fixed {
+                ems: 2.0,
+            });
             geometry.measured(0, 10.0 + 44.0);
             geometry.set_cross(600.0, metrics, under);
             for i in 0..3 {
@@ -1111,7 +1147,7 @@ mod tests {
             shown: i.is_multiple_of(2),
             ..spec(i)
         };
-        geometry.sync(1, 10, true, hidden, |_| prose(100));
+        sync(&mut geometry, 1, 10, true, hidden, |_| prose(100));
         for i in (0..10).step_by(2) {
             geometry.measured(i, 40.0);
         }
@@ -1128,14 +1164,17 @@ mod tests {
             class: EstimateClass(2),
             ..spec(i)
         };
-        geometry.sync(1, 3, true, closed, |_| Estimate::Fixed { ems: 2.0 });
+        sync(&mut geometry, 1, 3, true, closed, |_| Estimate::Fixed {
+            ems: 2.0,
+        });
         assert_eq!(
             geometry.item(1).extent,
             30.0 + 10.0,
             "two ems of 15 px and the gap"
         );
         geometry.measured(0, 10.0 + 44.0);
-        geometry.sync(
+        sync(
+            &mut geometry,
             2,
             3,
             true,
@@ -1156,7 +1195,7 @@ mod tests {
     fn a_known_content_height_estimates_with_the_room_around_it() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 3, true, spec, |_| Estimate::Content {
+        sync(&mut geometry, 1, 3, true, spec, |_| Estimate::Content {
             summary: ContentSummary::default(),
             around: 2.0,
         });
@@ -1180,7 +1219,7 @@ mod tests {
         };
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(1, 3, true, spec, content);
+        sync(&mut geometry, 1, 3, true, spec, content);
         // Item 0 is laid out 50 round its content of 100 (and its gap)
         geometry.content_extent_known(0, 100.0);
         geometry.measured(0, 100.0 + 50.0 + 10.0);
@@ -1199,7 +1238,7 @@ mod tests {
     #[test]
     fn a_dropped_target_moves_to_the_next_item() {
         let mut geometry = Geometry::default();
-        geometry.sync(1, 5, true, spec, |_| prose(10));
+        sync(&mut geometry, 1, 5, true, spec, |_| prose(10));
         geometry.target = Some(2);
         // Item 2 goes: the one now where it was, item 3, takes its place
         let without = |gone: &'static [usize]| {
@@ -1208,15 +1247,16 @@ mod tests {
                 spec(keys[i])
             }
         };
-        geometry.sync(2, 4, true, without(&[2]), |_| prose(10));
+        sync(&mut geometry, 2, 4, true, without(&[2]), |_| prose(10));
         assert_eq!(geometry.target, Some(3));
         // The last goes: the one before it
         geometry.target = Some(4);
-        geometry.sync(3, 3, true, without(&[2, 4]), |_| prose(10));
+        sync(&mut geometry, 3, 3, true, without(&[2, 4]), |_| prose(10));
         assert_eq!(geometry.target, Some(3));
         // No longer a target (a row turned into a heading): the next
         geometry.target = Some(1);
-        geometry.sync(
+        sync(
+            &mut geometry,
             4,
             3,
             true,
@@ -1233,7 +1273,8 @@ mod tests {
     fn a_row_is_revealed_with_its_heading() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        geometry.sync(
+        sync(
+            &mut geometry,
             1,
             4,
             true,
