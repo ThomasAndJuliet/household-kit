@@ -1623,3 +1623,36 @@ fn a_focused_text_box_keeps_its_text_out_of_the_window() {
         "one item more is built"
     );
 }
+
+/// What a screen reader is told of a list: the items it builds
+#[cfg(feature = "a11y")]
+#[test]
+fn the_lists_items_are_in_the_accessibility_tree() {
+    use cosmic::iced::advanced::Layout;
+    use cosmic::iced::advanced::layout::Limits;
+    use cosmic::iced::advanced::widget::Tree;
+    let window = Window::new();
+    let state = ListState::new();
+    let mut list = rows(&state, 3, false);
+    let mut held = Tree::new(list.as_widget());
+    list.as_widget_mut().diff(&mut held);
+    let limits = Limits::new(Size::ZERO, window.size);
+    let node = list
+        .as_widget_mut()
+        .layout(&mut held, &window.renderer, &limits);
+    let tree = list
+        .as_widget()
+        .a11y_nodes(Layout::new(&node), &held, mouse::Cursor::Unavailable);
+    let nodes = || tree.root().iter().chain(tree.children());
+    for i in 0..3 {
+        let id = iced_accessibility::A11yId::from(row_id(i));
+        let found = nodes().find(|node| *node.id() == id);
+        let node = found.unwrap_or_else(|| panic!("no node for row {i}"));
+        let bounds = node.node().bounds().expect("where it is");
+        assert_eq!(
+            (bounds.y0, bounds.y1),
+            (50.0 * i as f64, 50.0 * (i + 1) as f64),
+            "where row {i} is"
+        );
+    }
+}
