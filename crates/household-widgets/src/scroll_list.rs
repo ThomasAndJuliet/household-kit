@@ -173,7 +173,15 @@ pub enum Reveal {
 }
 
 /// The retained state of one list: where its items are, how far it is
-/// scrolled and whether it follows its end
+/// scrolled and whether it follows its end.
+///
+/// A list being shown borrows it, so while one is built and laid out the
+/// application can read it, in the closures it gives the list and in its
+/// items' widgets, and cannot change it: what changes it takes `&mut self`.
+/// The list's side of that is to hold none of it borrowed while it calls
+/// any of them. While it asks for the items' specs and estimates, the
+/// state still answers for the items as they were at the build before: the
+/// new ones are taken in together, once all are told
 #[derive(Debug)]
 pub struct ListState<K> {
     geometry: Rc<RefCell<Geometry<K>>>,
@@ -496,12 +504,12 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// Item `key`'s content was laid out `extent` long elsewhere at the
     /// list's cross size (by a worker that shapes text): a better estimate
     /// until the list lays the item out itself
-    pub fn content_extent_known(&self, key: K, extent: f32) {
+    pub fn content_extent_known(&mut self, key: K, extent: f32) {
         self.geometry.borrow_mut().content_extent_known(key, extent);
     }
 
     /// Forget every item, as when what the list shows is unloaded
-    pub fn clear(&self) {
+    pub fn clear(&mut self) {
         self.geometry.borrow_mut().clear();
     }
 
@@ -821,10 +829,7 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
         debug_assert!(!self.items_added, "a list has one run of items");
         let leading = !self.children.is_empty();
         let revision = mix(mix(revision, len as u64), u64::from(leading));
-        self.state
-            .geometry
-            .borrow_mut()
-            .sync(revision, len, leading, spec, estimate);
+        Geometry::sync(&self.state.geometry, revision, len, leading, spec, estimate);
         let window = if self.virtualised {
             self.state.window()
         } else {
@@ -1059,9 +1064,11 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
         // A disposable measurement reads the geometry but commits nothing
         // to it: the retained extents are those of the layout presented
         let commit = !crate::layout::is_speculative();
-        let mut geometry = self.geometry.borrow_mut();
         if commit {
-            geometry.set_cross(inner, self.metrics, crate::layout::surroundings(renderer));
+            let surroundings = crate::layout::surroundings(renderer);
+            self.geometry
+                .borrow_mut()
+                .set_cross(inner, self.metrics, surroundings);
         }
         let mut at = lead_pad;
         // Where the first item's start is: after the leading children
@@ -1074,6 +1081,8 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
             .zip(&mut tree.children)
             .zip(&self.roles)
         {
+            // An application's widget, which may read the list's state: the
+            // geometry is borrowed once it is laid out
             let node = child
                 .as_widget_mut()
                 .layout(child_tree, renderer, &child_limits);
@@ -1085,6 +1094,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
                 }
                 Role::Item(index, provisional) => {
                     let lead = *items_lead.get_or_insert(at);
+                    let mut geometry = self.geometry.borrow_mut();
                     let gap = geometry.item(index).gap;
                     if commit && !provisional {
                         geometry.measured(index, gap + extent);
@@ -1097,7 +1107,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
                 }
                 Role::Trailing(gap) => {
                     if !after_items {
-                        at = *items_lead.get_or_insert(at) + geometry.total();
+                        at = *items_lead.get_or_insert(at) + self.geometry.borrow().total();
                         after_items = true;
                     }
                     nodes.push(node.move_to(axis.point(at + gap, cross_start)));
@@ -1105,6 +1115,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
                 }
             }
         }
+        let mut geometry = self.geometry.borrow_mut();
         let items_lead = items_lead.unwrap_or(at);
         if !after_items {
             at = items_lead + geometry.total();
