@@ -35,6 +35,7 @@ use household_widgets::scroll_list::{
 enum Message {
     List(ListAction),
     Pressed,
+    Typed(String),
 }
 
 struct Board;
@@ -93,7 +94,7 @@ impl Window {
                     drop(state.apply::<()>(ListAction::Scrolled(viewport)))
                 }
                 Message::List(action) => reported.push(action),
-                Message::Pressed => {}
+                Message::Pressed | Message::Typed(_) => {}
             }
         }
         reported
@@ -1479,4 +1480,146 @@ fn a_closure_and_a_child_may_read_the_lists_state() {
     for (reader, reads) in READERS.iter().zip(&READS) {
         assert!(reads.load(Ordering::Relaxed) > 0, "{reader} read it");
     }
+}
+
+/// `count` rows of 40 px, none a target; row 2 is a text box holding `text`
+fn with_a_text_box<'a>(
+    state: &'a ListState<u64>,
+    count: usize,
+    text: &str,
+) -> Element<'a, Message> {
+    scroll_list(state)
+        .virtualised(true)
+        .items(
+            1,
+            count,
+            |i| ItemSpec {
+                key: i as u64,
+                revision: 1,
+                class: EstimateClass(0),
+                gap: 0.0,
+                shown: true,
+                navigable: false,
+            },
+            |_| Estimate::Fixed { ems: 40.0 / 15.0 },
+            |i| {
+                if i == 2 {
+                    let field = cosmic::iced::widget::text_input("", text)
+                        .id(row_id(2))
+                        .on_input(Message::Typed);
+                    ListChild::new(widget::container(field).height(40))
+                } else {
+                    ListChild::new(widget::Space::new().width(Length::Fill).height(40))
+                }
+            },
+        )
+        .on_action(Message::List)
+        .into()
+}
+
+/// The text the box `id` holds in its own state
+struct Held(Id, Option<String>);
+
+impl Operation for Held {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn text_input(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn operation::TextInput) {
+        if id == Some(&self.0) {
+            self.1 = Some(state.text().to_owned());
+        }
+    }
+}
+
+/// A text box being typed in keeps its state when it is scrolled out of
+/// what a virtualised list builds, though it is no target of the arrow keys
+#[test]
+fn a_focused_text_box_keeps_its_text_out_of_the_window() {
+    use keyboard::key::Named;
+    let none = keyboard::Modifiers::default();
+    let typed = |c: &str| {
+        let mut event = named(Named::Enter, none);
+        if let cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            text,
+            ..
+        }) = &mut event
+        {
+            *key = keyboard::Key::Character(c.into());
+            *modified_key = key.clone();
+            *text = Some(c.into());
+        }
+        event
+    };
+    // An event sent, and the text the box then has
+    let send = |window: &mut Window, state: &mut ListState<u64>, text: &mut String, event| {
+        let now = text.clone();
+        let events = [event];
+        for message in window.messages(
+            state,
+            |state| with_a_text_box(state, 1000, &now),
+            None,
+            &events,
+        ) {
+            match message {
+                Message::List(action) => drop(state.apply::<()>(action)),
+                Message::Typed(new) => *text = new,
+                Message::Pressed => {}
+            }
+        }
+    };
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let mut text = String::new();
+    let mut focus = operation::focusable::focus(row_id(2));
+    window.show(
+        &mut state,
+        |state| with_a_text_box(state, 1000, ""),
+        Some(&mut focus),
+    );
+    for event in [typed("a"), typed("b"), named(Named::ArrowLeft, none)] {
+        send(&mut window, &mut state, &mut text, event);
+    }
+    assert_eq!(text, "ab", "typed into the box");
+
+    let mut away = Offset {
+        id: state.id().clone(),
+        y: None,
+        scroll_to: Some(30_000.0),
+    };
+    let operation: Option<&mut dyn Operation> = Some(&mut away);
+    window.show(
+        &mut state,
+        |state| with_a_text_box(state, 1000, "ab"),
+        operation,
+    );
+    assert!(state.view_start() > 20_000.0, "{}", state.view_start());
+
+    let mut look = Focused::default();
+    window.show(
+        &mut state,
+        |state| with_a_text_box(state, 1000, "ab"),
+        Some(&mut look),
+    );
+    assert_eq!(look.0, Some(row_id(2)), "it still has the focus");
+    let mut held = Held(row_id(2), None);
+    window.show(
+        &mut state,
+        |state| with_a_text_box(state, 1000, "ab"),
+        Some(&mut held),
+    );
+    assert_eq!(held.1.as_deref(), Some("ab"), "and its text");
+    send(&mut window, &mut state, &mut text, typed("X"));
+    assert_eq!(text, "aXb", "and its caret, between the two letters");
+
+    // At the cost of one item
+    let before = state.counts().built;
+    window.show(&mut state, |state| with_a_text_box(state, 1000, "ab"), None);
+    let built = state.counts().built - before;
+    assert_eq!(
+        built,
+        state.window().len() as u64 + 1,
+        "one item more is built"
+    );
 }
