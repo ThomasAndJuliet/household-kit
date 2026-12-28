@@ -97,13 +97,18 @@ impl<K: Copy> Place<K> {
     }
 }
 
-/// Everything an item's extent depends on but the item itself: the cross
-/// size and the text metrics it is laid out at, and the rest as one number
-/// ([`Geometry::set_cross`])
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What an item is laid out under: everything its extent depends on but the
+/// item itself. An extent measured under one says nothing of the extent
+/// under another
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Under {
+    /// The size across the list; 0 before any layout
     cross: f32,
     metrics: TextMetrics,
+    /// All the rest as one number: the fonts, the interface size, the
+    /// renderer's own font and text size, the theme's spacing
+    /// (`layout::surroundings`, the number a component's kept sizes are kept
+    /// under)
     surroundings: u64,
 }
 
@@ -112,19 +117,18 @@ pub(crate) struct Item<K> {
     pub which: Which<K>,
     /// Its extent, the gap before it included: 0 while hidden
     pub extent: f32,
-    /// Whether `extent` was laid out, rather than estimated
-    pub exact: bool,
-    /// The cross size `extent` is for
-    cross: f32,
+    /// What `extent` was laid out under, which is what holds now
+    /// ([`Geometry::set_cross`]); `None` while it is an estimate
+    under: Option<Under>,
     pub navigable: bool,
     /// The room before it, which its extent includes
     pub gap: f32,
     pub shown: bool,
     class: EstimateClass,
-    /// The exact extent it had at the cross size before, kept so that going back
-    /// to that cross (a drag back and forth, a panel opened and closed)
-    /// needs no estimate
-    previous: Option<(f32, f32)>,
+    /// The extent it was last laid out at before what holds now, and under
+    /// what: going back to that (a drag back and forth, a panel opened and
+    /// closed) needs no estimate
+    previous: Option<(Under, f32)>,
     revision: u64,
     estimate: Rc<Estimate>,
     /// Its content's extent, as laid out elsewhere at the current cross size, if
@@ -133,6 +137,11 @@ pub(crate) struct Item<K> {
 }
 
 impl<K> Item<K> {
+    /// Whether its extent was laid out, rather than estimated
+    pub fn is_laid_out(&self) -> bool {
+        self.under.is_some()
+    }
+
     /// Whether all that `spec` tells is as it was
     fn is_as(&self, spec: &ItemSpec<K>) -> bool
     where
@@ -157,7 +166,7 @@ impl<K> Item<K> {
     }
 }
 
-/// Running sums of the items' heights (a Fenwick tree): a extent changed,
+/// Running sums of the items' extents (a Fenwick tree): one changed,
 /// a prefix summed and the item at an offset found, each in O(log n)
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Positions {
@@ -293,7 +302,7 @@ pub struct Counts {
     pub built: u64,
     /// Items laid out and measured
     pub measured: u64,
-    /// Heights estimated
+    /// Extents estimated
     pub estimated: u64,
     /// Scroll offsets moved to keep the reader's place
     pub kept: u64,
@@ -324,7 +333,7 @@ struct Learned {
 struct InPixels {
     /// For a class with a fixed estimate: the extent its items had, their
     /// gap aside.
-    heights: HashMap<EstimateClass, f32>,
+    extents: HashMap<EstimateClass, f32>,
     /// The room each class of item takes around its content, from those
     /// laid out whose content extent was told.
     around: HashMap<EstimateClass, f32>,
@@ -356,16 +365,12 @@ pub(crate) struct Geometry<K> {
     positions: Positions,
     /// What the items were last synced from
     synced: Option<Synced>,
-    cross: f32,
-    metrics: TextMetrics,
-    /// What the items were last laid out under, beside the cross size and
-    /// the metrics: everything else their extents depend on, as one number
-    /// (`set_cross`)
-    surroundings: u64,
-    /// Where the first item's top is in the content: below the padding and
+    /// What items are laid out under now
+    under: Under,
+    /// Where the first item starts in the content: after the padding and
     /// the leading children, as last laid out
     pub lead: f32,
-    /// Below the last item, to the content's end, as last laid out
+    /// From the last item's end to the content's, as last laid out
     pub trail: f32,
     /// What the classes have learned from the items laid out
     learned: Learned,
@@ -410,9 +415,7 @@ impl<K> Default for Geometry<K> {
             given_twice: Vec::new(),
             positions: Positions::default(),
             synced: None,
-            cross: 0.0,
-            metrics: TextMetrics::default(),
-            surroundings: 0,
+            under: Under::default(),
             lead: 0.0,
             trail: 0.0,
             learned: Learned::default(),
@@ -481,12 +484,12 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         self.positions.total()
     }
 
-    /// Where item `index`'s top (its gap's top) is, below the first's
+    /// Where item `index` starts, with its gap, from the first's start
     pub fn offset_of(&self, index: usize) -> f32 {
         self.positions.prefix(index)
     }
 
-    /// The content's extent, as last laid out, with the items' heights now
+    /// The content's extent, as last laid out, with the items' extents now
     pub fn content_extent(&self) -> f32 {
         self.lead + self.total() + self.trail
     }
@@ -647,7 +650,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                     }
                     if item.shown != s.shown {
                         item.shown = s.shown;
-                        item.exact = false;
+                        item.under = None;
                         item.previous = None;
                         item.extent = if s.shown {
                             self.counts.estimated += 1;
@@ -662,8 +665,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                     let mut item = Item {
                         which,
                         extent: 0.0,
-                        exact: false,
-                        cross: self.cross,
+                        under: None,
                         gap: s.gap,
                         shown: s.shown,
                         navigable: s.navigable,
@@ -777,16 +779,16 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             item.content = None;
             item.revision = s.revision;
             item.class = s.class;
-            item.exact = false;
+            item.under = None;
             item.previous = None;
         }
         if item.shown != s.shown {
             item.shown = s.shown;
-            item.exact = false;
+            item.under = None;
             item.previous = None;
         }
         item.gap = s.gap;
-        if item.exact {
+        if item.under.is_some() {
             // Only its gap changed
             item.extent += s.gap - old_gap;
             if let Some((_, extent)) = &mut item.previous {
@@ -796,7 +798,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         let item = &self.items[i];
         let extent = if !item.shown {
             0.0
-        } else if item.exact {
+        } else if item.under.is_some() {
             item.extent
         } else {
             self.counts.estimated += 1;
@@ -808,8 +810,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
 
     /// The cross size estimates are made for: the last laid out, or a likely one
     fn estimate_cross(&self) -> f32 {
-        if self.cross > 0.0 {
-            self.cross
+        if self.under.cross > 0.0 {
+            self.under.cross
         } else {
             LIKELY_CROSS
         }
@@ -817,12 +819,12 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
 
     /// The extent `item` is estimated to take at the current cross size
     fn estimate_of(&self, item: &Item<K>) -> f32 {
-        let size = self.metrics.size;
+        let size = self.under.metrics.size;
         let extent = match &*item.estimate {
             Estimate::Fixed { ems } => self
                 .learned
                 .in_pixels
-                .heights
+                .extents
                 .get(&item.class)
                 .copied()
                 .unwrap_or(ems * size),
@@ -837,7 +839,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                 item.content.unwrap_or_default() + around
             }
             Estimate::Content { summary, around } => {
-                let content = self.metrics.estimate(summary, self.estimate_cross());
+                let content = self.under.metrics.estimate(summary, self.estimate_cross());
                 content * self.learned.shares.get(&item.class).copied().unwrap_or(1.0)
                     + around * size
             }
@@ -846,23 +848,14 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     }
 
     /// Lay the items out at cross size `cross`, with `metrics`, under
-    /// `surroundings`. When any of the three changed, each item takes an
-    /// estimate until it is laid out again; but where only the cross size
-    /// changed, and it is the one before, each takes the extent it had at
-    /// it.
+    /// `surroundings` (the three of [`Under`]). When any of them changed,
+    /// each item takes an estimate until it is laid out again; but where
+    /// they are again what they were before, it takes the extent it had.
     ///
-    /// `surroundings` is everything else an item's extent depends on, as
-    /// one number: the fonts, the interface size, the renderer's own font
-    /// and text size, the theme's spacing (`layout::surroundings`, the
-    /// number a component's kept sizes are kept under). An item is a view
-    /// of the application's, so an extent measured under one of these says
-    /// nothing of its extent under another.
-    ///
-    /// So when the metrics or the surroundings changed, everything that
-    /// is a measurement in pixels is forgotten: each item's extent, the
-    /// one it had at the cross size before, and what the classes learned
-    /// in pixels ([`InPixels`]). What a class learned that carries no size,
-    /// its share ([`Learned::shares`]), is kept.
+    /// When the metrics or the surroundings changed, what the classes
+    /// learned in pixels is forgotten too ([`InPixels`]). What a class
+    /// learned that carries no size, its share ([`Learned::shares`]), is
+    /// kept.
     ///
     /// An item out of view is then estimated afresh, at once and again
     /// whenever it is next estimated (a change of the cross size, a new
@@ -874,15 +867,23 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// - one with a content estimate is its content estimated at the new
     ///   metrics, times the share its class had learned before, which goes
     ///   on being learned.
+    ///
+    /// Every item that counts as laid out is so under what holds now, and
+    /// this is where that is seen to: [`Item::under`] is either that or
+    /// none, and what an item was laid out under before is only in
+    /// [`Item::previous`].
     pub fn set_cross(&mut self, cross: f32, metrics: TextMetrics, surroundings: u64) {
-        if cross == self.cross && metrics == self.metrics && surroundings == self.surroundings {
+        let now = Under {
+            cross,
+            metrics,
+            surroundings,
+        };
+        let before = std::mem::replace(&mut self.under, now);
+        if now == before {
             return;
         }
-        let forget = metrics != self.metrics || surroundings != self.surroundings;
-        self.cross = cross;
-        self.metrics = metrics;
-        self.surroundings = surroundings;
-        if forget {
+        // Learned at another cross size, they are as good
+        if now != (Under { cross, ..before }) {
             self.learned.in_pixels = InPixels::default();
         }
         self.counts.passes += 1;
@@ -893,32 +894,30 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             if !item.shown {
                 continue;
             }
-            let was = item.exact.then_some((item.cross, item.extent));
-            let back = item.previous.filter(|(at, _)| *at == cross && !forget);
-            let (extent, exact) = match back {
-                Some((_, extent)) => (extent, true),
+            let was = item.under.map(|under| (under, item.extent));
+            let back = item.previous.filter(|(under, _)| *under == now);
+            let (extent, under) = match back {
+                Some((_, extent)) => (extent, Some(now)),
                 None => {
                     self.counts.estimated += 1;
-                    (self.estimate_of(item), false)
+                    (self.estimate_of(item), None)
                 }
             };
             let item = &mut self.items[i];
-            item.previous = if forget { None } else { was };
+            item.previous = was;
             item.extent = extent;
-            item.exact = exact;
-            item.cross = cross;
+            item.under = under;
         }
         self.positions = Positions::new(self.items.iter().map(|item| item.extent).collect());
     }
 
-    /// Item `index` was laid out `extent` tall, its gap included, at the
+    /// Item `index` was laid out `extent` long, its gap included, at the
     /// current cross size
     pub fn measured(&mut self, index: usize, extent: f32) {
         self.counts.measured += 1;
-        let cross = self.cross;
-        let size = self.metrics.size;
+        let size = self.under.metrics.size;
         let item = &self.items[index];
-        if item.exact && item.cross == cross && (item.extent - extent).abs() < 0.01 {
+        if item.under.is_some() && (item.extent - extent).abs() < 0.01 {
             return;
         }
         // What estimates of its class are off by
@@ -927,11 +926,11 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             Estimate::Fixed { .. } => {
                 self.learned
                     .in_pixels
-                    .heights
+                    .extents
                     .insert(class, extent - item.gap);
             }
             Estimate::Content { summary, around } => {
-                let content = self.metrics.estimate(summary, self.estimate_cross());
+                let content = self.under.metrics.estimate(summary, self.estimate_cross());
                 if content > 1.0 {
                     let ratio = ((extent - item.gap - around * size) / content).clamp(0.4, 2.5);
                     let old = self.learned.shares.get(&class).copied().unwrap_or(1.0);
@@ -947,12 +946,11 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         }
         let item = &mut self.items[index];
         item.extent = extent;
-        item.exact = true;
-        item.cross = cross;
+        item.under = Some(self.under);
         self.positions.set(index, extent);
     }
 
-    /// Item `key`'s content is `extent` tall, as laid out elsewhere at the
+    /// Item `key`'s content is `extent` long, as laid out elsewhere at the
     /// current cross size: its estimate, while the list has not laid it out, is
     /// that and the room its class takes around it. O(log n)
     pub fn content_extent_known(&mut self, key: K, extent: f32) {
@@ -964,7 +962,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             return;
         }
         item.content = Some(extent);
-        if !item.shown || item.exact {
+        if !item.shown || item.under.is_some() {
             return;
         }
         let item = &self.items[index];
@@ -979,14 +977,14 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         }
     }
 
-    /// The items to build for a view whose top is at `top` in the content,
-    /// `page` tall: those meeting it and a screen either side
-    pub fn window(&self, top: f32, page: f32) -> Range<usize> {
+    /// The items to build for a view that starts at `view` in the content and
+    /// is `page` long: those meeting it and a screen either side
+    pub fn window(&self, view: f32, page: f32) -> Range<usize> {
         if self.items.is_empty() {
             return 0..0;
         }
-        let from = (top - page - self.lead).max(0.0);
-        let to = top + 2.0 * page - self.lead;
+        let from = (view - page - self.lead).max(0.0);
+        let to = view + 2.0 * page - self.lead;
         if to < 0.0 {
             return 0..self.positions.find(0.0) + 1;
         }
@@ -996,7 +994,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     }
 
     /// The place at `y`, in the content: the first item whose content
-    /// (past its gap) ends below it
+    /// (past its gap) ends after it
     pub fn place_at(&self, y: f32) -> Option<Place<K>> {
         if self.items.is_empty() || self.total() <= 0.0 {
             return None;
@@ -1007,7 +1005,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         } else {
             self.positions.find(relative)
         };
-        // Past the end of the one it falls in (in its gap's place below)
+        // Past the end of the one it falls in (in its gap's place after it)
         while index < self.items.len() {
             let item = &self.items[index];
             let start = self.lead + self.positions.prefix(index) + item.gap;
@@ -1027,17 +1025,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             which: item.which,
             into: offset - self.start_at(index)?,
             extent: item.content_extent(),
-            under: item.exact.then_some(self.under()),
+            under: item.under,
         })
-    }
-
-    /// What items are laid out under now
-    fn under(&self) -> Under {
-        Under {
-            cross: self.cross,
-            metrics: self.metrics,
-            surroundings: self.surroundings,
-        }
     }
 
     /// Where a place is in the content now: where the view's start must be
@@ -1052,7 +1041,13 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// Pixels say nothing of an item that rewrapped, or was set in another
     /// size, nor of one that was only estimated: there the reader is kept
     /// as great a part of its extent into it. The room before an item is
-    /// the same however it is laid out
+    /// the same however it is laid out.
+    ///
+    /// It is the place that is asked whether the item had been laid out, not
+    /// the item whether it is now. While a stand-in shows for an item's new
+    /// content the item is only as long as estimated, and the place still
+    /// says how far into the content the reader was: those pixels are what
+    /// to go back to, and a part of an estimate is not
     pub fn offset_of_place(&self, place: Place<K>) -> Option<f32> {
         let index = self.index(place.which)?;
         let item = self.item(index);
@@ -1060,7 +1055,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             return None;
         }
         let extent = item.content_extent();
-        let into = if place.into <= 0.0 || place.under == Some(self.under()) {
+        let into = if place.into <= 0.0 || place.under == Some(self.under) {
             place.into
         } else {
             place.into / place.extent.max(1.0) * extent
@@ -1068,12 +1063,12 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         Some(self.start_at(index)? + into.min(extent))
     }
 
-    /// Where item `key`'s top (past its gap) is in the content
+    /// Where item `key` starts (past its gap) in the content
     pub fn start_of(&self, key: K) -> Option<f32> {
         self.start_at(self.index_of(key)?)
     }
 
-    /// Where item `index`'s top (past its gap) is in the content
+    /// Where item `index` starts (past its gap) in the content
     pub fn start_at(&self, index: usize) -> Option<f32> {
         let gap = self.items.get(index)?.gap;
         Some(self.lead + self.positions.prefix(index) + gap)
@@ -1246,7 +1241,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         // taken again, it would be a place in the estimate
         let kept = self.pending.take().filter(|place| {
             self.index(place.which)
-                .is_some_and(|index| self.item(index).shown && !self.item(index).exact)
+                .is_some_and(|index| self.item(index).shown && !self.item(index).is_laid_out())
         });
         // Where a jump went is kept one layout more, while the items around
         // it that the first built are measured
@@ -1356,7 +1351,7 @@ mod tests {
         let before = geometry.offset_of(4000);
         let old = geometry.item(10).extent;
         geometry.measured(10, 123.0);
-        assert!(geometry.item(10).exact);
+        assert!(geometry.item(10).is_laid_out());
         assert!(
             (geometry.offset_of(4000) - before - (123.0 - old)).abs() < 0.05,
             "later items shift by the delta"
@@ -1490,16 +1485,16 @@ mod tests {
     }
 
     #[test]
-    fn going_back_to_a_cross_size_takes_its_extents_back() {
+    fn going_back_to_what_held_before_takes_its_extents_back() {
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         sync(&mut geometry, 1, 3, true, spec, |_| prose(2000));
         geometry.measured(0, 200.0);
         geometry.set_cross(300.0, TextMetrics::default(), UNDER);
-        assert!(!geometry.item(0).exact);
+        assert!(!geometry.item(0).is_laid_out());
         geometry.measured(0, 390.0);
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        assert!(geometry.item(0).exact);
+        assert!(geometry.item(0).is_laid_out());
         assert_eq!(geometry.item(0).extent, 200.0);
         geometry.set_cross(
             600.0,
@@ -1509,7 +1504,13 @@ mod tests {
             },
             UNDER,
         );
-        assert!(!geometry.item(0).exact, "a new font forgets them");
+        assert!(
+            !geometry.item(0).is_laid_out(),
+            "at the same cross size, in larger text, it is not what it was"
+        );
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+        assert!(geometry.item(0).is_laid_out(), "the text size is back too");
+        assert_eq!(geometry.item(0).extent, 200.0);
     }
 
     #[test]
@@ -1523,22 +1524,22 @@ mod tests {
         // Another font, or another interface size: the extent at this
         // cross size is forgotten, and so is the one at the size before
         geometry.set_cross(300.0, TextMetrics::default(), UNDER + 1);
-        assert!(!geometry.item(0).exact);
+        assert!(!geometry.item(0).is_laid_out());
         // No item keeps a height: each is estimated again (with the share
         // its class learned, which
         // `a_learned_share_outlasts_a_change_of_metrics_and_of_surroundings`
         // is about)
         for i in 0..3 {
-            assert!(!geometry.item(i).exact, "item {i}");
+            assert!(!geometry.item(i).is_laid_out(), "item {i}");
             assert_ne!(geometry.item(i).extent, 390.0, "item {i}");
         }
         geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
-        assert!(!geometry.item(0).exact);
+        assert!(!geometry.item(0).is_laid_out());
         // Laid out again, it is kept as before
         geometry.measured(0, 230.0);
         geometry.set_cross(300.0, TextMetrics::default(), UNDER + 1);
         geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
-        assert!(geometry.item(0).exact);
+        assert!(geometry.item(0).is_laid_out());
         assert_eq!(geometry.item(0).extent, 230.0);
     }
 
@@ -1580,7 +1581,7 @@ mod tests {
         assert!(share > 1.05, "the class learned a share: {share}");
         for (metrics, under) in [(larger, UNDER), (larger, UNDER + 1)] {
             geometry.set_cross(600.0, metrics, under);
-            assert!(!geometry.item(1).exact);
+            assert!(!geometry.item(1).is_laid_out());
             let kept = (geometry.item(1).extent - 10.0) / fresh(metrics);
             assert!((kept - share).abs() < 0.001, "{kept} against {share}");
         }
@@ -1611,7 +1612,7 @@ mod tests {
             geometry.measured(0, 10.0 + 44.0);
             geometry.set_cross(600.0, metrics, under);
             for i in 0..3 {
-                assert!(!geometry.item(i).exact);
+                assert!(!geometry.item(i).is_laid_out());
                 assert_eq!(geometry.item(i).extent, estimate + 10.0, "item {i}");
             }
         }
