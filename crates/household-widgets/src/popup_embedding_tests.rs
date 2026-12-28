@@ -2,6 +2,7 @@
 //! Arbitrary named native controls keep their state when physical ownership changes.
 use super::*;
 use crate::layout::{Alignment, AnchorCandidate, Level, Side, child};
+use crate::test_renderer::renderer;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Message {
@@ -75,7 +76,7 @@ fn layout_root(
 }
 #[test]
 fn native_editor_selection_survives_beside_inline_beside_without_view_rebuild() {
-    let renderer = crate::test_fonts::renderer().expect("native renderer");
+    let renderer = renderer();
     let anchors = Anchors::default();
     let mut host = fixture(&anchors);
     let mut tree = Tree::new(&host as &dyn Widget<Message, Theme, Renderer>);

@@ -7,6 +7,7 @@ use cosmic::iced::{Background, Color, Length};
 use cosmic::{Element, theme, widget};
 
 use crate::look::{Look, State};
+use crate::spacing::SPACE_XXXS;
 
 /// A list with the normal field outline or, when invalid, an error outline and tint.
 pub fn outlined_list<'a, Message: 'a>(
@@ -14,13 +15,12 @@ pub fn outlined_list<'a, Message: 'a>(
     empty: Element<'a, Message>,
     invalid: bool,
 ) -> Element<'a, Message> {
-    let spacing = theme::active().cosmic().spacing;
     if rows.is_empty() {
         rows.push(empty);
     }
 
-    widget::container(widget::column::with_children(rows).spacing(spacing.space_xxxs))
-        .padding(spacing.space_xxxs)
+    widget::container(widget::column::with_children(rows).spacing(SPACE_XXXS))
+        .padding(SPACE_XXXS)
         .width(Length::Fill)
         .class(theme::Container::custom(move |theme| {
             let mut border = Look::normal().border(theme, State::Rest);
@@ -41,6 +41,7 @@ pub fn outlined_list<'a, Message: 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_renderer::renderer;
     use cosmic::Theme;
     use cosmic::iced::advanced::renderer::{Headless, Style};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
@@ -48,7 +49,7 @@ mod tests {
 
     #[test]
     fn validation_changes_the_outline_and_tints_the_list() {
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let theme = Theme::dark();
         let mut render = |invalid| {
             let empty = widget::Space::new().height(24.0).into();

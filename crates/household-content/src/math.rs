@@ -158,7 +158,10 @@ impl<T> FormulaCache<T> {
             // Drop the least recently used half
             let mut uses: Vec<u64> = self.entries.values().map(|(_, used, _)| *used).collect();
             uses.sort_unstable();
-            let cutoff = uses[uses.len() / 2];
+            // There is always a middle: the entry just kept is one of them
+            let Some(&cutoff) = uses.get(uses.len() / 2) else {
+                return;
+            };
             let mut freed = 0;
             self.entries.retain(|_, (_, used, bytes)| {
                 let keep = *used > cutoff;
@@ -244,5 +247,18 @@ mod tests {
         assert_eq!(cache.get(&key(99)), Some(Err("no".to_string())));
         cache.clear();
         assert_eq!(cache.usage(), (0, 0));
+    }
+
+    #[test]
+    fn a_full_cache_drops_the_least_recently_used_half() {
+        let mut cache: FormulaCache<usize> = FormulaCache::new(1000);
+        let key = |n: usize| FormulaKey::new(&format!("x_{n}"), false, 16.0, [0, 0, 0]);
+        // The sixth passes the budget; four of the six are no later than
+        // the middle use
+        for n in 0..6 {
+            cache.insert(key(n), Ok(Arc::new(n)), 100);
+        }
+        let kept: Vec<_> = (0..6).filter(|n| cache.get(&key(*n)).is_some()).collect();
+        assert_eq!(kept, [4, 5]);
     }
 }

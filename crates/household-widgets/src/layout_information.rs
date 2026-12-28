@@ -49,9 +49,11 @@ impl PartialEq for SourceReport {
     }
 }
 
-/// Published by `Operation::custom` only on the retained, verified native box.
-/// Consumers must collect afresh after accepted layout and match the source
-/// revision before choosing recovery contents. A missing source has no report.
+/// Published by `Operation::custom` with the box its part's plan gives it,
+/// by the placing widget that holds the part, and only by a rendering that
+/// is operated on (`Faults::operated_on`). Consumers must collect afresh
+/// after accepted layout and match the source revision before choosing
+/// recovery contents. A missing source has no report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AcceptedSourceReport {
     pub report: SourceReport,
@@ -100,83 +102,4 @@ pub(super) struct SourceInformation<'a> {
     pub source: SourceId,
     pub revision: u64,
     pub report: InformationQuery<'a>,
-}
-
-/// A verification wrapper, not a second engine or an observer callback. Facts
-/// become observable only when an operation traverses the retained native tree.
-/// All wrappers of a committed surface share its verification flag, so a failed
-/// sibling or decoration prevents publication from the entire rejected surface.
-pub(super) struct VerifiedBox<'a, Message> {
-    pub content: Element<'a, Message>,
-    pub reports: Vec<SourceReport>,
-    pub regions: Vec<Region>,
-    pub binding_matches: bool,
-    pub agreement: Rc<Cell<bool>>,
-}
-
-impl<Message> Widget<Message, Theme, Renderer> for VerifiedBox<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, draw, update, mouse_interaction, overlay, drag_destinations);
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        if !self.binding_matches {
-            self.agreement.set(false);
-        }
-        self.content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        if self.agreement.get() && self.binding_matches {
-            for region in &self.regions {
-                let mut bounds = layout.bounds();
-                let offset = layout.virtual_offset();
-                bounds.x -= offset.x;
-                bounds.y -= offset.y;
-                let mut accepted = AcceptedRegion {
-                    region: region.clone(),
-                    bounds,
-                };
-                operation.custom(None, bounds, &mut accepted);
-            }
-            for report in &self.reports {
-                // Custom operations receive a disposable copy; they cannot
-                // mutate the prepared plan or later publication.
-                let mut accepted = AcceptedSourceReport {
-                    report: report.clone(),
-                    bounds: layout.bounds(),
-                };
-                operation.custom(None, layout.bounds(), &mut accepted);
-            }
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                operation,
-            );
-        }
-    }
-
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
-    }
 }

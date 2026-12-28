@@ -4,6 +4,7 @@
 use crate::panel_state::{
     ContentId, OwnerId, PaneId, PaneState, PanelCapabilities, PanelId, PanelState,
 };
+use crate::test_renderer::renderer;
 use crate::{
     layout as engine, menu_parts,
     navigation_style::{NavigationButton, Prominence},
@@ -82,7 +83,7 @@ fn navigation(selected: usize) -> engine::Child<'static, Message> {
                     NavigationButton::new(
                         widget::row![
                             icon(asset),
-                            widget::text(name).font(cosmic::font::semibold()).size(14)
+                            crate::text_style::TextStyle::InterfaceEmphasised.text(name)
                         ]
                         .spacing(6),
                         Prominence::Prominent,
@@ -128,8 +129,11 @@ fn toggle_button() -> engine::Child<'static, Message> {
 fn body(title: &'static str, detail: &'static str) -> engine::Child<'static, Message> {
     engine::child(move |_| {
         widget::container(
-            widget::column![widget::text(title).size(18), widget::text(detail).size(14)]
-                .spacing(12),
+            widget::column![
+                crate::text_style::TextStyle::SectionHeading.text(title),
+                crate::text_style::TextStyle::Interface.text(detail)
+            ]
+            .spacing(12),
         )
         .padding(20)
         .width(Length::Fill)
@@ -166,9 +170,7 @@ fn lower(collapsed: bool) -> engine::Child<'static, Message> {
                 icon(include_bytes!(
                     "../tests/panel-assets/ai-session-symbolic.svg"
                 )),
-                widget::text("Agents")
-                    .font(cosmic::font::semibold())
-                    .size(14)
+                crate::text_style::TextStyle::InterfaceEmphasised.text("Agents")
             ]
             .spacing(6),
             Prominence::Prominent,
@@ -351,7 +353,7 @@ impl Demo {
                         },
                         None,
                         None,
-                        widget::text(label).size(14).into(),
+                        crate::text_style::TextStyle::Interface.text(label).into(),
                         None,
                     );
                     widget::container(menu_parts::action_row_with(
@@ -416,7 +418,7 @@ struct Harness {
 }
 impl Harness {
     fn new(size: Size) -> Self {
-        let renderer = crate::test_fonts::renderer().unwrap();
+        let renderer = renderer();
         let mut result = Self {
             model: Demo::default(),
             renderer,

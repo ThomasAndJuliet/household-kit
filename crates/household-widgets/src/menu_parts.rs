@@ -33,16 +33,8 @@ impl RowContour {
     }
 
     pub fn target_border(self, theme: &cosmic::Theme) -> cosmic::iced::Border {
-        let mode = if theme.cosmic().is_dark {
-            household_tones::Mode::Dark
-        } else {
-            household_tones::Mode::Light
-        };
-        let dark = household_tones::Role::Dark
-            .tone(mode)
-            .expect("dark household tone");
         cosmic::iced::Border {
-            color: cosmic::iced::Color::from_rgb(dark.r, dark.g, dark.b),
+            color: crate::look::dark_grey(theme),
             width: 1.0,
             radius: self.radius(theme),
         }
@@ -50,8 +42,8 @@ impl RowContour {
 }
 
 /// Shared household row appearance, usable by arbitrary list compositions.
-/// Label typography remains the caller's responsibility; selected and open
-/// menu labels use its semibold body callback.
+/// Label typography remains the caller's responsibility; a menu draws its
+/// selected and open labels in the `InterfaceEmphasised` style.
 pub fn row_style(
     selected: bool,
     open: bool,
@@ -109,7 +101,8 @@ pub fn row_style(
 /// and press, as every Tertiary washes (Juliet, 21 Nov 2026, replacing rule
 /// 7's "no hover area"), in the row's contour rather than the button's pill,
 /// as the wash and the row's keyboard outline (rule 6a) share that contour.
-/// The label is drawn underlined and bold by the caller.
+/// The label is drawn underlined and emphasised by the caller
+/// ([`TextStyle::underlined`](crate::text_style::TextStyle::underlined)).
 pub fn tertiary_row_style(contour: RowContour) -> cosmic::theme::style::iced::Button {
     cosmic::theme::style::iced::Button::Custom(Box::new(move |theme, status| {
         use crate::button::State;
@@ -194,30 +187,9 @@ impl Default for RowSlots {
         Self {
             mark_width: None,
             icon_width: None,
-            gap: Kind::MenuRow.gap(&cosmic::theme::spacing()),
+            gap: Kind::MenuRow.gap(),
         }
     }
-}
-
-/// A row's content, at least [`LABEL_LINE`](crate::spacing::LABEL_LINE) tall
-/// and centred in that: with the row's inset above and below
-/// ([`Kind::MenuRow`]) the row is exactly [`control_height`](crate::spacing::control_height)
-/// tall, as every control is, and a row whose content is taller (a detail
-/// line) grows. The label's own line is 19.6 px, so without this a row would
-/// be 31.6.
-pub fn at_least_a_line<'a, M: 'a>(content: Element<'a, M>, width: Length) -> Element<'a, M> {
-    widget::row(vec![
-        // Shrink-wide, not zero-wide: iced's row leaves out a child that is
-        // 0 wide
-        widget::Space::new()
-            .width(Length::Shrink)
-            .height(Length::Fixed(crate::spacing::LABEL_LINE))
-            .into(),
-        content,
-    ])
-    .align_y(cosmic::iced::Alignment::Center)
-    .width(width)
-    .into()
 }
 
 /// Construct the inside of a row. The label and trailing content share one

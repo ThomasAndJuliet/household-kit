@@ -28,6 +28,12 @@ content = ["dep:household-content", "dep:household-type"]
 # without handing it its own events (WindowUi::set_focused_for_tests and
 # set_suspended_for_tests); an app enables it as a dev-dependency feature
 test-support = []
+# The specification's test (`spec`): the renderer with the test fonts pinned,
+# the reader of the design's exported pages, and the comparison of what a
+# view shows with a drawn frame. For tests only: an app enables it as a
+# dev-dependency feature, so neither the fonts nor the reader is in its
+# release build
+spec = []
 
 [dependencies]
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false }
@@ -35,6 +41,13 @@ iced_accessibility = { git = "https://github.com/pop-os/libcosmic.git", optional
 # The colour maths (the muted accent, what goes on it), from this workspace;
 # an app that depends on household-widgets by git gets the kit at the same revision
 household-tones = { path = "../household-tones" }
+# The layout engine's geometry without a toolkit (levels, sizes, the sharing
+# of a length), which `layout` re-exports and delegates to; from this
+# workspace, so that the charts lay out with the same code
+household-layout = { path = "../household-layout" }
+# `#[derive(Value)]` for a component's struct, re-exported from `view`; from
+# this workspace
+household-derive = { path = "../household-derive" }
 # Zeroing what a password box lets go of (PasswordBox), as the terminal
 # zeroes its secrets; MIT OR Apache-2.0
 zeroize = "1"
@@ -44,3 +57,7 @@ zeroize = "1"
 # size against the text, how far a line grows for one); from this workspace
 household-content = { path = "../household-content", optional = true }
 household-type = { path = "../household-type", optional = true }
+
+[dev-dependencies]
+# `tests/lints.rs` reads the crates' sources with it
+syn = { version = "2", features = ["full", "visit"] }

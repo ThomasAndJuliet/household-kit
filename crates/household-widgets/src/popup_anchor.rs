@@ -4,6 +4,7 @@
 //! staged-engine measurements only invoke layout, so disposable probes never
 //! publish geometry into this registry.
 
+use crate::forward::InChild;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
@@ -81,6 +82,9 @@ struct Registry {
     surfaces: Vec<Rectangle>,
     hovered: Option<Id>,
     pointer_owner: bool,
+    /// How many times a source has claimed the hover for the pointer
+    /// (`Anchors::pointer_claims`)
+    pointer_claims: u64,
     deadline: Option<Instant>,
     opened: bool,
     suppressed: bool,
@@ -99,6 +103,7 @@ impl Default for Registry {
             surfaces: Vec::new(),
             hovered: None,
             pointer_owner: false,
+            pointer_claims: 0,
             deadline: None,
             opened: false,
             suppressed: false,
@@ -207,7 +212,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Drawn<'a, Message> {
         operation.custom(None, layout.bounds(), &mut DrawnMark);
         self.content
             .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+            .operate_in(&mut tree.children, layout, renderer, operation);
     }
 }
 
@@ -393,8 +398,27 @@ impl Anchors {
             Self::clear_target(&mut self.0.borrow_mut());
         }
     }
+    /// The pointer is on source `id`, and on no source inside it that
+    /// takes the hover: the hover is its own. False where the source has
+    /// nothing to show now, and then it has claimed nothing.
     pub(crate) fn claim_hover(&self, id: &Id) -> bool {
-        self.target_at(id, true, now())
+        let claimed = self.target_at(id, true, now());
+        if claimed {
+            let mut registry = self.0.borrow_mut();
+            registry.pointer_claims = registry.pointer_claims.wrapping_add(1);
+        }
+        claimed
+    }
+    /// How many claims the pointer's sources have made so far. Sources
+    /// nest, and the hover is the innermost one's under the pointer: a
+    /// source hands a movement to its content first, and where this number
+    /// is another afterwards, a source inside it has the hover.
+    ///
+    /// The owner itself does not say so. It is the same before and after
+    /// where the source inside had the hover already, and the same where
+    /// nothing inside is under the pointer.
+    pub(crate) fn pointer_claims(&self) -> u64 {
+        self.0.borrow().pointer_claims
     }
     fn clear_target(registry: &mut Registry) {
         registry.hovered = None;
@@ -803,7 +827,7 @@ struct SourceWidget<'a, Message> {
     information: Option<(crate::layout::SourceId, u64)>,
 }
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Message> {
-    forward_widget!(Message, Theme, Renderer; children, size, layout, draw, update, operate, mouse_interaction, drag_destinations);
+    forward_widget!(Message, Theme, Renderer; children, size, layout, draw, update, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
         match self.retained {
             Some(_) => tree::Tag::of::<Retained>(),
@@ -853,8 +877,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
             };
         }
         let Some(anchors) = self.owner.resolve() else {
-            return self.content.as_widget_mut().overlay(
-                &mut tree.children[0],
+            return self.content.as_widget_mut().overlay_in(
+                &mut tree.children,
                 layout,
                 renderer,
                 viewport,
@@ -866,8 +890,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
         // point source (`at`) is already exact
         let content = (self.at.is_none() && self.probe).then(|| {
             let mut probe = ContentProbe::default();
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
                 layout,
                 renderer,
                 &mut probe,
@@ -887,8 +911,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
         );
         if let Some((source, revision)) = self.information {
             let mut reports = crate::layout::SourceReports::default();
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
                 layout,
                 renderer,
                 &mut reports,
@@ -908,24 +932,13 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
                 registry.information.insert(key, report.report);
             }
         }
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
             layout,
             renderer,
             viewport,
             translation,
         )
-    }
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }
 

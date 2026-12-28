@@ -1,4 +1,167 @@
-// Forward only the hooks named by each wrapper; interception stays in its impl.
+//! A widget that wraps one other: its hooks passed on to what it holds.
+//!
+//! A wrapper's content has its own tree, which `children` and `diff` keep as
+//! the first child of the wrapper's tree. [`InChild`] is the one place that
+//! finds it there: each of its methods is a hook of the content's, given the
+//! wrapper's children in place of the content's tree. The child is always
+//! taken by checked access, never by index: children without it were not
+//! made for this wrapper, and a user application must never panic over that.
+//! There the hook does nothing and gives its neutral answer: a layout of no
+//! size, no interaction, no overlay, an empty tree of accessibility nodes.
+//!
+//! A hook the wrapper only passes on is named in `forward_widget!`; one it
+//! adds something to is written by hand in its impl, and calls the same
+//! method of [`InChild`] where it passes the hook on. The methods take the
+//! children, not the whole tree, so that such a hook can hold its own state
+//! (`tree.state`) while the content runs.
+
+use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
+use cosmic::iced::advanced::widget::{Operation, Tree};
+use cosmic::iced::advanced::{
+    Clipboard, Layout, Renderer, Shell, Widget, layout, mouse, overlay, renderer,
+};
+use cosmic::iced::{Event, Rectangle, Size, Vector};
+
+/// A wrapped widget's hooks, called with its wrapper's `children`, the first
+/// of which is this widget's tree
+pub(crate) trait InChild<M, T, R: Renderer>: Widget<M, T, R> {
+    fn layout_in(
+        &mut self,
+        children: &mut [Tree],
+        renderer: &R,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        match children.first_mut() {
+            Some(child) => self.layout(child, renderer, limits),
+            None => layout::Node::new(Size::ZERO),
+        }
+    }
+
+    fn operate_in(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &R,
+        operation: &mut dyn Operation,
+    ) {
+        if let Some(child) = children.first_mut() {
+            self.operate(child, layout, renderer, operation);
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "the toolkit's own signature")]
+    fn update_in(
+        &mut self,
+        children: &mut [Tree],
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &R,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        if let Some(child) = children.first_mut() {
+            self.update(
+                child, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "the toolkit's own signature")]
+    fn draw_in(
+        &self,
+        children: &[Tree],
+        renderer: &mut R,
+        theme: &T,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if let Some(child) = children.first() {
+            self.draw(child, renderer, theme, style, layout, cursor, viewport);
+        }
+    }
+
+    fn mouse_interaction_in(
+        &self,
+        children: &[Tree],
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &R,
+    ) -> mouse::Interaction {
+        match children.first() {
+            Some(child) => self.mouse_interaction(child, layout, cursor, viewport, renderer),
+            None => mouse::Interaction::default(),
+        }
+    }
+
+    fn overlay_in<'b>(
+        &'b mut self,
+        children: &'b mut [Tree],
+        layout: Layout<'b>,
+        renderer: &R,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, T, R>> {
+        self.overlay(
+            children.first_mut()?,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+
+    fn drag_destinations_in(
+        &self,
+        children: &[Tree],
+        layout: Layout<'_>,
+        renderer: &R,
+        destinations: &mut DndDestinationRectangles,
+    ) {
+        if let Some(child) = children.first() {
+            self.drag_destinations(child, layout, renderer, destinations);
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes_in(
+        &self,
+        layout: Layout<'_>,
+        children: &[Tree],
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        match children.first() {
+            Some(child) => self.a11y_nodes(layout, child, cursor),
+            None => iced_accessibility::A11yTree::default(),
+        }
+    }
+}
+
+impl<M, T, R: Renderer, W: Widget<M, T, R> + ?Sized> InChild<M, T, R> for W {}
+
+/// Bring the first of a wrapper's `children` up to date with its `content`,
+/// and make it anew where it is missing: this is where the hooks of
+/// [`InChild`] get the tree they look for. For a wrapper that does more in
+/// its `diff` than `forward_widget!`'s, which is iced's `diff_children`: that
+/// one also makes the child anew where the tree there has a name that the
+/// content does not, and drops any tree after the first
+pub(crate) fn diff_in<'a, M, T, R: Renderer>(
+    children: &mut Vec<Tree>,
+    content: &mut (dyn Widget<M, T, R> + 'a),
+) {
+    if children.is_empty() {
+        children.push(Tree::new(&*content));
+    }
+    if let Some(child) = children.first_mut() {
+        child.diff(content);
+    }
+}
+
+/// The hooks named, each passed on to `self.content` as it is
 macro_rules! forward_widget {
     ($message:ty, $theme:ty, $renderer:ty; $($hook:ident),* $(,)?) => {
         $(forward_widget!(@hook $message, $theme, $renderer; $hook);)*
@@ -20,12 +183,12 @@ macro_rules! forward_widget {
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; layout) => {
         fn layout(&mut self, tree: &mut Tree, renderer: &$renderer, limits: &layout::Limits) -> layout::Node {
-                self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+                $crate::forward::InChild::layout_in(self.content.as_widget_mut(), &mut tree.children, renderer, limits)
             }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; operate) => {
         fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &$renderer, operation: &mut dyn Operation) {
-                self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+                $crate::forward::InChild::operate_in(self.content.as_widget_mut(), &mut tree.children, layout, renderer, operation);
             }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; size_hint) => {
@@ -41,7 +204,7 @@ macro_rules! forward_widget {
             tree: &Tree,
             cursor: mouse::Cursor,
         ) -> iced_accessibility::A11yTree {
-            self.content.as_widget().a11y_nodes(layout, &tree.children[0], cursor)
+            $crate::forward::InChild::a11y_nodes_in(self.content.as_widget(), layout, &tree.children, cursor)
         }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; update) => {
@@ -56,7 +219,7 @@ macro_rules! forward_widget {
                 shell: &mut Shell<'_, $message>,
                 viewport: &Rectangle,
             ) {
-                self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
+                $crate::forward::InChild::update_in(self.content.as_widget_mut(), &mut tree.children, event, layout, cursor, renderer, clipboard, shell, viewport);
             }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; draw) => {
@@ -70,12 +233,12 @@ macro_rules! forward_widget {
                 cursor: mouse::Cursor,
                 viewport: &Rectangle,
             ) {
-                self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+                $crate::forward::InChild::draw_in(self.content.as_widget(), &tree.children, renderer, theme, style, layout, cursor, viewport);
             }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; mouse_interaction) => {
         fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle, renderer: &$renderer) -> mouse::Interaction {
-                self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+                $crate::forward::InChild::mouse_interaction_in(self.content.as_widget(), &tree.children, layout, cursor, viewport, renderer)
             }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; overlay) => {
@@ -87,12 +250,16 @@ macro_rules! forward_widget {
                 viewport: &Rectangle,
                 translation: Vector,
             ) -> Option<overlay::Element<'b, $message, $theme, $renderer>> {
-                self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+                $crate::forward::InChild::overlay_in(self.content.as_widget_mut(), &mut tree.children, layout, renderer, viewport, translation)
             }
     };
     (@hook $message:ty, $theme:ty, $renderer:ty; drag_destinations) => {
         fn drag_destinations(&self, tree: &Tree, layout: Layout<'_>, renderer: &$renderer, dnd_rectangles: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles) {
-                self.content.as_widget().drag_destinations(&tree.children[0], layout, renderer, dnd_rectangles);
+                $crate::forward::InChild::drag_destinations_in(self.content.as_widget(), &tree.children, layout, renderer, dnd_rectangles);
             }
     };
 }
+
+#[cfg(test)]
+#[path = "forward_tests.rs"]
+mod tests;

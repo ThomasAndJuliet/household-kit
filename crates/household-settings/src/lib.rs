@@ -29,6 +29,22 @@
 //! Every function here that reads or writes a file blocks: call it from a
 //! background task (household rule 40), never from `update` or `view`.
 
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -158,10 +174,16 @@ impl Key {
 }
 
 /// The shared keys (decided by Juliet and Tom, 15 Oct): text sizes and line
-/// spacings (household rule 23a), the code font, light or dark, density,
+/// spacings (household rule 23a), the code font, light or dark,
 /// spelling language, date and time format, tooltip delay and reduced
 /// motion. Accent colour and the system fonts stay with COSMIC. An app shows
 /// rows only for the keys it has a setting for.
+///
+/// There is no `density` key: the household apps have one scale of space
+/// and no density mode (Juliet, 27 Nov 2026). A `density` line that a file
+/// still holds is a key this crate does not know, and is treated as any
+/// such key is: left in the file, kept when the file is written, and read
+/// by no one.
 pub const KEYS: &[Key] = &[
     Key {
         name: "theme",
@@ -217,11 +239,6 @@ pub const KEYS: &[Key] = &[
         name: "code-font",
         default: Fixed::Text("Noto Sans Mono"),
         about: "The monospace font for code and terminals",
-    },
-    Key {
-        name: "density",
-        default: Fixed::Text("standard"),
-        about: "Buttons and spacing: compact, standard or spacious",
     },
     Key {
         name: "spelling-language",
@@ -978,10 +995,10 @@ impl Store {
         if target == from {
             return Ok(Vec::new());
         }
-        if self.problem(which).is_some() && how == Move::Carry {
-            return Err(WriteError::Unreadable(
-                self.problem(which).cloned().expect("checked"),
-            ));
+        if how == Move::Carry
+            && let Some(problem) = self.problem(which)
+        {
+            return Err(WriteError::Unreadable(problem.clone()));
         }
         fs::create_dir_all(to)?;
         let mut backups = Vec::new();
@@ -1561,6 +1578,26 @@ mod tests {
         assert_eq!(names, [".lock", "shared.toml"]);
     }
 
+    /// A file written when there was a `density` key still holds its line.
+    /// The line is no problem, no key answers to its name, and a write of
+    /// another key keeps it where it is
+    #[test]
+    fn a_stored_density_is_left_in_the_file_and_read_by_no_one() {
+        let home = Home::new("density");
+        let dir = home.default_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let text = "prose-size = 17\ndensity = \"compact\"\n";
+        fs::write(dir.join(SHARED_FILE), text).unwrap();
+        let mut s = home.store("terminal");
+        assert!(s.problems().is_empty(), "the line is no problem");
+        assert!(key("density").is_none());
+        assert_eq!(s.get("prose-size"), Value::Int(17));
+        assert!(!listing(&BTreeMap::new()).contains("density"));
+        s.set("prose-size", Value::Int(18)).unwrap();
+        let after = fs::read_to_string(dir.join(SHARED_FILE)).unwrap();
+        assert_eq!(after, "prose-size = 18\ndensity = \"compact\"\n");
+    }
+
     #[test]
     fn an_unreadable_file_keeps_the_last_good_values_and_says_why() {
         let home = Home::new("unreadable");
@@ -1631,6 +1668,30 @@ mod tests {
             "{}",
             s.sentence(p, "Terminal")
         );
+    }
+
+    /// A file that cannot be read is not carried to another place, as what
+    /// is wrong with it would go too; the refusal says what is wrong. An
+    /// empty file in the new place can still be started
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_carried() {
+        let home = Home::new("move-unreadable");
+        let mut s = home.store("terminal");
+        s.set("prose-size", Value::Int(18)).unwrap();
+        let path = home.default_dir().join(SHARED_FILE);
+        fs::write(&path, "this is not toml\n").unwrap();
+        s.reload();
+        let problem = s.problem(Which::Shared).cloned().expect("a problem");
+        let place = home.0.join("elsewhere");
+        match s.move_file(Which::Shared, &place, Move::Carry) {
+            Err(WriteError::Unreadable(said)) => assert_eq!(said, problem),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(s.path(Which::Shared), path);
+        assert!(!place.exists(), "nothing was made there");
+        s.move_file(Which::Shared, &place, Move::StartEmpty)
+            .unwrap();
+        assert_eq!(s.path(Which::Shared), place.join(SHARED_FILE));
     }
 
     #[test]

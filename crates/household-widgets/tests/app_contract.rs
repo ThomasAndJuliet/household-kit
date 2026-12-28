@@ -2,8 +2,14 @@
 //! App-boundary probes against the actual exported native components.
 //! These are not a mock implementation of the proposed ui module.
 
+// The process has one pin of the test fonts. With the feature `spec` the
+// library has it, and pins where a style is asked for a font; without the
+// feature the library has none, and this file's copy is the one.
+#[cfg(not(feature = "spec"))]
 #[path = "../src/test_fonts.rs"]
 mod test_fonts;
+#[cfg(feature = "spec")]
+use household_widgets::spec as test_fonts;
 
 use std::cell::Cell;
 

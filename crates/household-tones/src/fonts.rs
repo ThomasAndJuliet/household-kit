@@ -169,11 +169,7 @@ pub enum Level {
 /// first row with a level, the row below decides (a 777 or 999); above
 /// 96 px, the 96 px row
 pub fn level(size_px: f32, weight: u16) -> Level {
-    let Some(w) = column(weight) else {
-        return Level::Prohibited;
-    };
     let size = f64::from(size_px);
-    let cell = |row: &[f64; 10]| row[w + 1];
     let at = |v: f64| {
         if v == 999.0 {
             Level::Prohibited
@@ -183,17 +179,24 @@ pub fn level(size_px: f32, weight: u16) -> Level {
             Level::Lc(v as f32)
         }
     };
-    let Some(i) = BY_FONT_SIZE.iter().rposition(|row| row[0] <= size) else {
-        return Level::Prohibited;
-    };
-    let (row, next) = (&BY_FONT_SIZE[i], BY_FONT_SIZE.get(i + 1));
-    match next {
-        Some(next) if cell(row) < 400.0 && cell(next) < 400.0 => {
-            let t = (size - row[0]) / (next[0] - row[0]);
-            Level::Lc((cell(row) + (cell(next) - cell(row)) * t) as f32)
+    // From the largest size down, with the row above the one looked at
+    let mut above: Option<(f64, f64)> = None;
+    for (row, cells) in BY_FONT_SIZE.iter().rev().map(parted) {
+        let Some(cell) = cell(cells, weight) else {
+            return Level::Prohibited;
+        };
+        if row <= size {
+            return match above {
+                Some((next_row, next)) if cell < 400.0 && next < 400.0 => {
+                    let t = (size - row) / (next_row - row);
+                    Level::Lc((cell + (next - cell) * t) as f32)
+                }
+                _ => at(cell),
+            };
         }
-        _ => at(cell(row)),
+        above = Some((row, cell));
     }
+    Level::Prohibited
 }
 
 /// The least Lc of anything that must be seen: below it (the table's 999)
@@ -221,18 +224,28 @@ pub enum MinFont {
 /// the least font size at contrast `lc` (its sign is ignored), interpolated
 /// between the table's rows and rounded as the library rounds
 pub fn font_lookup(lc: f64) -> [MinFont; 9] {
-    // The library reads its header row below Lc 5 and fails above 129.9;
-    // below 14.5 its every answer is "prohibited" either way
-    let lc = lc.abs().min(125.0);
-    if lc < 14.5 {
+    let lc = lc.abs();
+    // A contrast that is not a number permits nothing. Below 14.5 the answer
+    // is "prohibited" for every weight (the library reads its header row
+    // below Lc 5)
+    if lc.is_nan() || lc < 14.5 {
         return [MinFont::Prohibited; 9];
     }
-    let row = (lc * 0.2).floor() as usize - 1;
-    let adj = (lc - FONT_MATRIX[row][0]) * 0.2;
-    std::array::from_fn(|w| {
-        let font = FONT_MATRIX[row][w + 1];
-        let delta = FONT_DELTA[row][w + 1];
-        if font > 400.0 || lc < 29.5 {
+    // Above Lc 125 the table has no row, and its last row is the answer: a
+    // size enough at Lc 125 is enough at more, and the table asks no smaller
+    // one of any contrast (the library fails above 129.9; black and white
+    // reach 108)
+    let lc = lc.min(125.0);
+    // Rows 1 and 2 are Lc 10 and 15, and the rest follow by 5: 24, the last,
+    // is Lc 125. The two tables stay apart as apca-w3 has them, since they
+    // are its data and are checked against its source; row by row they agree
+    let number = (lc * 0.2).floor() as usize - 1;
+    let (row, fonts) = row_at(&FONT_MATRIX, number);
+    let (_, deltas) = row_at(&FONT_DELTA, number);
+    let adj = (lc - row) * 0.2;
+    let mut sizes = [MinFont::Prohibited; 9];
+    for ((size, font), delta) in sizes.iter_mut().zip(fonts).zip(deltas) {
+        *size = if font > 400.0 || lc < 29.5 {
             // A 777 or 999 cell, or below the text level: non-text only
             if font == 999.0 {
                 MinFont::Prohibited
@@ -243,14 +256,34 @@ pub fn font_lookup(lc: f64) -> [MinFont; 9] {
             MinFont::Px((font - delta * adj + 0.5).floor() as f32)
         } else {
             MinFont::Px((font - (2.0 * delta * adj).trunc() * 0.5) as f32)
-        }
-    })
+        };
+    }
+    sizes
 }
 
-/// The table's column for `weight`: a weight between two columns takes the
-/// lighter one's, which asks more
-fn column(weight: u16) -> Option<usize> {
-    (weight >= 100).then(|| (usize::from(weight.min(900)) / 100) - 1)
+/// Row `number` of one of the library's two tables ([`parted`]), or its last
+/// for a number past that
+fn row_at(table: &[[f64; 10]; 25], number: usize) -> (f64, [f64; 9]) {
+    let [.., last] = table;
+    parted(table.get(number).unwrap_or(last))
+}
+
+/// A table's row: what it is the row of (an Lc or a size), and its cells,
+/// one for each of [`WEIGHTS`]
+fn parted(row: &[f64; 10]) -> (f64, [f64; 9]) {
+    let [of, cells @ ..] = *row;
+    (of, cells)
+}
+
+/// The cell for `weight`: a weight between two columns takes the lighter
+/// one's, which asks more. None below the lightest
+fn cell(cells: [f64; 9], weight: u16) -> Option<f64> {
+    WEIGHTS
+        .into_iter()
+        .zip(cells)
+        .rev()
+        .find(|(column, _)| *column <= weight)
+        .map(|(_, cell)| cell)
 }
 
 /// The least Lc fluent text (primary content) of `size_px` at `weight`
@@ -369,6 +402,57 @@ mod tests {
         assert_eq!(at_30[3], MinFont::Px(108.0));
         assert_eq!(font_lookup(20.0), [MinFont::NonTextOnly; 9]);
         assert_eq!(font_lookup(10.0), [MinFont::Prohibited; 9]);
+    }
+
+    #[test]
+    fn a_contrast_that_is_not_a_number_permits_nothing() {
+        assert_eq!(font_lookup(f64::NAN), [MinFont::Prohibited; 9]);
+    }
+
+    /// At each row's own Lc the answer is that row's cells; from there to the
+    /// next row it lies between the two rows' cells; and past the last row
+    /// it is the last row's
+    #[test]
+    fn font_lookup_is_the_tables_rows_and_lies_between_them() {
+        // What a row's cells say at their own Lc: 999 nothing, 777 (and
+        // whatever is below Lc 30) no text, else a size in px, a whole one
+        // above 24 as the library rounds
+        let stated = |row: &[f64; 10]| {
+            let (lc, cells) = parted(row);
+            cells.map(|cell| match cell {
+                999.0 => MinFont::Prohibited,
+                _ if cell == 777.0 || lc < 30.0 => MinFont::NonTextOnly,
+                _ if cell > 24.0 => MinFont::Px((cell + 0.5).floor() as f32),
+                _ => MinFont::Px(cell as f32),
+            })
+        };
+        for row in FONT_MATRIX.iter().filter(|row| row[0] >= 15.0) {
+            for lc in [row[0], -row[0]] {
+                assert_eq!(font_lookup(lc), stated(row), "at Lc {lc}");
+            }
+        }
+        for pair in FONT_MATRIX.windows(2).filter(|pair| pair[0][0] >= 30.0) {
+            for tenths in 1..50 {
+                let lc = pair[0][0] + f64::from(tenths) / 10.0;
+                for ((size, from), to) in font_lookup(lc)
+                    .into_iter()
+                    .zip(stated(&pair[0]))
+                    .zip(stated(&pair[1]))
+                {
+                    match (size, from, to) {
+                        (MinFont::Px(size), MinFont::Px(from), MinFont::Px(to)) => assert!(
+                            to <= size && size <= from,
+                            "{size} px at Lc {lc}, not between {from} and {to}"
+                        ),
+                        _ => assert_eq!(size, from, "at Lc {lc}"),
+                    }
+                }
+            }
+        }
+        let last = stated(&FONT_MATRIX[24]);
+        for lc in [125.1, 129.9, 130.0, 135.0, 1e6, f64::INFINITY] {
+            assert_eq!(font_lookup(lc), last, "at Lc {lc}");
+        }
     }
 
     /// The size-sorted table's own cells, and between them

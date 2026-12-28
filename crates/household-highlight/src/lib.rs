@@ -11,6 +11,22 @@
 //! theme's own (muted text, the strong link colour, added and removed);
 //! the rest are fixed pairs, one for light plates and one for dark.
 
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 /// What a token is, as far as its colour goes
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Class {

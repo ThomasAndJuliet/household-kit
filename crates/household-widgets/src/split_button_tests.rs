@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::layout;
 use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::{Color, Point, Rectangle, Size};
-
-fn renderer() -> cosmic::Renderer {
-    crate::test_fonts::renderer().expect("native renderer")
-}
 
 /// The looks a split button supports
 const LOOKS: [ButtonLook; 6] = [
@@ -222,27 +219,28 @@ fn plain(look: ButtonLook, width: f32) -> Element<'static, u8> {
         .into()
 }
 
-/// Each look: as tall as its button, the menu part the `space_l` square
+/// Each look: as tall as its button, the menu part a square of a control's
+/// height
 /// touching the action part, the action part exactly the ordinary button's
 /// box with its label where a button's is
 #[test]
 fn each_look_is_as_tall_as_its_button_with_the_ordinary_buttons_action_part() {
     let renderer = renderer();
-    let space_l = crate::button::button_height();
+    let control = crate::spacing::control_height();
     for look in LOOKS {
         let node = layout_of(split(look, false), &renderer);
         let alone = layout_of(ordinary(look), &renderer);
         let action = &node.children()[0];
         let menu = &node.children()[1];
         assert_eq!(node.size().height, alone.size().height, "{look:?}");
-        assert_eq!(node.size().height, space_l, "{look:?}");
-        assert_eq!(menu.size(), Size::new(space_l, space_l), "{look:?}");
+        assert_eq!(node.size().height, control, "{look:?}");
+        assert_eq!(menu.size(), Size::new(control, control), "{look:?}");
         assert_eq!(
             menu.bounds().x,
             action.bounds().x + action.size().width,
             "{look:?}: no gap"
         );
-        assert_eq!(node.size().width, alone.size().width + space_l, "{look:?}");
+        assert_eq!(node.size().width, alone.size().width + control, "{look:?}");
         assert_eq!(
             boxes_of(action),
             boxes_of(&alone),
@@ -261,7 +259,7 @@ fn each_look_is_as_tall_as_its_button_with_the_ordinary_buttons_action_part() {
 #[test]
 fn a_filling_button_fills_in_its_action_part() {
     let renderer = renderer();
-    let space_l = crate::button::button_height();
+    let control = crate::spacing::control_height();
     for look in LOOKS {
         let node = layout_in(
             split_of(look, false).width(Length::Fill).into(),
@@ -269,15 +267,15 @@ fn a_filling_button_fills_in_its_action_part() {
             400.0,
         );
         assert_eq!(node.size().width, 400.0, "{look:?}");
-        assert_eq!(node.children()[1].size().width, space_l, "{look:?}");
-        assert_eq!(node.children()[0].size().width, 400.0 - space_l, "{look:?}");
+        assert_eq!(node.children()[1].size().width, control, "{look:?}");
+        assert_eq!(node.children()[0].size().width, 400.0 - control, "{look:?}");
         let filling = layout_in(
             Button::new(look, LABEL)
                 .width(Length::Fill)
                 .on_press(1)
                 .into(),
             &renderer,
-            400.0 - space_l,
+            400.0 - control,
         );
         assert_eq!(
             boxes_of(&node.children()[0]),
@@ -291,12 +289,12 @@ fn a_filling_button_fills_in_its_action_part() {
 /// button of the same look and width: the divider's columns and the chevron
 fn differs_only_at_divider_and_chevron(look: ButtonLook, divider: f32) {
     let renderer = renderer();
-    let space_l = crate::button::button_height();
+    let control = crate::spacing::control_height();
     let n = ordinary_width(&renderer, look);
-    let total = n + space_l;
+    let total = n + control;
     let pair = drawn(split(look, false));
     let alone = drawn(plain(look, total));
-    let (cx, cy) = (n + space_l / 2.0, space_l / 2.0);
+    let (cx, cy) = (n + control / 2.0, control / 2.0);
     for y in 0..H {
         for x in 0..W {
             let (xf, yf) = (x as f32, y as f32);
@@ -386,14 +384,14 @@ fn tertiary_is_the_ordinary_buttons_pixels_but_for_a_short_divider_and_chevron()
 #[test]
 fn hover_lights_the_action_part_alone_or_the_whole_button() {
     let renderer = renderer();
-    let space_l = crate::button::button_height();
+    let control = crate::spacing::control_height();
     for look in [
         ButtonLook::Secondary,
         ButtonLook::Primary,
         ButtonLook::Tertiary,
     ] {
         let n = ordinary_width(&renderer, look);
-        let total = n + space_l;
+        let total = n + control;
         let rest = drawn(split(look, false));
         let lit = drawn_at(plain(look, total), Some(Point::new(8.0, 16.0)));
         let on_action = drawn_at(split(look, false), Some(Point::new(8.0, 16.0)));
@@ -498,14 +496,14 @@ fn the_whole_button_is_pressed_while_the_menu_is_open() {
 #[test]
 fn a_disabled_action_part_is_faded_and_the_menu_part_is_not() {
     let renderer = renderer();
-    let space_l = crate::button::button_height();
+    let control = crate::spacing::control_height();
     for look in [
         ButtonLook::Primary,
         ButtonLook::Secondary,
         ButtonLook::Tertiary,
     ] {
         let n = ordinary_width(&renderer, look);
-        let total = n + space_l;
+        let total = n + control;
         let split: Element<'static, u8> = SplitButton::new(
             look,
             LABEL,
@@ -522,7 +520,7 @@ fn a_disabled_action_part_is_faded_and_the_menu_part_is_not() {
         let disabled = drawn(disabled);
         let enabled = drawn(split_of(look, false).into());
         // Everything left of the divider is the disabled button's
-        for y in 0..space_l as u32 {
+        for y in 0..control as u32 {
             for x in 4..(n - 2.0) as u32 {
                 if look == ButtonLook::Secondary && !(2..30).contains(&y) {
                     continue; // the outline is drawn in the action part's own state, checked below
@@ -558,7 +556,7 @@ fn a_disabled_action_part_is_faded_and_the_menu_part_is_not() {
 #[test]
 fn focus_is_drawn_inside_the_focused_part_only() {
     let renderer = renderer();
-    let space_l = crate::button::button_height();
+    let control = crate::spacing::control_height();
     for look in [
         ButtonLook::Primary,
         ButtonLook::Secondary,
@@ -580,11 +578,11 @@ fn focus_is_drawn_inside_the_focused_part_only() {
             let (from, to) = if part == 0 {
                 (0.0, n)
             } else {
-                (n, n + space_l)
+                (n, n + control)
             };
             for (x, y) in changed {
                 assert!(
-                    x >= from && x < to && y < space_l,
+                    x >= from && x < to && y < control,
                     "{look:?} part {part}: pixel ({x}, {y}) outside the part"
                 );
             }
@@ -813,5 +811,26 @@ mod chain {
         app.focus(widget::Id::new("split"));
         app.enter();
         assert_eq!(app.open(), Some(0));
+    }
+}
+
+// The menu part says its name in a tip of words alone, in the Interface
+// style, below it.
+#[test]
+fn the_menu_parts_tip_is_its_name_in_the_interface_style() {
+    use crate::text_style::TextStyle;
+    let renderer = renderer();
+    for look in LOOKS {
+        let (_, tip) = super::menu_part(look, "Choose a machine".into()).into_native();
+        let (tip, position) = tip.expect("the menu part has a tooltip");
+        assert_eq!(position, Position::Bottom);
+        let said =
+            crate::layout::measure_element_in(|| tip.content(), &renderer, Size::INFINITE, true);
+        let style = TextStyle::Interface;
+        assert_eq!(
+            said,
+            Size::new(style.width_of("Choose a machine"), style.line()),
+            "{look:?}"
+        );
     }
 }

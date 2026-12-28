@@ -9,6 +9,7 @@ use crate::layout::{Alignment, AnchorCandidate, Attachment, Level, Side, Stage, 
 use crate::list_navigation::Axis;
 use crate::popup::{FocusProbe, FocusTarget, INFORMATION_DELAY, focus_target};
 use crate::scroll_list::{Estimate, EstimateClass, ItemSpec, ListAction, ListChild, ListState};
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::event::Status;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -268,7 +269,7 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         let mut app = Self {
             window: WindowUi::new(),
             scene: Scene::new(),
@@ -784,7 +785,7 @@ fn a_menus_disclosure_state_flows_through_the_chain() {
 #[cfg(debug_assertions)]
 #[should_panic(expected = "outside any window root")]
 fn a_declaration_outside_any_window_root_is_a_construction_error() {
-    let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+    let mut renderer = renderer();
     let content: Element<'_, Message> = info("stray");
     let mut ui = UserInterface::build(
         content,

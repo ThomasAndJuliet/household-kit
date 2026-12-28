@@ -179,8 +179,9 @@ impl<S, P: Clone> History<S, P> {
             part,
             bytes,
         });
-        while self.undo.len() > STEPS || (self.bytes > BYTES && self.undo.len() > 1) {
-            let oldest = self.undo.pop_front().expect("a step");
+        while (self.undo.len() > STEPS || (self.bytes > BYTES && self.undo.len() > 1))
+            && let Some(oldest) = self.undo.pop_front()
+        {
             self.discard(oldest);
         }
     }

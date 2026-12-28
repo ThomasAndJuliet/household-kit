@@ -58,7 +58,7 @@
 //!
 //! | asked for | hidden | behind others | in front |
 //! |---|---|---|---|
-//! | [`Kind::Motion`] (a busy mark) | none | held: stands still | kept |
+//! | [`Kind::Motion`] (a busy mark, a switch's slide) | none | held: a mark stands still, a slide ends | kept |
 //! | [`Kind::Timer`] (a running time's next second, an opening delay) | none | kept | kept |
 //! | [`Kind::Change`] (what is shown changed: draw it once) | none | kept | kept |
 //! | another widget's (`NextFrame`, an unclaimed `At`) | none | kept | kept |
@@ -82,6 +82,13 @@
 //! event brought it there (its coming to the front, or its being shown), it
 //! asks for a frame, which starts the mark moving again.
 //!
+//! A slide (a switch's knob going to its other end) is Motion too, and is
+//! over in a fifth of a second. Refused, it does not wait: it is put at its
+//! end, in the frame that was being drawn, and has nothing left to show when
+//! the window is back. The owner remembers a refusal, not what it was for,
+//! so the frame it asks for then is drawn for nothing: one frame, which
+//! shows what was shown.
+//!
 //! # Example (checked by `frames_tests::the_module_example_holds`)
 //!
 //! A window in front; a busy mark claims a frame every 100 ms.
@@ -95,14 +102,19 @@
 //! Outside any window owner (a native popup no owner mounts) there is no
 //! policy: [`request`] grants every frame as asked.
 
-// The one module that asks the shell for frames (crate `clippy.toml`)
-#![allow(clippy::disallowed_methods)]
+// This is the one module that asks the shell for frames (the crate's
+// `clippy.toml`). The rule that refuses that everywhere else is a lint
+// that holds other rules too (a text is made from a style, a measure has a
+// name, a space is a step of the one scale), so it is not allowed on the
+// whole module, which would let those past unseen here: each function
+// below that asks the shell is excepted by itself, with the reason.
 
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
+use crate::forward::InChild;
 use cosmic::iced::advanced::layout::{self, Layout};
 use cosmic::iced::advanced::renderer;
 use cosmic::iced::advanced::widget::{Operation, Tree, Widget, tree};
@@ -113,9 +125,11 @@ use cosmic::{Element, Renderer, Theme};
 /// What a frame a widget claims is for
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Movement for the eye that says something is happening (the busy
-    /// mark): kept while the window is in front; held, so that it stands
-    /// still, while the window is behind others or hidden
+    /// Movement for the eye: the busy mark, which says something is
+    /// happening, and a slide, which shows where something went (a switch's
+    /// knob). Kept while the window is in front. Refused while it is behind
+    /// others or hidden, and what the widget then does is its own: a busy
+    /// mark stands still until the window is back; a slide is put at its end
     Motion,
     /// What is shown changes at a known moment: a running time's next
     /// second, a tooltip's or a submenu's opening delay. Kept unless the
@@ -320,6 +334,10 @@ impl Frames {
     /// After the window's widgets saw the event: nothing while the window
     /// is hidden; the granted claims not drawn yet asked for again; a held
     /// busy mark woken once the window is in front and shown
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of frames: the window's owner applies the policy here, at the end of an update pass, and asks the shell for what it grants"
+    )]
     pub(crate) fn end<M>(&self, begun: Begun, shell: &mut Shell<'_, M>) {
         let window = self.window();
         // What the widgets asked for and did not claim: as asked, unless
@@ -350,6 +368,10 @@ impl Frames {
 /// and true when the window's policy grants it; false when the widget
 /// should not have it (a busy mark stands still: its window is behind
 /// others or hidden). Outside any window owner every frame is granted.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the rule of frames: this is the door for a frame at a moment, and asks the shell once the policy has granted it"
+)]
 pub fn request<M>(shell: &mut Shell<'_, M>, kind: Kind, at: Instant) -> bool {
     let grant =
         crate::window::current_frames().map_or(Grant::Keep, |frames| frames.claim(kind, at));
@@ -361,6 +383,10 @@ pub fn request<M>(shell: &mut Shell<'_, M>, kind: Kind, at: Instant) -> bool {
 
 /// Ask for a frame of `kind` at once, from a widget's `update` (what is
 /// shown changed): asked for and true when the window's policy grants it
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the rule of frames: this is the door for a frame at once, and asks the shell once the policy has granted it"
+)]
 pub fn redraw<M>(shell: &mut Shell<'_, M>, kind: Kind) -> bool {
     let now = Instant::now();
     let grant =
@@ -374,6 +400,10 @@ pub fn redraw<M>(shell: &mut Shell<'_, M>, kind: Kind) -> bool {
 /// `update`, a widget of elsewhere's (libcosmic's spinner), run with any
 /// frame it asks for set aside: the household widget round it asks for its
 /// own frames instead
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the rule of frames: this is the door for setting aside what a widget of elsewhere's asked for, and puts back the request there was before"
+)]
 pub fn ignoring_requests<M, R>(
     shell: &mut Shell<'_, M>,
     update: impl FnOnce(&mut Shell<'_, M>) -> R,
@@ -386,6 +416,10 @@ pub fn ignoring_requests<M, R>(
 
 /// What a nested shell's widgets asked for, carried to its parent: no
 /// frame of the carrier's own
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the rule of frames: a nested shell's request is carried to its parent as it was asked, and is no frame of the carrier's own"
+)]
 pub(crate) fn forward_request<A, B>(from: &Shell<'_, A>, to: &mut Shell<'_, B>) {
     to.request_redraw_at(from.redraw_request());
 }
@@ -458,8 +492,8 @@ impl<M> Widget<M, Theme, Renderer> for PopupOf<'_, M> {
             }
             _ => {}
         }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,

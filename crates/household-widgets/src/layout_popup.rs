@@ -1,63 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Attached geometry is a query and commit extension of the staged engine.
-//! A candidate offers a real region before measurement. Nothing is moved back
-//! into the window after measurement, and scrolling remains an explicit Child.
+//!
+//! Choosing where an attached surface goes (its stage, side and alignment)
+//! is geometry over stages and rectangles, and it is the engine's
+//! (`household_layout::attach`, which says how placement is meant to work).
+//! Here are the interface's own types over iced's rectangles and padding,
+//! which convert to the engine's at the edge, number for number, and
+//! committing the choice: rendering the chosen stage, laying the native
+//! content out, checking it agrees with the plan, retaining it between
+//! layouts, and trying the next pair when it disagrees.
+//!
+//! The engine chooses with plans it has not bound. So a placement that is
+//! tried and not chosen is no longer converted and bound, and a report
+//! callback (`Child::report_information`) no longer runs for it; it runs for
+//! the chosen plan only (`StagePlan::from_core`). A report callback must be
+//! pure, so what is reported is the same.
 
 use super::*;
+#[cfg(test)]
 use cosmic::iced::Point;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Below,
-    Above,
-    Right,
-    Left,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Alignment {
-    Start,
-    End,
-    Center,
-    /// Prefer the source's start, bounded by the entire offered region. This
-    /// equation participates in measurement and never changes the primary side.
-    StartBounded,
-    /// Centred on the source along the attached side, shifted only as far as
-    /// needed to stay inside the entire offered region. Information cards
-    /// use this and no gap: flush with the control.
-    CenterBounded,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AnchorCandidate {
-    pub side: Side,
-    pub alignment: Alignment,
-    pub gap: f32,
-}
-
-impl AnchorCandidate {
-    pub fn new(side: Side, alignment: Alignment) -> Self {
-        Self {
-            side,
-            alignment,
-            gap: 0.0,
-        }
-    }
-    pub fn gap(mut self, gap: f32) -> Self {
-        self.gap = gap;
-        self
-    }
-}
-
-/// Callers choose which preference is stronger; list and panel policies need
-/// not share an ordering. Each stage still forwards one exact shared Level.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PlacementPreference {
-    #[default]
-    RepresentationFirst,
-    AnchorFirst,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attachment {
@@ -113,6 +75,29 @@ impl Attachment {
         self.fill_width = true;
         self
     }
+
+    /// The engine's attachment: the same, with its rectangle and padding.
+    pub(super) fn to_core(&self) -> household_layout::Attachment {
+        household_layout::Attachment {
+            anchor: core_rect(self.anchor),
+            candidates: self.candidates.clone(),
+            preference: self.preference,
+            fill_width: self.fill_width,
+            surface_insets: core_padding(self.surface_insets),
+        }
+    }
+
+    /// The interface's attachment of the engine's: the same, with iced's
+    /// rectangle and padding.
+    pub(super) fn from_core(attachment: &household_layout::Attachment) -> Self {
+        Self {
+            anchor: toolkit_rect(attachment.anchor),
+            candidates: attachment.candidates.clone(),
+            preference: attachment.preference,
+            fill_width: attachment.fill_width,
+            surface_insets: toolkit_padding(attachment.surface_insets),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,8 +107,25 @@ pub struct AttachedPlan {
     pub bounds: Rectangle,
 }
 
+impl AttachedPlan {
+    /// The engine's placement among `stages`, as the interface's: the
+    /// chosen stage's plan bound to its child (`StagePlan::from_core`), and
+    /// the bounds in iced's rectangle.
+    pub(super) fn from_core<'a, Message: 'a>(
+        stages: &[Stage<'a, Message>],
+        chosen: &household_layout::AttachedPlan,
+    ) -> Self {
+        Self {
+            stage: StagePlan::from_core(stages, &chosen.stage),
+            candidate_index: chosen.candidate_index,
+            bounds: toolkit_rect(chosen.bounds),
+        }
+    }
+}
+
 /// The offer and the origin are derived from the same anchor equation. A
-/// candidate is rejected when its complete queried bounds do not fit.
+/// candidate is rejected when its complete queried bounds do not fit
+/// (`household_layout::choose_attached`).
 pub fn choose_attached<'a, Message: 'a>(
     stages: &[Stage<'a, Message>],
     renderer: &Renderer,
@@ -133,6 +135,8 @@ pub fn choose_attached<'a, Message: 'a>(
     choose_attached_inner(stages, renderer, window, attachment, &[], &[])
 }
 
+/// The engine's choice (`household_layout::choose_attached_excluding`), over
+/// iced's rectangles, bound to the chosen stage's child.
 fn choose_attached_inner<'a, Message: 'a>(
     stages: &[Stage<'a, Message>],
     renderer: &Renderer,
@@ -141,66 +145,16 @@ fn choose_attached_inner<'a, Message: 'a>(
     rejected: &[(usize, usize)],
     obstacles: &[Rectangle],
 ) -> Result<AttachedPlan, NoFit> {
-    let attempted = stages.len().saturating_mul(attachment.candidates.len());
-    if !valid_rect(window) || !valid_rect(attachment.anchor) {
-        return Err(NoFit { attempted });
-    }
-    let query = |stage_index: usize, candidate_index: usize| {
-        if rejected.contains(&(stage_index, candidate_index)) {
-            return None;
-        }
-        let candidate = attachment.candidates[candidate_index];
-        let anchor = paint_anchor(attachment.anchor, candidate.side, attachment.surface_insets);
-        let mut available = offer(window, anchor, candidate)?;
-        let stage = &stages[stage_index];
-        if !attachment.fill_width {
-            available.width = available
-                .width
-                .min(stage.content.query(stage.level, renderer).preferred.width);
-        }
-        let geometry = stage
-            .content
-            .query_at(stage.level, renderer, available)
-            .ok()?;
-        let position = origin(window, anchor, candidate, geometry.size);
-        let bounds = Rectangle::new(position, geometry.size);
-        (contains(window, bounds)
-            && !obstacles.iter().any(|obstacle| {
-                bounds
-                    .intersection(obstacle)
-                    .is_some_and(|area| area.width > 0.0 && area.height > 0.0)
-            }))
-        .then_some(AttachedPlan {
-            stage: StagePlan {
-                stage_index,
-                level: stage.level,
-                geometry,
-            },
-            candidate_index,
-            bounds,
-        })
-    };
-    match attachment.preference {
-        PlacementPreference::RepresentationFirst => {
-            for stage in 0..stages.len() {
-                for candidate in 0..attachment.candidates.len() {
-                    if let Some(plan) = query(stage, candidate) {
-                        return Ok(plan);
-                    }
-                }
-            }
-        }
-        PlacementPreference::AnchorFirst => {
-            for candidate in 0..attachment.candidates.len() {
-                for stage in 0..stages.len() {
-                    if let Some(plan) = query(stage, candidate) {
-                        return Ok(plan);
-                    }
-                }
-            }
-        }
-    }
-    Err(NoFit { attempted })
+    let obstacles: Vec<_> = obstacles.iter().copied().map(core_rect).collect();
+    household_layout::choose_attached_excluding(
+        stages,
+        renderer,
+        core_rect(window),
+        &attachment.to_core(),
+        rejected,
+        &obstacles,
+    )
+    .map(|chosen| AttachedPlan::from_core(stages, &chosen))
 }
 
 /// Query a permitted attachment while protecting earlier ancestor surfaces.
@@ -216,69 +170,21 @@ pub(crate) fn choose_attached_avoiding<'a, Message: 'a>(
     choose_attached_inner(stages, renderer, window, attachment, &[], obstacles)
 }
 
-/// One physical box can embed several consecutive logical chain levels. The
-/// component supplies every composition; the engine knows only their spans.
-#[derive(Clone)]
-pub(crate) struct ChainCard {
-    pub index: usize,
-    pub span: usize,
-    pub plan: AttachedPlan,
-}
+// A chain of surfaces is scheduled by the engine; a card's plan is the
+// interface's.
+pub(crate) use household_layout::ChainFailure;
+pub(crate) type ChainCard = household_layout::ChainCard<AttachedPlan>;
+pub(crate) type ChainSelection = household_layout::ChainSelection<AttachedPlan>;
 
-pub(crate) enum ChainFailure {
-    MissingSource(NoFit),
-    NoFit(NoFit),
-}
-
-pub(crate) struct ChainSelection {
-    pub cards: Vec<ChainCard>,
-    pub no_fit: Option<(usize, NoFit)>,
-}
-
-/// Negotiate ordinary attachments before a component-declared embedded form.
-/// Queries receive the accepted prefix, allowing a native adapter to resolve
-/// descendant anchors in a disposable transaction. No runtime state belongs to
-/// this scheduler, and it never enumerates a descendant's internal forms.
+/// Negotiate ordinary attachments before a component-declared embedded form:
+/// the engine's scheduler (`household_layout::choose_attached_chain`), with
+/// the interface's plan as each card's.
 pub(crate) fn choose_attached_chain(
     count: usize,
     max_span: impl Fn(usize) -> usize,
-    mut query: impl FnMut(&[ChainCard], usize, usize) -> Result<AttachedPlan, ChainFailure>,
+    query: impl FnMut(&[ChainCard], usize, usize) -> Result<AttachedPlan, ChainFailure>,
 ) -> ChainSelection {
-    let mut cards: Vec<ChainCard> = Vec::new();
-    let mut spans = vec![1; count];
-    let mut index = 0;
-    while index < count {
-        let span = spans[index];
-        match query(&cards, index, span) {
-            Ok(plan) => {
-                cards.push(ChainCard { index, span, plan });
-                index += span;
-            }
-            Err(failure) => {
-                let (error, can_embed) = match failure {
-                    ChainFailure::MissingSource(error) => (error, false),
-                    ChainFailure::NoFit(error) => (error, true),
-                };
-                if can_embed && let Some(parent) = cards.last() {
-                    let combined = parent.span + span;
-                    if combined <= max_span(parent.index) {
-                        index = parent.index;
-                        spans[index] = combined;
-                        cards.pop();
-                        continue;
-                    }
-                }
-                return ChainSelection {
-                    cards,
-                    no_fit: Some((index, error)),
-                };
-            }
-        }
-    }
-    ChainSelection {
-        cards,
-        no_fit: None,
-    }
+    household_layout::choose_attached_chain(count, max_span, query)
 }
 
 /// Select and commit in the declared order, trying the next pair when live
@@ -307,13 +213,16 @@ pub fn commit_attached<'a, Message: 'a>(
 /// well as durable state in Tree. A view diff explicitly invalidates this.
 pub(crate) struct RetainedGeometry {
     plan: Option<AttachedPlan>,
-    agreement: Rc<Cell<bool>>,
+    /// The faults of the retained widgets, which share this list
+    /// (`Faults`): it is emptied before each layout of them. A pop-up
+    /// whose widgets are not as planned is refused.
+    faults: Faults,
 }
 impl Default for RetainedGeometry {
     fn default() -> Self {
         Self {
             plan: None,
-            agreement: Rc::new(Cell::new(true)),
+            faults: Faults::refusing(),
         }
     }
 }
@@ -360,8 +269,7 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
         let plan =
             choose_attached_inner(stages, renderer, window, attachment, &rejected, obstacles)?;
         if !rejected.is_empty() {
-            let preserved = tree.take_all_named();
-            tree::NAMED.with(|named| named.borrow_mut().extend(preserved));
+            with_named_states(|named| named.extend(tree.take_all_named()));
         }
         let result = if retained.plan.as_ref().is_some_and(|previous| {
             previous == &plan
@@ -370,9 +278,9 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
                     .geometry
                     .same_preparation(&plan.stage.geometry)
         }) {
-            plan.layout_committed(renderer, content, tree, &retained.agreement)
+            plan.layout_committed(renderer, content, tree, &retained.faults)
         } else {
-            plan.commit_with_agreement(stages, renderer, content, tree, retained.agreement.clone())
+            plan.commit_recording(stages, renderer, content, tree, &retained.faults)
         };
         match result {
             Ok(node) => {
@@ -398,15 +306,18 @@ impl AttachedPlan {
         content: &mut Element<'a, Message>,
         tree: &mut Tree,
     ) -> Result<layout::Node, NoFit> {
-        self.commit_with_agreement(stages, renderer, content, tree, Rc::new(Cell::new(true)))
+        self.commit_recording(stages, renderer, content, tree, &Faults::refusing())
     }
-    fn commit_with_agreement<'a, Message: 'a>(
+    /// `commit`, with the list the rendered widgets record their faults
+    /// in (`Faults`), which a caller that retains the widgets keeps with
+    /// them.
+    fn commit_recording<'a, Message: 'a>(
         &self,
         stages: &[Stage<'a, Message>],
         renderer: &Renderer,
         content: &mut Element<'a, Message>,
         tree: &mut Tree,
-        agreement: Rc<Cell<bool>>,
+        faults: &Faults,
     ) -> Result<layout::Node, NoFit> {
         let failure = NoFit { attempted: 1 };
         let Some(stage) = stages.get(self.stage.stage_index) else {
@@ -417,176 +328,74 @@ impl AttachedPlan {
         }
         *content = stage
             .content
-            .render(stage.level, &self.stage.geometry, agreement.clone());
+            .render(stage.level, &self.stage.geometry, faults);
         tree.diff(content.as_widget_mut());
-        self.layout_committed(renderer, content, tree, &agreement)
+        self.layout_committed(renderer, content, tree, faults)
     }
     fn layout_committed<Message>(
         &self,
         renderer: &Renderer,
         content: &mut Element<'_, Message>,
         tree: &mut Tree,
-        agreement: &Cell<bool>,
+        faults: &Faults,
     ) -> Result<layout::Node, NoFit> {
-        agreement.set(true);
+        faults.clear();
+        // The limits are the pop-up's own: no least size, and the plan's
+        // size as the most.
+        let planned = self.stage.geometry.size;
         let node = content.as_widget_mut().layout(
             tree,
             renderer,
-            &layout::Limits::with_compression(
-                Size::ZERO,
-                Size::new(self.stage.geometry.size.width, f32::INFINITY),
-                Size::new(true, true),
-            ),
+            &layout::Limits::new(Size::ZERO, planned),
         );
-        if !agreement.get()
-            || !finite_size(node.size())
-            || (node.size().width - self.bounds.width).abs() > FIT_EPSILON
-            || (node.size().height - self.bounds.height).abs() > FIT_EPSILON
-        {
+        // What was laid out is the plan's size whatever it was given
+        // (`placing::Placing`), so the size that is compared with the
+        // bounds is the plan's own. For a plan the engine made they are
+        // the same size. The fields of an `AttachedPlan` are public, and
+        // one made by hand is refused where its bounds are of another
+        // size, or where a length or a place of them is not a number
+        // or has no end: the comparison is asked as "is it the same",
+        // which a length that is not a number never is, and neither is
+        // one that has no end, of the plan's or of the bounds': the
+        // difference of two such lengths is not a number. So the plan's
+        // own size needs no question of its own here.
+        let same = |planned: f32, bound: f32| (planned - bound).abs() <= FIT_EPSILON;
+        let is_the_plans = same(planned.width, self.bounds.width)
+            && same(planned.height, self.bounds.height)
+            && self.bounds.x.is_finite()
+            && self.bounds.y.is_finite();
+        if !faults.is_empty() || !is_the_plans {
             return Err(NoFit { attempted: 1 });
         }
         Ok(node.move_to(self.bounds.position()))
     }
 }
 
-fn valid_rect(rect: Rectangle) -> bool {
-    rect.x.is_finite()
-        && rect.y.is_finite()
-        && finite_size(rect.size())
-        && rect.width >= 0.0
-        && rect.height >= 0.0
-}
+/// Whether `rect` lies inside `window`, edges included: the engine's
+/// (`household_layout::attach::contains`), on iced's rectangles.
+#[cfg(test)]
 fn contains(window: Rectangle, rect: Rectangle) -> bool {
-    rect.x >= window.x
-        && rect.y >= window.y
-        && rect.x + rect.width <= window.x + window.width
-        && rect.y + rect.height <= window.y + window.height
-}
-// Convert the visible attachment equation to the full paint-box equation.
-// This does not reposition a committed plan: both offer and origin use the
-// same inset-aware anchor before the content is measured.
-fn paint_anchor(mut anchor: Rectangle, side: Side, insets: cosmic::iced::Padding) -> Rectangle {
-    match side {
-        Side::Right | Side::Left => {
-            anchor.y -= insets.top;
-            anchor.height += insets.top + insets.bottom;
-            if side == Side::Right {
-                anchor.width -= insets.left;
-            } else {
-                anchor.x += insets.right;
-                anchor.width -= insets.right;
-            }
-        }
-        Side::Below | Side::Above => {
-            anchor.x -= insets.left;
-            anchor.width += insets.left + insets.right;
-            if side == Side::Below {
-                anchor.height -= insets.top;
-            } else {
-                anchor.y += insets.bottom;
-                anchor.height -= insets.bottom;
-            }
-        }
-    }
-    anchor
-}
-
-fn offer(window: Rectangle, anchor: Rectangle, candidate: AnchorCandidate) -> Option<Size> {
-    if !candidate.gap.is_finite() || candidate.gap < 0.0 {
-        return None;
-    }
-    let vertical = matches!(candidate.side, Side::Above | Side::Below);
-    let (a_start, a_end, w_start, w_end) = if vertical {
-        (
-            anchor.x,
-            anchor.x + anchor.width,
-            window.x,
-            window.x + window.width,
-        )
-    } else {
-        (
-            anchor.y,
-            anchor.y + anchor.height,
-            window.y,
-            window.y + window.height,
-        )
-    };
-    let cross = match candidate.alignment {
-        Alignment::Start => w_end - a_start,
-        Alignment::End => a_end - w_start,
-        Alignment::Center => {
-            let center = (a_start + a_end) / 2.0;
-            2.0 * (center - w_start).min(w_end - center)
-        }
-        Alignment::StartBounded | Alignment::CenterBounded => w_end - w_start,
-    };
-    let main = match candidate.side {
-        Side::Below => window.y + window.height - anchor.y - anchor.height - candidate.gap,
-        Side::Above => anchor.y - window.y - candidate.gap,
-        Side::Right => window.x + window.width - anchor.x - anchor.width - candidate.gap,
-        Side::Left => anchor.x - window.x - candidate.gap,
-    };
-    (cross >= 0.0 && main >= 0.0).then_some(if vertical {
-        Size::new(cross, main)
-    } else {
-        Size::new(main, cross)
-    })
-}
-fn origin(window: Rectangle, anchor: Rectangle, candidate: AnchorCandidate, size: Size) -> Point {
-    let align = |start: f32, length: f32, actual: f32, region_start: f32, region_length: f32| {
-        match candidate.alignment {
-            Alignment::Start => start,
-            Alignment::End => start + length - actual,
-            Alignment::Center => start + (length - actual) / 2.0,
-            Alignment::StartBounded => start
-                .max(region_start)
-                .min(region_start + region_length - actual),
-            Alignment::CenterBounded => (start + (length - actual) / 2.0)
-                .min(region_start + region_length - actual)
-                .max(region_start),
-        }
-    };
-    match candidate.side {
-        Side::Below => Point::new(
-            align(anchor.x, anchor.width, size.width, window.x, window.width),
-            anchor.y + anchor.height + candidate.gap,
-        ),
-        Side::Above => Point::new(
-            align(anchor.x, anchor.width, size.width, window.x, window.width),
-            anchor.y - size.height - candidate.gap,
-        ),
-        Side::Right => Point::new(
-            anchor.x + anchor.width + candidate.gap,
-            align(
-                anchor.y,
-                anchor.height,
-                size.height,
-                window.y,
-                window.height,
-            ),
-        ),
-        Side::Left => Point::new(
-            anchor.x - size.width - candidate.gap,
-            align(
-                anchor.y,
-                anchor.height,
-                size.height,
-                window.y,
-                window.height,
-            ),
-        ),
-    }
+    household_layout::attach::contains(core_rect(window), core_rect(rect))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_renderer::renderer;
 
-    fn renderer() -> Renderer {
-        crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-    }
     fn box_child(width: f32, height: f32) -> Child<'static, ()> {
         child(move |_| widget::space().width(width).height(height).into())
+    }
+
+    // A pop-up refuses widgets that are not as planned: the list its
+    // retained widgets share is one that refuses, so nothing of the panel
+    // is operated on from the moment a fault is in it.
+    #[test]
+    fn a_pop_ups_retained_widgets_refuse_what_differs() {
+        let retained = RetainedGeometry::default();
+        assert!(retained.faults.operated_on());
+        retained.faults.found(&Path::root(), Differs::InShape);
+        assert!(!retained.faults.operated_on());
     }
 
     #[test]
@@ -823,7 +632,7 @@ mod tests {
         let initial = first
             .query_at(Level::Preferred, &renderer, Size::new(100.0, 100.0))
             .unwrap();
-        let mut content = first.render(Level::Preferred, &initial, Rc::new(Cell::new(true)));
+        let mut content = first.render(Level::Preferred, &initial, &Faults::refusing());
         let mut tree = Tree::new(content.as_widget());
         content.as_widget_mut().layout(
             &mut tree,
@@ -859,6 +668,177 @@ mod tests {
         .unwrap();
         assert_eq!(plan.stage.level, Level::Mild);
         assert_eq!(node.size(), Size::new(60.0, 20.0));
+    }
+
+    /// A frame 120 by 40 that declares a padding of 10 round a part 100
+    /// by 20, whose chrome is a button of the frame's size with `padding`
+    /// of its own. A button of fixed lengths hands its content what its
+    /// padding leaves of it as a least size, so with less padding than
+    /// the frame declares the content is handed a least size above its
+    /// plan's.
+    fn in_a_button_that_pads(padding: f32) -> Child<'static, ()> {
+        framed_child(box_child(100.0, 20.0), 10.0, move |content| {
+            widget::button::custom(content)
+                .width(120)
+                .height(40)
+                .padding(padding)
+                .into()
+        })
+    }
+
+    // A pop-up keeps its widgets between layouts and lays them out again
+    // from the same plan (`layout_committed`), emptying the list of faults
+    // before each layout. Everything a placing widget records, it records
+    // when it is laid out, so a fault is found again at every layout and
+    // never only at the first: the panel is refused the second time as the
+    // first, for the same faults. Two cases: chrome that hands its content
+    // a least size above its plan's, and a plan that is not its part's
+    // (made for a row of three parts and bound to a row of one).
+    #[test]
+    fn a_pop_up_that_keeps_its_widgets_finds_the_same_faults_at_every_layout() {
+        let renderer = renderer();
+        let window = Rectangle::with_size(Size::new(400.0, 300.0));
+        let attachment =
+            Attachment::below(Rectangle::new(Point::new(0.0, 20.0), Size::new(20.0, 10.0)));
+        let part = || box_child(40.0, 20.0);
+        let [x, y, z] = [part(), part(), part()];
+        let three = vec![Stage::new(
+            Level::Preferred,
+            row_child(vec![x.clone(), y, z], 4.0),
+        )];
+        let one = vec![Stage::new(Level::Preferred, row_child(vec![x], 4.0))];
+        let from_three =
+            choose_attached(&three, &renderer, window, &attachment).expect("the row of three");
+        let from_one =
+            choose_attached(&one, &renderer, window, &attachment).expect("the row of one");
+        let mut not_its_parts = from_three;
+        not_its_parts.stage.geometry.bindings = from_one.stage.geometry.bindings;
+
+        let pads_too_little = vec![Stage::new(Level::Preferred, in_a_button_that_pads(5.0))];
+        let squeezed = choose_attached(&pads_too_little, &renderer, window, &attachment)
+            .expect("the frame's own plan");
+        let planned = Size::new(100.0, 20.0);
+        // Refused at the commit and at each layout after it, with the
+        // widgets and the tree the commit left, for the same faults.
+        let refused_each_time = |what: &str,
+                                 plan: &AttachedPlan,
+                                 stages: &[Stage<'static, ()>],
+                                 differs: &[Differs]| {
+            let faults = Faults::refusing();
+            let mut content: Element<'static, ()> = widget::space().into();
+            let mut tree = Tree::empty();
+            let found = |faults: &Faults| -> Vec<Differs> {
+                faults.all().iter().map(|fault| fault.differs).collect()
+            };
+            let first = plan.commit_recording(stages, &renderer, &mut content, &mut tree, &faults);
+            assert_eq!(first.err(), Some(NoFit { attempted: 1 }), "{what}");
+            assert_eq!(found(&faults), differs, "{what}");
+            for _ in 0..2 {
+                let again = plan.layout_committed(&renderer, &mut content, &mut tree, &faults);
+                assert_eq!(again.err(), Some(NoFit { attempted: 1 }), "{what}");
+                assert_eq!(found(&faults), differs, "{what}");
+            }
+        };
+        refused_each_time(
+            "chrome that pads too little",
+            &squeezed,
+            &pads_too_little,
+            &[Differs::InRoom {
+                planned,
+                least: Size::new(110.0, 30.0),
+                most: Size::new(110.0, 30.0),
+            }],
+        );
+        refused_each_time(
+            "a plan that is not its part's",
+            &not_its_parts,
+            &one,
+            &[Differs::InShape, Differs::InShape],
+        );
+        // The same frame with the padding it declares is committed, the
+        // second time as the first.
+        let pads = vec![Stage::new(Level::Preferred, in_a_button_that_pads(10.0))];
+        let plan = choose_attached(&pads, &renderer, window, &attachment).expect("its own plan");
+        let faults = Faults::refusing();
+        let mut content: Element<'static, ()> = widget::space().into();
+        let mut tree = Tree::empty();
+        let first = plan.commit_recording(&pads, &renderer, &mut content, &mut tree, &faults);
+        let again = plan.layout_committed(&renderer, &mut content, &mut tree, &faults);
+        let size = |node: Result<layout::Node, NoFit>| node.map(|node| node.size());
+        assert_eq!(size(first), Ok(Size::new(120.0, 40.0)));
+        assert_eq!(size(again), Ok(Size::new(120.0, 40.0)));
+    }
+
+    // What is laid out for a pop-up is its plan's size, so the size a
+    // pop-up compares with the bounds it stands in is the plan's own. The
+    // engine makes the bounds from the plan's size, so for a plan it made
+    // the two agree. The fields of an `AttachedPlan` are public, and one
+    // made by hand whose bounds are another size than its plan's, or no
+    // finite size, is refused: its panel would not fill the bounds it
+    // says it has.
+    #[test]
+    fn a_plan_made_by_hand_whose_bounds_are_not_its_plans_size_is_refused() {
+        let renderer = renderer();
+        let window = Rectangle::with_size(Size::new(400.0, 300.0));
+        let attachment =
+            Attachment::below(Rectangle::new(Point::new(0.0, 20.0), Size::new(20.0, 10.0)));
+        let stages = vec![Stage::new(Level::Preferred, box_child(120.0, 80.0))];
+        let commit = |plan: &AttachedPlan| {
+            let mut content: Element<'static, ()> = widget::space().into();
+            plan.commit(&stages, &renderer, &mut content, &mut Tree::empty())
+                .map(|node| node.bounds())
+        };
+        let made = choose_attached(&stages, &renderer, window, &attachment).expect("it fits");
+        assert_eq!(made.bounds.size(), made.stage.geometry.size);
+        assert_eq!(commit(&made), Ok(made.bounds));
+        let refused = Err(NoFit { attempted: 1 });
+        for (wider, higher) in [(10.0, 0.0), (-10.0, 0.0), (0.0, 10.0), (0.0, -10.0)] {
+            let mut by_hand = made.clone();
+            by_hand.bounds.width += wider;
+            by_hand.bounds.height += higher;
+            assert_eq!(commit(&by_hand), refused, "{wider} wider, {higher} higher");
+            // It is the comparison that refuses, and no widget: the
+            // panel is laid out in its plan's own size whatever the
+            // bounds say, so no part is said to lack room that its plan
+            // gave it.
+            let faults = Faults::refusing();
+            let mut content: Element<'static, ()> = widget::space().into();
+            let committed = by_hand
+                .commit_recording(
+                    &stages,
+                    &renderer,
+                    &mut content,
+                    &mut Tree::empty(),
+                    &faults,
+                )
+                .map(|node| node.bounds());
+            assert_eq!(committed, refused, "{wider} wider, {higher} higher");
+            assert_eq!(faults.all(), Vec::new(), "{wider} wider, {higher} higher");
+        }
+        // Moved, and the same size: committed where it says.
+        let mut moved = made.clone();
+        moved.bounds.x += 10.0;
+        assert_eq!(commit(&moved), Ok(moved.bounds));
+        // A plan of another size than the bounds, the bounds as made.
+        let mut larger = made.clone();
+        larger.stage.geometry.size.width = f32::INFINITY;
+        assert_eq!(commit(&larger), refused);
+        // Bounds with a length or a place that is not a number, or that
+        // has no end: no size is the same as one that is not a number,
+        // and a panel has to stand somewhere.
+        for which in ["width", "height", "x", "y"] {
+            for to in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let mut by_hand = made.clone();
+                let bounds = &mut by_hand.bounds;
+                match which {
+                    "width" => bounds.width = to,
+                    "height" => bounds.height = to,
+                    "x" => bounds.x = to,
+                    _ => bounds.y = to,
+                }
+                assert_eq!(commit(&by_hand), refused, "{which} {to}");
+            }
+        }
     }
 }
 

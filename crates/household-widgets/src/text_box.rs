@@ -68,6 +68,7 @@
 use std::cell::Cell;
 use std::ops::Deref;
 
+use crate::forward::InChild;
 use crate::history::{History, Run};
 
 use cosmic::Element;
@@ -422,7 +423,7 @@ impl<P: Clone> TextBox<P> {
     fn snapshot(&self) -> Snapshot {
         let text = self.content.text();
         let cursor = self.content.cursor();
-        let selecting = self.selecting(&text, cursor);
+        let selecting = self.selecting(cursor);
         Snapshot {
             text,
             cursor,
@@ -456,15 +457,23 @@ impl<P: Clone> TextBox<P> {
         });
     }
 
-    /// How the selection of `cursor` in `text` was made: by its ends, or a
+    /// The editor's lines with a newline between them, as it gives those it
+    /// has selected. In the text itself they can end otherwise: the editor
+    /// ends a line at a carriage return too, alone or beside a newline
+    fn lines_as_selected(&self) -> String {
+        let lines: Vec<_> = self.content.lines().map(|line| line.text).collect();
+        lines.join("\n")
+    }
+
+    /// How the selection of `cursor` was made: by its ends, or a
     /// double or triple click's
-    fn selecting(&self, text: &str, cursor: Cursor) -> Selecting {
+    fn selecting(&self, cursor: Cursor) -> Selecting {
         let (Some(anchor), Some(selected)) = (cursor.selection, self.content.selection()) else {
             return Selecting::Plain;
         };
-        let starts = line_starts(text);
-        let offset = |at: Position| starts[at.line.min(starts.len() - 1)] + at.column;
-        let (caret, anchor_at) = (offset(cursor.position), offset(anchor));
+        let text = self.lines_as_selected();
+        let starts = LineStarts::of(&text);
+        let (caret, anchor_at) = (starts.offset(cursor.position), starts.offset(anchor));
         if text.get(caret.min(anchor_at)..caret.max(anchor_at)) == Some(selected.as_str()) {
             return Selecting::Plain;
         }
@@ -484,7 +493,7 @@ impl<P: Clone> TextBox<P> {
     /// Where the selection begins, or the caret if there is none: what a
     /// Shift+click extends from
     fn selection_from(&self) -> Position {
-        let cursor = self.selection_ends(&self.content.text());
+        let cursor = self.selection_ends();
         cursor.selection.unwrap_or(cursor.position)
     }
 
@@ -492,7 +501,7 @@ impl<P: Clone> TextBox<P> {
     /// word or line selection (a double or triple click) by the point
     /// clicked, so its ends are found from the text it selects, which lies
     /// round that point and the caret
-    fn selection_ends(&self, text: &str) -> Cursor {
+    fn selection_ends(&self) -> Cursor {
         let cursor = self.content.cursor();
         let (Some(anchor), Some(selected)) = (cursor.selection, self.content.selection()) else {
             return Cursor {
@@ -500,9 +509,9 @@ impl<P: Clone> TextBox<P> {
                 selection: None,
             };
         };
-        let starts = line_starts(text);
-        let offset = |at: Position| starts[at.line.min(starts.len() - 1)] + at.column;
-        let (caret, anchor) = (offset(cursor.position), offset(anchor));
+        let text = self.lines_as_selected();
+        let starts = LineStarts::of(&text);
+        let (caret, anchor) = (starts.offset(cursor.position), starts.offset(anchor));
         let (low, high) = (caret.min(anchor), caret.max(anchor));
         // A plain selection: its ends are the caret and the anchor
         if text.get(low..high) == Some(selected.as_str()) {
@@ -523,16 +532,9 @@ impl<P: Clone> TextBox<P> {
         } else {
             (start, end)
         };
-        let position = |offset: usize| {
-            let line = starts.partition_point(|&start| start <= offset) - 1;
-            Position {
-                line,
-                column: offset - starts[line],
-            }
-        };
         Cursor {
-            position: position(caret),
-            selection: Some(position(anchor)),
+            position: starts.position(caret),
+            selection: Some(starts.position(anchor)),
         }
     }
 
@@ -553,11 +555,39 @@ impl<P: Clone> TextBox<P> {
     }
 }
 
-/// Where each line of `text` starts, in bytes
-fn line_starts(text: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-        .collect()
+/// Where the lines of a text start, in bytes, with a newline between them
+/// ([`TextBox::lines_as_selected`]). Every text has a first line,
+/// which starts at 0; `later` are the starts of the lines after it
+pub(crate) struct LineStarts {
+    later: Vec<usize>,
+}
+
+impl LineStarts {
+    pub(crate) fn of(text: &str) -> Self {
+        Self {
+            later: text.match_indices('\n').map(|(at, _)| at + 1).collect(),
+        }
+    }
+
+    /// Where `line` starts: the last of the starts up to it, so that a line
+    /// past the text's last is the last
+    fn start(&self, line: usize) -> usize {
+        self.later.iter().take(line).next_back().map_or(0, |&at| at)
+    }
+
+    /// The byte `at` stands before
+    pub(crate) fn offset(&self, at: Position) -> usize {
+        self.start(at.line) + at.column
+    }
+
+    /// The line and column of the byte `offset`
+    pub(crate) fn position(&self, offset: usize) -> Position {
+        let line = self.later.partition_point(|&start| start <= offset);
+        Position {
+            line,
+            column: offset - self.start(line),
+        }
+    }
 }
 
 /// The keys a text box adds to iced's (household rule 21c), and what each
@@ -784,8 +814,10 @@ impl<M> Frame<'_, M> {
     /// The tree a kept selection is drawn from, made or let go as the box
     /// is now
     fn keep(&self, tree: &mut Tree) {
-        let focused =
-            crate::kept::find::<EditorState>(&tree.children[0]).map(|editor| editor.is_focused());
+        let Some(content) = tree.children.first() else {
+            return;
+        };
+        let focused = crate::kept::find::<EditorState>(content).map(|editor| editor.is_focused());
         let state = tree.state.downcast_mut::<FrameState>();
         state.had_focus |= focused == Some(true);
         if !(self.selected && state.had_focus && focused == Some(false)) {
@@ -795,7 +827,7 @@ impl<M> Frame<'_, M> {
         if state
             .kept
             .as_ref()
-            .is_some_and(|kept| kept.tag == tree.children[0].tag)
+            .is_some_and(|kept| kept.tag == content.tag)
         {
             return;
         }
@@ -816,9 +848,7 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
         tree::State::new(FrameState::default())
     }
 
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
+    forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, size, size_hint, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 
     fn diff(&mut self, tree: &mut Tree) {
         tree.diff_children(std::slice::from_mut(&mut self.content));
@@ -830,14 +860,6 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
         }
     }
 
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
     fn layout(
         &mut self,
         tree: &mut Tree,
@@ -847,21 +869,9 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
         let node = self
             .content
             .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits);
+            .layout_in(&mut tree.children, renderer, limits);
         self.keep(tree);
         node
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &cosmic::Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -887,8 +897,8 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
             _ => false,
         };
         if !extends {
-            self.content.as_widget_mut().update(
-                &mut tree.children[0],
+            self.content.as_widget_mut().update_in(
+                &mut tree.children,
                 event,
                 layout,
                 cursor,
@@ -903,8 +913,8 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
         // The editor's own click first, then Extend, if it acted on it
         let mut messages = Vec::new();
         let mut own = Shell::new(&mut messages);
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -934,77 +944,20 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let draw = |tree: &Tree, renderer: &mut cosmic::Renderer| {
-            self.content
-                .as_widget()
-                .draw(tree, renderer, theme, style, layout, cursor, viewport);
-        };
+        let content = self.content.as_widget();
         match &tree.state.downcast_ref::<FrameState>().kept {
             Some(kept) => crate::kept::drawn(cursor.is_over(layout.bounds()), || {
-                draw(kept, renderer);
+                content.draw(kept, renderer, theme, style, layout, cursor, viewport);
             }),
-            None => draw(&tree.children[0], renderer),
+            None => content.draw_in(
+                &tree.children,
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            ),
         }
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &cosmic::Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &cosmic::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, M, cosmic::Theme, cosmic::Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
-    }
-
-    fn drag_destinations(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        renderer: &cosmic::Renderer,
-        dnd_rectangles: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
-    ) {
-        self.content.as_widget().drag_destinations(
-            &tree.children[0],
-            layout,
-            renderer,
-            dnd_rectangles,
-        );
-    }
-
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }

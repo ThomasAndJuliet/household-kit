@@ -8,9 +8,10 @@
 //! the keyboard), in both forms the engine chooses from the titles' widths.
 
 use super::*;
-use crate::menu::{Menu, MenuItem, MenuStyle};
+use crate::menu::{Menu, MenuItem};
 use crate::menu_surface::row_key;
 use crate::popup::{FocusProbe, Panel};
+use crate::test_renderer::renderer;
 use crate::window::{UiEvent, WindowAction, WindowUi};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -38,14 +39,6 @@ enum Message {
 }
 
 type Ev = UiEvent<Root, Message>;
-
-fn title_body(text: String) -> Element<'static, Toggle> {
-    native::text(text).size(14).into()
-}
-
-fn body(text: String) -> Element<'static, Ev> {
-    native::text(text).size(14).into()
-}
 
 fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
@@ -95,19 +88,18 @@ fn panels(window: &WindowUi<Root>) -> Vec<Panel<'_, Ev>> {
         return Vec::new();
     };
     let root = *request.root();
-    let mut panels =
-        crate::window::menu_surface(menu(root), MenuStyle { icon, body }, format!("{root:?}"))
-            .root_candidates(vec![AnchorCandidate::new(
-                Side::Below,
-                Alignment::StartBounded,
-            )])
-            .hover(request.on_hover_path(), request.hover_level())
-            .panels(
-                source(root),
-                request.path().to_vec(),
-                request.on_path(),
-                |m| m,
-            );
+    let mut panels = crate::window::menu_surface(menu(root), icon, format!("{root:?}"))
+        .root_candidates(vec![AnchorCandidate::new(
+            Side::Below,
+            Alignment::StartBounded,
+        )])
+        .hover(request.on_hover_path(), request.hover_level())
+        .panels(
+            source(root),
+            request.path().to_vec(),
+            request.on_path(),
+            |m| m,
+        );
     if let Some((previous, next)) = MenuBar::lateral(&MENUS, &request) {
         let first = panels.remove(0).lateral(previous, next);
         panels.insert(0, first);
@@ -139,7 +131,6 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
             .iter()
             .map(|root| (format!("{root:?}"), *root))
             .collect(),
-        title_body,
     )
     .open(open)
     .view(collapsed);
@@ -175,7 +166,7 @@ struct App {
 
 impl App {
     fn new(width: f32) -> Self {
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         let mut app = Self {
             window: WindowUi::new(),
             size: Size::new(width, 400.0),
@@ -597,28 +588,32 @@ fn f10_opens_the_first_menu_from_the_keyboard_and_closes_it() {
     assert_eq!(narrow.open(), Some(Root::All));
 }
 
-/// Pin (Standard density): a title is its text in 12 px at the sides and
-/// `space_l` (32) tall (was 27.6: 4 above and below its 19.6 line)
+/// Pin: a title is its text, in the Interface style,
+/// in 12 px at the sides, and a control tall (the Interface line and 12)
 #[test]
-fn pin_standard_density_title_geometry() {
-    let app = App::new(900.0);
-    let title = app.title(0);
-    let text = crate::menu::measured_width("File", 14.0, cosmic::font::default());
-    assert!((title.width - (text + 24.0)).abs() < 0.01, "{title:?}");
-    assert!((title.height - 32.0).abs() < 0.01, "{title:?}");
-}
-
-/// At Compact density a title is padded by the Compact steps: 8 at the sides,
-/// and it is `space_l` (24) tall
-#[test]
-fn a_title_follows_the_density() {
-    let compact = cosmic::cosmic_theme::Spacing::from(cosmic::cosmic_theme::Density::Compact);
-    let padding = title_padding(&compact);
-    assert_eq!((padding.top, padding.left), (0.0, 8.0));
-    assert_eq!(crate::spacing::control_height(&compact), 24.0);
-    assert_eq!(
-        title_padding(&cosmic::cosmic_theme::Spacing::default()).left,
-        12.0
+fn pin_title_geometry() {
+    use crate::text_style::TextStyle;
+    use crate::view::InterfaceSize;
+    let mut widths = Vec::new();
+    for (size, control) in [
+        (InterfaceSize::Fourteen, 32.0),
+        (InterfaceSize::Sixteen, 34.0),
+        (InterfaceSize::Eighteen, 36.0),
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let app = App::new(900.0);
+        let title = app.title(0);
+        let text = TextStyle::Interface.width_of("File");
+        assert!(
+            (title.width - (text + 24.0)).abs() < 0.01,
+            "{size:?}: {title:?}"
+        );
+        assert_eq!(title.height, control, "{size:?}: {title:?}");
+        widths.push(title.width);
+    }
+    assert!(
+        widths.is_sorted_by(|a, b| a < b),
+        "a larger size is a wider title: {widths:?}"
     );
 }
 
@@ -661,7 +656,7 @@ fn a_title_keeps_the_header_colour_of_the_plain_menu_root_class() {
             .class(class)
             .on_press(())
             .into();
-        let mut renderer = crate::test_fonts::renderer().expect("native renderer");
+        let mut renderer = renderer();
         let mut ui = UserInterface::build(
             button,
             Size::new(60.0, 40.0),
@@ -753,4 +748,16 @@ fn the_bar_changing_form_under_an_open_menu_closes_it() {
     assert!(narrow.surfaces().is_empty());
     assert!(narrow.visible(&Id::new("bar-all")).is_none());
     narrow.title(0);
+}
+
+#[test]
+fn the_neighbours_of_a_menu_go_round_the_bar() {
+    let round = |menus: &[u8], root| MenuBar::neighbours(menus, &root);
+    assert_eq!(round(&[1, 2, 3], 1), Some((3, 2)));
+    assert_eq!(round(&[1, 2, 3], 2), Some((1, 3)));
+    assert_eq!(round(&[1, 2, 3], 3), Some((2, 1)));
+    assert_eq!(round(&[1, 2], 2), Some((1, 1)));
+    assert_eq!(round(&[1], 1), Some((1, 1)), "alone, it is its own");
+    assert_eq!(round(&[1], 2), None, "not of the bar");
+    assert_eq!(round(&[], 1), None);
 }

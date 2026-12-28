@@ -83,14 +83,11 @@ pub fn split<'a, Message: 'a>(
 mod tests {
     use super::*;
     use crate::layout::{Stage, child, choose_stage, stages};
+    use crate::test_renderer::renderer;
     use cosmic::iced::advanced::layout;
     use cosmic::iced::advanced::widget::{Tree, Widget};
     use cosmic::iced::{Size, widget};
     use cosmic::{Renderer, Theme};
-
-    fn renderer() -> Renderer {
-        crate::test_fonts::renderer().expect("headless renderer")
-    }
 
     fn box_child(width: f32, height: f32) -> Child<'static, ()> {
         child(move |_| widget::Space::new().width(width).height(height).into())

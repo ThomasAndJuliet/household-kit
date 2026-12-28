@@ -34,11 +34,11 @@ const PLACEHOLDER: &str = "x";
 const STRUCK: usize = usize::MAX;
 const EPSILON: f32 = 0.01;
 
-/// Inline content in a text role: see the [module](super) documentation
+/// Inline content in a text style: see the [module](super) documentation
 #[derive(Clone, Debug)]
 pub struct InlineText<'a> {
     content: Held<'a>,
-    role: TextRole,
+    style: TextStyle,
     lines: Lines,
     width: Length,
     source: Option<(SourceId, u64)>,
@@ -66,22 +66,22 @@ impl std::ops::Deref for Held<'_> {
 /// once per revision, drawn from every view)
 pub fn inline_text_shared(
     content: std::rc::Rc<InlineContent>,
-    role: TextRole,
+    style: TextStyle,
 ) -> InlineText<'static> {
     InlineText {
         content: Held::Shared(content),
-        role,
+        style,
         lines: Lines::One,
         width: Length::Shrink,
         source: None,
     }
 }
 
-/// `content` set in `role`, on one line
-pub fn inline_text(content: &InlineContent, role: TextRole) -> InlineText<'_> {
+/// `content` set in `style`, on one line
+pub fn inline_text(content: &InlineContent, style: TextStyle) -> InlineText<'_> {
     InlineText {
         content: Held::Borrowed(content),
-        role,
+        style,
         lines: Lines::One,
         width: Length::Shrink,
         source: None,
@@ -117,9 +117,6 @@ pub struct InlineMetrics {
 
 impl<'a> InlineText<'a> {
     pub fn lines(mut self, lines: Lines) -> Self {
-        if let Lines::AtMost(n) = lines {
-            assert!(n >= 1, "an inline text takes at least one line");
-        }
         self.lines = lines;
         self
     }
@@ -150,12 +147,7 @@ impl<'a> InlineText<'a> {
         let natural = self.metrics(None).size.width;
         let floor = match self.lines {
             Lines::Unlimited => self.shaped_with(Some(0.0), Wrap::Word).metrics.size.width,
-            _ => width_of(
-                ELLIPSIS,
-                &attrs(self.role.typography().font),
-                self.role.typography(),
-            )
-            .ceil(),
+            _ => width_of(ELLIPSIS, &attrs(self.style.font()), self.style).ceil(),
         };
         floor.min(natural)
     }
@@ -218,19 +210,19 @@ impl<'a> InlineText<'a> {
         for run in self.content.runs() {
             (&run.src, &run.shown, run.look, &run.object, &run.link).hash(&mut hasher);
         }
-        (self.role, self.lines, width.map(f32::to_bits)).hash(&mut hasher);
+        (self.style, self.lines, width.map(f32::to_bits)).hash(&mut hasher);
         (wrap as u8).hash(&mut hasher);
         shaping_key(&mut hasher);
         let key = hasher.finish();
-        SHAPED.with(|cache| cache.borrow_mut().get_or(key, || self.shape(width, wrap)))
+        kept_or_made(&SHAPED, key, || self.shape(width, wrap))
     }
 
     /// The content shaped at `width`: formulas fitted, then shortened
     fn shape(&self, width: Option<f32>, wrap: Wrap) -> Shaped {
-        let ty = self.role.typography();
+        let ty = self.style;
         let limit = match self.lines {
             Lines::One => Some(1),
-            Lines::AtMost(n) => Some(usize::from(n)),
+            Lines::AtMost(n) => Some(usize::from(n.get())),
             Lines::Unlimited => None,
         };
         let shape_width = if wrap == Wrap::None { None } else { width };
@@ -262,12 +254,19 @@ impl<'a> InlineText<'a> {
 
     /// The content as spans of text with their attributes: formulas set at
     /// the maths size times their `fit`, a newline a space in one line
-    fn assemble(&self, ty: Type, fit: &[f32]) -> Assembly {
-        let base = attrs(ty.font);
-        let mono = attrs(cosmic::font::mono());
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::string_slice,
+            reason = "the content crate's types: what a range or a leaf is of"
+        )
+    )]
+    fn assemble(&self, ty: TextStyle, fit: &[f32]) -> Assembly {
+        let base = attrs(ty.font());
+        let mono = attrs(TextStyle::Monospace.font());
         let style = style();
-        let maths_size = ty.size * style.maths.scale;
-        let code_size = style.inline_code_size(ty.size);
+        let maths_size = ty.size() * style.maths.scale;
+        let code_size = style.inline_code_size(ty.size());
         let one_line = self.lines == Lines::One;
         let source = self.content.source();
         let shown = self.content.shown();
@@ -289,20 +288,21 @@ impl<'a> InlineText<'a> {
                             if !one_line {
                                 let extra = growth(&formula, ty, &style);
                                 if extra > 0.0 {
-                                    attrs = attrs.metrics(Metrics::new(ty.size, ty.line + extra));
+                                    attrs =
+                                        attrs.metrics(Metrics::new(ty.size(), ty.line() + extra));
                                 }
                             }
-                            assembly.push_formula(formula, attrs, run.src.clone());
+                            assembly.push_formula(formula, attrs, run.src.start);
                         }
                         // Its source as written, in the error tone
                         Err(_) => assembly.push_text(
                             &source[run.src.clone()],
                             mono.clone()
-                                .metrics(Metrics::new(code_size, ty.line))
+                                .metrics(Metrics::new(code_size, ty.line()))
                                 .color(cosmic::iced::advanced::graphics::text::to_color(
                                     error_color(),
                                 )),
-                            run.src.clone(),
+                            run.src.start,
                             true,
                             one_line,
                         ),
@@ -311,7 +311,7 @@ impl<'a> InlineText<'a> {
                 _ => {
                     let text = &shown[run.shown.clone()];
                     let linear = text == &source[run.src.clone()];
-                    assembly.push_text(text, look_attrs, run.src.clone(), linear, one_line);
+                    assembly.push_text(text, look_attrs, run.src.start, linear, one_line);
                 }
             }
         }
@@ -322,28 +322,55 @@ impl<'a> InlineText<'a> {
 
 /// How much taller a wrapped line is made for `formula`: twice the larger
 /// of how far it rises above `maths.rise` and drops below `maths.drop`
-fn growth(formula: &Set, ty: Type, style: &household_type::Style) -> f32 {
-    let above = formula.baseline - ty.size * style.maths.rise;
-    let below = (formula.height - formula.baseline) - ty.size * style.maths.drop;
+fn growth(formula: &Set, ty: TextStyle, style: &household_type::Style) -> f32 {
+    let above = formula.baseline - ty.size() * style.maths.rise;
+    let below = (formula.height - formula.baseline) - ty.size() * style.maths.drop;
     2.0 * above.max(below).max(0.0)
 }
 
+/// The weight of the words a source marks strong (`**so**`): that of the
+/// scale's emphasised styles, since the scale has two weights and no bold.
+/// In a box whose own style is emphasised they look as the words round them
+/// do. A formula in strong words is not changed: a bold letter in it is the
+/// maths font's own (`\mathbf`).
+fn strong() -> Weight {
+    attrs(TextStyle::InterfaceEmphasised.font()).weight
+}
+
+/// `run`, the attributes of a run its source marks strong, in the weight
+/// that says so ([`strong`]), unless the run is in the monospace.
+///
+/// The scale has one monospace style and no emphasised one, so whatever is
+/// in that font keeps the weight of the `Monospace` style: code, which its
+/// font tells from the words round it already, and every word of a box whose
+/// own style is `Monospace`. The toolkit loads its monospace in regular and
+/// bold only, so a semibold would be looked for among the desktop's fonts,
+/// and where none of them has it the run would be set in a face of another
+/// family, not a monospace.
+fn made_strong(run: Attrs<'static>) -> Attrs<'static> {
+    if run.family == attrs(TextStyle::Monospace.font()).family {
+        run
+    } else {
+        run.weight(strong())
+    }
+}
+
 /// A run's attributes. Links are drawn as text; `==mark==` and `<u>` are
-/// read but drawn plainly until the document boxes draw them (M3)
+/// read but drawn plainly until the document boxes draw them (M3).
 fn look(
     look: &Look,
     base: &Attrs<'static>,
     mono: &Attrs<'static>,
-    ty: Type,
+    ty: TextStyle,
     code_size: f32,
 ) -> Attrs<'static> {
     let mut attrs = if look.code || look.mono {
-        mono.clone().metrics(Metrics::new(code_size, ty.line))
+        mono.clone().metrics(Metrics::new(code_size, ty.line()))
     } else {
         base.clone()
     };
     if look.bold {
-        attrs = attrs.weight(Weight::BOLD);
+        attrs = made_strong(attrs);
     }
     if look.italic {
         attrs = attrs.style(cosmic_text::Style::Italic);
@@ -355,10 +382,15 @@ fn look(
 }
 
 /// The placeholder for `formula`: transparent, as wide as the formula
-fn formula_attrs(look: &Look, base: &Attrs<'static>, formula: &Set, ty: Type) -> Attrs<'static> {
+fn formula_attrs(
+    look: &Look,
+    base: &Attrs<'static>,
+    formula: &Set,
+    ty: TextStyle,
+) -> Attrs<'static> {
     let mut attrs = base.clone();
     if look.bold {
-        attrs = attrs.weight(Weight::BOLD);
+        attrs = made_strong(attrs);
     }
     if look.italic {
         attrs = attrs.style(cosmic_text::Style::Italic);
@@ -366,46 +398,46 @@ fn formula_attrs(look: &Look, base: &Attrs<'static>, formula: &Set, ty: Type) ->
     let placeholder = width_of(PLACEHOLDER, &attrs, ty);
     attrs
         .color(cosmic_text::Color::rgba(0, 0, 0, 0))
-        .letter_spacing((formula.width - placeholder) / ty.size)
+        .letter_spacing((formula.width - placeholder) / ty.size())
 }
 
 /// How wide `text` is set in `attrs` at `ty`'s size, as one line: for the
 /// ellipsis and the placeholder, kept by what they are set in
-fn width_of(text: &'static str, attrs: &Attrs<'static>, ty: Type) -> f32 {
+fn width_of(text: &'static str, attrs: &Attrs<'static>, ty: TextStyle) -> f32 {
     thread_local! {
         static WIDTHS: RefCell<ShapingCache<f32>> = RefCell::new(ShapingCache::new());
     }
     let mut hasher = std::hash::DefaultHasher::new();
     text.hash(&mut hasher);
     AttrsOwned::new(attrs).hash(&mut hasher);
-    (ty.size.to_bits(), ty.line.to_bits()).hash(&mut hasher);
+    (ty.size().to_bits(), ty.line().to_bits()).hash(&mut hasher);
     shaping_key(&mut hasher);
     let key = hasher.finish();
-    let width = WIDTHS.with(|widths| {
-        widths.borrow_mut().get_or(key, || {
-            let spans = [(0..text.len(), attrs.clone())];
-            shape_spans(
-                text,
-                &spans,
-                attrs,
-                Metrics::new(ty.size, ty.line),
-                None,
-                Wrap::None,
-            )
-            .layout_runs()
-            .map(|run| run.line_w)
-            .fold(0.0, f32::max)
-        })
+    let width = kept_or_made(&WIDTHS, key, || {
+        let spans = [(0..text.len(), attrs.clone())];
+        shape_spans(
+            text,
+            &spans,
+            attrs,
+            Metrics::new(ty.size(), ty.line()),
+            None,
+            Wrap::None,
+        )
+        .layout_runs()
+        .map(|run| run.line_w)
+        .fold(0.0, f32::max)
     });
     *width
 }
 
-/// A piece of the text shaped: its range in the text and in the source
+/// A piece of the text shaped
 #[derive(Clone, Debug)]
 struct Span {
     text: Range<usize>,
-    src: Range<usize>,
-    /// Its text is its source, byte for byte
+    /// Where its source starts
+    src: usize,
+    /// Its text goes with its source byte by byte, up to the start of its
+    /// last character: a separator there can be longer in the source
     linear: bool,
     attrs: Attrs<'static>,
 }
@@ -429,32 +461,42 @@ impl Assembly {
         &mut self,
         text: &str,
         attrs: Attrs<'static>,
-        src: Range<usize>,
+        mut src: usize,
         linear: bool,
         one_line: bool,
     ) {
         if text.is_empty() {
             return;
         }
-        let start = self.text.len();
-        // A newline is a space in one line; a carriage return always is,
-        // so that the text's lines are its newlines (same lengths)
-        for c in text.chars() {
-            match c {
-                '\n' if one_line => self.text.push(' '),
-                '\r' => self.text.push(' '),
-                c => self.text.push(c),
+        // The shaper ends a line at more than a newline. All of it is a
+        // newline here, or a space in one line, so that the text's lines are
+        // its newlines; a carriage return is always a space. A separator can
+        // be longer than what stands for it, so a span ends with it: within
+        // a span, the text and its source go byte by byte
+        for part in text.split_inclusive(is_separator) {
+            let start = self.text.len();
+            for c in part.chars() {
+                match c {
+                    '\r' => self.text.push(' '),
+                    c if c == '\n' || is_separator(c) => {
+                        self.text.push(if one_line { ' ' } else { '\n' });
+                    }
+                    c => self.text.push(c),
+                }
+            }
+            self.spans.push(Span {
+                text: start..self.text.len(),
+                src,
+                linear,
+                attrs: attrs.clone(),
+            });
+            if linear {
+                src += part.len();
             }
         }
-        self.spans.push(Span {
-            text: start..self.text.len(),
-            src,
-            linear,
-            attrs,
-        });
     }
 
-    fn push_formula(&mut self, formula: Arc<Set>, attrs: Attrs<'static>, src: Range<usize>) {
+    fn push_formula(&mut self, formula: Arc<Set>, attrs: Attrs<'static>, src: usize) {
         self.formulas.push(formula);
         self.formula_slots.push(self.slots - 1);
         let start = self.text.len();
@@ -467,7 +509,7 @@ impl Assembly {
         });
     }
 
-    fn shape(&self, ty: Type, width: Option<f32>, wrap: Wrap) -> Buffer {
+    fn shape(&self, ty: TextStyle, width: Option<f32>, wrap: Wrap) -> Buffer {
         let spans: Vec<_> = self
             .spans
             .iter()
@@ -476,8 +518,8 @@ impl Assembly {
         shape_spans(
             &self.text,
             &spans,
-            &attrs(ty.font),
-            Metrics::new(ty.size, ty.line),
+            &attrs(ty.font()),
+            Metrics::new(ty.size(), ty.line()),
             width,
             wrap,
         )
@@ -486,6 +528,13 @@ impl Assembly {
     /// The formulas' scales for one line, if one does not fit about the
     /// baseline: each made smaller by how much its ink overreaches (its
     /// clear margin may lie outside the line)
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::indexing_slicing,
+            reason = "the assembly's formulas: a formula and its slot are one record"
+        )
+    )]
     fn fit(&self, buffer: &Buffer, fit: &[f32]) -> Option<Vec<f32>> {
         let mut next: Vec<f32> = (0..self.slots)
             .map(|slot| fit.get(slot).copied().unwrap_or(1.0))
@@ -524,7 +573,7 @@ impl Assembly {
     fn shorten(
         &self,
         buffer: &Buffer,
-        ty: Type,
+        ty: TextStyle,
         limit: usize,
         width: f32,
         wrap: Wrap,
@@ -548,7 +597,6 @@ impl Assembly {
             Some(width)
         };
         // The last line kept starts here
-        let starts = line_starts(&self.text);
         let tail_start = if limit == 1 {
             0
         } else {
@@ -556,7 +604,9 @@ impl Assembly {
                 .layout_runs()
                 .nth(limit - 1)
                 .map(|run| {
-                    starts[run.line_i] + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0)
+                    let lines_before = self.text.split_inclusive('\n').take(run.line_i);
+                    let line = lines_before.map(str::len).sum::<usize>();
+                    line + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0)
                 })
                 .unwrap_or(0)
         };
@@ -575,7 +625,7 @@ impl Assembly {
             }
         }
         cuts.sort_by_key(|(at, _)| *at);
-        let ellipsis = width_of(ELLIPSIS, &attrs(ty.font), ty);
+        let ellipsis = width_of(ELLIPSIS, &attrs(ty.font()), ty);
         // The longest that fits with its ellipsis, then shorter while the
         // whole does not fit as shaped; at the narrowest, the ellipsis alone
         // (overflowing a width narrower than it)
@@ -594,13 +644,13 @@ impl Assembly {
                 .spans
                 .last()
                 .filter(|span| !span.text.is_empty() && short.formula_at(span).is_none())
-                .map_or_else(|| attrs(ty.font), |span| span.attrs.clone());
+                .map_or_else(|| attrs(ty.font()), |span| span.attrs.clone());
             let src = self.source_at(at);
             let start = short.text.len();
             short.text.push_str(ELLIPSIS);
             short.spans.push(Span {
                 text: start..short.text.len(),
-                src: src..src,
+                src,
                 linear: false,
                 attrs: attrs.metadata(0),
             });
@@ -621,9 +671,9 @@ impl Assembly {
         for span in &self.spans {
             if span.text.start <= at && at < span.text.end {
                 return if span.linear {
-                    span.src.start + (at - span.text.start)
+                    span.src + (at - span.text.start)
                 } else {
-                    span.src.start
+                    span.src
                 };
             }
         }
@@ -632,6 +682,13 @@ impl Assembly {
 
     /// The text in `range` (on character boundaries), its newlines spaces
     /// if `one_line`; formulas keep their numbers
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::string_slice,
+            reason = "the content crate's types: what a range or a leaf is of"
+        )
+    )]
     fn slice(&self, range: Range<usize>, one_line: bool) -> Assembly {
         let mut out = Assembly {
             formulas: self.formulas.clone(),
@@ -655,9 +712,9 @@ impl Assembly {
                 out.text.push_str(text);
             }
             let src = if span.linear {
-                span.src.start + (start - span.text.start)..span.src.start + (end - span.text.start)
+                span.src + (start - span.text.start)
             } else {
-                span.src.clone()
+                span.src
             };
             out.spans.push(Span {
                 text: at..out.text.len(),
@@ -675,19 +732,18 @@ impl Assembly {
         self.text.truncate(keep);
         self.spans.retain_mut(|span| {
             span.text.end = span.text.end.min(keep);
-            if span.linear {
-                span.src.end = span.src.start + span.text.len();
-            }
             !span.text.is_empty()
         });
     }
 }
 
-/// Where each of `text`'s lines starts
-fn line_starts(text: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-        .collect()
+/// The characters besides a newline and a carriage return at which the shaper
+/// ends a line: the other paragraph separators (class B) of Unicode's
+/// bidirectional algorithm, which it goes by. The class is restated here by
+/// hand: the test holds that each of these ends a line, not that no other
+/// does
+fn is_separator(c: char) -> bool {
+    matches!(c, '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')
 }
 
 /// Shaped content and where its formulas and strokes go, from the top
@@ -710,7 +766,7 @@ impl std::fmt::Debug for Shaped {
 }
 
 impl Shaped {
-    fn new(assembly: Assembly, buffer: Buffer, ty: Type, lost: Option<Range<usize>>) -> Self {
+    fn new(assembly: Assembly, buffer: Buffer, ty: TextStyle, lost: Option<Range<usize>>) -> Self {
         let mut lines = Vec::new();
         let mut width: f32 = 0.0;
         let mut formulas = Vec::new();
@@ -745,19 +801,23 @@ impl Shaped {
                 struck.push(strike(from, to, run.line_y, ty));
             }
         }
-        if lines.is_empty() {
-            lines.push(LineMetrics {
-                top: 0.0,
-                baseline: ty.line / 2.0,
-                ascent: ty.line / 2.0,
-                descent: ty.line / 2.0,
-            });
-        }
-        let first = lines[0];
-        let last = lines[lines.len() - 1];
+        let (count, first, last) = match (lines.first(), lines.last()) {
+            (Some(&first), Some(&last)) => (lines.len(), first, last),
+            // Nothing shaped is one line with nothing in it
+            _ => {
+                let middle = ty.line() / 2.0;
+                let line = LineMetrics {
+                    top: 0.0,
+                    baseline: middle,
+                    ascent: middle,
+                    descent: middle,
+                };
+                (1, line, line)
+            }
+        };
         let metrics = InlineMetrics {
             size: Size::new(width.ceil(), last.baseline + last.descent),
-            lines: lines.len(),
+            lines: count,
             first_line: first,
             last_line: last,
             lost,
@@ -774,10 +834,10 @@ impl Shaped {
 }
 
 /// A stroke through text from `from` to `to`, about half its x-height
-fn strike(from: f32, to: f32, baseline: f32, ty: Type) -> Rectangle {
-    let thickness = (ty.size / 14.0).max(1.0);
+fn strike(from: f32, to: f32, baseline: f32, ty: TextStyle) -> Rectangle {
+    let thickness = (ty.size() / 14.0).max(1.0);
     Rectangle::new(
-        Point::new(from, baseline - ty.size * 0.3 - thickness / 2.0),
+        Point::new(from, baseline - ty.size() * 0.3 - thickness / 2.0),
         Size::new(to - from, thickness),
     )
 }
@@ -924,4 +984,117 @@ pub(crate) fn a11y_text(
         f64::from(bounds.y + bounds.height),
     ));
     iced_accessibility::A11yTree::leaf(node, id.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::inline_text;
+    use super::*;
+
+    /// Code is told by its font, and a source that marks it strong adds
+    /// nothing to it: it is as wide as plain code and in the weight of the
+    /// `Monospace` style, where the words beside it that are marked strong
+    /// are in the scale's heavier one. The weight is read from the shaped
+    /// glyphs, which carry the weight that was asked for: the test fonts
+    /// have the monospace in regular only, so a width alone cannot tell.
+    ///
+    /// In a box whose own style is `Monospace` every word is in that font,
+    /// and the words marked strong keep its weight as code does.
+    #[test]
+    fn nothing_in_the_monospace_is_made_heavier() {
+        use crate::text_style::tests::WithInterfaceSize;
+        const CODE: &str = "diameter_bound";
+        let weights = |content: &InlineContent, style| {
+            let shaped = inline_text(content, style).shaped(None);
+            shaped
+                .buffer
+                .layout_runs()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_weight))
+                .collect::<Vec<_>>()
+        };
+        let plain = InlineContent::parse(&format!("`{CODE}`"));
+        let strong_code = InlineContent::parse(&format!("**`{CODE}`**"));
+        let strong_words = InlineContent::parse(&format!("**{CODE}**"));
+        let own = attrs(TextStyle::Monospace.font()).weight;
+        for size in crate::view::InterfaceSize::ALL {
+            let _size = WithInterfaceSize::set(size);
+            for style in [TextStyle::Interface, TextStyle::PageTitle] {
+                let set = |content| inline_text(content, style).metrics(None).size;
+                assert_eq!(set(&strong_code), set(&plain), "{style:?} at {size:?}");
+                for (content, wanted) in [
+                    (&plain, own),
+                    (&strong_code, own),
+                    (&strong_words, strong()),
+                ] {
+                    let found = weights(content, style);
+                    assert_eq!(found.len(), CODE.len());
+                    assert!(
+                        found.iter().all(|weight| *weight == wanted),
+                        "{style:?} at {size:?}: {found:?}, not {wanted:?}"
+                    );
+                }
+            }
+            for content in [&plain, &strong_code, &strong_words] {
+                let found = weights(content, TextStyle::Monospace);
+                assert_eq!(found, [own; CODE.len()], "a Monospace box at {size:?}");
+            }
+        }
+        assert_ne!(own, strong(), "the two weights are told apart");
+    }
+
+    /// The first and the last line of three, of one, and of nothing shaped,
+    /// which is one empty line
+    #[test]
+    fn a_text_has_a_first_and_a_last_line() {
+        let ty = TextStyle::Interface;
+        let metrics = |text| {
+            let content = InlineContent::literal(text);
+            inline_text(&content, ty)
+                .lines(Lines::Unlimited)
+                .metrics(None)
+        };
+        let three = metrics("a\nb\nc");
+        assert_eq!(three.lines, 3);
+        assert_eq!(three.first_line.top, 0.0);
+        assert_eq!(three.last_line.top, 2.0 * ty.line());
+        let one = metrics("a");
+        assert_eq!((one.lines, one.first_line), (1, one.last_line));
+        let buffer = Buffer::new_empty(Metrics::new(ty.size(), ty.line()));
+        let nothing = Shaped::new(Assembly::default(), buffer, ty, None).metrics;
+        assert_eq!((nothing.lines, nothing.first_line), (1, nothing.last_line));
+        assert_eq!(nothing.size, Size::new(0.0, ty.line()));
+    }
+
+    /// Whatever ends a line for the shaper ends it for the box: a text of
+    /// three lines is cut in its second where the second is cut, and in one
+    /// line what stood between them is a space
+    #[test]
+    fn a_text_is_shortened_alike_whatever_ends_its_lines() {
+        let ty = TextStyle::Interface;
+        let two = Lines::AtMost(std::num::NonZeroU16::new(2).expect("two lines"));
+        let second = InlineContent::literal("two words here\u{2026}");
+        let room = inline_text(&second, ty).metrics(None).size.width + 1.0;
+        let spaced = InlineContent::literal("\u{e9}n two words here three");
+        let one_line = inline_text(&spaced, ty).metrics(None).size.width;
+        for end in ["\n", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2029}"] {
+            let text = format!("\u{e9}n{end}two words here{end}three");
+            let content = InlineContent::literal(&text);
+            let whole = inline_text(&content, ty)
+                .lines(Lines::Unlimited)
+                .metrics(None);
+            assert_eq!((whole.lines, whole.lost), (3, None), "{end:?}");
+            let cut = inline_text(&content, ty).lines(two).metrics(Some(room));
+            assert_eq!(cut.lines, 2, "{end:?}");
+            let lost = cut.lost.and_then(|lost| text.get(lost));
+            assert_eq!(lost, Some(format!("{end}three").as_str()), "{end:?}");
+
+            let one = || inline_text(&content, ty).lines(Lines::One);
+            assert_eq!(one().metrics(None).size.width, one_line, "{end:?}");
+            for width in 5..one_line as usize {
+                let lost = one().metrics(Some(width as f32)).lost;
+                let lost = lost.and_then(|lost| text.get(lost));
+                assert!(lost.is_some(), "{end:?} at {width}");
+            }
+        }
+    }
 }

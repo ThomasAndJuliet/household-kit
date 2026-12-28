@@ -1,10 +1,90 @@
 # Household widgets declare their frames; they do not demand them (Juliet,
 # 29 Nov 2026). Only the frames module (src/frames.rs) asks iced's shell for
 # frames; every other widget asks through `frames::request` / `frames::redraw`
-# with a kind, so that the window's frame policy decides. The test stand-ins
-# for libcosmic's widgets are allowed by name in their tests.
+# with a kind, so that the window's frame policy decides. Each function of
+# that module that asks the shell is excepted by itself, with its reason
+# (`#[expect(clippy::disallowed_methods, reason = ..)]`), and so is the
+# `update` of each test stand-in for a widget of libcosmic's: this lint
+# holds the rules below as well, and an exception on a whole module or a
+# whole `impl` would let a text or a space written in it past.
+#
+# A measure is made in one place (`view`, "a measure has a name").
+# `Measure::named` is the one door; the kit's own measures are made in
+# `view::measures`, and each is excepted there by itself, with its reason
+# (`#[expect(clippy::disallowed_methods, reason = ..)]` on the constant):
+# this lint holds the rule of texts below as well, and an exception on the
+# whole module would let a text written in it past. An app copies the
+# entry into its own clippy.toml (the path is the one where `Measure` is
+# defined, `view::measure`; Clippy does not follow the re-export), keeps
+# its measures in one file (`measures.rs`), and writes the same exception
+# on each measure there.
+#
+# A text of the interface is made from a style (`text_style`, "A text has a
+# style, and the style says everything"): `TextStyle::text` is the one door.
+# A size, a line height, a font or a shaping written on a text anywhere else
+# is refused, and so are the toolkit's own presets (`text::body`,
+# `text::title1` and the rest), which return a text with all of these written
+# inside the toolkit. What these entries cannot see is said in
+# `text_style`'s list. The content boxes' code shapes for itself and writes nothing
+# on a text, so it needs no allowance. Where it is allowed the reason is
+# written at the place (`#[expect(clippy::disallowed_methods, reason = ..)]`),
+# and `text_style`'s list names every such place. An app copies the entries
+# for texts (`text::Text::…` and `widget::text::…`) into its own clippy.toml.
+#
+# A space is a step of the kit's one scale (`spacing`, "There is one scale,
+# and it is here"): the household apps have no density mode (Juliet, 27 Nov
+# 2026), so nothing here asks the theme for a space. The toolkit's steps
+# follow the desktop's Density setting, and every door to them is refused:
+# the functions `theme::spacing` and `config::interface_density`, the
+# theme's `spacing` field and its ten `space_…` methods, and the types
+# `Spacing` and `Density` where they are written as a type or imported. One
+# place in the kit is allowed one of them, and takes no space from it: the
+# sizes kept between layouts are kept under the theme's steps
+# (`layout_answers.rs`, `surroundings`). Two things these entries do not
+# see: a variant of `Density` written by its whole path in an expression
+# (`cosmic::cosmic_theme::Density::Compact`), since Clippy looks at a type
+# only where one is written as a type or imported; and a widget of the
+# toolkit's that takes the steps inside itself (`spacing`'s documentation
+# says what that means). They are in this crate's file because it is the
+# one crate of the workspace that depends on the toolkit.
 disallowed-methods = [
+    { path = "cosmic::theme::spacing", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic::config::interface_density", reason = "the household apps have no density mode: a tighter or roomier place is another spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_none", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_xxxs", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_xxs", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_xs", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_s", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_m", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_l", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_xl", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_xxl", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Theme::space_xxxl", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
+    { path = "iced_core::widget::text::Text::size", reason = "a text takes its size from its style: TextStyle::….text(..)" },
+    { path = "iced_core::widget::text::Text::line_height", reason = "a text takes its line from its style: TextStyle::….text(..)" },
+    { path = "iced_core::widget::text::Text::font", reason = "a text takes its font from its style: TextStyle::….text(..)" },
+    { path = "iced_core::widget::text::Text::font_maybe", reason = "a text takes its font from its style: TextStyle::….text(..)" },
+    { path = "iced_core::widget::text::Text::shaping", reason = "a text takes its shaping from its style: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::title1", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::title2", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::title3", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::title4", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::heading", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::caption_heading", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::body", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::caption", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "cosmic::widget::text::monotext", reason = "the toolkit's preset is off the scale: TextStyle::….text(..)" },
+    { path = "household_widgets::view::measure::Measure::named", reason = "a measure is made in the measures module only: use a named measure from it, or add one there" },
     { path = "iced_core::shell::Shell::request_redraw", reason = "ask through frames::redraw(shell, kind): the window's frame policy decides" },
     { path = "iced_core::shell::Shell::request_redraw_at", reason = "ask through frames::request(shell, kind, at): the window's frame policy decides" },
     { path = "iced_core::shell::Shell::replace_redraw_request", reason = "set aside other widgets' requests with frames::ignoring_requests" },
+]
+
+disallowed-types = [
+    { path = "cosmic_theme::Spacing", reason = "the toolkit's steps follow the desktop's density, and the kit has one scale: spacing::SPACE_… or a spacing::Kind" },
+    { path = "cosmic_theme::Density", reason = "the household apps have no density mode: a tighter or roomier place is another spacing::Kind" },
+]
+
+disallowed-fields = [
+    { path = "cosmic_theme::Theme::spacing", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
 ]

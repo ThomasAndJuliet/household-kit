@@ -1,0 +1,9 @@
+# Parts that say `share=shrinks` and no `floor`: page, frame, path, node
+# Composites	0
+# View: Settings	0
+# View: Composer	0
+# View: Conversation	0
+# View: Conversation lists	0
+# View: Left panel	0
+# View: Tab strip	0
+# View: Right panel	0

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-}
+use crate::test_renderer::renderer;
 
 #[test]
 fn invalid_query_constraints_never_produce_a_geometry_plan() {

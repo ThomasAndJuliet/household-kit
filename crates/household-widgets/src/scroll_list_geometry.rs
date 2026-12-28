@@ -172,6 +172,34 @@ pub struct Counts {
     pub passes: u64,
 }
 
+/// What the classes of item have learned from the items laid out, in two
+/// kinds that are kept apart because they are forgotten apart
+/// ([`Geometry::set_cross`]).
+#[derive(Debug, Default)]
+struct Learned {
+    /// For a class with a content estimate: the ratio of the room its
+    /// items took to the room their content was estimated to take. A
+    /// ratio carries no size, so it is as good a start under another
+    /// font, text size or spacing as under the one it was learned under,
+    /// and it is never forgotten.
+    shares: HashMap<EstimateClass, f32>,
+    /// What was learned as a length in pixels, which is right only under
+    /// the metrics and the surroundings it was laid out under.
+    in_pixels: InPixels,
+}
+
+/// The lengths in pixels the classes have learned. They are forgotten
+/// together, by putting an empty one in their place.
+#[derive(Debug, Default)]
+struct InPixels {
+    /// For a class with a fixed estimate: the extent its items had, their
+    /// gap aside.
+    heights: HashMap<EstimateClass, f32>,
+    /// The room each class of item takes around its content, from those
+    /// laid out whose content extent was told.
+    around: HashMap<EstimateClass, f32>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Geometry<K> {
     items: Vec<Item<K>>,
@@ -181,18 +209,17 @@ pub(crate) struct Geometry<K> {
     synced: Option<u64>,
     cross: f32,
     metrics: TextMetrics,
+    /// What the items were last laid out under, beside the cross size and
+    /// the metrics: everything else their extents depend on, as one number
+    /// (`set_cross`)
+    surroundings: u64,
     /// Where the first item's top is in the content: below the padding and
     /// the leading children, as last laid out
     pub lead: f32,
     /// Below the last item, to the content's end, as last laid out
     pub trail: f32,
-    /// What the estimate of each class is off by, as learned from those
-    /// laid out: a fixed estimate's whole extent; a content estimate's
-    /// share
-    learned: HashMap<EstimateClass, f32>,
-    /// The room each class of item takes around its content, as learned
-    /// from those laid out whose content extent was told
-    around: HashMap<EstimateClass, f32>,
+    /// What the classes have learned from the items laid out
+    learned: Learned,
     pub last: Option<Last<K>>,
     /// The place to keep through the layout under way
     pending: Option<Place<K>>,
@@ -225,10 +252,10 @@ impl<K> Default for Geometry<K> {
             synced: None,
             cross: 0.0,
             metrics: TextMetrics::default(),
+            surroundings: 0,
             lead: 0.0,
             trail: 0.0,
-            learned: HashMap::new(),
-            around: HashMap::new(),
+            learned: Learned::default(),
             last: None,
             pending: None,
             moved: 0.0,
@@ -531,9 +558,17 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     fn estimate_of(&self, item: &Item<K>) -> f32 {
         let size = self.metrics.size;
         let extent = match &item.estimate {
-            Estimate::Fixed { ems } => self.learned.get(&item.class).copied().unwrap_or(ems * size),
+            Estimate::Fixed { ems } => self
+                .learned
+                .in_pixels
+                .heights
+                .get(&item.class)
+                .copied()
+                .unwrap_or(ems * size),
             Estimate::Content { around, .. } if item.content.is_some() => {
                 let around = self
+                    .learned
+                    .in_pixels
                     .around
                     .get(&item.class)
                     .copied()
@@ -542,22 +577,53 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             }
             Estimate::Content { summary, around } => {
                 let content = self.metrics.estimate(summary, self.estimate_cross());
-                content * self.learned.get(&item.class).copied().unwrap_or(1.0) + around * size
+                content * self.learned.shares.get(&item.class).copied().unwrap_or(1.0)
+                    + around * size
             }
         };
         extent.max(1.0) + item.gap
     }
 
-    /// Lay the items out at cross size `cross` with `metrics`: when either changed,
-    /// each item takes the extent it had at that cross size if it was the one
-    /// before, else an estimate, until it is laid out again
-    pub fn set_cross(&mut self, cross: f32, metrics: TextMetrics) {
-        if cross == self.cross && metrics == self.metrics {
+    /// Lay the items out at cross size `cross`, with `metrics`, under
+    /// `surroundings`. When any of the three changed, each item takes an
+    /// estimate until it is laid out again; but where only the cross size
+    /// changed, and it is the one before, each takes the extent it had at
+    /// it.
+    ///
+    /// `surroundings` is everything else an item's extent depends on, as
+    /// one number: the fonts, the interface size, the renderer's own font
+    /// and text size, the theme's spacing (`layout::surroundings`, the
+    /// number a component's kept sizes are kept under). An item is a view
+    /// of the application's, so an extent measured under one of these says
+    /// nothing of its extent under another.
+    ///
+    /// So when the metrics or the surroundings changed, everything that
+    /// is a measurement in pixels is forgotten: each item's extent, the
+    /// one it had at the cross size before, and what the classes learned
+    /// in pixels ([`InPixels`]). What a class learned that carries no size,
+    /// its share ([`Learned::shares`]), is kept.
+    ///
+    /// An item out of view is then estimated afresh, at once and again
+    /// whenever it is next estimated (a change of the cross size, a new
+    /// revision of the item), until it is laid out:
+    ///
+    /// - one with a fixed estimate is the caller's estimate, in ems of the
+    ///   new metrics, until an item of its class is laid out; from then on
+    ///   it is estimated at what that class has learned since;
+    /// - one with a content estimate is its content estimated at the new
+    ///   metrics, times the share its class had learned before, which goes
+    ///   on being learned.
+    pub fn set_cross(&mut self, cross: f32, metrics: TextMetrics, surroundings: u64) {
+        if cross == self.cross && metrics == self.metrics && surroundings == self.surroundings {
             return;
         }
-        let refont = metrics != self.metrics;
+        let forget = metrics != self.metrics || surroundings != self.surroundings;
         self.cross = cross;
         self.metrics = metrics;
+        self.surroundings = surroundings;
+        if forget {
+            self.learned.in_pixels = InPixels::default();
+        }
         self.counts.passes += 1;
         for i in 0..self.items.len() {
             // Its content's extent was for the cross size before
@@ -567,7 +633,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                 continue;
             }
             let was = item.exact.then_some((item.cross, item.extent));
-            let back = item.previous.filter(|(at, _)| *at == cross && !refont);
+            let back = item.previous.filter(|(at, _)| *at == cross && !forget);
             let (extent, exact) = match back {
                 Some((_, extent)) => (extent, true),
                 None => {
@@ -576,7 +642,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                 }
             };
             let item = &mut self.items[i];
-            item.previous = if refont { None } else { was };
+            item.previous = if forget { None } else { was };
             item.extent = extent;
             item.exact = exact;
             item.cross = cross;
@@ -596,24 +662,27 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         }
         // What estimates of its class are off by
         let class = item.class;
-        let learned = match &item.estimate {
-            Estimate::Fixed { .. } => Some(extent - item.gap),
+        match &item.estimate {
+            Estimate::Fixed { .. } => {
+                self.learned
+                    .in_pixels
+                    .heights
+                    .insert(class, extent - item.gap);
+            }
             Estimate::Content { summary, around } => {
                 let content = self.metrics.estimate(summary, self.estimate_cross());
-                (content > 1.0).then(|| {
+                if content > 1.0 {
                     let ratio = ((extent - item.gap - around * size) / content).clamp(0.4, 2.5);
-                    let old = self.learned.get(&class).copied().unwrap_or(1.0);
-                    old + (ratio - old) * 0.2
-                })
+                    let old = self.learned.shares.get(&class).copied().unwrap_or(1.0);
+                    self.learned.shares.insert(class, old + (ratio - old) * 0.2);
+                }
             }
-        };
-        if let Some(learned) = learned {
-            self.learned.insert(class, learned);
         }
         if let (Some(content), Estimate::Content { .. }) = (item.content, &item.estimate) {
             let around = (extent - item.gap - content).max(0.0);
-            let old = self.around.get(&class).copied().unwrap_or(around);
-            self.around.insert(class, old + (around - old) * 0.3);
+            let known = &mut self.learned.in_pixels.around;
+            let old = known.get(&class).copied().unwrap_or(around);
+            known.insert(class, old + (around - old) * 0.3);
         }
         let item = &mut self.items[index];
         item.extent = extent;
@@ -769,6 +838,9 @@ mod tests {
     use super::super::estimate::{ContentSummary, Segment};
     use super::*;
 
+    /// What the items of these tests are laid out under (`set_cross`)
+    const UNDER: u64 = 1;
+
     fn spec(i: usize) -> ItemSpec<u64> {
         ItemSpec {
             key: i as u64,
@@ -816,7 +888,7 @@ mod tests {
     #[test]
     fn heights_change_one_item_at_a_time() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.sync(1, 5000, true, spec, |_| prose(400));
         let passes = geometry.counts.passes;
         let before = geometry.offset_of(4000);
@@ -841,7 +913,7 @@ mod tests {
     #[test]
     fn the_window_covers_a_screen_either_side() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.sync(1, 1000, true, spec, |_| prose(200));
         for i in 0..1000 {
             geometry.measured(i, 50.0);
@@ -858,7 +930,7 @@ mod tests {
     #[test]
     fn a_place_survives_items_above_changing() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.lead = 24.0;
         geometry.sync(1, 100, true, spec, |_| prose(200));
         for i in 0..100 {
@@ -885,7 +957,7 @@ mod tests {
     #[test]
     fn layouts_keep_the_place_unless_scrolled() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.sync(1, 100, true, spec, |_| prose(200));
         for i in 0..100 {
             geometry.measured(i, 60.0);
@@ -909,13 +981,13 @@ mod tests {
     #[test]
     fn going_back_to_a_cross_size_takes_its_extents_back() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.sync(1, 3, true, spec, |_| prose(2000));
         geometry.measured(0, 200.0);
-        geometry.set_cross(300.0, TextMetrics::default());
+        geometry.set_cross(300.0, TextMetrics::default(), UNDER);
         assert!(!geometry.item(0).exact);
         geometry.measured(0, 390.0);
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         assert!(geometry.item(0).exact);
         assert_eq!(geometry.item(0).extent, 200.0);
         geometry.set_cross(
@@ -924,14 +996,117 @@ mod tests {
                 size: 18.0,
                 ..TextMetrics::default()
             },
+            UNDER,
         );
         assert!(!geometry.item(0).exact, "a new font forgets them");
     }
 
     #[test]
+    fn extents_do_not_outlast_what_they_were_laid_out_under() {
+        let mut geometry = Geometry::default();
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+        geometry.sync(1, 3, true, spec, |_| prose(2000));
+        geometry.measured(0, 200.0);
+        geometry.set_cross(300.0, TextMetrics::default(), UNDER);
+        geometry.measured(0, 390.0);
+        // Another font, or another interface size: the extent at this
+        // cross size is forgotten, and so is the one at the size before
+        geometry.set_cross(300.0, TextMetrics::default(), UNDER + 1);
+        assert!(!geometry.item(0).exact);
+        // No item keeps a height: each is estimated again (with the share
+        // its class learned, which
+        // `a_learned_share_outlasts_a_change_of_metrics_and_of_surroundings`
+        // is about)
+        for i in 0..3 {
+            assert!(!geometry.item(i).exact, "item {i}");
+            assert_ne!(geometry.item(i).extent, 390.0, "item {i}");
+        }
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
+        assert!(!geometry.item(0).exact);
+        // Laid out again, it is kept as before
+        geometry.measured(0, 230.0);
+        geometry.set_cross(300.0, TextMetrics::default(), UNDER + 1);
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
+        assert!(geometry.item(0).exact);
+        assert_eq!(geometry.item(0).extent, 230.0);
+    }
+
+    // A content estimate's learned share carries no size: it is how much
+    // more or less room the class's items take than their content is
+    // estimated to. It is kept when the list's own metrics change (a
+    // reader's text size) and when the surroundings do, so an item out of
+    // view is estimated at the new metrics and the share learned before.
+    #[test]
+    fn a_learned_share_outlasts_a_change_of_metrics_and_of_surroundings() {
+        let larger = TextMetrics {
+            size: 18.0,
+            ..TextMetrics::default()
+        };
+        // What a list never laid out estimates an item at, gap aside
+        let fresh = |metrics: TextMetrics| {
+            let mut never = Geometry::default();
+            never.set_cross(600.0, metrics, UNDER);
+            never.sync(1, 3, true, spec, |_| prose(2000));
+            never.item(1).extent - 10.0
+        };
+        let mut geometry = Geometry::default();
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+        geometry.sync(1, 3, true, spec, |_| prose(2000));
+        // The first item is half as high again as its estimate
+        geometry.measured(0, fresh(TextMetrics::default()) * 1.5 + 10.0);
+        geometry.sync(
+            2,
+            3,
+            true,
+            |i| ItemSpec {
+                revision: 7,
+                ..spec(i)
+            },
+            |_| prose(2000),
+        );
+        let share = (geometry.item(1).extent - 10.0) / fresh(TextMetrics::default());
+        assert!(share > 1.05, "the class learned a share: {share}");
+        for (metrics, under) in [(larger, UNDER), (larger, UNDER + 1)] {
+            geometry.set_cross(600.0, metrics, under);
+            assert!(!geometry.item(1).exact);
+            let kept = (geometry.item(1).extent - 10.0) / fresh(metrics);
+            assert!((kept - share).abs() < 0.001, "{kept} against {share}");
+        }
+    }
+
+    // A fixed estimate's learned height is in pixels of what it was laid
+    // out under, and does not outlast it: an item out of view is the
+    // caller's estimate again.
+    #[test]
+    fn a_learned_height_does_not_outlast_what_it_was_laid_out_under() {
+        let closed = |i: usize| ItemSpec {
+            class: EstimateClass(2),
+            ..spec(i)
+        };
+        let larger = TextMetrics {
+            size: 18.0,
+            ..TextMetrics::default()
+        };
+        for (metrics, under, estimate) in [
+            (TextMetrics::default(), UNDER + 1, 30.0),
+            (larger, UNDER, 36.0),
+        ] {
+            let mut geometry = Geometry::default();
+            geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+            geometry.sync(1, 3, true, closed, |_| Estimate::Fixed { ems: 2.0 });
+            geometry.measured(0, 10.0 + 44.0);
+            geometry.set_cross(600.0, metrics, under);
+            for i in 0..3 {
+                assert!(!geometry.item(i).exact);
+                assert_eq!(geometry.item(i).extent, estimate + 10.0, "item {i}");
+            }
+        }
+    }
+
+    #[test]
     fn hidden_items_take_no_room_and_are_never_the_place() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         let hidden = |i: usize| ItemSpec {
             shown: i.is_multiple_of(2),
             ..spec(i)
@@ -948,7 +1123,7 @@ mod tests {
     #[test]
     fn fixed_estimates_learn_their_class_height() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         let closed = |i: usize| ItemSpec {
             class: EstimateClass(2),
             ..spec(i)
@@ -980,7 +1155,7 @@ mod tests {
     #[test]
     fn a_known_content_height_estimates_with_the_room_around_it() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.sync(1, 3, true, spec, |_| Estimate::Content {
             summary: ContentSummary::default(),
             around: 2.0,
@@ -990,6 +1165,34 @@ mod tests {
             geometry.item(1).extent,
             100.0 + 30.0 + 10.0,
             "content, two ems around it, the gap"
+        );
+    }
+
+    /// The room a class takes around its content is learned in pixels,
+    /// from an item laid out whose content's extent was told; like every
+    /// length in pixels it is forgotten when the surroundings change, and
+    /// the next estimate is the caller's room again
+    #[test]
+    fn the_learned_room_around_content_does_not_outlast_its_surroundings() {
+        let content = |_| Estimate::Content {
+            summary: ContentSummary::default(),
+            around: 2.0,
+        };
+        let mut geometry = Geometry::default();
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+        geometry.sync(1, 3, true, spec, content);
+        // Item 0 is laid out 50 round its content of 100 (and its gap)
+        geometry.content_extent_known(0, 100.0);
+        geometry.measured(0, 100.0 + 50.0 + 10.0);
+        geometry.content_extent_known(1, 100.0);
+        assert_eq!(geometry.item(1).extent, 100.0 + 50.0 + 10.0, "learned");
+        // Other surroundings: 50 was a length under the old ones
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
+        geometry.content_extent_known(2, 100.0);
+        assert_eq!(
+            geometry.item(2).extent,
+            100.0 + 30.0 + 10.0,
+            "the caller's two ems again"
         );
     }
 
@@ -1029,7 +1232,7 @@ mod tests {
     #[test]
     fn a_row_is_revealed_with_its_heading() {
         let mut geometry = Geometry::default();
-        geometry.set_cross(600.0, TextMetrics::default());
+        geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         geometry.sync(
             1,
             4,

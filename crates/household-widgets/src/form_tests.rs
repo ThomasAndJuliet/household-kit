@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::test_renderer::renderer;
+use cosmic::Element;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{Widget, layout as native_layout};
+use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Length, Size};
-use cosmic::{Element, Renderer};
-
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-}
+use cosmic::widget;
 
 fn path_input(id: widget::Id) -> Child<'static, String> {
     layout::child(move |_| {
@@ -85,4 +84,39 @@ fn the_stacked_form_can_request_a_mild_control() {
         Level::Mild
     );
     assert!(node.size().height > 32.0);
+}
+
+/// A field's label is in the Interface style: on that style's line at
+/// every interface size, and as wide as its words in that style where it
+/// stands over its control
+#[test]
+fn a_fields_label_is_in_the_interface_style() {
+    use crate::text_style::TextStyle;
+    let renderer = renderer();
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let mut form = fields(
+            vec![Field::new("Destination", path_input(widget::Id::unique()))],
+            112.0,
+        );
+        let mut tree = Tree::empty();
+        for (width, stage) in [(520.0, 0), (230.0, 1)] {
+            form.layout(
+                &mut tree,
+                &renderer,
+                &native_layout::Limits::new(Size::ZERO, Size::new(width, 400.0)),
+            );
+            let plan = form.selection().unwrap().as_ref().unwrap();
+            assert_eq!(plan.stage_index, stage);
+            let label = plan.geometry.children[0].geometry.children[0].geometry.size;
+            assert_eq!(label.height, TextStyle::Interface.line(), "{size:?}");
+            if stage == 1 {
+                assert_eq!(
+                    label.width,
+                    TextStyle::Interface.width_of("Destination"),
+                    "{size:?}"
+                );
+            }
+        }
+    }
 }

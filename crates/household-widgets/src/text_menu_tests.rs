@@ -3,6 +3,7 @@
 use super::*;
 use crate::Undoable;
 use crate::menu::Row;
+use crate::test_renderer::renderer;
 use std::rc::Rc;
 
 pub(crate) fn words() -> TextMenuWords {
@@ -170,15 +171,11 @@ fn real_native_targets_supply_the_policy_context() {
 #[test]
 fn real_targets_open_the_household_overlay_on_right_press() {
     use cosmic::iced::Point;
-    fn body(text: String) -> Element<'static, TextMenuCommand> {
-        cosmic::widget::text(text).into()
-    }
     fn exercise<W: Widget<(), Theme, Renderer> + TextMenuTarget<()>>(
         target: W,
         renderer: &Renderer,
     ) {
-        let mut menu =
-            text_menu(target, &words(), MenuStyle { icon, body }).window_id(window::Id::NONE);
+        let mut menu = text_menu(target, &words(), icon).window_id(window::Id::NONE);
         let mut tree = Tree::new(&menu as &dyn Widget<(), Theme, Renderer>);
         let viewport = Rectangle::with_size(Size::new(400.0, 300.0));
         let node = menu.layout(
@@ -210,7 +207,7 @@ fn real_targets_open_the_household_overlay_on_right_press() {
             .is_some()
         );
     }
-    let renderer = crate::test_fonts::renderer().expect("a headless renderer");
+    let renderer = renderer();
     exercise(
         cosmic::widget::text_input("", "value").on_input(|_| ()),
         &renderer,
@@ -387,14 +384,8 @@ impl Clipboard for Board {
         self.0 = Some(text);
     }
 }
-fn body(text: String) -> Element<'static, TextMenuCommand> {
-    cosmic::widget::text(text).into()
-}
-pub(crate) fn style() -> MenuStyle<TextMenuCommand> {
-    MenuStyle { icon, body }
-}
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("a headless renderer")
+pub(crate) fn style() -> crate::menu::FindIcon {
+    icon
 }
 const VIEWPORT: Rectangle = Rectangle {
     x: 0.0,
@@ -775,6 +766,30 @@ fn newly_restricted_target_rejects_a_previously_enabled_paste() {
     h.menu.read_only = true;
     h.choose(&renderer, &mut board, 2);
     assert!(h.event(&renderer, &mut board, redraw(), POINT).is_empty());
+}
+/// The menu was opened for content that is no longer there: a choice made in
+/// it is not carried out on the content made anew
+#[test]
+fn a_menu_goes_with_the_content_whose_tree_is_missing() {
+    let renderer = renderer();
+    let mut board = Board(Some("pasted".into()));
+    let target = cosmic::widget::text_input("", "one")
+        .on_input(Message::Input)
+        .on_paste(Message::Paste);
+    let mut h = Harness::target(target);
+    h.press(&renderer, &mut board);
+    assert!(
+        h.tree
+            .state
+            .downcast_ref::<State<Message>>()
+            .session
+            .is_open()
+    );
+    h.tree.children.clear();
+    h.menu.diff(&mut h.tree);
+    assert_eq!(h.tree.children.len(), 1, "the content's tree is made anew");
+    let state = h.tree.state.downcast_ref::<State<Message>>();
+    assert!(!state.session.is_open() && state.snapshot.is_none());
 }
 #[test]
 fn read_only_restriction_keeps_editor_callbacks_but_disables_mutation() {

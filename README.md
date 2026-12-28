@@ -6,7 +6,7 @@ Shared crates for the household's libcosmic apps (Terminal, Cerea, Lollypop, Dis
 
 One repository and one workspace, so the crates use each other by path at one revision and an app never pins two revisions of the household's code.
 
-- **The base crates** (`household-settings`, `household-tones`, `household-highlight`, `household-type`, `household-wait`) have no GUI and never depend on libcosmic or iced. Their CI job excludes the widgets crate, so it never builds libcosmic and stays fast.
+- **The base crates** (every crate but `household-widgets`) have no GUI and never depend on libcosmic or iced. Their CI job excludes the widgets crate, so it never builds libcosmic and stays fast.
 - **`household-widgets`** is the shared UI framework: the widgets more than one app draws, built on libcosmic (see [its README](crates/household-widgets/README.md)). It is the only crate that needs libcosmic, through the household fork, ThomasAndJuliet/libcosmic. It came from the former household-widgets repository, with its history.
 - **`household-shell`** is to come.
 
@@ -19,7 +19,9 @@ Apps depend on this repository's git URL for every crate, as in the next section
 | `household-highlight` | Code colours by token class (rule 25b): scope → class, and class → colour role. The parser is `household-content`'s `highlight`. |
 | `household-type` | How the rendered views set prose: the **Paper view** and the **Text view**, as the terminal's conversations set them. Fonts, sizes, line spacing, block spacing, indents, measure, code, maths and tables, as plain data, and a sample with where the terminal sets each line, for the apps' drift tests. |
 | `household-wait` | Waiting without freezing (rules 40–43). It covers tiers, deadlines, stalls, cancellation, keyed waits, debounce, coalescing, ordered queues, time slices and timings. |
-| `household-content` | The content model (Stage 2): Markdown with maths as source ranges. Maths recognition with its map back to the source, Cerea's analysis kept up to date edit by edit, the shown text of each leaf, document snapshots (streaming is an append), inline content for titles, anchors and annotations, RaTeX maths as SVG with the formula cache's rules, and syntect highlighting tokens. |
+| `household-content` | The content model: Markdown with maths as source ranges. Maths recognition with its map back to the source, Cerea's analysis kept up to date edit by edit, the shown text of each leaf, document snapshots (streaming is an append), inline content for titles, anchors and annotations, RaTeX maths as SVG with the formula cache's rules, and syntect highlighting tokens. |
+| `household-layout` | The layout engine, without a toolkit: given a tree of parts, a level and a room, where each part goes and whether it all fits. It draws and measures nothing; household-widgets is the host whose leaves are native views, and a chart can be another. |
+| `household-derive` | The derive of a view's values (`Value`). An app uses it through `household_widgets::view` and never depends on it. |
 
 ## The base crates do not depend on libcosmic or iced
 
@@ -47,8 +49,8 @@ Each app keeps a thin layer in its `ui` module that turns crate results into its
 - **Contrast in CI.** Each app's theme tests judge every text style (its colour, the colour behind it, its size in px and its weight) with `household_tones::passes_for(fg, bg, size, weight, TextUse::…)`. There is no flat threshold: the level comes from APCA's table by size and weight.
 - **Highlight.** `household_content::highlight::lines(code, lang)` gives each line's tokens with their classes (an app with its own parser passes each token's scope names, outermost first, to `household_highlight::class_of`). The app then turns `colour(class)` into a colour: `Fixed { light, dark }` by `is_dark(plate)`, and `Muted`, `LinkStrong`, `Added` and `Removed` from its own typography. `italic(class)` sets comments in italic.
 - **Settings.** The app calls the `Store` functions from a background task, never from `update` or `view` (they block). It turns `Store::watch`'s callback into a message.
-- **Independently presented spinners.** Enable `household-widgets/spinner-gpu` to generate the 16 px COSMIC spinner for a native surface. Call `busy::raster::frames(scale, ink)` on a worker thread and select the current pose with `busy::frame_index(elapsed)`. Keep the animation origin when the window changes focus and supply that window’s faded ink while it is unfocused. The presenter owns placement, clipping, compositor callbacks and suspension. A software presenter can draw the same pose with `busy::arc_at_frame`.
-- **Waits.** `let (id, events) = waits.start(spec, work);` then `Task::stream(events.map(Message::Wait))`, and in `update`, `waits.apply(event)`. The view reads `waits.get(id)` or `waits.showing()`. For `Tier::Spinner` it draws a 16 px spinner and the label. For `Tier::Bar` it draws the label, Cancel (the app's own Secondary button, if `cancellable`), a determinate bar from `fraction()` or a moving one, and `caption()` beneath. For `Tier::Person` it draws the label and Cancel. `Debounce::poke` and `Coalesce::push` give futures to run as `Task::future`.
+- **Independently presented spinners.** Enable `household-widgets/spinner-gpu` to generate the COSMIC spinner for a native surface. On the interface’s thread, take the mark of the spinner the window would show, `busy::spinner(style).mark()`, and hand it to a worker thread, which calls `busy::raster::frames(mark, scale, ink)`. The mark is made on the interface’s thread because its size follows the interface size (16 px across beside `Interface` text at 14), and that setting is kept for each thread: a mark made on the worker would be the one for 14 whatever the setting. Select the current pose with `busy::frame_index(elapsed)`. Keep the animation origin when the window changes focus and supply that window’s faded ink while it is unfocused. The presenter owns placement, clipping, compositor callbacks and suspension. A software presenter can draw the same pose with `busy::arc_at_frame`.
+- **Waits.** `let (id, events) = waits.start(spec, work);` then `Task::stream(events.map(Message::Wait))`, and in `update`, `waits.apply(event)`. The view reads `waits.get(id)` or `waits.showing()`. For `Tier::Spinner` it draws `busy::spinner(style)` for the label's own style, which sizes it to the label's letters (16 px beside `Interface` text at an interface size of 14), and the label. For `Tier::Bar` it draws the label, Cancel (the app's own Secondary button, if `cancellable`), a determinate bar from `fraction()` or a moving one, and `caption()` beneath. For `Tier::Person` it draws the label and Cancel. `Debounce::poke` and `Coalesce::push` give futures to run as `Task::future`.
 
 ## The crates in more detail
 
@@ -62,7 +64,7 @@ This is household-ui's `reference/household_settings.rs` at 514be8f (the 15 Oct 
 
 - `color`: `Srgb`, `Srgba`, `Oklab`, `Oklch`, hex parsing, and Ottosson's OKLab matrices.
 - `tones`: `SURFACE_LIGHTNESS`, `surface`, `over`, `text_tone`, `grey`, `dark_tone`, `MUTED_*`, `muted_accent`, `on_muted`, WCAG `luminance`/`contrast_ratio` (used only by `on_muted`), and `held_component`.
-- `roles`: `Role` (darkest … lightest) with `tone(mode)` and `mirrors()`, `hover(surface, wash)` for darkish, `Arrangement::{A, B}` with `role(surface)`, and `text_role(size, body)`.
+- `roles`: `Role` (darkest … lightest) with `mirrors()`, `FixedRole` (each of them but darkish, the ones with a colour of their own) with `tone(mode)`, `hover(surface, wash)` for darkish, `Arrangement::{A, B}` with `role(surface)`, and `text_role(size, body)`, a `FixedRole` too.
 - `apca`: `apca(text, bg)`, `apca_rgb8`, and `apca_over` for translucent text. It is tested against apca-w3's own test values: #888 on #fff is Lc 63.056469930209424, and #fff on #888 is −68.54146436644962.
 - `fonts`: `required_lc(size_px, weight)` and `level` read APCA's table sorted by font size. This is `byFontSize` in apca-w3's `data/LUT-GseriesMay28-2022.js`, Public Beta 0.1.7 (G), the table apcacontrast.com and ARC publish. It is interpolated linearly between size rows; a weight between columns takes the lighter one's. The result is monotonic in size, and in weight up to 700 (the table holds 800 and 900 back at small sizes). `font_lookup(lc)` ports `fontLookupAPCA`, the Lc-sorted table, for reference; it asks more at 14 and 15 px, so it is not used to judge. `required_lc_for(…, TextUse)` applies the README's notes for body, sub-fluent and spot text; a spot-only cell (777) asks Lc 30 of spot text. `max_lc` is Lc 90 above 24 px at weight 300 or more. `passes`/`passes_for` judge a style.
 
@@ -74,12 +76,12 @@ The table is the same in household-ui, Cerea's prose-render and cosmic-term's th
 
 ### household-content
 
-The source text is the document; everything else is derived from it and addressed into it by byte range. The design is the Stage 2 study (`content-boxes.md`, 18 Nov); this is its first step, M1. The boxes that shape and draw content are household-widgets' (M2, M3), not here.
+The source text is the document; everything else is derived from it and addressed into it by byte range. The boxes that shape and draw content are household-widgets', not here.
 
 - `maths`: Terminal PR 145's recognition (`\(…\)`, `\[…\]`, `$$…$$` and 26 bare environments including `cases`; a display formula's lines are joined so that Markdown never reads them, with a marker absent from the text for each line break). Every rewrite is recorded, so every range maps back to the bytes written, and the quotation marks and indent of a joined line are prefixes. It also says which lines start inside something (a fence, a formula, the lines a formula's opening mark looked through), which the incremental analysis needs.
 - `syntax`, `blocks`, `display`: Cerea's analysis (leaves, containers, inline elements), its re-parse a block at a time with the differential test, and each leaf's shown text with source offsets mapped to shown ones and back. Moved from Cerea, which uses them from here. A display formula on lines of its own is a leaf of its own.
 - `Dialect`: `Document` (Cerea: front matter, a line break in a paragraph a space, `<u>`, `<mark>`, `==…==`) and `Chat` (Terminal: line breaks kept, GitHub's blockquote tags, no front matter).
-- `document`: `Source`, `SourceRange`, `Edit` and `DocumentSnapshot` (parse, edit, append, blocks).
+- `document`: `Source`, `SourceRange`, `Edit` and `DocumentSnapshot` (parse, edit, append, blocks); an edit that is not in the text and on character boundaries is an `EditError`.
 - `inline`: `InlineContent` for titles and labels: the body's inline rules, block syntax as written (D2).
 - `anchor`: `Anchor` (with affinity) and `Annotations` (author and version ids) that follow edits.
 - `math`: RaTeX (the household's one pin) to SVG with its size and baseline, and `FormulaCache<T>`, the byte-bounded cache holding whatever the app makes of a formula (Terminal keeps an iced handle in it).
@@ -145,6 +147,35 @@ cargo test --workspace --exclude household-widgets --locked
 ```
 
 CI (`.github/workflows/ci.yml`) runs those in its `check` job, and in a second job, `widgets`, runs Clippy and the tests of `household-widgets` (see its README). It needs no secrets. Pushes and pull requests from this repository run on the household's own runner; pull requests from forks run on GitHub-hosted runners with a read-only token.
+
+## No panic paths
+
+Juliet's rule: "this is a user application - we should not be paining at all" (panicking). The code an app runs has no path that panics: a number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on. Tests may panic, since a panic there is a failing test.
+
+Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the same in each: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `indexing_slicing` and `string_slice`. They cannot be said once for the workspace in `Cargo.toml`: Clippy's settings that leave tests out do not cover `unreachable`, `todo` or `string_slice`, nor a helper function in `tests/`. **A new crate copies the attribute**, and `household-widgets/tests/lints.rs` fails while a crate is without it, or has another list or another condition.
+
+- **What holds them** is Clippy on the library built without `cfg(test)`. `--all-targets` includes that build, so CI's two Clippy commands do.
+- **A new file is held from its first line**, except one below a module that has an exception; and new code in an old file is held too, except in an item or a module that has one.
+- **Code that does not pass yet says so where it stands**, with an `expect` naming only the lints it fails and, as its reason, what cures it: the stage of the work, or the type, that will give its data the shape it lacks. It stands at the items that fail, where they can be named one by one; it stands at the module only where the failing sites run through most of it, so that naming them would name the module. A module inside an excepted one that passes denies the lints again at its own `mod` line, since the outer exception covers it too.
+- **Every exception is in one list**, `EXCEPTED` in `household-widgets/tests/lints.rs`: the module or item, its lints and what cures it. The test reads the sources of every crate and fails if one of the lints is allowed, expected or set to warn anywhere that the list does not say, or if an exception in the list is gone. The list only shrinks: once the code passes, its `expect` is itself an error. Do not add to it.
+- **What nothing holds**, and whoever changes the code has to look for: a new site of an excepted lint inside the module or item that has the exception; a lint allowed by a name it had before (Clippy's own warning of the old name is an error in CI only); an `allow` in what a macro from outside the workspace expands to, a derive's included, which is in no source the test reads.
+- **A wrapper's hook takes its content's tree through `InChild`** (`household-widgets/src/forward.rs`), never as `tree.children[0]`: that a missing tree means nothing to do is said there once. A `diff` written by hand makes a missing one anew, with `diff_in` of the same file.
+- **What the lints do not see**, and a reader must: `assert!`, a `RefCell` borrowed twice, arithmetic that overflows, `clamp` with its ends crossed, `Vec::insert` and `remove`, a range given to `VecDeque::drain`, adding to an `Instant`, `Duration::mul_f32` and its like, a division of integers, a tree's state downcast (`tree.state.downcast_ref`) where the tree was made for a widget of another kind.
+
+**Known and open.** What an app can do today that panics, and that no lint sees. An entry goes when its stage comes; "debug" is a `debug_assert!`, which a release build leaves out.
+
+| Where (`household-widgets`, unless named) | What an app does | Stage |
+|---|---|---|
+| `scroll_list.rs`, `items` | reads the same `ListState` in its `spec` or `estimate` closure, which runs with the state borrowed | the list's redesign |
+| `scroll_list.rs`, the list's `layout` | reads the same `ListState` in a child's own `layout` | the list's redesign |
+| `scroll_list.rs`, `leading` and `items`; `scroll_list_geometry.rs`, `sync` | adds a leading child after the items, or two runs of items; gives two items one key (debug) | the list's redesign |
+| `dropdown.rs`, `disabled`; `menu.rs`, `item` | gives an empty reason for a disabled option or menu item | the menus' rebuild |
+| `panel_layout.rs`, `panel_forms` | collapses at `Level::Preferred` | the panels' rebuild |
+| `tabs.rs`, `Model::new`, `select` and `strip` | gives no tabs, selects one past the last, or gives a least viewport that is negative or not finite | the tab strip's rebuild |
+| `tab_strip.rs`, `close_control`; `new` | gives a width that is not finite and above 0; gives tabs that are not the model's, in its order (debug) | the tab strip's rebuild |
+| `window.rs`, `mount` and `queue` | provides panels with no chain open, puts a trigger outside every window root or under a root of another type (debug) | the menus' rebuild as attached surfaces |
+| `household-settings`, `Store::get` and `source` | asks for a name that is no shared key (debug) | none yet |
+| `household-wait`, `Debounce::poke` and `Coalesce::push` | waits for a time within a millisecond of the last the clock can tell | the wait crate's own fix, with what becomes of a wait's processes |
 
 ## Licence
 

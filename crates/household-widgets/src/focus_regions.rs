@@ -4,6 +4,7 @@
 //! The native tree determines which configured controls exist after responsive
 //! layout. Navigation itself is shared with other lists; this wrapper only
 //! maps its results to native focus operations.
+use crate::forward::InChild;
 use crate::list_navigation::{Axis, Direction, Entry, Navigation};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -83,6 +84,13 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
         tree::State::new(State::default())
     }
     forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations);
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::indexing_slicing,
+            reason = "the keyed items of the list's design: a group is a record with a key"
+        )
+    )]
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -106,7 +114,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
         let mut probe = Probe::default();
         self.content
             .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, &mut probe);
+            .operate_in(&mut tree.children, layout, renderer, &mut probe);
         let state = tree.state.downcast_mut::<State>();
         state
             .groups
@@ -157,15 +165,15 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                         .or_else(|| state.groups[index].navigate(Direction::First).cloned())
                 {
                     let mut focus = operation::focusable::focus::<()>(id.clone());
-                    self.content.as_widget_mut().operate(
-                        &mut tree.children[0],
+                    self.content.as_widget_mut().operate_in(
+                        &mut tree.children,
                         layout,
                         renderer,
                         &mut focus,
                     );
                     let mut show = crate::popup::show_keyboard_target(id.clone(), true);
-                    self.content.as_widget_mut().operate(
-                        &mut tree.children[0],
+                    self.content.as_widget_mut().operate_in(
+                        &mut tree.children,
                         layout,
                         renderer,
                         &mut show,
@@ -221,8 +229,8 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             }
         }
         if destination.is_none() {
-            self.content.as_widget_mut().update(
-                &mut tree.children[0],
+            self.content.as_widget_mut().update_in(
+                &mut tree.children,
                 event,
                 layout,
                 cursor,
@@ -287,24 +295,24 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             state.owned = (id != self.editor).then(|| id.clone());
             if let Some(previous) = probe.focused {
                 let mut hide = crate::popup::show_keyboard_target(previous, false);
-                self.content.as_widget_mut().operate(
-                    &mut tree.children[0],
+                self.content.as_widget_mut().operate_in(
+                    &mut tree.children,
                     layout,
                     renderer,
                     &mut hide,
                 );
             }
             let mut focus = operation::focusable::focus::<()>(id.clone());
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
                 layout,
                 renderer,
                 &mut focus,
             );
             if id != self.editor {
                 let mut show = crate::popup::show_keyboard_target(id.clone(), true);
-                self.content.as_widget_mut().operate(
-                    &mut tree.children[0],
+                self.content.as_widget_mut().operate_in(
+                    &mut tree.children,
                     layout,
                     renderer,
                     &mut show,

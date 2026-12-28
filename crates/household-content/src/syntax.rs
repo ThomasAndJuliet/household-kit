@@ -174,6 +174,23 @@ pub struct Table {
 pub struct Mark {
     pub range: Range<usize>,
     pub reveal: Range<usize>,
+    pub of: MarkOf,
+}
+
+/// Whose markup a [`Mark`] is. What makes the mark says so, as `reveal` does
+/// not: an element that is the whole text (a title that is one code span) is
+/// as long as its block, and its marks are revealed over the same range as
+/// the block's own
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkOf {
+    /// The block's own: a heading's `## ` or underline, a code block's
+    /// fences, a rule's line, the spaces after a paragraph. Revealed while
+    /// the caret is anywhere in the leaf
+    Block,
+    /// Part of something in the text: `**`, a link's brackets and address,
+    /// an escape's backslash, a line break's spaces. Revealed while the caret
+    /// is in that element
+    Element,
 }
 
 /// An inline element
@@ -223,14 +240,46 @@ pub enum InlineKind {
     Subscript,
 }
 
+/// What an element is shown as in place of its text
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replacement<'a> {
+    /// The formula this LaTeX sets
+    Math(&'a str),
+    /// These words
+    Text(&'a str),
+    /// A checkbox, checked or not
+    Checkbox(bool),
+}
+
 impl InlineKind {
+    /// What the element is shown as while the caret is outside it; `None`
+    /// for one that is shown as its text less its markers
+    pub fn replacement(&self) -> Option<Replacement<'_>> {
+        match self {
+            Self::Math { latex, .. } => Some(Replacement::Math(latex)),
+            Self::Entity { text } => Some(Replacement::Text(text)),
+            Self::Task { checked } => Some(Replacement::Checkbox(*checked)),
+            Self::Emphasis
+            | Self::Strong
+            | Self::Strikethrough
+            | Self::Code
+            | Self::Link { .. }
+            | Self::Image { .. }
+            | Self::Escape
+            | Self::HardBreak
+            | Self::Html
+            | Self::Footnote
+            | Self::Underline
+            | Self::Highlight
+            | Self::Superscript
+            | Self::Subscript => None,
+        }
+    }
+
     /// Whether the element is shown as something else while the caret is
     /// outside it, rather than as its text less its markers
     pub fn is_replaced(&self) -> bool {
-        matches!(
-            self,
-            Self::Math { .. } | Self::Entity { .. } | Self::Task { .. }
-        )
+        self.replacement().is_some()
     }
 }
 
@@ -456,6 +505,7 @@ pub fn analyse_region_in(
                     .map(|m| Mark {
                         range: r(&m.range),
                         reveal: r(&m.reveal),
+                        of: m.of,
                     })
                     .filter(|m| !m.range.is_empty())
                     .collect(),
@@ -766,6 +816,7 @@ fn analyse_plain(
                 o.marks.push(Mark {
                     range: range.start..end,
                     reveal: range.start..end,
+                    of: MarkOf::Block,
                 });
                 leaves.push(finish(text, o, containers.clone(), end));
             }
@@ -838,6 +889,7 @@ fn analyse_plain(
                         o.marks.push(Mark {
                             range: gap,
                             reveal: element.clone(),
+                            of: MarkOf::Element,
                         });
                     }
                     if let InlineKind::Image { .. } = o.inlines[index].kind
@@ -894,6 +946,7 @@ fn analyse_plain(
                     o.marks.push(Mark {
                         range: gap,
                         reveal: range.clone(),
+                        of: MarkOf::Element,
                     });
                 }
                 o.cover(range.clone());
@@ -939,10 +992,12 @@ fn analyse_plain(
                     o.marks.push(Mark {
                         range: range.start..range.start + 2,
                         reveal: range.clone(),
+                        of: MarkOf::Element,
                     });
                     o.marks.push(Mark {
                         range: range.end - 1..range.end,
                         reveal: range.clone(),
+                        of: MarkOf::Element,
                     });
                 }
                 let kind = if footnote {
@@ -965,6 +1020,7 @@ fn analyse_plain(
                     o.marks.push(Mark {
                         range: range.start..newline,
                         reveal: range.clone(),
+                        of: MarkOf::Element,
                     });
                 }
                 o.inlines.push(Inline {
@@ -1125,11 +1181,13 @@ fn split_one(text: &str, leaf: &Leaf) -> Option<(Option<Leaf>, Leaf, Option<Leaf
                 .filter(|m| range.start <= m.range.start && m.range.end <= range.end)
                 .map(|m| Mark {
                     range: m.range.clone(),
-                    reveal: if m.reveal == leaf.range {
-                        range.clone()
-                    } else {
-                        m.reveal.clone()
+                    // The part is a block now, and shows its own marks
+                    // while the caret is anywhere in it
+                    reveal: match m.of {
+                        MarkOf::Block => range.clone(),
+                        MarkOf::Element => m.reveal.clone(),
                     },
+                    of: m.of,
                 })
                 .collect(),
             inlines: leaf
@@ -1211,10 +1269,12 @@ fn pair_tags(text: &str, leaf: &mut Leaf) {
         leaf.marks.push(Mark {
             range: o,
             reveal: whole.clone(),
+            of: MarkOf::Element,
         });
         leaf.marks.push(Mark {
             range: c,
             reveal: whole.clone(),
+            of: MarkOf::Element,
         });
         leaf.inlines.push(Inline {
             range: whole,
@@ -1292,10 +1352,12 @@ fn pair_highlights(text: &str, leaf: &mut Leaf) {
         leaf.marks.push(Mark {
             range: o..o + 2,
             reveal: whole.clone(),
+            of: MarkOf::Element,
         });
         leaf.marks.push(Mark {
             range: c..c + 2,
             reveal: whole.clone(),
+            of: MarkOf::Element,
         });
         leaf.inlines.push(Inline {
             range: whole,
@@ -1312,15 +1374,8 @@ fn open_inline<'a>(
     item_text: &mut bool,
     range: &Range<usize>,
 ) -> &'a mut Open {
-    if open.is_none() || *item_text {
-        if *item_text {
-            *item_text = false;
-        }
-        if open.is_none() {
-            *open = Some(Open::new(LeafKind::Paragraph, range.clone()));
-        }
-    }
-    open.as_mut().unwrap()
+    *item_text = false;
+    open.get_or_insert_with(|| Open::new(LeafKind::Paragraph, range.clone()))
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {
@@ -1406,6 +1461,12 @@ fn finish(text: &str, o: Open, containers: Vec<usize>, end: usize) -> Leaf {
         (kind, _, _, _) => kind.clone(),
     };
 
+    // Where a backslash that is not content is an escape's
+    let has_escapes = matches!(
+        kind,
+        LeafKind::Paragraph | LeafKind::Heading(_) | LeafKind::Table(_)
+    );
+
     let mut marks = o.marks;
     let mut prefixes = Vec::new();
     // What on each line is not content: before the line's first content, a
@@ -1419,7 +1480,13 @@ fn finish(text: &str, o: Open, containers: Vec<usize>, end: usize) -> Leaf {
             .map(|r| r.start.max(line)..r.end.min(line_stop))
             .filter(|r| r.start < r.end || r.start == line_stop)
             .collect();
-        let content_start = on_line.first().map(|r| r.start);
+        // An escape that starts a line's text: its backslash is the escape's
+        // mark, as one further along the line is, and no part of what stands
+        // before it (a container's marker, a heading's `# `)
+        let content_start = on_line.first().map(|r| {
+            let escaped = has_escapes && text[line..r.start].ends_with('\\');
+            r.start - usize::from(escaped)
+        });
         if let LeafKind::Heading(_) = kind
             && line > range.start
             && content_start.is_none()
@@ -1428,6 +1495,7 @@ fn finish(text: &str, o: Open, containers: Vec<usize>, end: usize) -> Leaf {
             marks.push(Mark {
                 range: line - 1..line_stop,
                 reveal: range.clone(),
+                of: MarkOf::Block,
             });
             if line_stop >= range.end {
                 break;
@@ -1459,31 +1527,35 @@ fn finish(text: &str, o: Open, containers: Vec<usize>, end: usize) -> Leaf {
         if prefix_end > line {
             prefixes.push(line..prefix_end);
         }
-        let rest: Vec<Range<usize>> = gaps(&(prefix_end..line_stop), &on_line);
-        for gap in rest {
+        let content = content_start.unwrap_or(line_stop).max(prefix_end);
+        let before = gaps(&(prefix_end..content), &[]);
+        let after = gaps(&(content..line_stop), &on_line);
+        for gap in before.into_iter().chain(after) {
             if marks
                 .iter()
                 .any(|m| m.range.start <= gap.start && m.range.end >= gap.end)
             {
                 continue;
             }
-            let reveal = match &kind {
-                LeafKind::Paragraph | LeafKind::Table(_) if text[gap.clone()].starts_with('\\') => {
-                    // An escape: its backslash
-                    marks.push(Mark {
-                        range: gap.start..gap.start + 1,
-                        reveal: gap.start..(gap.start + 2).min(range.end),
-                    });
-                    if gap.end > gap.start + 1 {
-                        prefixes.push(gap.start + 1..gap.end);
-                    }
-                    continue;
+            if has_escapes && text[gap.clone()].starts_with('\\') {
+                // An escape: its backslash
+                marks.push(Mark {
+                    range: gap.start..gap.start + 1,
+                    reveal: gap.start..(gap.start + 2).min(range.end),
+                    of: MarkOf::Element,
+                });
+                if gap.end > gap.start + 1 {
+                    prefixes.push(gap.start + 1..gap.end);
                 }
-                // Trailing spaces and the like show while the caret is in
-                // the leaf, so that it is drawn after them
-                _ => range.clone(),
-            };
-            marks.push(Mark { range: gap, reveal });
+                continue;
+            }
+            // A heading's `#`s, trailing spaces and the like show while the
+            // caret is in the leaf, so that it is drawn after them
+            marks.push(Mark {
+                range: gap,
+                reveal: range.clone(),
+                of: MarkOf::Block,
+            });
         }
         if line_stop >= range.end {
             break;
@@ -1841,6 +1913,22 @@ mod tests {
         assert_eq!(a.leaves[6].containers.len(), 2);
         let task = &a.leaves[4].inlines[0];
         assert_eq!(task.kind, InlineKind::Task { checked: false });
+    }
+
+    /// An escape that starts a line is an escape like any other: its
+    /// backslash a mark of its own, shown while the caret is at it, and not
+    /// part of the containers' markers before it, which are never shown
+    #[test]
+    fn an_escape_that_starts_a_line_is_a_mark() {
+        let text = "> - \\* a\n>   \\# b\n";
+        let a = analyse(text);
+        let leaf = &a.leaves[0];
+        assert_eq!(show(text, &leaf.prefixes), ["> - ", ">   "]);
+        let escapes: Vec<_> = (leaf.marks.iter())
+            .map(|m| (&text[m.range.clone()], &text[m.reveal.clone()], m.of))
+            .collect();
+        let element = MarkOf::Element;
+        assert_eq!(escapes, [("\\", "\\*", element), ("\\", "\\#", element)]);
     }
 
     #[test]

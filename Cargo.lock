@@ -1862,11 +1862,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "household-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "household-highlight"
 version = "0.1.0"
 dependencies = [
  "household-tones",
 ]
+
+[[package]]
+name = "household-layout"
+version = "0.1.0"
 
 [[package]]
 name = "household-settings"
@@ -1898,10 +1911,13 @@ name = "household-widgets"
 version = "0.1.0"
 dependencies = [
  "household-content",
+ "household-derive",
+ "household-layout",
  "household-tones",
  "household-type",
  "iced_accessibility",
  "libcosmic",
+ "syn 2.0.119",
  "zeroize",
 ]
 

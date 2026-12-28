@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Informational hover attached to a live native source.
-use crate::layout::{AnchorCandidate, Attachment, HoverRetained, Stage, commit_hover_retaining};
+use crate::forward::{InChild, diff_in};
+use crate::layout::{
+    Alignment, AnchorCandidate, Attachment, HoverRetained, Side, Stage, commit_hover_retaining,
+};
 use crate::popup::Anchors;
 use crate::popup::Ident;
 use crate::window::Owner;
@@ -25,22 +28,22 @@ pub fn card<'a, Message: 'a>(
 /// A readable lower bound for a wrapping explanation, capped by its natural width.
 pub const TEXT_MIN_WIDTH: f32 = 120.0;
 
-/// Prepare ordinary wrapping text. Emphasis changes the text weight; verbose
-/// is unsupported because plain text has no additional prepared detail.
+/// Prepare ordinary wrapping text, in the `Interface` style, which is an
+/// information card's in the design. Emphasis changes the style to
+/// `InterfaceEmphasised`; verbose is unsupported because plain text has no
+/// additional prepared detail.
 pub fn text_box<'a, Message: 'a>(
     text: String,
     instance: crate::layout::PresentationRequest,
     defaults: crate::layout::PresentationRequest,
 ) -> Result<crate::layout::Child<'a, Message>, crate::layout::UnsupportedPresentation> {
     text_box_with(text, instance, defaults, |text, emphasis| {
-        widget::text(text)
-            .font(if emphasis == crate::layout::Emphasis::Emphasised {
-                cosmic::font::semibold()
-            } else {
-                cosmic::font::default()
-            })
-            .wrapping(cosmic::iced::widget::text::Wrapping::WordOrGlyph)
-            .into()
+        let style = if emphasis == crate::layout::Emphasis::Emphasised {
+            crate::text_style::TextStyle::InterfaceEmphasised
+        } else {
+            crate::text_style::TextStyle::Interface
+        };
+        style.text(text).into()
     })
 }
 
@@ -236,10 +239,102 @@ pub(crate) fn hover_owned<'a, Message: 'a>(
     )
 }
 
-/// One prepared box of information for a legacy tooltip site, whose source
-/// has no declared identity: the tree retains one for it, renewed when
-/// `content_key` (a hash of what the box says) changes. The owner may be
-/// outside any window, in which case nothing shows.
+/// Where a tip may sit about its source: on `side` first, then on the
+/// opposite one. Every card is flush with its source and centred on it
+/// along its side, moved inward only as far as the window requires, which
+/// is the engine's one rule for a card (`household_layout::hover`) and not
+/// said here.
+///
+/// A tip is below its source, or above where below does not fit
+/// (`tip`): the household's default, which no call says. The sides a
+/// region wants instead (a rail's tips to the right, a bottom bar's above)
+/// are said by the legacy adapter's callers until one route gives them to
+/// every tip (`crate::tooltip`).
+pub(crate) fn tip_sides(side: Side) -> Vec<AnchorCandidate> {
+    let opposite = match side {
+        Side::Below => Side::Above,
+        Side::Above => Side::Below,
+        Side::Right => Side::Left,
+        Side::Left => Side::Right,
+    };
+    [side, opposite]
+        .into_iter()
+        .map(|side| AnchorCandidate::new(side, Alignment::CenterBounded))
+        .collect()
+}
+
+/// A tip: `words` about `target`, shown on the window's one information
+/// card while the pointer rests on the target (after the shared delay), or
+/// at once on Alt+H while a control inside the target has the keyboard's
+/// focus; Escape dismisses it. A target with no such control has its tip
+/// from the pointer alone. The card is the hover box every card of the
+/// window is: plain wrapping text in the `Interface` style, no wider than
+/// a tip is (`text_box`), below the target or above it where below does
+/// not fit (`tip_sides`).
+///
+/// This is the entry for a tip that is words said on a part of a view
+/// (`view::IntoPart::tooltip`, through `layout::Child::held`) and for a
+/// label's whole text while it is cut. The other route is the adapter for
+/// a tip an application or a component of the kit hands over as an element
+/// (`crate::tooltip`: a button's name, its whole label while that is cut).
+/// Both end in the one hover box (`retained_hover_box`). Nothing is kept
+/// here: which source the pointer is on, the delay and the card are the
+/// window's (`popup::Anchors`).
+///
+/// **Its identity is its place and its words.** A tip acts on nothing, so
+/// nothing has to find it again: the tree of widgets retains a source for
+/// it at its place, and the same place saying other words is another
+/// source, with its own delay (`popup::retained_source`).
+///
+/// **`words` of none is nothing now.** The target is wrapped in the same
+/// two widgets either way, so what is inside it keeps its state as a tip
+/// comes and goes, and a target that says nothing does not take the hover
+/// from whatever else is under the pointer (a tip of its holder's).
+///
+/// **`when`**, where given, is asked each time the tip would show: it
+/// shows only while that holds, and otherwise leaves the hover alone as a
+/// tip that says nothing does. A text gives the flag its layout sets
+/// while it is cut.
+///
+/// **Outside a window's owner nothing shows**: there is no card to show
+/// it on (`Owner::WindowIfAny`).
+pub(crate) fn tip<'a, Message: 'a>(
+    target: Element<'a, Message>,
+    words: Option<&str>,
+    when: Option<Rc<dyn Fn() -> bool + 'a>>,
+) -> Element<'a, Message> {
+    use std::hash::{Hash, Hasher};
+    let mut key = std::collections::hash_map::DefaultHasher::new();
+    words.hash(&mut key);
+    let said = words.and_then(|words| {
+        let request = crate::layout::PresentationRequest::default();
+        // Plain text has the one presentation every request with no wish
+        // resolves to; were it refused, the tip says nothing.
+        text_box(words.to_owned(), request, request).ok()
+    });
+    let (content, claims): (_, Option<Rc<dyn Fn() -> bool + 'a>>) = match said {
+        Some(content) => (content, when),
+        None => (
+            crate::layout::child(|_| widget::space().width(0).height(0).into())
+                .hidden_when(|_| true),
+            Some(Rc::new(|| false)),
+        ),
+    };
+    retained_hover_box(
+        key.finish(),
+        None,
+        target,
+        content,
+        tip_sides(Side::Below),
+        claims,
+    )
+}
+
+/// One prepared box of information for a source that has no declared
+/// identity (a tip, `tip`; a legacy tooltip site, `crate::tooltip`): the
+/// tree retains one for it, renewed when `content_key` (a hash of what the
+/// box says) changes. The owner may be outside any window, in which case
+/// nothing shows.
 ///
 /// `claims`, where given, says whether the box may take the hover now. A box
 /// that does not claim leaves the hover to whatever else is under the
@@ -254,7 +349,7 @@ pub(crate) fn retained_hover_box<'a, Message: 'a>(
     claims: Option<Rc<dyn Fn() -> bool + 'a>>,
 ) -> Element<'a, Message> {
     hover_with_preparation(
-        Owner::Legacy,
+        Owner::WindowIfAny,
         Ident::new(Id::unique()),
         Some((content_key, at)),
         target,
@@ -340,7 +435,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
         if tree.children.len() != 2 {
             tree.children = self.children();
         }
-        tree.children[0].diff(self.content.as_widget_mut());
+        diff_in(&mut tree.children, self.content.as_widget_mut());
         // Overlay layout reconciles the body against the newly committed
         // stage. Keep its child tree across view rebuilds.
         self.retained.clear();
@@ -357,14 +452,33 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if let Some(anchors) = self.owner.resolve() {
-            let source = self.source.get();
+        let source = self.source.get();
+        let before = self.owner.resolve().map(|anchors| {
             let was = anchors.hover_is_owner(&source);
+            let claims_before = anchors.pointer_claims();
+            (anchors, was, claims_before)
+        });
+        // The content has the event first, so that of sources inside one
+        // another the innermost under the pointer claims the hover, and
+        // the ones round it see that it did.
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        if let Some((anchors, was, claims_before)) = before {
             let claims = self.claims.as_ref().is_none_or(|claims| claims());
+            let claimed_inside = anchors.pointer_claims() != claims_before;
             // A redraw, layout or keystroke cannot let a stationary pointer take
             // ownership back from a deliberate keyboard target.
             if matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. })) {
                 if claims
+                    && !claimed_inside
                     && cursor.is_over(layout.bounds())
                     && cursor.position().is_some_and(|p| viewport.contains(p))
                 {
@@ -383,16 +497,6 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
             }
             anchors.update_timer(event, shell);
         }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
     }
     fn overlay<'b>(
         &'b mut self,
@@ -407,17 +511,20 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
         let claims = self.claims.as_ref().is_none_or(|claims| claims());
         if let Some(anchors) = anchors.as_ref().filter(|_| claims) {
             let mut focus = crate::popup::FocusProbe::default();
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
                 layout,
                 renderer,
                 &mut focus,
             );
             anchors.register_information(&source, focus.ids);
         }
-        let (target_tree, body_tree) = tree.children.split_at_mut(1);
+        // The target's tree, and the card's (see `children`)
+        let [target_tree, body_tree] = tree.children.as_mut_slice() else {
+            return None;
+        };
         let target = self.content.as_widget_mut().overlay(
-            &mut target_tree[0],
+            target_tree,
             layout,
             renderer,
             viewport,
@@ -433,7 +540,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
             prepare: self.prepare.as_deref(),
             candidates: &self.candidates,
             body: &mut self.body,
-            tree: &mut body_tree[0],
+            tree: body_tree,
             retained: &mut self.retained,
         }));
         Some(match target {
@@ -450,7 +557,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
     ) -> iced_accessibility::A11yTree {
         self.content
             .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
+            .a11y_nodes_in(layout, &tree.children, cursor)
     }
 }
 struct Card<'b, 'a, Message> {
@@ -534,12 +641,13 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Card<'_, 'a
 mod tests {
     use super::*;
     use crate::layout::{Alignment, Level, Side, child};
+    use crate::test_renderer::renderer;
     use cosmic::iced::runtime::{UserInterface, user_interface};
     use cosmic::iced::{Point, window};
 
     #[test]
     fn disabled_target_can_claim_hover_without_capturing_a_click() {
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let anchors = Anchors::default();
         let id = Id::unique();
         let target = cosmic::iced::widget::button(cosmic::iced::widget::text("Disabled"));
@@ -603,7 +711,7 @@ mod tests {
     #[test]
     fn a_box_that_does_not_claim_leaves_the_hover_alone() {
         let hover_of = |cut: bool| {
-            let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+            let mut renderer = renderer();
             let anchors = Anchors::default();
             let id = Id::unique();
             let flag = Rc::new(std::cell::Cell::new(cut));
@@ -659,7 +767,7 @@ mod tests {
 
     #[test]
     fn moving_between_sources_transfers_the_single_owner() {
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let anchors = Anchors::default();
         let first = Id::unique();
         let second = Id::unique();
@@ -716,7 +824,7 @@ mod tests {
 
     #[test]
     fn opening_the_source_suppresses_its_hover() {
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let anchors = Anchors::default();
         let id = Id::unique();
         let target = hover(
@@ -779,7 +887,7 @@ mod tests {
                 self.0 += 1;
             }
         }
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let anchors = Anchors::default();
         let id = Id::unique();
         let mut stages: Vec<Stage<'_, ()>> = Vec::new();
@@ -808,6 +916,7 @@ mod tests {
 mod text_presentation_tests {
     use super::*;
     use crate::layout::{Detail, Emphasis, PresentationRequest};
+    use crate::test_renderer::renderer;
 
     #[test]
     fn text_resolves_defaults_and_rejects_unprepared_detail() {
@@ -840,11 +949,54 @@ mod text_presentation_tests {
             .is_err()
         );
     }
+    /// A hover card's words are in the `Interface` style, emphasised where
+    /// that is asked, at every interface size: a card of one line is as
+    /// wide as its words are in the style and as high as the style's line
+    #[test]
+    fn a_cards_text_is_in_the_interface_style_at_every_interface_size() {
+        use crate::text_style::TextStyle;
+        use cosmic::iced::Size;
+        const WORDS: &str = "What this does";
+        let renderer = renderer();
+        for size in crate::view::InterfaceSize::ALL {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            for (emphasis, style) in [
+                (Emphasis::Normal, TextStyle::Interface),
+                (Emphasis::Emphasised, TextStyle::InterfaceEmphasised),
+            ] {
+                let card: crate::layout::Child<'_, ()> = text_box(
+                    WORDS.into(),
+                    PresentationRequest {
+                        emphasis: Some(emphasis),
+                        detail: None,
+                    },
+                    PresentationRequest::default(),
+                )
+                .unwrap();
+                let drawn = card
+                    .query_at(
+                        crate::layout::Level::Preferred,
+                        &renderer,
+                        Size::new(320.0, 500.0),
+                    )
+                    .unwrap()
+                    .size;
+                assert!(
+                    (drawn.width - style.width_of(WORDS)).abs() < 0.01,
+                    "{style:?} at {size:?}: {} wide, not {}",
+                    drawn.width,
+                    style.width_of(WORDS)
+                );
+                assert_eq!(drawn.height, style.line(), "{style:?} at {size:?}");
+            }
+        }
+    }
+
     #[test]
     fn wrapping_text_resolves_and_commits_the_same_narrow_geometry() {
         use cosmic::iced::Size;
         use cosmic::iced::advanced::{Widget, layout as native_layout, widget::Tree};
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         let content: crate::layout::Child<'_, ()> = text_box(
             "A full explanation with enough words to wrap into several lines at a narrow width."
                 .into(),
@@ -891,7 +1043,7 @@ mod text_presentation_tests {
     fn surface_preserves_nested_minimum_and_reserves_padding_and_shadow() {
         use cosmic::iced::Size;
         use cosmic::iced::advanced::{Widget, layout as native_layout, widget::Tree};
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let content: crate::layout::Child<'_, ()> = crate::layout::row_child(
             vec![
                 crate::layout::child(|_| widget::space().width(100).height(20).into())
@@ -954,6 +1106,7 @@ mod report_preparation_tests {
         self, Alignment, InformationId, InformationLoss, Level, LossKind, Side, SourceId,
         SourceReport,
     };
+    use crate::test_renderer::renderer;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -965,10 +1118,6 @@ mod report_preparation_tests {
         expected_revision: u64,
         full: &'static str,
         extra: &'static str,
-    }
-
-    fn renderer() -> Renderer {
-        crate::test_fonts::renderer().expect("headless renderer")
     }
 
     fn source_target(anchors: &Anchors, id: Id, snapshot: Snapshot) -> Element<'static, ()> {

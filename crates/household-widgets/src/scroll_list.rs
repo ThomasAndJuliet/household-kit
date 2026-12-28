@@ -37,6 +37,7 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::forward::InChild;
 use cosmic::iced::advanced::widget::operation::Scrollable;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -48,6 +49,10 @@ use cosmic::{Element, Renderer, Theme, widget};
 
 #[path = "scroll_list_estimate.rs"]
 mod estimate;
+#[cfg_attr(
+    not(test),
+    expect(clippy::indexing_slicing, reason = "the list's redesign")
+)]
 #[path = "scroll_list_geometry.rs"]
 mod geometry;
 
@@ -1056,7 +1061,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
         let commit = !crate::layout::is_speculative();
         let mut geometry = self.geometry.borrow_mut();
         if commit {
-            geometry.set_cross(inner, self.metrics);
+            geometry.set_cross(inner, self.metrics, crate::layout::surroundings(renderer));
         }
         let mut at = lead_pad;
         // Where the first item's start is: after the leading children
@@ -1604,7 +1609,7 @@ struct Anchored<'a, K, Message> {
 impl<K: Copy + Eq + Hash, Message> Anchored<'_, K, Message> {
     fn probe(
         &mut self,
-        tree: &mut Tree,
+        children: &mut [Tree],
         renderer: &Renderer,
         node: &layout::Node,
         scroll_to: Option<f32>,
@@ -1619,7 +1624,7 @@ impl<K: Copy + Eq + Hash, Message> Anchored<'_, K, Message> {
         };
         self.content
             .as_widget_mut()
-            .operate(tree, Layout::new(node), renderer, &mut probe);
+            .operate_in(children, Layout::new(node), renderer, &mut probe);
         probe.found
     }
 }
@@ -1655,8 +1660,8 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
                 self.geometry.borrow_mut().scrolling_up = true;
             }
         }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -1678,7 +1683,7 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
             return self
                 .content
                 .as_widget_mut()
-                .layout(&mut tree.children[0], renderer, limits);
+                .layout_in(&mut tree.children, renderer, limits);
         }
         let axis = self.axis;
         // Where the scrollable's start stands now, against the layout it had
@@ -1688,7 +1693,7 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
                 Size::new(last.bounds.0, last.bounds.1),
                 vec![layout::Node::new(Size::new(last.content.0, last.content.1))],
             );
-            self.probe(&mut tree.children[0], renderer, &node, None, false)
+            self.probe(&mut tree.children, renderer, &node, None, false)
                 .map(|(_, _, translation)| axis.of(translation))
         });
         // Whether the view stood at its end, decided against the layout it
@@ -1704,12 +1709,12 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
         let node = self
             .content
             .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits);
+            .layout_in(&mut tree.children, renderer, limits);
         // A list that follows its end is pinned to its new end in this same
         // layout, rather than by a task that may find it moved by then
         let snap_end = self.follow && was_at_end && !self.geometry.borrow().scrolling_up;
         let Some((bounds, content, translation)) =
-            self.probe(&mut tree.children[0], renderer, &node, None, snap_end)
+            self.probe(&mut tree.children, renderer, &node, None, snap_end)
         else {
             return node;
         };
@@ -1725,7 +1730,7 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
             let most = (axis.main(content.size()) - axis.main(bounds.size())).max(0.0);
             let target = target.clamp(0.0, most);
             if (target - offset).abs() > 0.5 {
-                self.probe(&mut tree.children[0], renderer, &node, Some(target), false);
+                self.probe(&mut tree.children, renderer, &node, Some(target), false);
                 self.geometry.borrow_mut().counts.kept += 1;
                 offset = target;
             }

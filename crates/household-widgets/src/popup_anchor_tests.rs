@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::{Level, child};
+use crate::test_renderer::renderer;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::{Point, window};
@@ -15,9 +16,6 @@ enum Message {
     Action,
 }
 
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-}
 fn redraw() -> Event {
     Event::Window(window::Event::RedrawRequested(std::time::Instant::now()))
 }

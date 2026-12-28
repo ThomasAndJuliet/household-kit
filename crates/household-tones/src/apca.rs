@@ -95,8 +95,15 @@ pub fn apca_rgb8(text: [u8; 3], background: [u8; 3]) -> f64 {
 }
 
 /// Lc of translucent `text` on `background`: blended first, in sRGB, each
-/// channel rounded to eight bits (apca-w3's `alphaBlend`)
+/// channel rounded to eight bits (apca-w3's `alphaBlend`). 0 where a channel
+/// or the alpha is not a finite number, as [`contrast`] answers for a
+/// luminance that is none
 pub fn apca_over(text: Srgba, background: Srgb) -> f64 {
+    let Srgba { r, g, b, a } = text;
+    let under = [background.r, background.g, background.b];
+    if [r, g, b, a].iter().chain(&under).any(|c| !c.is_finite()) {
+        return 0.0;
+    }
     let a = f64::from(text.a.clamp(0.0, 1.0));
     let blend = |t: f32, b: f32| {
         ((f64::from(b) * 255.0 * (1.0 - a) + f64::from(t) * 255.0 * a)
@@ -120,6 +127,34 @@ mod tests {
 
     fn rgb8(hex: u32) -> [u8; 3] {
         [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8]
+    }
+
+    /// Eight bits hold no NaN and no infinity, and rounding makes 255 of
+    /// either: they have to be refused before
+    #[test]
+    fn what_is_not_a_finite_number_has_no_contrast() {
+        let (black, white) = (Srgb::new(0.0, 0.0, 0.0), Srgb::new(1.0, 1.0, 1.0));
+        let on = |r, g, b, a, under| apca_over(Srgba { r, g, b, a }, under);
+        assert!(on(1.0, 1.0, 1.0, 1.0, black) < -100.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for (r, g, b, a) in [
+                (bad, 1.0, 1.0, 1.0),
+                (1.0, bad, 1.0, 1.0),
+                (1.0, 1.0, bad, 1.0),
+                (1.0, 1.0, 1.0, bad),
+                // Of no weight in the blend
+                (bad, 0.0, 0.0, 0.0),
+            ] {
+                assert_eq!(on(r, g, b, a, black), 0.0, "{r} {g} {b} {a}");
+            }
+            for under in [
+                Srgb { r: bad, ..white },
+                Srgb { g: bad, ..white },
+                Srgb { b: bad, ..white },
+            ] {
+                assert_eq!(on(0.0, 0.0, 0.0, 1.0, under), 0.0, "{under:?}");
+            }
+        }
     }
 
     /// apca-w3's test values (test/index.js, version 0.1.9): text, then

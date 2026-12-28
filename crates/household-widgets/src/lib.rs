@@ -4,8 +4,13 @@
 //! UI component code to prevent having to maintain multiple versions of the
 //! same code and having inconsistent UI" (Juliet, 24 Oct).
 //!
-//! - [`switch()`], [`switch_maybe`], [`toggler()`] and [`SwitchItem`]:
-//!   libcosmic's switch in the muted accent (household rule 6).
+//! - [`view`]: what an app writes its windows and panes with: components,
+//!   which are values, in rows, columns and scrollers whose kind decides
+//!   their spaces, and a list of stages of which the first that fits is
+//!   shown. [`layout`] is the module underneath, for the kit's own
+//!   components and for callers that hand a component a `layout::Child`.
+//! - [`switch()`], [`switch_maybe`] and [`toggler()`]: the switch, on in the
+//!   muted accent (household rule 6); [`SwitchItem`]: a settings row with it.
 //! - [`muted_colours`]: the muted accent of a theme, and what goes on it.
 //! - [`text_box`]: a text box that does what a text box does: [`TextBox`],
 //!   iced's text and caret with an undo history, its standard keys and
@@ -20,8 +25,15 @@
 //! - [`split_button`]: [`SplitButton`], a button's action joined to a menu
 //!   opener in one pill of the same look.
 //! - [`spacing`]: the padding system: each container has a kind, and the
-//!   kind decides its inset and the gap between its children, in COSMIC's
-//!   density-following steps. The widgets here use no pixel values for layout.
+//!   kind decides its inset and the gap between its children, in the steps
+//!   of the kit's one scale of space, which the module holds. The widgets
+//!   here write no other pixel values for layout.
+//! - [`surface`]: what a container of a kind paints in its own box (a
+//!   card's tone, corners and lines; a page's tone), a value in the table
+//!   of kinds that the part with the kind draws.
+//! - [`settings`]: the Settings components as parts of a view: a setting's
+//!   row, which arranges its label and its control by the room it has,
+//!   and a section, a heading over a card of rows.
 //! - [`dropdown`]: a dropdown whose list is the window's one menu chain.
 //! - [`outlined_list`]: rows in a form field with empty content and an error outline.
 //! - [`scroll_list`]: a scrollable list of boxes, optionally virtualised,
@@ -41,6 +53,27 @@
 //!
 //! Plain colour maths stays in household-kit's `household-tones`; this
 //! crate turns it into libcosmic's types.
+
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
+/// The README, so that its example is compiled with the documentation's.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
 
 #[macro_use]
 mod forward;
@@ -72,24 +105,44 @@ pub mod panel_header;
 pub mod panel_layout;
 pub mod panel_resize;
 pub mod panel_state;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::indexing_slicing,
+        reason = "the menus' rebuild as attached surfaces"
+    )
+)]
 pub mod popup;
 mod scroll;
 pub mod scroll_intent;
 pub mod scroll_list;
 pub mod segmented_control;
+pub mod settings;
 pub mod short_text_box;
 pub mod spacing;
+#[cfg(any(test, feature = "spec"))]
+pub mod spec;
 pub mod split_button;
+pub mod surface;
 mod switch;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::indexing_slicing,
+        reason = "the tab strip's rebuild as the kit's own"
+    )
+)]
 pub mod tab_strip;
 pub mod tabs;
 
 pub mod text_box;
 pub mod text_menu;
+mod text_style;
 mod tooltip;
+pub mod view;
 pub mod window;
 
-pub use button::{Button, ButtonLook, button_height};
+pub use button::{Button, ButtonLook};
 pub use history::{Turn, Undoable};
 pub use level::{LEVEL_CAP, Level};
 pub use look::Look;
@@ -117,8 +170,10 @@ mod panel_fixture_tests;
 mod short_text_box_tests;
 #[cfg(test)]
 mod switch_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "spec"))]
 pub(crate) mod test_fonts;
+#[cfg(test)]
+pub(crate) mod test_renderer;
 #[cfg(test)]
 mod text_box_tests;
 

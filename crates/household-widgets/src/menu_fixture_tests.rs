@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native component proof: the same host and row composition serve actions and
 //! choices, including an inline disclosure and an ordinary text input.
+use crate::test_renderer::renderer;
 use crate::{layout as engine, menu_parts as parts, popup};
 use cosmic::iced::advanced::{
     Layout, Widget, layout, mouse,
@@ -23,7 +24,9 @@ enum Message {
 }
 
 fn label(value: &str) -> Element<'static, Message> {
-    widget::text(value.to_owned()).size(14).into()
+    crate::text_style::TextStyle::Interface
+        .text(value.to_owned())
+        .into()
 }
 
 fn row(
@@ -116,10 +119,6 @@ fn stages(choices: bool, expanded: bool) -> Vec<engine::Stage<'static, Message>>
     )]
 }
 
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia")
-}
-
 fn frame(choices: bool, expanded: bool, submenu: bool, size: Size) -> Vec<u8> {
     let mut renderer = renderer();
     let theme = Theme::light();
@@ -163,11 +162,15 @@ fn frame(choices: bool, expanded: bool, submenu: bool, size: Size) -> Vec<u8> {
         );
     }
     let base: Element<'_, Message> =
-        widget::container(widget::text(if choices { "Choices" } else { "File" }).size(14))
-            .padding([20, 24])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+        widget::container(crate::text_style::TextStyle::Interface.text(if choices {
+            "Choices"
+        } else {
+            "File"
+        }))
+        .padding([20, 24])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
     let mut host = popup::host(base)
         .chain(chain)
         .on_dismiss(Message::Dismiss)

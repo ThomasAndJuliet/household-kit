@@ -12,7 +12,9 @@
 use std::ops::Range;
 
 use crate::Dialect;
-use crate::syntax::{Analysis, ContainerKind, InlineKind, Leaf, LeafKind};
+use crate::syntax::{
+    Analysis, ContainerKind, Inline, InlineKind, Leaf, LeafKind, MarkOf, Replacement,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -125,7 +127,7 @@ pub fn show_in(
     if paper && mode == Mode::Literate && matches!(leaf.kind, LeafKind::Heading(_)) {
         let mut plain = analysis.clone_leaf(index);
         // Hidden whatever the caret: revealed nowhere
-        for m in plain.marks.iter_mut().filter(|m| m.reveal == leaf.range) {
+        for m in plain.marks.iter_mut().filter(|m| m.of == MarkOf::Block) {
             m.reveal = usize::MAX..usize::MAX;
         }
         let one = Analysis {
@@ -417,10 +419,11 @@ fn inline_with(text: &str, leaf: &Leaf, caret: Option<usize>, base: Look, keep: 
     cuts.sort_unstable();
     cuts.dedup();
 
-    let replaced: Vec<&crate::syntax::Inline> = leaf
+    let replaced: Vec<(&Inline, Replacement<'_>)> = leaf
         .inlines
         .iter()
-        .filter(|i| i.kind.is_replaced() && !within(caret, &i.range))
+        .filter(|i| !within(caret, &i.range))
+        .filter_map(|i| Some((i, i.kind.replacement()?)))
         .collect();
     let segments = cuts.windows(2).map(|w| w[0]..w[1]);
     for seg in segments {
@@ -431,9 +434,9 @@ fn inline_with(text: &str, leaf: &Leaf, caret: Option<usize>, base: Look, keep: 
         {
             continue;
         }
-        if let Some(element) = replaced
+        if let Some((element, replacement)) = replaced
             .iter()
-            .find(|i| i.range.start <= seg.start && seg.end <= i.range.end)
+            .find(|(i, _)| i.range.start <= seg.start && seg.end <= i.range.end)
         {
             // Shown once, for its first segment
             if seg.start != element.range.start {
@@ -441,17 +444,16 @@ fn inline_with(text: &str, leaf: &Leaf, caret: Option<usize>, base: Look, keep: 
             }
             let start = shown.text.len();
             let look = looks_at(leaf, element.range.start, caret, base);
-            match &element.kind {
-                InlineKind::Entity { text: reads } => shown.text.push_str(reads),
-                InlineKind::Math { latex, .. } => {
-                    shown.objects.push((start, Object::Math(latex.clone())));
+            match *replacement {
+                Replacement::Text(reads) => shown.text.push_str(reads),
+                Replacement::Math(latex) => {
+                    shown.objects.push((start, Object::Math(latex.to_string())));
                     shown.text.push(OBJECT);
                 }
-                InlineKind::Task { checked } => {
-                    shown.objects.push((start, Object::Checkbox(*checked)));
+                Replacement::Checkbox(checked) => {
+                    shown.objects.push((start, Object::Checkbox(checked)));
                     shown.text.push(OBJECT);
                 }
-                _ => unreachable!(),
             }
             let range = start..shown.text.len();
             add_look(&mut shown, range.clone(), look);
@@ -818,6 +820,35 @@ mod tests {
         let active = shown_at(text, 0, Some(5));
         assert_eq!(active.text, "## Title");
         assert!(active.looks[0].1.markup && active.looks[0].1.heading == 2);
+    }
+
+    /// An escape's backslash in a heading shows with the caret at the
+    /// escape, as in a paragraph, in the Paper view too; the caret elsewhere
+    /// in the heading shows the heading's own marks and not the backslash.
+    /// So also where the escape stands right after the `# `
+    #[test]
+    fn an_escape_in_a_heading_shows_only_with_the_caret_at_it() {
+        for (text, away, at, plain, hashes, escape, both) in [
+            (
+                "# a \\* b",
+                8,
+                5,
+                "a * b",
+                "# a * b",
+                "a \\* b",
+                "# a \\* b",
+            ),
+            ("# \\* bc", 7, 3, "* bc", "# * bc", "\\* bc", "# \\* bc"),
+        ] {
+            let a = analyse(text);
+            let shown = |caret, paper| show_in(text, &a, 0, caret, Mode::Literate, paper).text;
+            assert_eq!(shown(None, false), plain);
+            assert_eq!(shown(Some(away), false), hashes);
+            assert_eq!(shown(Some(at), false), both);
+            assert_eq!(shown(None, true), plain);
+            assert_eq!(shown(Some(away), true), plain);
+            assert_eq!(shown(Some(at), true), escape);
+        }
     }
 
     #[test]

@@ -5,9 +5,11 @@
 //! explains itself. The same list can reveal additional choices in place.
 
 use super::*;
-use crate::menu::MenuStyle;
-use crate::menu_surface::{row_id, row_key};
+use crate::layout::Level;
+use crate::menu::Row;
+use crate::menu_surface::{more_key, row_id, row_key};
 use crate::popup::{FocusProbe, Panel};
+use crate::test_renderer::renderer;
 use crate::window::{Entry, UiEvent, WindowAction, WindowUi};
 use cosmic::Renderer;
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
@@ -59,17 +61,6 @@ impl crate::window::Declaration for Decl {
     }
 }
 
-fn body(text: String) -> Element<'static, Ev> {
-    native::text(text).size(14).into()
-}
-
-fn chosen(text: String) -> Element<'static, Ev> {
-    native::text(text)
-        .size(14)
-        .font(cosmic::font::semibold())
-        .into()
-}
-
 fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
 }
@@ -85,20 +76,16 @@ fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
             let Some(decl) = request.declaration::<Decl>() else {
                 return Vec::new();
             };
-            crate::window::menu_surface(
-                decl.0.rendered(&request, |message| message),
-                MenuStyle { icon, body },
-                NS.into(),
-            )
-            .dropdown_rows(chosen)
-            .preferred_width(decl.0.width)
-            .initial_target(decl.0.selected)
-            .panels(
-                declared.source().clone(),
-                request.path().to_vec(),
-                request.on_path(),
-                |m| m,
-            )
+            crate::window::menu_surface(decl.0.rendered(|message| message), icon, NS.into())
+                .dropdown_rows(decl.0.width())
+                .disclosures(request.expanded(), request.on_expand())
+                .initial_target(decl.0.selected)
+                .panels(
+                    declared.source().clone(),
+                    request.path().to_vec(),
+                    request.on_path(),
+                    |m| m,
+                )
         }
         Root::Menu => crate::window::menu_surface(
             crate::menu::Menu::new().item(crate::menu::MenuItem {
@@ -111,7 +98,7 @@ fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
                 destructive: false,
                 detail: None,
             }),
-            MenuStyle { icon, body },
+            icon,
             "other".into(),
         )
         .panels(
@@ -128,9 +115,34 @@ struct Picker {
     icons: bool,
     reveal: Option<usize>,
     locked: bool,
-    text_size: Option<f32>,
     width: Option<f32>,
+    /// The options are [`LONG`], the last of them a long one, and none is
+    /// disabled
+    long: bool,
+    /// The options are these, none disabled
+    labels: Option<&'static [&'static str]>,
+    /// The first option alone has an icon
+    first_icon: bool,
 }
+
+impl Picker {
+    /// The room between the other trigger and the dropdown: enough that the
+    /// other's menu does not reach over, and little enough that the
+    /// dropdown of long options has all the width it wants in the window
+    fn gap(&self) -> f32 {
+        if self.long || self.labels.is_some() {
+            20.0
+        } else {
+            300.0
+        }
+    }
+}
+
+const LONG: [&str; 3] = [
+    "Never",
+    "After five minutes",
+    "Only when the window is in front",
+];
 
 fn view<'w>(window: &'w WindowUi<Root>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
     let menu = crate::window::trigger(
@@ -144,32 +156,39 @@ fn view<'w>(window: &'w WindowUi<Root>, selected: usize, picker: &Picker) -> Ele
         )
         .on_activate(Toggle),
     );
-    let mut sizes = dropdown::<Message, Root, Decl>(
-        ["Small", "Medium", "Large"],
-        Some(selected),
-        Message::Size,
-    )
-    .id("sizes")
-    .disabled(2, "Not available on this screen")
+    let mut sizes = if let Some(labels) = picker.labels {
+        dropdown::<Message, Root, Decl>(labels.iter().copied(), Some(selected), Message::Size)
+            .id("sizes")
+    } else if picker.long {
+        dropdown::<Message, Root, Decl>(LONG, Some(selected), Message::Size).id("sizes")
+    } else {
+        dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(selected), Message::Size)
+            .id("sizes")
+            .disabled(2, "Not available on this screen")
+    }
     .locked(picker.locked);
     if picker.icons {
         for index in 0..3 {
             sizes = sizes.option_icon(index, icon("view-list-symbolic"));
         }
     }
+    if picker.first_icon {
+        sizes = sizes.option_icon(0, icon("view-list-symbolic"));
+    }
     if let Some(visible) = picker.reveal {
         sizes = sizes.reveal_after(visible, "More sizes");
-    }
-    if let Some(size) = picker.text_size {
-        sizes = sizes.text_size(size);
     }
     if let Some(width) = picker.width {
         sizes = sizes.width(width);
     }
     let content: Element<'w, Message> = native::column(vec![
-        native::row(vec![menu, native::space().width(300).into(), sizes.into()])
-            .align_y(cosmic::iced::Alignment::Center)
-            .into(),
+        native::row(vec![
+            menu,
+            native::space().width(picker.gap()).into(),
+            sizes.into(),
+        ])
+        .align_y(cosmic::iced::Alignment::Center)
+        .into(),
         native::space().height(300).into(),
     ])
     .into();
@@ -184,13 +203,15 @@ struct App {
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
     app: Vec<Message>,
+    /// The window's size
+    size: Size,
 }
 
 const SIZE: Size = Size::new(500.0, 500.0);
 
 impl App {
     fn new() -> Self {
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         let mut app = Self {
             window: WindowUi::new(),
             selected: 0,
@@ -199,6 +220,7 @@ impl App {
             cache: None,
             cursor: mouse::Cursor::Unavailable,
             app: Vec::new(),
+            size: SIZE,
         };
         app.frame();
         app
@@ -209,7 +231,7 @@ impl App {
         {
             let root = view(&self.window, self.selected, &self.picker);
             let cache = self.cache.take().unwrap_or_default();
-            let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
+            let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
             for event in events {
                 let _ = ui.update(
                     std::slice::from_ref(event),
@@ -287,7 +309,7 @@ impl App {
     fn operate(&mut self, operation: &mut dyn Operation) {
         let root = view(&self.window, self.selected, &self.picker);
         let cache = self.cache.take().unwrap_or_default();
-        let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
+        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
         ui.operate(&self.renderer, operation);
         self.cache = Some(ui.into_cache());
     }
@@ -312,6 +334,15 @@ impl App {
             .unwrap_or_else(|| panic!("{label} is listed"))
     }
 
+    /// The row that reveals the rest, "More sizes"
+    fn more(&self) -> Rectangle {
+        self.visible_more().expect("the row that reveals the rest")
+    }
+
+    fn visible_more(&self) -> Option<Rectangle> {
+        self.visible(&row_id(NS, &[], more_key(None, "More sizes", 0)))
+    }
+
     fn visible_option(&self, label: &str) -> Option<Rectangle> {
         self.visible(&row_id(NS, &[], row_key(label, false, 0)))
     }
@@ -320,7 +351,10 @@ impl App {
     /// the other's menu does not reach over
     fn trigger(&self) -> Point {
         let first = self.visible(&Id::new("other")).expect("the other trigger");
-        Point::new(first.x + 60.0 + 300.0 + 20.0, first.y + first.height / 2.0)
+        Point::new(
+            first.x + 60.0 + self.picker.gap() + 20.0,
+            first.y + first.height / 2.0,
+        )
     }
 
     fn is_dropdown_open(&self) -> bool {
@@ -343,7 +377,7 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
     let wide = trigger_width(&options(&["On", "Off", "Only when the window is in front"]));
     assert!(wide > narrow + 80.0, "{narrow} {wide}");
     let mut app = App::new();
-    // A control: `space_l` tall
+    // A control high: the Interface line and 12, which is 32 at 14
     let face = app.visible(&Id::new("sizes")).expect("the trigger");
     assert!((face.height - 32.0).abs() < 0.5, "{face:?}");
     app.click(app.trigger());
@@ -455,30 +489,64 @@ fn preferred_width_includes_hidden_icons_and_ignores_width_overrides() {
         .option_icon(1, icon("view-list-symbolic"))
         .reveal_after(1, "More sizes")
         .width(100.0);
-    let icon_width = ICON_SIZE + f32::from(cosmic::theme::spacing().space_xxs);
+    let icon_width = icon_size() + crate::spacing::SPACE_XXS;
     assert_eq!(decorated.preferred_width(), text_width + icon_width);
 }
 
+// The closed text follows the interface size: at a larger one the trigger
+// is wider, by what the style measures, and it stays a control high, the
+// style's line inside it.
 #[test]
-fn text_size_controls_the_preferred_width_and_the_trigger_stays_a_control() {
-    let mut app = App::new();
+fn the_interface_size_controls_the_preferred_width_and_the_trigger_stays_a_control() {
+    use crate::text_style::tests::WithInterfaceSize;
+    use crate::view::InterfaceSize;
     let source = Id::new("sizes");
-    let default = app.visible(&source).unwrap();
-    let text_size = 18.0;
-    app.picker.text_size = Some(text_size);
-    app.frame();
+    let mut widths = Vec::new();
+    // A control's height at each size: the Interface line and 12
+    for (size, control) in [
+        (InterfaceSize::Fourteen, 32.0),
+        (InterfaceSize::Sixteen, 34.0),
+        (InterfaceSize::Eighteen, 36.0),
+    ] {
+        let _size = WithInterfaceSize::set(size);
+        let app = App::new();
+        let shown = app.visible(&source).unwrap();
+        let sizes =
+            dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size);
+        assert_eq!(shown.width, sizes.preferred_width(), "{size:?}");
+        let text = TEXT.width_of("Medium");
+        // The words, the caret's gap, the caret (letter-sized: the size
+        // and 2) and the two sides
+        let caret = f32::from(size.pixels()) + 2.0;
+        assert_eq!(shown.width, (text + 4.0 + caret + 16.0).ceil(), "{size:?}");
+        assert_eq!(control, TEXT.line() + 12.0, "{size:?}");
+        assert_eq!(shown.height, control, "{size:?}: {shown:?}");
+        widths.push(shown.width);
+    }
+    assert!(
+        widths.windows(2).all(|pair| pair[0] < pair[1]),
+        "wider at a larger interface size: {widths:?}"
+    );
+}
 
-    let large = app.visible(&source).unwrap();
-    let sizes =
-        dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size)
-            .text_size(text_size);
-    assert_eq!(large.width, sizes.preferred_width());
-    assert!(large.width > default.width);
-    // A control is `space_l` tall whatever its text size, while the line fits
-    let control = f32::from(cosmic::theme::spacing().space_l);
-    assert!(1.2 * text_size < control);
-    assert!((large.height - control).abs() < 0.5, "{large:?}");
-    assert!((default.height - control).abs() < 0.5, "{default:?}");
+// The face draws its text itself, in the Interface style: the label's box
+// is the style's line high, at every interface size.
+#[test]
+fn the_closed_text_is_in_the_interface_style() {
+    use crate::text_style::tests::WithInterfaceSize;
+    assert_eq!(TEXT, TextStyle::Interface);
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = WithInterfaceSize::set(size);
+        let face = Face::new(
+            "Medium".into(),
+            None,
+            FaceWidth::Given(Length::Shrink),
+            Some(Toggle),
+        );
+        assert_eq!(face.label_width(), TEXT.width_of("Medium"), "{size:?}");
+        let parts = face.parts(Rectangle::with_size(Size::new(200.0, 32.0)));
+        assert_eq!(parts.label.height, TEXT.line(), "{size:?}");
+    }
 }
 
 #[test]
@@ -487,11 +555,10 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
     let mut face = Face::new(
         "Medium".into(),
         Some(icon("view-list-symbolic")),
-        Length::Fixed(160.0),
-        TEXT_SIZE,
+        FaceWidth::Given(Length::Fixed(160.0)),
         Some(Toggle),
     );
-    let prefix_width = face.prefix_width;
+    let prefix_width = Face::<Toggle>::prefix_width();
     let mut tree = Tree::empty();
     let mut layout_at = |width| {
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, 100.0));
@@ -504,16 +571,13 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
 
     let (normal, parts) = layout_at(200.0);
     let icon = parts.leading.unwrap();
-    assert_eq!(
-        icon.x,
-        normal.x + f32::from(cosmic::theme::spacing().space_xxs)
-    );
+    assert_eq!(icon.x, normal.x + crate::spacing::SPACE_XXS);
     assert_eq!(parts.label.x - (icon.x + icon.width), icon_gap());
 
-    let (narrow, parts) = layout_at(CARET + prefix_width);
+    let (narrow, parts) = layout_at(icon_size() + prefix_width);
     assert!(parts.leading.is_none());
     assert!(parts.label.width >= prefix_width);
-    assert!(parts.label.x < narrow.x + f32::from(cosmic::theme::spacing().space_xxs));
+    assert!(parts.label.x < narrow.x + crate::spacing::SPACE_XXS);
     let caret = parts.caret.unwrap();
     assert!(caret.x >= parts.label.x + parts.label.width);
     assert!(caret.x + caret.width <= narrow.x + narrow.width);
@@ -525,21 +589,33 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
 }
 
 #[test]
-fn the_caret_waits_for_a_readable_prefix_at_each_text_size() {
-    for text_size in [TEXT_SIZE, 18.0] {
-        let prefix_width = measured_width("MM…", text_size, cosmic::font::default()).ceil();
-        let breakpoint = CARET + prefix_width;
+fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
+    use crate::text_style::tests::WithInterfaceSize;
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = WithInterfaceSize::set(size);
+        let prefix_width = TEXT.width_of("MM…").ceil();
+        let breakpoint = icon_size() + prefix_width;
         for label in ["Default", "On"] {
-            let face = Face::new(label.into(), None, Length::Shrink, text_size, Some(Toggle));
+            let face = Face::new(
+                label.into(),
+                None,
+                FaceWidth::Given(Length::Shrink),
+                Some(Toggle),
+            );
             let at = |width| face.parts(Rectangle::with_size(Size::new(width, 40.0)));
             assert!(at(breakpoint - 1.0).caret.is_none());
-            assert!(at(breakpoint).caret.is_some());
+            // The caret is letter-sized beside the face's text: 16, 18, 20
+            let letter = f32::from(size.pixels()) + 2.0;
+            assert_eq!(
+                at(breakpoint).caret.map(|caret| caret.size()),
+                Some(Size::new(letter, letter)),
+                "{size:?}"
+            );
         }
         let face = Face::new(
             "A longer choice".into(),
             None,
-            Length::Shrink,
-            text_size,
+            FaceWidth::Given(Length::Shrink),
             Some(Toggle),
         );
         let parts = face.parts(Rectangle::with_size(Size::new(breakpoint, 40.0)));
@@ -551,7 +627,12 @@ fn the_caret_waits_for_a_readable_prefix_at_each_text_size() {
 fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
     use cosmic::iced::event::Status;
     let mut app = App::new();
-    let face = Face::new("Small".into(), None, 100.0.into(), TEXT_SIZE, Some(Toggle));
+    let face = Face::new(
+        "Small".into(),
+        None,
+        FaceWidth::Given(100.0.into()),
+        Some(Toggle),
+    );
     let mut ui = UserInterface::build(
         trigger(face, None),
         SIZE,
@@ -581,14 +662,14 @@ fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     app.picker.icons = true;
     app.frame();
     let with_icon = app.visible(&source).unwrap();
-    let expected_increase = ICON_SIZE + f32::from(cosmic::theme::spacing().space_xxs);
+    let expected_increase = icon_size() + crate::spacing::SPACE_XXS;
     assert!((with_icon.width - text.width - expected_increase).abs() < 0.5);
     assert_eq!(with_icon.height, text.height);
 
     app.click(app.trigger());
     let request = app.window.chain().unwrap();
     let list = request.declaration::<Decl>().unwrap();
-    assert_eq!(list.0.width, with_icon.width);
+    assert_eq!(list.0.width(), with_icon.width);
     assert!(
         list.0
             .menu
@@ -606,7 +687,7 @@ fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     let request = app.window.chain().unwrap();
     let list = request.declaration::<Decl>().unwrap();
     assert_eq!(app.visible(&source).unwrap().width, 128.0);
-    assert_eq!(list.0.width, 128.0);
+    assert_eq!(list.0.width(), 128.0);
     assert_eq!(list.0.selected, Some(1));
 }
 
@@ -621,7 +702,7 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     assert!(app.visible_option("Medium").is_none());
     let request = app.window.chain().unwrap();
     let list = request.declaration::<Decl>().unwrap();
-    let [Row::Item(_), Row::Folder(label, hidden)] = list.0.menu.rows() else {
+    let [Row::Item(_), Row::More(label, hidden)] = list.0.menu.rows() else {
         panic!("the declaration includes the choices behind the disclosure");
     };
     assert_eq!(label, "More sizes");
@@ -631,7 +712,7 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
             if medium.message == Message::Size(1) && large.message == Message::Size(2)
     ));
 
-    let disclosure = app.option("More sizes").center();
+    let disclosure = app.more().center();
     app.cursor = mouse::Cursor::Available(disclosure);
     app.send(&[Event::Mouse(mouse::Event::CursorMoved {
         position: disclosure,
@@ -641,7 +722,7 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.click(disclosure);
     assert_eq!(app.open_root(), root);
     assert_eq!(app.window.anchors().surfaces().len(), 1);
-    assert!(app.visible_option("More sizes").is_none());
+    assert!(app.visible_more().is_none());
     assert!(app.option("Small").y < app.option("Medium").y);
     assert!(app.option("Medium").y < app.option("Large").y);
     assert_eq!(app.selected, 0);
@@ -658,7 +739,10 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     assert_eq!(app.focused(), target("Small"));
     assert!(app.visible_option("Medium").is_none());
     app.named(Named::End);
-    assert_eq!(app.focused(), target("More sizes"));
+    assert_eq!(
+        app.focused(),
+        Some(row_id(NS, &[], more_key(None, "More sizes", 0)))
+    );
     app.named(Named::Enter);
     assert_eq!(app.window.anchors().surfaces().len(), 1);
     assert_eq!(app.focused(), target("Medium"));
@@ -692,25 +776,24 @@ fn locking_an_open_dropdown_removes_its_menu_and_activation() {
     assert!(app.app.is_empty());
 }
 
-/// Pin (Standard density): the trigger is its text, a 4 px gap and a 16 px
-/// caret, inside 8 px at the sides, and `space_l` (32) tall (was 32.8: a
-/// 16.8 line in 8 above and below)
+/// Pin: the trigger is its text, a 4 px gap and a 16 px
+/// caret, inside 8 px at the sides, and a control high (32 at 14), the
+/// style's line inside it
 #[test]
-fn pin_standard_density_trigger_geometry() {
+fn pin_trigger_geometry() {
     use cosmic::iced::advanced::layout::Limits;
     use cosmic::iced::advanced::widget::Tree;
     let option = DropdownOption {
         label: "Medium".into(),
         disabled_reason: None,
     };
-    let text = measured_width("Medium", TEXT_SIZE, cosmic::font::default());
+    let text = TEXT.width_of("Medium");
     assert_eq!(trigger_width(&[option]), (text + 4.0 + 16.0 + 16.0).ceil());
-    let renderer = crate::test_fonts::renderer().expect("headless renderer");
+    let renderer = renderer();
     let mut face = Face::new(
         "Medium".into(),
         None,
-        Length::Shrink,
-        TEXT_SIZE,
+        FaceWidth::Given(Length::Shrink),
         Some(Toggle),
     );
     let node = Widget::layout(
@@ -723,38 +806,510 @@ fn pin_standard_density_trigger_geometry() {
     assert_eq!(node.size().height, 32.0);
 }
 
-/// At Compact density the trigger follows the steps: `space_xxs` is 4 and
-/// `space_xxxs` 4 there, and it is `space_l` (24) tall
+// The trigger is a control high, the Interface line and 12, at every
+// interface size.
 #[test]
-fn the_trigger_follows_the_density() {
-    use cosmic::cosmic_theme::{Density, Spacing};
+fn the_trigger_is_a_control_high_at_every_interface_size() {
+    use crate::text_style::tests::WithInterfaceSize;
     use cosmic::iced::advanced::layout::Limits;
     use cosmic::iced::advanced::widget::Tree;
-    let compact = Spacing::from(Density::Compact);
-    let option = DropdownOption {
-        label: "Medium".into(),
-        disabled_reason: None,
-    };
-    let text = measured_width("Medium", TEXT_SIZE, cosmic::font::default());
-    assert_eq!(
-        trigger_width_in(&[option], &compact),
-        (text + 4.0 + 16.0 + 8.0).ceil()
-    );
-    let renderer = crate::test_fonts::renderer().expect("headless renderer");
-    let mut face = Face::new(
+    let renderer = renderer();
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = WithInterfaceSize::set(size);
+        let mut face = Face::new(
+            "Medium".into(),
+            None,
+            FaceWidth::Given(Length::Shrink),
+            Some(Toggle),
+        );
+        let node = Widget::layout(
+            &mut face,
+            &mut Tree::empty(),
+            &renderer,
+            &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
+        );
+        assert_eq!(node.size().height, TEXT.line() + 12.0, "{size:?}");
+    }
+}
+
+// A dropdown that is kept while the interface size changes (a view kept by
+// the toolkit's `lazy`) keeps no measurement: it is laid out and drawn as
+// text is set then, measured and drawn alike.
+#[test]
+fn a_face_kept_across_a_change_keeps_no_measurement() {
+    use crate::text_style::tests::WithInterfaceSize;
+    use crate::view::InterfaceSize;
+    let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
+    let face = Face::new(
         "Medium".into(),
         None,
-        Length::Shrink,
-        TEXT_SIZE,
+        FaceWidth::Given(Length::Shrink),
         Some(Toggle),
-    )
-    .in_spacing(compact);
-    let node = Widget::layout(
-        &mut face,
-        &mut Tree::empty(),
+    );
+    let before = face.label_width();
+    drop(made);
+    let _later = WithInterfaceSize::set(InterfaceSize::Eighteen);
+    assert!(face.label_width() > before);
+    assert_eq!(face.label_width(), TEXT.width_of("Medium"));
+    let parts = face.parts(Rectangle::with_size(Size::new(200.0, 36.0)));
+    assert_eq!(parts.label.height, TEXT.line());
+    let drawn = face.drawn(parts.label.size());
+    assert_eq!(drawn.size.0, 18.0);
+    assert_eq!(f32::from(drawn.line_height.to_absolute(drawn.size)), 24.0);
+}
+
+// The same of a dropdown's own width. A dropdown that is given no width is
+// as wide as its choices need, and that is asked when it is laid out: one
+// built at 14 and laid out at 18 is as wide as one built at 18, and the
+// list it declares is told that width.
+#[test]
+fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
+    use crate::text_style::tests::WithInterfaceSize;
+    use crate::view::InterfaceSize;
+    use cosmic::iced::advanced::layout::Limits;
+    let renderer = renderer();
+    let sizes =
+        || dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size);
+    let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
+    let at_fourteen = sizes().preferred_width();
+    let mut kept: Element<'_, Message> = sizes().into();
+    // The list that a dropdown declares when it is made, kept from 14 as
+    // the dropdown is
+    thread_local! {
+        static DECLARED: std::cell::RefCell<Option<DropdownMenu<Message>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    struct Keeping;
+    impl From<DropdownMenu<Message>> for Keeping {
+        fn from(menu: DropdownMenu<Message>) -> Self {
+            DECLARED.with(|declared| *declared.borrow_mut() = Some(menu));
+            Self
+        }
+    }
+    impl crate::window::Declaration for Keeping {
+        fn target(&self) -> u64 {
+            0
+        }
+        fn revision(&self) -> u64 {
+            0
+        }
+    }
+    let _made: Element<'_, Message> =
+        dropdown::<Message, Root, Keeping>(["Small", "Medium", "Large"], Some(0), Message::Size)
+            .into();
+    let declared = DECLARED.with(|declared| declared.borrow_mut().take());
+    // And the list made from the options alone, at 14 too: both are asked
+    // their width at 18
+    let list = dropdown_menu(
+        &["Small", "Medium", "Large"].map(|label| DropdownOption {
+            label: label.into(),
+            disabled_reason: None,
+        }),
+        Some(0),
+        Message::Size,
+    );
+    assert_eq!(list.width(), at_fourteen);
+    drop(made);
+    let _later = WithInterfaceSize::set(InterfaceSize::Eighteen);
+    let wanted = sizes().preferred_width();
+    assert!(wanted > at_fourteen);
+    let mut tree = Tree::new(kept.as_widget());
+    let node = kept.as_widget_mut().layout(
+        &mut tree,
         &renderer,
         &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
     );
-    assert_eq!(node.size().width, text.round() + 4.0 + 16.0 + 8.0);
-    assert_eq!(node.size().height, 24.0);
+    assert_eq!(node.size().width, wanted);
+    assert_eq!(list.width(), wanted);
+    assert_eq!(
+        declared.expect("the dropdown declared its list").width(),
+        wanted,
+        "the list the dropdown itself declared"
+    );
+}
+
+// What the face draws, without pixels: the value's words in the Interface
+// style (size, line, font, shaping) at each interface size, centred on its
+// box, whole where it has its room and cut with an ellipsis where it has
+// not or an icon stands before it.
+#[test]
+fn the_face_draws_its_value_in_the_interface_style() {
+    use crate::text_style::tests::WithInterfaceSize;
+    use cosmic::iced::advanced::text::{Alignment, Ellipsize, Wrapping};
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = WithInterfaceSize::set(size);
+        let face = Face::new(
+            "Medium".into(),
+            None,
+            FaceWidth::Given(Length::Shrink),
+            Some(Toggle),
+        );
+        let room = Size::new(face.label_width(), TEXT.line());
+        let drawn = face.drawn(room);
+        assert_eq!(drawn.content, "Medium");
+        assert_eq!(drawn.size.0, TEXT.size(), "{size:?}");
+        assert_eq!(drawn.line_height, TEXT.line_height(), "{size:?}");
+        assert_eq!(drawn.font, TEXT.font(), "{size:?}");
+        assert_eq!(drawn.shaping, TEXT.shaping());
+        assert_eq!(drawn.bounds, room);
+        assert_eq!(drawn.align_x, Alignment::Left);
+        assert_eq!(drawn.align_y, alignment::Vertical::Center);
+        assert_eq!(drawn.ellipsize, Ellipsize::default(), "whole in its room");
+        let narrow = face.drawn(Size::new(face.label_width() - 1.0, TEXT.line()));
+        assert_ne!(narrow.ellipsize, Ellipsize::default(), "cut when narrower");
+        assert_eq!(narrow.wrapping, Wrapping::None);
+        let with_icon = Face::new(
+            "Medium".into(),
+            Some(icon("view-list-symbolic")),
+            FaceWidth::Given(Length::Shrink),
+            Some(Toggle),
+        );
+        assert_ne!(with_icon.drawn(room).ellipsize, Ellipsize::default());
+    }
+}
+
+/// The words a view has laid out, each with where
+#[derive(Default)]
+struct Texts(Vec<(String, Rectangle)>);
+
+impl Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.push((text.to_owned(), bounds));
+    }
+}
+
+/// The trigger is as wide as its widest option in the Interface style, and
+/// the open list as wide as the trigger or as its own rows need, whichever
+/// is more; the rows are in that style too (a chosen one emphasised), so at
+/// every interface size every option is whole on one line of its row, in
+/// its style.
+#[test]
+fn every_option_fits_its_list_on_one_line_at_every_interface_size() {
+    use crate::text_style::TextStyle;
+    use crate::view::InterfaceSize;
+    for size in [
+        InterfaceSize::Fourteen,
+        InterfaceSize::Sixteen,
+        InterfaceSize::Eighteen,
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        // Each option chosen in turn: the chosen one is emphasised, and wider
+        for selected in 0..LONG.len() {
+            let mut app = App::new();
+            app.picker.long = true;
+            app.selected = selected;
+            app.frame();
+            let trigger = app.trigger();
+            app.click(trigger);
+            assert!(app.is_dropdown_open(), "{size:?}");
+            let mut texts = Texts::default();
+            app.operate(&mut texts);
+            for (index, option) in LONG.into_iter().enumerate() {
+                let row = app.option(option);
+                // The closed face draws its value itself, so the only text
+                // of these words in the tree is the row's
+                let (_, text) = texts
+                    .0
+                    .iter()
+                    .find(|(words, _)| words == option)
+                    .unwrap_or_else(|| panic!("{option} is drawn as text at {size:?}"));
+                let style = if index == selected {
+                    TextStyle::InterfaceEmphasised
+                } else {
+                    TextStyle::Interface
+                };
+                assert_eq!(
+                    text.height,
+                    style.line(),
+                    "{option} is on one line at {size:?}, option {selected} chosen"
+                );
+                assert!(
+                    text.width + 0.5 >= style.width_of(option),
+                    "{option} is whole at {size:?}, option {selected} chosen: {text:?} against {}",
+                    style.width_of(option)
+                );
+                assert!(
+                    text.x >= row.x && text.x + text.width <= row.x + row.width + 0.5,
+                    "{option} is inside its row at {size:?}: {text:?} in {row:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Each of `visible`, in the open list of `app`'s dropdown, is whole on one
+/// line of its row in the style it is drawn in (the chosen one emphasised)
+fn assert_whole_in_the_list(app: &mut App, visible: &[&str], chosen: usize, case: &str) {
+    app.frame();
+    let trigger = app.trigger();
+    app.click(trigger);
+    assert!(app.is_dropdown_open(), "{case}");
+    assert_whole(app, visible, chosen, case);
+}
+
+/// The same of a list that is open
+fn assert_whole(app: &mut App, visible: &[&str], chosen: usize, case: &str) {
+    use crate::text_style::TextStyle;
+    let mut texts = Texts::default();
+    app.operate(&mut texts);
+    for (index, option) in visible.iter().enumerate() {
+        let row = app.option(option);
+        let (_, text) = texts
+            .0
+            .iter()
+            .find(|(words, _)| words == option)
+            .unwrap_or_else(|| panic!("{option} is drawn as text, {case}"));
+        let style = if index == chosen {
+            TextStyle::InterfaceEmphasised
+        } else {
+            TextStyle::Interface
+        };
+        assert_eq!(text.height, style.line(), "{option} is on one line, {case}");
+        assert!(
+            text.width + 0.5 >= style.width_of(option),
+            "{option} is whole, {case}: {text:?} against {}",
+            style.width_of(option)
+        );
+        assert!(
+            text.x >= row.x && text.x + text.width <= row.x + row.width + 0.5,
+            "{option} is inside its row, {case}: {text:?} in {row:?}"
+        );
+    }
+}
+
+/// A long option that is chosen is emphasised, and so wider than the
+/// trigger measured it: the list is as wide as its rows need
+#[test]
+fn a_long_chosen_option_fits_its_list() {
+    const OPTIONS: [&str; 2] = [
+        "Never",
+        "Only when the window is in front and nothing else has asked",
+    ];
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let mut app = App::new();
+        app.size = Size::new(1200.0, 500.0);
+        app.picker.labels = Some(&OPTIONS);
+        app.selected = 1;
+        assert_whole_in_the_list(&mut app, &OPTIONS, 1, &format!("{size:?}"));
+    }
+}
+
+/// An icon on one option gives every row of the list the icon's column,
+/// which the trigger counts only for the option that has the icon
+#[test]
+fn an_option_without_an_icon_fits_a_list_with_an_icon_column() {
+    const OPTIONS: [&str; 2] = ["Small", "Extra large"];
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        for chosen in 0..OPTIONS.len() {
+            let mut app = App::new();
+            app.picker.labels = Some(&OPTIONS);
+            app.picker.first_icon = true;
+            app.selected = chosen;
+            assert_whole_in_the_list(&mut app, &OPTIONS, chosen, &format!("{size:?}"));
+        }
+    }
+}
+
+/// The widest option fits a list whose rest is not revealed
+#[test]
+fn the_widest_option_fits_a_collapsed_list() {
+    const OPTIONS: [&str; 3] = ["Extra large", "Small", "Tiny"];
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        for chosen in 0..2 {
+            let mut app = App::new();
+            app.picker.labels = Some(&OPTIONS);
+            app.picker.reveal = Some(2);
+            app.selected = chosen;
+            assert_whole_in_the_list(&mut app, &OPTIONS[..2], chosen, &format!("{size:?}"));
+        }
+    }
+}
+
+/// Revealing the rest of a list changes its height and never its width
+/// (rule 8b): the list is measured with the rest shown and hidden. Three
+/// lists: the widest option is shown from the start; the row that reveals
+/// the rest is the widest text; a long chosen option is among the rest.
+/// Before and after, every option shown is whole on one line.
+#[test]
+fn revealing_the_rest_changes_a_lists_height_and_never_its_width() {
+    const WIDEST_SHOWN: [&str; 3] = ["Extra large", "Small", "Tiny"];
+    const SHORT: [&str; 3] = ["S", "M", "L"];
+    const LONG_HIDDEN: [&str; 3] = [
+        "Small",
+        "Tiny",
+        "Only when the window is in front and nothing else has asked",
+    ];
+    let cases: [(&'static [&'static str], usize, usize); 3] =
+        [(&WIDEST_SHOWN, 2, 0), (&SHORT, 1, 0), (&LONG_HIDDEN, 2, 2)];
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        for (options, shown, chosen) in cases {
+            let case = format!("{options:?} at {size:?}");
+            let mut app = App::new();
+            app.size = Size::new(1200.0, 500.0);
+            app.picker.labels = Some(options);
+            app.picker.reveal = Some(shown);
+            app.selected = chosen;
+            assert_whole_in_the_list(&mut app, &options[..shown], chosen, &case);
+            let (first, more) = (app.option(options[0]), app.more());
+            assert_eq!(first.width, more.width, "{case}");
+            app.click(more.center());
+            assert!(app.visible_more().is_none(), "{case}");
+            assert_whole(&mut app, options, chosen, &case);
+            let after = app.option(options[0]);
+            assert_eq!(after.width, first.width, "the rows are as wide, {case}");
+            assert_eq!(after.x, first.x, "and where they were, {case}");
+            // The rest stands where the row that revealed it stood
+            let revealed = app.option(options[shown]);
+            assert_eq!(revealed.y, more.y, "{case}");
+            assert!(app.visible_option(options[2]).is_some(), "{case}");
+        }
+    }
+}
+
+/// Twenty options, the second the widest: more than a window 300 high shows
+const TWENTY: [&str; 20] = [
+    "With an icon",
+    "The widest option of them all, with no icon",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "Ten",
+    "Eleven",
+    "Twelve",
+    "Thirteen",
+    "Fourteen",
+    "Fifteen",
+    "Sixteen",
+    "Seventeen",
+    "Eighteen",
+    "Nineteen",
+    "Twenty",
+];
+
+/// The same when the revealed list has to scroll: a list with a row that
+/// reveals the rest counts the scrollbar's column in its width in both
+/// forms, so the card is as wide after as before. Its rows start where they
+/// started and give the column to the scrollbar, and each is still whole on
+/// one line. One option has an icon, so every row has the icon's column.
+#[test]
+fn revealing_a_rest_that_has_to_scroll_changes_no_cards_width() {
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let case = format!("at {size:?}");
+        let mut app = App::new();
+        app.size = Size::new(1200.0, 300.0);
+        app.picker.labels = Some(&TWENTY);
+        app.picker.first_icon = true;
+        app.picker.reveal = Some(3);
+        assert_whole_in_the_list(&mut app, &TWENTY[..3], 0, &case);
+        let (first, more) = (app.option(TWENTY[0]), app.more());
+        assert_eq!(first.width, more.width, "{case}");
+        app.click(more.center());
+        assert!(app.visible_more().is_none(), "{case}");
+        assert!(
+            app.visible_option("Twenty").is_none(),
+            "the revealed list scrolls, {case}"
+        );
+        assert_whole(&mut app, &TWENTY[..3], 0, &case);
+        let after = app.option(TWENTY[0]);
+        assert_eq!(after.x, first.x, "the rows start where they did, {case}");
+        assert_eq!(
+            after.width,
+            first.width - crate::scroll::SCROLLBAR_WIDTH,
+            "and give the scrollbar its column, {case}"
+        );
+        // The card itself: the form that fits and the form that scrolls
+        // prefer one width
+        let mut stages = panels(&app.window).remove(0).stages;
+        let scrolls = stages.remove(1).content;
+        let fits = stages.remove(0).content;
+        assert_eq!(
+            fits.query(Level::Preferred, &app.renderer).preferred.width,
+            scrolls.query(Level::Mild, &app.renderer).preferred.width,
+            "the card is as wide in both forms, {case}"
+        );
+    }
+}
+
+/// A list too long for its window scrolls, and its scrollbar has a column
+/// of its own beside the rows, which the list counts in its width: the
+/// widest option is whole on one line there too. One option has an icon, so
+/// every row has the icon's column, and the widest has none.
+#[test]
+fn the_widest_option_fits_a_list_that_scrolls() {
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        for chosen in 0..2 {
+            let case = format!("{chosen} chosen at {size:?}");
+            let mut app = App::new();
+            app.size = Size::new(1200.0, 300.0);
+            app.picker.labels = Some(&TWENTY);
+            app.picker.first_icon = true;
+            app.selected = chosen;
+            assert_whole_in_the_list(&mut app, &TWENTY[..3], chosen, &case);
+            assert!(
+                app.visible_option("Twenty").is_none(),
+                "the list scrolls, {case}"
+            );
+        }
+    }
+}
+
+/// A measurement: what the face's asking the icon theme for its caret at
+/// each draw costs, after the first time, against drawing the face
+#[test]
+#[ignore = "a measurement: prints times, asserts nothing"]
+fn the_cost_of_asking_for_the_caret_at_each_draw() {
+    use cosmic::iced::advanced::renderer::Headless as _;
+    let _ = Face::<Toggle>::caret();
+    let start = Instant::now();
+    for _ in 0..10_000 {
+        std::hint::black_box(Face::<Toggle>::caret());
+    }
+    let lookup = start.elapsed() / 10_000;
+    let mut renderer = renderer();
+    let theme = cosmic::Theme::light();
+    let mut cache = user_interface::Cache::default();
+    let start = Instant::now();
+    for _ in 0..1_000 {
+        let face: Element<'_, Toggle> = Element::new(Face::new(
+            "After five minutes".into(),
+            None,
+            FaceWidth::Given(Length::Shrink),
+            Some(Toggle),
+        ));
+        let mut ui = UserInterface::build(face, Size::new(300.0, 60.0), cache, &mut renderer);
+        ui.draw(
+            &mut renderer,
+            &theme,
+            &cosmic::iced::advanced::renderer::Style {
+                icon_color: cosmic::iced::Color::BLACK,
+                text_color: cosmic::iced::Color::BLACK,
+                scale_factor: 1.0,
+            },
+            mouse::Cursor::Unavailable,
+        );
+        cache = ui.into_cache();
+        std::hint::black_box(renderer.screenshot(
+            Size::new(300, 60),
+            1.0,
+            cosmic::iced::Color::WHITE,
+        ));
+    }
+    let draw = start.elapsed() / 1_000;
+    println!(
+        "caret lookup after the first: {lookup:?}; a face built, drawn and rendered: {draw:?}"
+    );
+    println!("the caret found: {}", Face::<Toggle>::caret().is_some());
 }

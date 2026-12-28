@@ -3,8 +3,9 @@
 //! The household tooltip bubble and its stable widget shape.
 
 use crate::hover_card::{self, TEXT_MIN_WIDTH};
-use crate::layout::{self, Alignment, AnchorCandidate, Side};
-use crate::spacing::Kind;
+use crate::layout::{self, AnchorCandidate, Side};
+use crate::spacing::{Kind, SPACE_XS};
+use crate::text_style::TextStyle;
 use cosmic::iced::Padding;
 use cosmic::widget::{self, tooltip::Position};
 use cosmic::{Element, theme};
@@ -15,7 +16,7 @@ use std::rc::Rc;
 pub const TIP_WIDTH: f32 = 320.0;
 
 pub fn tip_padding() -> Padding {
-    Kind::InformationCard.inset(&theme::spacing())
+    Kind::InformationCard.inset()
 }
 
 pub fn tip_bubble<'a, M: 'a>(
@@ -42,23 +43,41 @@ impl<'a, M: 'a> Tip<'a, M> {
             view: Rc::new(view),
         }
     }
+
+    /// What the tip says, built now.
+    pub(crate) fn content(&self) -> Element<'a, M> {
+        (self.view)()
+    }
+
+    /// A tip that is words and nothing else: the whole of a label that is
+    /// cut short, the name of a button that is an icon alone. The words are
+    /// in the `Interface` style, which is a tooltip's in the design, and
+    /// they are the tip's key, since two plain tips that say the same are
+    /// the same information.
+    pub fn text(words: impl Into<String>) -> Self {
+        let words = words.into();
+        Self::new(words.clone(), move || tip_words(words.clone()))
+    }
 }
 
-/// Where a tooltip may sit about its source: the named side first, then the
-/// opposite one, flush with the source and centred on it, moved inward only
-/// as far as the window requires.
+/// The words of a plain tip as an element, in the `Interface` style, which
+/// is a tooltip's in the design: what [`Tip::text`] shows, and what a
+/// place shows that says such words in a box of its own (the reason a
+/// greyed menu row gives, a segmented control's part)
+pub(crate) fn tip_words<'a, M: 'a>(words: String) -> Element<'a, M> {
+    TextStyle::Interface.text(words).into()
+}
+
+/// Where a tooltip may sit about its source: the named side first, then
+/// the opposite one (`hover_card::tip_sides`).
 fn candidates(position: Position) -> Vec<AnchorCandidate> {
-    let sides = match position {
-        Position::Top => [Side::Above, Side::Below],
-        Position::Left => [Side::Left, Side::Right],
-        Position::Right => [Side::Right, Side::Left],
+    hover_card::tip_sides(match position {
+        Position::Top => Side::Above,
+        Position::Left => Side::Left,
+        Position::Right => Side::Right,
         // Beneath the source: a source has no cursor-relative place
-        Position::Bottom | Position::FollowCursor => [Side::Below, Side::Above],
-    };
-    sides
-        .into_iter()
-        .map(|side| AnchorCandidate::new(side, Alignment::CenterBounded))
-        .collect()
+        Position::Bottom | Position::FollowCursor => Side::Below,
+    })
 }
 
 /// The legacy-tooltip adapter: information about `content`, the window's one
@@ -73,11 +92,11 @@ fn adapt<'a, M: 'a>(
     hidden: impl Fn() -> bool + 'a,
     claims: Option<Rc<dyn Fn() -> bool + 'a>>,
 ) -> Element<'a, M> {
-    let view = tip.view;
-    let child = layout::child(move |_| view())
+    let key = tip.key;
+    let child = layout::child(move |_| tip.content())
         .minimum_width(|_, preferred| preferred.width.min(TEXT_MIN_WIDTH))
         .hidden_when(move |_| hidden());
-    hover_card::retained_hover_box(tip.key, at, content, child, candidates(position), claims)
+    hover_card::retained_hover_box(key, at, content, child, candidates(position), claims)
 }
 
 /// Information about `content` as a tooltip says it.
@@ -142,9 +161,8 @@ pub fn tooltip_at<'a, M: 'a>(
 
 /// A libcosmic tooltip, for the two sites the window's information cannot
 /// yet serve, both in this crate: a greyed row of a text box's menu,
-/// libcosmic's popup outside any window owner (until editor menus move,
-/// package 2), and compact tabs' label, whose place is the pointer's
-/// (`Position::FollowCursor`; the shared tab strip, Stage 6). `hidden`
+/// libcosmic's popup outside any window owner, and compact tabs' label,
+/// whose place is the pointer's (`Position::FollowCursor`). `hidden`
 /// leaves the same tree with no tip.
 pub(crate) fn native_tooltip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
@@ -169,7 +187,7 @@ pub fn link_tooltip<'a, M: 'a>(
 ) -> Element<'a, M> {
     match tip {
         Some(tip) => {
-            let gap = theme::active().cosmic().spacing.space_xs;
+            let gap = SPACE_XS;
             let bubble = tip_bubble(tip).class(theme::Container::Tooltip);
             let tip = widget::column::with_children(vec![
                 bubble.into(),
@@ -189,17 +207,47 @@ pub fn link_tooltip<'a, M: 'a>(
 
 #[cfg(test)]
 mod tests {
-    /// Pin (Standard density): an information card is 12 px above and
-    /// below its text and 16 at the sides
+    use crate::test_renderer::renderer;
+    use crate::text_style::TextStyle;
+    use cosmic::iced::Size;
+
+    // A plain tip's words are in the Interface style: laid out on one line
+    // they are the style's line high and the style's width wide, at every
+    // interface size.
     #[test]
-    fn pin_standard_density_tip_padding() {
-        let standard = cosmic::cosmic_theme::Spacing::default();
-        assert_eq!(standard.space_xs, 12);
-        assert_eq!(standard.space_s, 16);
-        let padding = super::tip_padding();
-        if cosmic::theme::spacing() == standard {
-            assert_eq!((padding.top, padding.left), (12.0, 16.0));
+    fn a_plain_tips_words_are_in_the_interface_style() {
+        use crate::text_style::tests::WithInterfaceSize;
+        let renderer = renderer();
+        for size in crate::view::InterfaceSize::ALL {
+            let _size = WithInterfaceSize::set(size);
+            let tip = super::Tip::<()>::text("Choose a machine");
+            let laid = crate::layout::measure_element_in(
+                || tip.content(),
+                &renderer,
+                Size::INFINITE,
+                true,
+            );
+            let style = TextStyle::Interface;
+            assert_eq!(laid.height, style.line(), "{size:?}");
+            assert_eq!(laid.width, style.width_of("Choose a machine"), "{size:?}");
         }
+        // Two plain tips that say the same are the same information.
+        assert_eq!(
+            super::Tip::<()>::text("Close").key,
+            super::Tip::<()>::text("Close").key
+        );
+        assert_ne!(
+            super::Tip::<()>::text("Close").key,
+            super::Tip::<()>::text("Open").key
+        );
+    }
+
+    /// Pin: an information card is 12 px above and below its text and 16
+    /// at the sides
+    #[test]
+    fn pin_tip_padding() {
+        let padding = super::tip_padding();
+        assert_eq!((padding.top, padding.left), (12.0, 16.0));
     }
 
     /// libcosmic's tooltip is called in this file alone: every other

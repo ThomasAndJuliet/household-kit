@@ -3,6 +3,7 @@
 //!
 //! This wrapper observes one native vertical scrollable and does not report
 //! touch, keyboard, programmatic scrolling or general ownership.
+use crate::forward::InChild;
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
@@ -47,8 +48,8 @@ impl<M> Widget<M, Theme, Renderer> for ChildObserver<'_, M> {
         viewport: &Rectangle,
     ) {
         let before = shell.is_event_captured();
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -116,8 +117,8 @@ impl<M> Widget<M, Theme, Renderer> for Vertical<'_, M> {
         };
         let already_captured = shell.is_event_captured();
         self.captured.set(false);
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -141,6 +142,7 @@ impl<M> Widget<M, Theme, Renderer> for Vertical<'_, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_renderer::renderer;
     use cosmic::iced::Point;
     use cosmic::iced::advanced::clipboard;
     use cosmic::widget;
@@ -151,7 +153,7 @@ mod tests {
         })
     }
     fn exercise(nested: bool, event: Event, at: Point) -> Vec<()> {
-        let renderer = crate::test_fonts::renderer().unwrap();
+        let renderer = renderer();
         let child: Element<'static, ()> = if nested {
             widget::scrollable(widget::Space::new().width(100).height(500))
                 .width(100)

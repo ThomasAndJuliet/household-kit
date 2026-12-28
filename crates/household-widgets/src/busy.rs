@@ -68,7 +68,9 @@ use cosmic::iced::{Color, Event, Length, Rectangle, Size, Vector, window};
 use cosmic::widget::progress_bar::{circular::Circular, linear::Linear};
 use cosmic::{Element, Renderer, Theme};
 
+use crate::forward::InChild;
 use crate::frames::{self, Kind};
+use crate::text_style::TextStyle;
 
 /// Number of 60 Hz poses in the spinner’s closed 24-second cycle.
 pub const SPINNER_FRAME_COUNT: usize = 1440;
@@ -135,9 +137,6 @@ mod spinner_phase_tests {
 /// The busy mark's steps a second
 pub const RATE: u32 = 10;
 
-/// The spinner's size: an icon's (household ICONS.md 21)
-pub const SPINNER_SIZE: f32 = 16.0;
-
 /// How far into libcosmic's animation, from its start, a held mark rests:
 /// a little past halfway through its first expansion (1.5 s, libcosmic's
 /// cycle, for the spinner and the bar alike), where the spinner's arc is
@@ -167,32 +166,98 @@ fn next_step(epoch: Instant, now: Instant) -> Instant {
     epoch + Duration::from_nanos(u64::try_from(steps * step).unwrap_or(u64::MAX))
 }
 
+/// A busy mark's geometry: how far across it is, and from that its stroke.
+/// It is said here once. The spinner drawn in the window ([`Spinner`]) and
+/// the mark drawn on a surface of its own (`raster::frames`, with the
+/// feature `spinner-gpu`) are both made from one of these, so the two are
+/// the same mark at every interface size; an application that shows the
+/// second and falls back to the first gives both the same value
+/// ([`Spinner::mark`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    size: f32,
+}
+
+impl Mark {
+    /// How far across the mark is, which is also its box
+    pub fn size(self) -> f32 {
+        self.size
+    }
+
+    /// The mark's stroke: an eighth of the size and a half, which is both
+    /// of the design's drawings exactly (2.5 at 16, 3 at 20). A mark of one
+    /// size has one stroke, whichever relation gave it the size.
+    pub fn stroke(self) -> f32 {
+        self.size / 8.0 + 0.5
+    }
+
+    /// The radius of the ring the stroke is drawn along: the stroke's
+    /// outer edge is the mark's size, as the toolkit's spinner draws it
+    pub fn radius(self) -> f32 {
+        (self.size - self.stroke()) / 2.0
+    }
+
+    /// The toolkit's spinner `circular` with this geometry
+    fn set(self, circular: Circular<Theme>) -> Circular<Theme> {
+        circular.size(self.size).bar_height(self.stroke())
+    }
+}
+
 /// libcosmic's indeterminate spinner, as a busy mark: see the module's
-/// description. [`SPINNER_SIZE`] unless sized.
+/// description.
+///
+/// Its size is an icon's, a relation to the text it stands beside
+/// ([`crate::text_style`], "An icon beside a text follows the text"):
+/// letter-sized unless it is said to be line-sized. The design draws the
+/// busy mark at both, at an interface size of 14: 16 across with a stroke
+/// of 2.5, and 20 across with a stroke of 3 ([`Mark`]). The mark's box is
+/// its size and stays so while it turns: it never moves what is round it.
 #[must_use]
 pub struct Spinner {
     inner: Circular<Theme>,
+    mark: Mark,
+    beside: TextStyle,
 }
 
-/// The busy mark as a spinner
-pub fn spinner() -> Spinner {
+/// The busy mark as a spinner, letter-sized beside a text of the style
+/// `beside`
+pub fn spinner(beside: TextStyle) -> Spinner {
+    let mark = Mark {
+        size: f32::from(beside.letter_sized()),
+    };
     Spinner {
-        inner: Circular::new().size(SPINNER_SIZE),
+        inner: mark.set(Circular::new()),
+        mark,
+        beside,
     }
 }
 
 impl Spinner {
-    /// libcosmic's [`Circular::size`]
-    pub fn size(self, size: f32) -> Self {
+    /// The mark line-sized beside its text: for where it stands as an
+    /// information icon does, or in a group that must match
+    pub fn line_sized(self) -> Self {
+        let mark = Mark {
+            size: f32::from(self.beside.line_sized()),
+        };
         Self {
-            inner: self.inner.size(size),
+            inner: mark.set(self.inner),
+            mark,
+            ..self
         }
     }
 
-    /// libcosmic's [`Circular::bar_height`]
-    pub fn bar_height(self, height: f32) -> Self {
+    /// The geometry of this spinner, for the same mark drawn elsewhere
+    pub fn mark(&self) -> Mark {
+        self.mark
+    }
+
+    /// The mark at a size of the test's own, with the toolkit's stroke for
+    /// that size: a large one whose pose can be read from what is drawn
+    #[cfg(test)]
+    pub(crate) fn sized(self, size: f32) -> Self {
         Self {
-            inner: self.inner.bar_height(height),
+            inner: Circular::new().size(size),
+            ..self
         }
     }
 
@@ -200,6 +265,7 @@ impl Spinner {
     pub fn track_color(self, color: impl Into<Color>) -> Self {
         Self {
             inner: self.inner.track_color(color),
+            ..self
         }
     }
 }
@@ -311,8 +377,8 @@ impl<M> Widget<M, Theme, Renderer> for Stepped<'_, M> {
                 due.0 = Some(next);
                 due.1 = false;
                 frames::ignoring_requests(shell, |shell| {
-                    self.content.as_widget_mut().update(
-                        &mut tree.children[0],
+                    self.content.as_widget_mut().update_in(
+                        &mut tree.children,
                         event,
                         layout,
                         cursor,
@@ -327,11 +393,11 @@ impl<M> Widget<M, Theme, Renderer> for Stepped<'_, M> {
             // Held from now on: at the resting pose, not wherever the last
             // step left it (a dot, at the turn of its arc)
             due.1 = true;
-            tree.children[0] = Tree::new(&self.content);
+            tree.children = self.children();
             let posed = Event::Window(window::Event::RedrawRequested(Instant::now() + POSE));
             frames::ignoring_requests(shell, |shell| {
-                self.content.as_widget_mut().update(
-                    &mut tree.children[0],
+                self.content.as_widget_mut().update_in(
+                    &mut tree.children,
                     &posed,
                     layout,
                     cursor,

@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A view's scroller and strip are scrollers of the engine's tree
+//! (`household_layout::Child::scroller`): what they scroll is a part of
+//! the stage, planned with it and in its plan, and no widget plans it a
+//! second time.
+
+use super::part_tests::{block, named, part_boxes};
+use super::*;
+use crate::layout as lay;
+use crate::test_renderer::renderer;
+use cosmic::iced::{Point, Size};
+
+fn none() -> Vec<Part<'static, ()>> {
+    Vec::new()
+}
+
+/// A node of a plan: its size, and where and how large each part placed
+/// in it is.
+type Node = (Size, Vec<(Point, Size)>);
+
+/// Every node of `plan`, outermost first.
+fn nodes(plan: &lay::GeometryPlan, found: &mut Vec<Node>) {
+    found.push((
+        plan.size,
+        plan.children
+            .iter()
+            .map(|placed| (placed.position, placed.geometry.size))
+            .collect(),
+    ));
+    for placed in &plan.children {
+        nodes(&placed.geometry, found);
+    }
+}
+
+// What a scroller scrolls is in the plan of its stage: the scroller's node
+// holds one placement, its content at the content's own size, which may be
+// longer than the scroller along the way it scrolls. A centred content is
+// that placement too, set in from the start, with no column round it.
+#[test]
+fn what_a_scroller_scrolls_is_in_the_plan_of_its_stage() {
+    let renderer = renderer();
+    let line = Extent::lines(1).pixels();
+    let room = Size::new(400.0, 300.0);
+    // `part` in a column, in the room: a node of the plan is `scroller`
+    // large and holds `content` and nothing else.
+    let holds = |what: &str, part: Part<'static, ()>, scroller: Size, content: (Point, Size)| {
+        let view = stages(none(), column(Kind::GroupSeparate, [part]));
+        let shown = view.shown(&renderer, room);
+        assert_eq!(
+            (shown.stage(), shown.scrolled()),
+            (Some(0), false),
+            "{what}"
+        );
+        let Some(plan) = shown.plan() else {
+            panic!("{what}: a stage is shown");
+        };
+        let mut found = Vec::new();
+        nodes(plan, &mut found);
+        assert!(
+            found
+                .iter()
+                .any(|(size, parts)| *size == scroller && parts == &[content]),
+            "{what}: {found:?}"
+        );
+    };
+    holds(
+        "down",
+        scroller(block(300.0, 900.0)).named("s"),
+        Size::new(300.0, 300.0),
+        (Point::ORIGIN, Size::new(300.0, 900.0)),
+    );
+    holds(
+        "up to",
+        scroller(block(300.0, 900.0))
+            .up_to(Extent::lines(4))
+            .named("s"),
+        Size::new(300.0, 4.0 * line),
+        (Point::ORIGIN, Size::new(300.0, 900.0)),
+    );
+    holds(
+        "sideways",
+        sideways(block(900.0, 30.0)).named("s"),
+        Size::new(400.0, 30.0),
+        (Point::ORIGIN, Size::new(900.0, 30.0)),
+    );
+    holds(
+        "centred",
+        scroller(block(100.0, 50.0).centred()).grows().named("s"),
+        Size::new(400.0, 300.0),
+        (Point::new(150.0, 0.0), Size::new(100.0, 50.0)),
+    );
+}
+
+// Content that cannot be as narrow as its scroller is planned fails the
+// plan of its stage, at the content: the stage gives way because it has
+// no plan, and not because a widget found out when it was laid out. Here
+// a row that needs 300 says it can be 50, so the scroller is planned at
+// 100 and its content is not. That is a least width that understates:
+// the stage's own least width fits the room and the stage still has no
+// plan there, so it can never be shown where its author expects it, and
+// the view says so by the part's path.
+#[test]
+fn content_that_cannot_be_as_narrow_as_its_scroller_fails_the_plan_of_its_stage() {
+    let renderer = renderer();
+    let wide = || {
+        let row: lay::Child<'static, ()> =
+            row(Kind::GroupRelated, [block(300.0, 900.0).into()]).into();
+        part::unconverted(row.minimum_width(|_, _| 50.0)).named("wide")
+    };
+    let page = || column(Kind::GroupSeparate, [scroller(wide()).named("list")]).named("page");
+    let room = Size::new(100.0, 500.0);
+    // In a stage before the last: the stage gives way by its plan, which
+    // fails for width at a part below the stage's root, and that is
+    // reported: the block in the row, which has no name of its own.
+    let view = || stages([page()], block(40.0, 20.0).named("small"));
+    let shown = view().shown(&renderer, room);
+    assert_eq!((shown.stage(), shown.scrolled()), (Some(1), false));
+    let [refused] = shown.refused() else {
+        panic!("one stage gave way: {:?}", shown.refused());
+    };
+    assert_eq!(refused.stage, 0);
+    let failure = &refused.why;
+    assert!(
+        matches!(
+            failure.error(),
+            lay::AllocationError::NoFit {
+                required: 300.0,
+                available: 100.0
+            }
+        ),
+        "{failure:?}"
+    );
+    assert!(failure.path().len() >= 2, "{failure:?}");
+    assert_eq!(failure.dimension(), Some(Dimension::Width));
+    let found = view().problems(&renderer, room);
+    assert_eq!(
+        found
+            .iter()
+            .map(|problem| (problem.stage, problem.part.as_str(), problem.mistake))
+            .collect::<Vec<_>>(),
+        [(
+            0,
+            "",
+            Mistake::LeastWidthUnderstated {
+                needs: 300.0,
+                given: 100.0
+            }
+        )]
+    );
+    assert_eq!(
+        found[0].to_string(),
+        "stage 0: a part with no name in `page/list/wide` needs 300 of width where its stage had \
+         100 for it, though the stage's least width fits the room: a least width or a cap on it \
+         or round it is below what it needs, and the stage gave way to the next"
+    );
+    // In the last stage the view says which part it is, by what holds
+    // it, through the scroller. The stage has no plan in the room it says it
+    // needs either (its least width is the 50 the row says, which is
+    // narrower than the room, so no wider room is tried), and nothing is
+    // shown.
+    let problems: Vec<_> = stages(none(), page())
+        .problems(&renderer, room)
+        .into_iter()
+        .map(|problem| (problem.part, problem.holder, problem.mistake))
+        .collect();
+    assert_eq!(
+        problems,
+        [(
+            String::new(),
+            "page/list/wide".to_owned(),
+            Mistake::DoesNotFit {
+                shown: ShownInstead::Nothing
+            }
+        )]
+    );
+    // With room for it the first stage is shown, and nothing is wrong.
+    let room = Size::new(300.0, 500.0);
+    assert_eq!(view().shown(&renderer, room).stage(), Some(0));
+    assert_eq!(view().problems(&renderer, room), []);
+}
+
+// A strip's least width is its floor and nothing else: a cap below the
+// floor does not bring it down, and is reported as a cap that does not
+// hold.
+#[test]
+fn a_strips_least_width_is_its_floor_whatever_its_cap() {
+    let renderer = renderer();
+    let floor = Extent::characters(40);
+    let from = floor.pixels();
+    let cap = measure::LABEL.pixels();
+    assert!(from > cap, "{from} against {cap}");
+    let strip = || {
+        sideways(block(900.0, 30.0))
+            .ranges_from(floor)
+            .caps_at(measure::LABEL)
+            .named("strip")
+    };
+    let child: lay::Child<'static, ()> = strip().into();
+    assert_eq!(child.query(Level::Preferred, &renderer).minimum.width, from);
+    // In a room narrower than its floor it has no plan, cap or no cap.
+    let room = Size::new(from - 1.0, 200.0);
+    assert!(part_boxes(&strip(), Level::Preferred, &renderer, room).is_empty());
+    let room = Size::new(from + 100.0, 200.0);
+    let found = part_boxes(&strip(), Level::Preferred, &renderer, room);
+    assert_eq!(named(&found, "strip").width, from);
+    let problems: Vec<_> = stages(none(), strip())
+        .problems(&renderer, room)
+        .into_iter()
+        .map(|problem| (problem.part, problem.mistake))
+        .collect();
+    // The cap stops its growing below its floor, so it is left there with
+    // content out of sight, which is the second thing said.
+    assert_eq!(
+        problems,
+        [
+            (
+                "strip".to_owned(),
+                Mistake::CapBelowTheLeastWidth { cap, least: from }
+            ),
+            ("strip".to_owned(), Mistake::ScrollerAtItsFloor)
+        ]
+    );
+}

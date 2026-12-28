@@ -7,7 +7,8 @@
 //! the app's panel provider builds the panels from what it last gave
 //! ([`ChainRequest::declaration`](super::ChainRequest::declaration)).
 
-use super::{Context, Entry, Internal, Toggle, current, queue};
+use super::{Context, Entry, Internal, Slot, Toggle, current, queue};
+use crate::forward::InChild;
 use crate::popup::{FocusProbe, Ident};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -58,14 +59,23 @@ pub trait Declaration: 'static {
 }
 
 /// Store the declaration of `source`, whose root is opening now
-fn declare(context: &Context, source: &Id, declaration: Rc<dyn Any>, target: u64, revision: u64) {
-    let mut slot = context.declared.borrow_mut();
-    slot.open = Some(source.clone());
-    slot.payload = Some(declaration);
-    slot.target = Some(target);
-    slot.revision = Some(revision);
-    slot.served = None;
-    slot.stale = false;
+pub(super) fn declare(
+    context: &Context,
+    source: &Id,
+    declaration: Rc<dyn Any>,
+    target: u64,
+    revision: u64,
+) {
+    context.redeclare(|_| {
+        Some(Slot {
+            open: Some(source.clone()),
+            payload: Some(declaration),
+            target: Some(target),
+            revision: Some(revision),
+            served: None,
+            stale: false,
+        })
+    });
 }
 
 /// The right-click menu of `content`: a press of the right button on it
@@ -92,7 +102,7 @@ where
         explicit: source,
         declaration: Rc::new(declaration),
         context: true,
-        inner,
+        content: inner,
         root: PhantomData,
     })
 }
@@ -150,7 +160,7 @@ where
         explicit: source,
         declaration,
         context: false,
-        inner,
+        content: inner,
         root: PhantomData,
     })
 }
@@ -171,7 +181,7 @@ pub fn context_root<'a, M: 'a, R: Clone + 'static>(
     let inner = crate::popup::declared_source(ident, content.into(), false, true);
     Element::new(Rooted {
         root: Box::new(root),
-        inner,
+        content: inner,
     })
 }
 
@@ -205,7 +215,7 @@ struct Declarer<'a, M, R, T> {
     declaration: Rc<T>,
     /// A right-click menu, rather than a button's
     context: bool,
-    inner: Element<'a, M>,
+    content: Element<'a, M>,
     root: PhantomData<R>,
 }
 
@@ -232,11 +242,11 @@ impl<M, R: From<Declared> + Clone + 'static, T: Declaration> Declarer<'_, M, R, 
 }
 
 /// Where a right press or a menu key on `layout` asks for a context menu,
-/// once what lies inside (`inner`) had first refusal; None for any other
-/// event
+/// once what lies inside (`inner`, whose tree is the first of `children`) had
+/// first refusal; None for any other event
 fn context_invocation<M>(
     inner: &mut Element<'_, M>,
-    tree: &mut Tree,
+    children: &mut [Tree],
     event: &Event,
     layout: Layout<'_>,
     cursor: mouse::Cursor,
@@ -257,7 +267,7 @@ fn context_invocation<M>(
             let mut probe = FocusProbe::default();
             inner
                 .as_widget_mut()
-                .operate(tree, layout, renderer, &mut probe);
+                .operate_in(children, layout, renderer, &mut probe);
             probe.focused_bounds().map(|focused| Invocation {
                 region: Some(Rectangle {
                     x: focused.x - bounds.x,
@@ -273,60 +283,11 @@ fn context_invocation<M>(
 
 struct Rooted<'a, M, R> {
     root: Box<dyn Fn(Invocation) -> Option<R> + 'a>,
-    inner: Element<'a, M>,
+    content: Element<'a, M>,
 }
 
 impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.inner)]
-    }
-    fn diff(&mut self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_mut(&mut self.inner));
-    }
-    fn size(&self) -> Size<Length> {
-        self.inner.as_widget().size()
-    }
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.inner
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
-    }
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.inner.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
-    }
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.inner
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
-    }
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -338,8 +299,8 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        self.inner.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -352,8 +313,8 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
             return;
         }
         let Some(invocation) = context_invocation(
-            &mut self.inner,
-            &mut tree.children[0],
+            &mut self.content,
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -369,63 +330,6 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
             });
             shell.capture_event();
         }
-    }
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.inner.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        self.inner.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
-    }
-    fn drag_destinations(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        dnd_rectangles: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
-    ) {
-        self.inner.as_widget().drag_destinations(
-            &tree.children[0],
-            layout,
-            renderer,
-            dnd_rectangles,
-        );
-    }
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.inner
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }
 
@@ -445,6 +349,7 @@ fn asks_for_menu(event: &Event) -> bool {
 impl<M, R: From<Declared> + Clone + 'static, T: Declaration> Widget<M, Theme, Renderer>
     for Declarer<'_, M, R, T>
 {
+    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
     }
@@ -453,79 +358,43 @@ impl<M, R: From<Declared> + Clone + 'static, T: Declaration> Widget<M, Theme, Re
             id: self.explicit.clone().unwrap_or_else(Id::unique),
         })
     }
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.inner)]
-    }
     fn diff(&mut self, tree: &mut Tree) {
         let state = tree.state.downcast_mut::<State>();
         if let Some(explicit) = &self.explicit {
             state.id = explicit.clone();
         }
         self.ident.set(state.id.clone());
-        if let Some(context) = current() {
-            let mut slot = context.declared.borrow_mut();
-            if slot.open.as_ref() == Some(&state.id) {
-                if self.explicit.is_none() && slot.target != Some(self.declaration.target()) {
+        // What the declaration answers is the app's code, which may come back
+        // to the window: it is asked with nothing borrowed, and only where the
+        // open menu is this source's
+        if let Some(context) = current()
+            && context.has_open(&state.id)
+        {
+            let target = self.explicit.is_none().then(|| self.declaration.target());
+            let revision = self.declaration.revision();
+            context.redeclare(|slot| {
+                // Asking may have closed the menu, or opened another
+                if slot.open.as_ref() != Some(&state.id) {
+                    return None;
+                }
+                if target.is_some() && slot.target != target {
                     // Another target in this place: the open menu's source
                     // is gone, and that menu closes
                     state.id = Id::unique();
                     self.ident.set(state.id.clone());
-                } else {
-                    let revision = self.declaration.revision();
-                    let payload: Rc<dyn Any> = self.declaration.clone();
-                    slot.payload = Some(payload);
-                    slot.revision = Some(revision);
-                    if slot.served.is_some_and(|served| served != revision) {
-                        slot.stale = true;
-                    }
+                    return None;
                 }
-            }
+                Some(Slot {
+                    open: slot.open.clone(),
+                    payload: Some(self.declaration.clone()),
+                    target: slot.target,
+                    revision: Some(revision),
+                    served: slot.served,
+                    stale: slot.stale || slot.served.is_some_and(|served| served != revision),
+                })
+            });
         }
-        tree.diff_children(std::slice::from_mut(&mut self.inner));
-    }
-    fn size(&self) -> Size<Length> {
-        self.inner.as_widget().size()
-    }
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.inner
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
-    }
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.inner.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
-    }
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.inner
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        tree.diff_children(std::slice::from_mut(&mut self.content));
     }
     fn update(
         &mut self,
@@ -538,8 +407,8 @@ impl<M, R: From<Declared> + Clone + 'static, T: Declaration> Widget<M, Theme, Re
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        self.inner.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -555,8 +424,8 @@ impl<M, R: From<Declared> + Clone + 'static, T: Declaration> Widget<M, Theme, Re
             return;
         }
         let invocation = context_invocation(
-            &mut self.inner,
-            &mut tree.children[0],
+            &mut self.content,
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -566,63 +435,6 @@ impl<M, R: From<Declared> + Clone + 'static, T: Declaration> Widget<M, Theme, Re
             self.open(invocation);
             shell.capture_event();
         }
-    }
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.inner.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        self.inner.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
-    }
-    fn drag_destinations(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        dnd_rectangles: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
-    ) {
-        self.inner.as_widget().drag_destinations(
-            &tree.children[0],
-            layout,
-            renderer,
-            dnd_rectangles,
-        );
-    }
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.inner
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }
 
@@ -649,8 +461,8 @@ impl<M> Widget<M, Theme, Renderer> for FirstMenu<'_, M> {
                 *first = Some(self.opener.clone());
             }
         }
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
             layout,
             renderer,
             viewport,

@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use crate::Dialect;
 use crate::display::{Look, Object};
-use crate::syntax::{InlineKind, Leaf, LeafKind, analyse_in};
+use crate::syntax::{InlineKind, Leaf, LeafKind, MarkOf, analyse_in};
 
 /// A run of inline content: its source, what it shows, how it looks, and
 /// the formula or box drawn in its place, if one is
@@ -89,6 +89,13 @@ impl InlineContent {
         &self.runs
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::string_slice,
+            reason = "the content crate's types: what a range or a leaf is of"
+        )
+    )]
     fn push(
         &mut self,
         src: Range<usize>,
@@ -150,7 +157,7 @@ impl InlineContent {
         let hidden = |at: usize| {
             leaf.marks
                 .iter()
-                .any(|m| m.range.start <= at && at < m.range.end && m.reveal != leaf.range)
+                .any(|m| m.of == MarkOf::Element && m.range.start <= at && at < m.range.end)
         };
         let mut cuts: Vec<usize> = vec![text.start, text.end];
         for m in &leaf.marks {
@@ -163,7 +170,8 @@ impl InlineContent {
         cuts.sort_unstable();
         cuts.dedup();
         let mut done_until = text.start;
-        for seg in cuts.windows(2).map(|w| w[0]..w[1]) {
+        for (&start, &end) in cuts.iter().zip(cuts.iter().skip(1)) {
+            let seg = start..end;
             if seg.start < done_until || hidden(seg.start) {
                 continue;
             }
@@ -249,6 +257,43 @@ mod tests {
         assert_eq!(math.len(), 1);
         assert_eq!(math[0].object, Some(Object::Math("\\mathrm{SL}_n".into())));
         assert_eq!(&c.source()[math[0].src.clone()], "$\\mathrm{SL}_n$");
+    }
+
+    /// An element that is the whole text hides its marks as one with words
+    /// round it does: they are the element's, though it is as long as the
+    /// block. A block's own marks stay, also beside such an element
+    #[test]
+    fn an_element_that_is_the_whole_text_hides_its_marks() {
+        for (text, shown) in [
+            ("`diameter`", "diameter"),
+            ("**strong**", "strong"),
+            ("*so*", "so"),
+            ("***both***", "both"),
+            ("~~struck~~", "struck"),
+            ("[link](https://example.org)", "link"),
+            // An image shows its description, as one beside words does
+            ("![a graph](graph.png)", "a graph"),
+            ("See ![a graph](graph.png)", "See a graph"),
+            // An escape is an element too, of a backslash and what it escapes
+            ("\\*", "*"),
+            ("\\#", "#"),
+            ("\\# not a heading", "# not a heading"),
+            // The break's spaces are the break's own, in an element or not
+            ("**two  \nlines**", "two\nlines"),
+            ("two  \nlines", "two\nlines"),
+            ("# `diameter`", "# diameter"),
+            ("# **strong** #", "# strong #"),
+            // An escape is its own in a heading too, wherever it stands
+            ("# a \\* b", "# a * b"),
+            ("# \\* b", "# * b"),
+            ("a \\* b\n===", "a * b\n==="),
+            ("\\* a\n\\# b\n===", "* a\n# b\n==="),
+        ] {
+            assert_eq!(InlineContent::parse(text).shown(), shown, "{text:?}");
+        }
+        let c = InlineContent::parse("`diameter`");
+        assert_eq!(c.runs().len(), 1);
+        assert!(c.runs()[0].look.code);
     }
 
     /// In a one-line control a block's syntax has no block to make

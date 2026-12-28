@@ -7,10 +7,11 @@
 //! content and navigation targets remain independent of widget kinds.
 //! A window's root is a host bound to that window (see [`crate::window`]).
 
+use crate::forward::InChild;
 use crate::layout::{
     AttachedPlan, Attachment, ChainCard, ChainFailure, NoFit, RetainedGeometry, Stage,
     choose_attached_avoiding, choose_attached_chain, commit_attached_retaining_avoiding,
-    isolate_named_state,
+    isolate_named_state, with_named_states,
 };
 use crate::list_navigation::{Axis, Direction, EndPolicy, Entry, Navigation};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
@@ -18,11 +19,15 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Padding, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme, widget};
 
+// It passes, and `popup`'s exception would cover it too
+#[cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #[path = "popup_anchor.rs"]
 mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
 pub(crate) use anchor::{Ident, declared_source, retained_source, source};
 
+// It passes, and `popup`'s exception would cover it too
+#[cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #[path = "popup_focus.rs"]
 mod focus;
 pub use focus::{Focusable, focus_target, show_keyboard_target, state_scope};
@@ -103,6 +108,12 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     pub fn embedded_compositions(mut self, alternatives: Vec<Vec<Stage<'a, Message>>>) -> Self {
         self.embedded = alternatives;
         self
+    }
+    /// The compositions given to [`Self::embedded_compositions`], for the
+    /// tests of a component that makes them
+    #[cfg(test)]
+    pub(crate) fn into_embedded(self) -> Vec<Vec<Stage<'a, Message>>> {
+        self.embedded
     }
     /// A menu bar's menu: Left at this root panel publishes `previous`, and
     /// Right where the keyboard's target opens no submenu publishes `next`
@@ -311,8 +322,8 @@ impl<'a, Message: 'a> Host<'a, Message> {
                 .clone()
                 .or_else(|| state.return_focus.clone())
             {
-                self.content.as_widget_mut().operate(
-                    &mut tree.children[0],
+                self.content.as_widget_mut().operate_in(
+                    &mut tree.children,
                     layout,
                     renderer,
                     &mut operation::focusable::focus::<()>(source),
@@ -322,16 +333,16 @@ impl<'a, Message: 'a> Host<'a, Message> {
         // Only keys need the focus. A protected input (an embedded page
         // that gets the keys the tree leaves) takes every key.
         let keys = matches!(event, Event::Keyboard(_)) && !self.protected_keys;
-        let probe = |content: &mut Element<'a, Message>, tree: &mut Tree| {
+        let probe = |content: &mut Element<'a, Message>, children: &mut [Tree]| {
             let mut probe = FocusProbe::default();
             if keys {
                 content
                     .as_widget_mut()
-                    .operate(tree, layout, renderer, &mut probe);
+                    .operate_in(children, layout, renderer, &mut probe);
             }
             probe.focused
         };
-        let before = probe(&mut self.content, &mut tree.children[0]);
+        let before = probe(&mut self.content, &mut tree.children);
         if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
             let state = tree.state.downcast_mut::<State>();
             state.keyboard_entry = None;
@@ -347,8 +358,8 @@ impl<'a, Message: 'a> Host<'a, Message> {
         if keys && self.anchors.dismiss_keyboard_card(event, shell) {
             return;
         }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -357,7 +368,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
             shell,
             viewport,
         );
-        let after = probe(&mut self.content, &mut tree.children[0]);
+        let after = probe(&mut self.content, &mut tree.children);
         if keys && is_navigation_event(event) && before != after {
             if let Some(id) = &after {
                 self.anchors.keyboard_target(id);
@@ -529,7 +540,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             state.reported_no_fit = None;
         }
     }
-    forward_widget!(Message, Theme, Renderer; size, drag_destinations);
+    forward_widget!(Message, Theme, Renderer; size, drag_destinations, a11y_nodes);
     fn draw(
         &self,
         tree: &Tree,
@@ -541,8 +552,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         viewport: &Rectangle,
     ) {
         let _window = self.enter();
-        self.content.as_widget().draw(
-            &tree.children[0],
+        self.content.as_widget().draw_in(
+            &tree.children,
             renderer,
             theme,
             style,
@@ -561,7 +572,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let _window = self.enter();
         self.content
             .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+            .operate_in(&mut tree.children, layout, renderer, operation);
     }
     fn mouse_interaction(
         &self,
@@ -572,8 +583,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let _window = self.enter();
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
+        self.content.as_widget().mouse_interaction_in(
+            &tree.children,
             layout,
             cursor,
             viewport,
@@ -618,14 +629,14 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let node = self
             .content
             .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits);
+            .layout_in(&mut tree.children, renderer, limits);
         let state = tree.state.downcast_mut::<State>();
         state.plans.resize(self.panels.len(), None);
         if state.capture_return_focus {
             state.capture_return_focus = false;
             let mut probe = FocusProbe::default();
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
                 Layout::new(&node),
                 renderer,
                 &mut probe,
@@ -633,8 +644,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             state.return_focus = probe.focused;
             // The menu owns keyboard focus while open. The saved native ID is
             // restored when it closes; children still get events before keys.
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
                 Layout::new(&node),
                 renderer,
                 &mut operation::focusable::focus::<()>(Id::unique()),
@@ -706,7 +717,11 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let _window = self.enter();
-        let (base, panel_trees) = tree.children.split_first_mut().expect("host base tree");
+        // A host's tree holds its content's tree first and then one for
+        // each panel (`children`). Given a tree without the first, which
+        // was not made for a host, there is no content and no panel to
+        // show anything over: no overlay.
+        let (base, panel_trees) = tree.children.split_first_mut()?;
         if let Some(window) = &self.window {
             window.begin();
         }
@@ -781,17 +796,6 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             Some(window) => overlay.map(|overlay| window.scope_overlay(overlay)),
             None => overlay,
         }
-    }
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }
 
@@ -958,19 +962,24 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                     {
                         continue;
                     }
-                    let named = tree.take_all_named();
-                    tree::NAMED.with(|registry| {
+                    // The surface's named state goes to the store, from
+                    // which the surface that now owns the controls takes
+                    // it, and the tree it was in starts again. Where the
+                    // store cannot be had (`with_named_states`) the tree
+                    // is left whole: its state stays where it is, and the
+                    // controls start afresh on their new surface.
+                    with_named_states(|registry| {
                         // A previous shape with no valid geometry can leave
                         // placeholders after iced extracts its named state.
                         // A placeholder cannot seed a stateful widget.
-                        registry.borrow_mut().extend(named.into_iter().filter(
+                        registry.extend(tree.take_all_named().into_iter().filter(
                             |(_, (tag, state, _))| {
                                 *tag == tree::Tag::stateless()
                                     || !matches!(state, tree::State::None)
                             },
                         ));
+                        *tree = Tree::empty();
                     });
-                    *tree = Tree::empty();
                 }
                 for panel in self.panels.iter_mut() {
                     panel.retained.clear();
@@ -1263,11 +1272,21 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         let Some(index) = hit_panel(layout, cursor) else {
             return mouse::Interaction::None;
         };
-        let child = layout.children().nth(index).expect("hit panel layout");
-        self.panels[index]
+        // The panel the pointer is over has its layout, its content and
+        // its tree at the same number. Where one of the three is missing,
+        // which this overlay's own layout does not leave, the pointer is
+        // over nothing of this overlay's.
+        let (Some(child), Some(panel), Some(tree)) = (
+            layout.children().nth(index),
+            self.panels.get(index),
+            self.trees.get(index),
+        ) else {
+            return mouse::Interaction::None;
+        };
+        panel
             .content
             .as_widget()
-            .mouse_interaction(&self.trees[index], child, cursor, &self.viewport, renderer)
+            .mouse_interaction(tree, child, cursor, &self.viewport, renderer)
             .max(mouse::Interaction::Idle)
     }
     fn overlay<'b>(

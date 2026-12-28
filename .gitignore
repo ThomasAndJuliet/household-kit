@@ -1,1 +1,3 @@
 /target/
+spec/export/work/
+__pycache__/

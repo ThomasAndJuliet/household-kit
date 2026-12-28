@@ -117,15 +117,14 @@ impl<Id: Clone + PartialEq> Navigation<Id> {
 
     /// Disabled entries remain destinations, with explicit end behavior.
     pub fn navigate(&mut self, direction: Direction) -> Option<&Id> {
-        if self.entries.is_empty() {
-            self.current = None;
-            return None;
-        }
         let current = self
             .current
             .as_ref()
             .and_then(|id| self.entries.iter().position(|entry| &entry.id == id));
-        let last = self.entries.len() - 1;
+        let Some(last) = self.entries.len().checked_sub(1) else {
+            self.current = None;
+            return None;
+        };
         let next = match direction {
             Direction::First => 0,
             Direction::Last => last,
@@ -138,7 +137,7 @@ impl<Id: Clone + PartialEq> Navigation<Id> {
                 EndPolicy::Wrap => (at + last) % self.entries.len(),
             }),
         };
-        self.current = Some(self.entries[next].id.clone());
+        self.current = self.entries.get(next).map(|entry| entry.id.clone());
         self.current()
     }
 }

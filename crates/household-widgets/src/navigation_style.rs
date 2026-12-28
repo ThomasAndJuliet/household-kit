@@ -166,11 +166,13 @@ use crate::keyboard_target::Target;
 mod tests {
     use super::*;
     use crate::keyboard_target::{TargetState, displayed_solid};
+    use crate::test_renderer::renderer;
     use cosmic::iced::advanced::widget::{Operation, Tree, operation};
     use cosmic::iced::advanced::{Layout, layout, mouse, renderer};
     use cosmic::iced::{Length, Rectangle, Size};
     use cosmic::widget::button::Catalog;
     use cosmic::{Element, Theme};
+    use operation::Focusable as _;
 
     #[test]
     fn native_hover_replaces_the_current_wash_and_keeps_prominent_fill() {
@@ -286,7 +288,7 @@ mod tests {
                 .into()
             };
             let draw = |focus: bool| {
-                let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+                let mut renderer = renderer();
                 let mut ui = UserInterface::build(
                     build(),
                     Size::new(120.0, 60.0),
@@ -313,7 +315,7 @@ mod tests {
             // The entry's box, as the layout reports it
             let mut element = build();
             let mut tree = Tree::new(element.as_widget());
-            let renderer = crate::test_fonts::renderer().expect("headless renderer");
+            let renderer = renderer();
             let node = element.as_widget_mut().layout(
                 &mut tree,
                 &renderer,
@@ -339,7 +341,7 @@ mod tests {
 
     #[test]
     fn native_focus_operation_updates_target_without_relayout() {
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         let mut element: Element<'_, ()> =
             NavigationButton::new(cosmic::widget::text("Section"), Prominence::Prominent, true)
                 .on_press(())
@@ -350,7 +352,7 @@ mod tests {
             .as_widget_mut()
             .layout(&mut tree, &renderer, &limits);
         let before = node.size();
-        assert!(!tree.state.downcast_ref::<TargetState>().focused);
+        assert!(!tree.state.downcast_ref::<TargetState>().is_focused());
         struct Focus;
         impl Operation for Focus {
             fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation)) {
@@ -368,7 +370,7 @@ mod tests {
         element
             .as_widget_mut()
             .operate(&mut tree, Layout::new(&node), &renderer, &mut Focus);
-        assert!(tree.state.downcast_ref::<TargetState>().focused);
+        assert!(tree.state.downcast_ref::<TargetState>().is_focused());
         let after = element
             .as_widget_mut()
             .layout(&mut tree, &renderer, &limits)
