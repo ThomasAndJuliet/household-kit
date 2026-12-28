@@ -57,8 +57,8 @@ mod estimate;
 mod geometry;
 
 pub use estimate::{ContentSummary, Estimate, EstimateClass, MONO_SCALE, Segment, TextMetrics};
-use geometry::Geometry;
 pub use geometry::{Counts, ItemSpec, Last, Place, mix};
+use geometry::{Geometry, Which};
 
 use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 
@@ -390,11 +390,12 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// following the end. None if the list has no such item shown
     pub fn reveal<T: Send + 'static>(&mut self, key: K, reveal: Reveal) -> Option<Task<T>> {
         let mut geometry = self.geometry.borrow_mut();
-        let start = geometry.start_of(key)?;
+        let index = geometry.index_of(key)?;
+        let start = geometry.start_at(index)?;
         let offset = match reveal {
             Reveal::Start { margin } => (start - margin).max(0.0),
             Reveal::Nearest => {
-                let end = geometry.end_of(key)?;
+                let end = geometry.end_at(index);
                 let view = self.view_start_in(&geometry);
                 if start < view {
                     start
@@ -410,7 +411,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         // Laid out before: the list goes there itself at its next layout
         // and keeps this place from then on, rather than what was at its
         // start
-        if geometry.keep(key, offset) {
+        if geometry.keep(index, offset) {
             return Some(Task::none());
         }
         drop(geometry);
@@ -480,6 +481,18 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         self.geometry.borrow().index_of(key)
     }
 
+    /// The keys the application gave to more than one item, in the items'
+    /// order and each once: none when all is well, which is for an
+    /// application's test to check.
+    ///
+    /// Such items are all shown, each with its own extent and its own
+    /// widgets' state. What is asked for by the key is the first of them;
+    /// and which is the first goes by their order alone, so where the first
+    /// goes, or another comes before it, they take each other's state
+    pub fn keys_given_twice(&self) -> Vec<K> {
+        self.geometry.borrow().given_twice.clone()
+    }
+
     /// The content's extent: its items' known and estimated extents and
     /// the room around them
     pub fn content_extent(&self) -> f32 {
@@ -526,7 +539,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         (0..geometry.len())
             .map(|i| geometry.item(i))
             .filter(|item| item.shown && item.exact)
-            .map(|item| item.key)
+            .map(|item| item.which.key)
             .collect()
     }
 
@@ -538,7 +551,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// The keyboard's target: the item arrow keys move from. It is not a
     /// selection and activates nothing
     pub fn target(&self) -> Option<K> {
-        self.geometry.borrow().target
+        self.geometry.borrow().target.map(|target| target.key)
     }
 
     /// Give the keyboard to the list's first (`first`) or last target, as
@@ -549,7 +562,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         let key = {
             let geometry = self.geometry.borrow();
             let index = geometry.end(first)?;
-            geometry.item(index).key
+            geometry.item(index).which.key
         };
         self.target_key(key)
     }
@@ -563,7 +576,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
             if !geometry.navigable(index) {
                 return None;
             }
-            geometry.target = Some(key);
+            geometry.target = Some(geometry.item(index).which);
             geometry.focus_pending = true;
         }
         self.reveal(key, Reveal::Nearest)
@@ -709,7 +722,7 @@ pub fn scroll_list<'a, K: Copy + Eq + Hash + 'static, Message: 'a>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Key<K> {
     Leading(usize),
-    Item(K),
+    Item(Which<K>),
     Trailing(usize),
 }
 
@@ -851,12 +864,12 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
                 continue;
             }
             built += 1;
-            let key = self.state.geometry.borrow().item(index).key;
+            let which = self.state.geometry.borrow().item(index).which;
             let ListChild {
                 element,
                 provisional,
             } = child(index);
-            self.push(Key::Item(key), Role::Item(index, provisional), element);
+            self.push(Key::Item(which), Role::Item(index, provisional), element);
         }
         self.state.geometry.borrow_mut().counts.built += built;
         self.items_added = true;
@@ -1415,13 +1428,13 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
     ) {
         // Which item holds the focus, if any: a click or Tab into a row
         // makes it the target
-        let items: Vec<(usize, usize, K)> = self
+        let items: Vec<(usize, usize, Which<K>)> = self
             .roles
             .iter()
             .zip(&self.keys)
             .enumerate()
             .filter_map(|(child, (role, key))| match (role, key) {
-                (Role::Item(index, _), Key::Item(key)) => Some((child, *index, *key)),
+                (Role::Item(index, _), Key::Item(which)) => Some((child, *index, *which)),
                 _ => None,
             })
             .collect();
@@ -1432,7 +1445,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
         });
         {
             let mut geometry = self.geometry.borrow_mut();
-            geometry.focused = focused.map(|(_, _, key)| key);
+            geometry.focused = focused.map(|(_, _, which)| which);
             // Not while the focus is on its way to a target not yet built
             if focused.is_some_and(|(_, index, _)| geometry.navigable(index))
                 && !geometry.focus_pending
@@ -1446,7 +1459,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
             let geometry = self.geometry.borrow();
             geometry
                 .focus_pending
-                .then(|| geometry.target.and_then(|key| geometry.index_of(key)))
+                .then(|| geometry.target.and_then(|target| geometry.index(target)))
                 .flatten()
         };
         if let Some(index) = pending.filter(|&index| self.child_of(index).is_some()) {
@@ -1496,7 +1509,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
         ));
         let page = axis.main(viewport.size());
         let geometry = self.geometry.borrow();
-        let Some(from) = geometry.target.and_then(|key| geometry.index_of(key)) else {
+        let Some(from) = geometry.target.and_then(|target| geometry.index(target)) else {
             return;
         };
         let start = geometry.lead + geometry.offset_of(from);
@@ -1524,25 +1537,24 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
                 return;
             }
         };
-        let key = geometry.item(to).key;
         // Just into view, its heading with it when going back
         let begin = if to < from {
             geometry.start_with_heading(to)
         } else {
-            geometry.start_of(key)
+            geometry.start_at(to)
         };
-        let end = geometry.end_of(key);
-        let offset = match (begin, end) {
-            (Some(begin), _) if begin < view => Some(begin),
-            (_, Some(end)) if end > view + page => Some((end - page).max(0.0)),
+        let end = geometry.end_at(to);
+        let offset = match begin {
+            Some(begin) if begin < view => Some(begin),
+            _ if end > view + page => Some((end - page).max(0.0)),
             _ => None,
         };
         drop(geometry);
         let mut geometry = self.geometry.borrow_mut();
-        geometry.target = Some(key);
+        geometry.target = Some(geometry.item(to).which);
         if let Some(offset) = offset {
             // The list goes there at its next layout, and keeps the place
-            geometry.keep(key, offset);
+            geometry.keep(to, offset);
         }
         let built = self.child_of(to).is_some();
         geometry.focus_pending = !built;

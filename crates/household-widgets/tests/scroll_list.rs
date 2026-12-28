@@ -12,6 +12,7 @@ mod test_fonts;
 #[cfg(feature = "spec")]
 use household_widgets::spec as test_fonts;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1321,6 +1322,7 @@ fn read(state: &ListState<u64>) -> f32 {
     let _ = (state.window(), state.on_screen(0), state.stands());
     let _ = (state.index_of(0), state.start_of(0), state.any_shown());
     let _ = (state.measured_keys(), state.counts(), state.page_extent());
+    let _ = state.keys_given_twice();
     state.view_start() + state.content_extent()
 }
 
@@ -1881,4 +1883,155 @@ fn a_stand_in_does_not_lose_the_place() {
         }
         assert_eq!(at(3, Some(2020.0), None), (800.0 + into, 2820.0));
     }
+}
+
+/// An application that gives one key to two items is told of it, and
+/// nothing is lost or moved by it: the second is an item of its own, and
+/// the key means the first
+#[test]
+fn a_key_given_twice_is_said_and_moves_nothing() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let mut rows = hundreds(0..60);
+    view_of(&mut window, &mut state, 1, &rows, None);
+    assert_eq!(state.keys_given_twice(), [0; 0], "all is well");
+    // Items 13 and 40 are given the key of item 10, the 40th twice as long
+    rows[13].0 = 10;
+    rows[40] = (10, 200.0);
+    view_of(&mut window, &mut state, 2, &rows, Some(1050.0));
+    assert_eq!(state.keys_given_twice(), [10], "named once");
+    for _ in 0..3 {
+        let y = view_of(&mut window, &mut state, 2, &rows, None);
+        assert_eq!(y, 1050.0, "reading the first");
+    }
+    rows[16].1 = 150.0;
+    let y = view_of(&mut window, &mut state, 3, &rows, None);
+    assert_eq!(y, 1050.0, "and an item between them grew");
+    let built = state.measured_keys();
+    assert_eq!(
+        built.iter().filter(|&&key| key == 10).count(),
+        2,
+        "the two in the window are both built"
+    );
+    assert_eq!(state.index_of(10), Some(10), "the key is the first's");
+    assert_eq!(state.start_of(10), Some(1000.0));
+
+    // The others keep the reader too, each at its own extent
+    view_of(&mut window, &mut state, 3, &rows, Some(4050.0));
+    for start in [1350.0, 4200.0] {
+        view_of(&mut window, &mut state, 3, &rows, Some(start));
+        for _ in 0..3 {
+            let y = view_of(&mut window, &mut state, 3, &rows, None);
+            assert_eq!(y, start);
+        }
+    }
+    // Rows arrive above
+    let mut more = hundreds(1000..1003);
+    more.extend(&rows);
+    let y = view_of(&mut window, &mut state, 4, &more, None);
+    assert_eq!(y, 4500.0, "the third is where it was in the view");
+    assert_eq!(state.keys_given_twice(), [10]);
+    // Put right
+    view_of(&mut window, &mut state, 5, &hundreds(0..60), None);
+    assert_eq!(state.keys_given_twice(), [0; 0]);
+
+    // Each is asked its own estimate, once: a new second one is not taken
+    // for the first, though its revision is the same
+    let state = ListState::new();
+    let asked = |revision: u64, keys: &[u64]| {
+        let asked = RefCell::new(Vec::new());
+        drop(scroll_list::<u64, Message>(&state).virtualised(true).items(
+            revision,
+            keys.len(),
+            |i| ItemSpec {
+                key: keys[i],
+                revision: 1,
+                class: EstimateClass(0),
+                gap: 0.0,
+                shown: true,
+                navigable: false,
+            },
+            |i| {
+                asked.borrow_mut().push(i);
+                Estimate::Fixed { ems: 2.0 }
+            },
+            |_| ListChild::new(widget::Space::new()),
+        ));
+        asked.into_inner()
+    };
+    assert_eq!(asked(1, &[10, 11]), [0, 1]);
+    assert_eq!(asked(2, &[10, 11, 10]), [2], "the new one alone");
+    assert_eq!(asked(3, &[11, 10, 10]), [0; 0], "all three are known");
+    assert_eq!(asked(4, &[10, 10, 10, 11]), [2], "a third, before another");
+}
+
+/// Items under one key each keep their own widgets' state, the focus here,
+/// and the arrow keys go on from the one that has it
+#[test]
+fn items_under_one_key_keep_their_own_state_and_the_keyboard() {
+    /// Rows, each its key and the number of its button
+    fn buttons<'a>(
+        state: &'a ListState<u64>,
+        revision: u64,
+        rows: &'static [(u64, usize)],
+    ) -> Element<'a, Message> {
+        scroll_list(state)
+            .items(
+                revision,
+                rows.len(),
+                |i| ItemSpec {
+                    key: rows[i].0,
+                    revision: 0,
+                    class: EstimateClass(0),
+                    gap: 0.0,
+                    shown: true,
+                    navigable: true,
+                },
+                |_| Estimate::Fixed { ems: 3.0 },
+                |i| {
+                    let button = widget::button::custom(widget::Space::new().height(40));
+                    ListChild::new(button.id(row_id(rows[i].1)).on_press(Message::Pressed))
+                },
+            )
+            .on_action(Message::List)
+            .into()
+    }
+    const ROWS: &[(u64, usize)] = &[(1, 0), (7, 1), (2, 2), (7, 3), (3, 4)];
+    let press = |key| [named(key, keyboard::Modifiers::empty())];
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let mut focused = |rows, revision, focus: Option<usize>, key| {
+        window.show(&mut state, |state| buttons(state, revision, rows), None);
+        if let Some(row) = focus {
+            let mut focus = operation::focusable::focus::<()>(row_id(row));
+            window.show(
+                &mut state,
+                |state| buttons(state, revision, rows),
+                Some(&mut focus),
+            );
+        }
+        if let Some(key) = key {
+            window.send(
+                &mut state,
+                |state| buttons(state, revision, rows),
+                None,
+                &press(key),
+            );
+        }
+        let mut look = Focused::default();
+        window.show(
+            &mut state,
+            |state| buttons(state, revision, rows),
+            Some(&mut look),
+        );
+        (look.0, state.target())
+    };
+    // From the second 7 to the row after it, and back
+    let down = focused(ROWS, 1, Some(3), Some(keyboard::key::Named::ArrowDown));
+    assert_eq!(down, (Some(row_id(4)), Some(3)));
+    let up = focused(ROWS, 1, None, Some(keyboard::key::Named::ArrowUp));
+    assert_eq!(up, (Some(row_id(3)), Some(7)));
+    // The row above them goes: the focus stays with the second
+    let moved = focused(&ROWS[1..], 2, None, None);
+    assert_eq!(moved, (Some(row_id(3)), Some(7)));
 }

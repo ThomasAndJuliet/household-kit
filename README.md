@@ -166,7 +166,7 @@ Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the sa
 
 | Where (`household-widgets`, unless named) | What an app does | Stage |
 |---|---|---|
-| `scroll_list.rs`, `leading` and `items`; `scroll_list_geometry.rs`, `update` | adds a leading child after the items, or two runs of items; gives two items one key (debug) | the list's redesign |
+| `scroll_list.rs`, `leading` and `items` | adds a leading child after the items, or two runs of items (debug) | the list's redesign |
 | `dropdown.rs`, `disabled`; `menu.rs`, `item` | gives an empty reason for a disabled option or menu item | the menus' rebuild |
 | `panel_layout.rs`, `panel_forms` | collapses at `Level::Preferred` | the panels' rebuild |
 | `tabs.rs`, `Model::new`, `select` and `strip` | gives no tabs, selects one past the last, or gives a least viewport that is negative or not finite | the tab strip's rebuild |
