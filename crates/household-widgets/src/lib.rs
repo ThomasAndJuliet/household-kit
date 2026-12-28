@@ -105,13 +105,6 @@ pub mod panel_header;
 pub mod panel_layout;
 pub mod panel_resize;
 pub mod panel_state;
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::indexing_slicing,
-        reason = "the menus' rebuild as attached surfaces"
-    )
-)]
 pub mod popup;
 mod scroll;
 pub mod scroll_intent;

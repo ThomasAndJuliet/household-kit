@@ -121,7 +121,6 @@ const EXCEPTED: &[(&str, &[&str], &str)] = &[
         &["expect_used"],
         PRESENTATION,
     ),
-    ("household_widgets::popup", &["indexing_slicing"], MENUS),
     (
         "household_widgets::scroll_list::geometry",
         &["indexing_slicing"],

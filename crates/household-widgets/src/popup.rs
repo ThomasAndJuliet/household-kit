@@ -19,15 +19,11 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Padding, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme, widget};
 
-// It passes, and `popup`'s exception would cover it too
-#[cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #[path = "popup_anchor.rs"]
 mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
 pub(crate) use anchor::{Ident, declared_source, retained_source, source};
 
-// It passes, and `popup`'s exception would cover it too
-#[cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #[path = "popup_focus.rs"]
 mod focus;
 pub use focus::{Focusable, focus_target, show_keyboard_target, state_scope};
@@ -135,11 +131,19 @@ impl<'a, Message: 'a> Panel<'a, Message> {
         self
     }
     fn stages_for(&self, span: usize) -> &[Stage<'a, Message>] {
-        if span == 1 {
-            &self.stages
-        } else {
-            &self.embedded[span - 2]
-        }
+        composition(&self.stages, &self.embedded, span)
+    }
+    /// The panel's targets as its navigation knows them
+    fn entries(&self) -> Vec<Entry<Id>> {
+        self.targets
+            .iter()
+            .map(|target| {
+                Entry::new(
+                    target.id.clone(),
+                    target.activate.is_some() || target.open.is_some(),
+                )
+            })
+            .collect()
     }
     /// The attachment's anchor is expressed in the preceding panel's local
     /// coordinates. A submenu follows that panel when the window is resized.
@@ -203,6 +207,20 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     }
     pub fn selection(&self) -> &Result<AttachedPlan, NoFit> {
         &self.selection
+    }
+}
+
+/// What a card draws that shows `span` levels, its own first: a panel's own
+/// `stages`, or the composition that embeds the levels after it. One it has
+/// no composition for is no stages, which fit nowhere.
+fn composition<'s, 'a, Message>(
+    stages: &'s [Stage<'a, Message>],
+    embedded: &'s [Vec<Stage<'a, Message>>],
+    span: usize,
+) -> &'s [Stage<'a, Message>] {
+    match span.checked_sub(2) {
+        None => stages,
+        Some(at) => embedded.get(at).map_or(&[], Vec::as_slice),
     }
 }
 
@@ -302,7 +320,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         }
         if matches!(event, Event::Window(cosmic::iced::window::Event::Unfocused)) {
             self.anchors.deactivate();
-            tree.state.downcast_mut::<State>().keyboard_entry = None;
+            tree.state.downcast_mut::<State>().chain.keyboard_entry = None;
             if !self.panels.is_empty()
                 && let Some(message) = &self.dismiss
             {
@@ -315,8 +333,8 @@ impl<'a, Message: 'a> Host<'a, Message> {
         // surrounding controls. Restore its opener before the base wrapper
         // handles this event; the close rebuild must not override that move.
         let state = tree.state.downcast_mut::<State>();
-        if state.forward_tab {
-            state.forward_tab = false;
+        if state.chain.forward_tab {
+            state.chain.forward_tab = false;
             if let Some(source) = state
                 .active_source
                 .clone()
@@ -345,14 +363,14 @@ impl<'a, Message: 'a> Host<'a, Message> {
         let before = probe(&mut self.content, &mut tree.children);
         if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
             let state = tree.state.downcast_mut::<State>();
-            state.keyboard_entry = None;
+            state.chain.keyboard_entry = None;
             if self.panels.is_empty()
                 && is_opening_event(event)
                 && before
                     .as_ref()
                     .is_some_and(|id| self.anchors.focused_trigger(id))
             {
-                state.keyboard_entry = Some(0);
+                state.chain.keyboard_entry = Some(0);
             }
         }
         if keys && self.anchors.dismiss_keyboard_card(event, shell) {
@@ -403,28 +421,84 @@ impl<'a, Message: 'a> Host<'a, Message> {
     }
 }
 
+/// What a host keeps between views: a record for each panel of its chain,
+/// what belongs to the chain as a whole, and where the focus goes when the
+/// chain closes.
 #[derive(Default)]
 struct State {
-    focused: Vec<Option<usize>>,
-    navigation: Vec<Navigation<Id>>,
-    keyboard_target: Vec<bool>,
-    keyboard_entry: Option<usize>,
-    entry_information: Vec<bool>,
-    keys: Vec<u64>,
-    reported_no_fit: Option<usize>,
+    /// The chain's panels by depth, the root first: as many as the host has
+    /// panels, from [`Self::hold`]
+    panels: Vec<PanelState>,
+    chain: ChainState,
     active_source: Option<Id>,
     return_focus: Option<Id>,
     capture_return_focus: bool,
     restore_pending: bool,
+}
+
+impl State {
+    /// Keep one record for each of `count` panels: a panel that has closed
+    /// loses its own, and one that opens starts with a new one.
+    fn hold(&mut self, count: usize) {
+        self.panels.resize_with(count, PanelState::default);
+    }
+}
+
+/// What is kept of the chain as a whole
+#[derive(Default)]
+struct ChainState {
+    /// The depth of the panel that the key now handled opens
+    keyboard_entry: Option<usize>,
+    reported_no_fit: Option<usize>,
+    /// How many panels, from the root, have a place in the window
+    visible_count: usize,
+    pending_focus: Option<Id>,
     forward_tab: bool,
     skip_restore: bool,
-    initial_focus: Vec<bool>,
-    plans: Vec<Option<AttachedPlan>>,
-    spans: Vec<usize>,
-    owners: Vec<usize>,
-    visible_count: usize,
-    sources: Vec<Option<Id>>,
-    pending_focus: Option<Id>,
+}
+
+/// What is kept of one panel while it is open
+struct PanelState {
+    /// The key of the panel this is the record of ([`Panel::key`]): a panel
+    /// with another key at the same depth is another menu, and starts
+    /// afresh. `None` until a panel has been met.
+    key: Option<u64>,
+    source: Option<Id>,
+    navigation: Navigation<Id>,
+    /// Which of the panel's targets has the native focus
+    focused: Option<usize>,
+    /// The keyboard moved to the target, rather than the pointer
+    keyboard_target: bool,
+    /// The panel is to focus its initial target once it has a place
+    initial_focus: bool,
+    /// That target's information follows, as the panel was opened from the
+    /// keyboard
+    entry_information: bool,
+    /// The card this panel draws, while it draws one of its own
+    plan: Option<AttachedPlan>,
+    /// The depth of the panel whose card shows this one: its own, or that of
+    /// the ancestor it is embedded in; `None` while no card shows it. A new
+    /// panel counts as the root's until the chain is laid out.
+    card: Option<usize>,
+    /// How many levels this panel's own card shows, itself the first
+    span: usize,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            key: None,
+            source: None,
+            navigation: Navigation::new(Axis::Vertical).end_policy(EndPolicy::Wrap),
+            focused: None,
+            keyboard_target: false,
+            initial_focus: false,
+            entry_information: false,
+            plan: None,
+            card: Some(0),
+            span: 1,
+        }
+    }
 }
 
 impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Message> {
@@ -448,96 +522,73 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         if tree.children.is_empty() {
             tree.children.push(Tree::new(self.content.as_widget()));
         }
-        tree.children[0].diff(self.content.as_widget_mut());
-        tree.children.truncate(1 + self.panels.len());
-        while tree.children.len() < 1 + self.panels.len() {
-            tree.children.push(Tree::empty());
+        if let Some(base) = tree.children.first_mut() {
+            base.diff(self.content.as_widget_mut());
         }
+        tree.children
+            .resize_with(1 + self.panels.len(), Tree::empty);
         let state = tree.state.downcast_mut::<State>();
-        let was_open = !state.keys.is_empty();
+        let was_open = state.panels.iter().any(|held| held.key.is_some());
         let will_open = !self.panels.is_empty();
         if !was_open && will_open {
             state.capture_return_focus = true;
         }
         if was_open && !will_open {
-            state.restore_pending = !state.skip_restore;
-            state.skip_restore = false;
+            state.restore_pending = !state.chain.skip_restore;
+            state.chain.skip_restore = false;
         }
-        if will_open {
-            state.active_source = self.panels[0].source.clone();
+        if let Some(root) = self.panels.first() {
+            state.active_source = root.source.clone();
+            // The first panel that closed gives the focus back to the row
+            // it was opened from
+            if let Some(closed) = state.panels.get(self.panels.len()) {
+                state.chain.pending_focus = closed.source.clone();
+            }
         }
-        if self.panels.len() < state.sources.len() && !self.panels.is_empty() {
-            state.pending_focus = state.sources[self.panels.len()].clone();
-        }
-        state.sources = self
-            .panels
-            .iter()
-            .map(|panel| panel.source.clone())
-            .collect();
-        state.spans.resize(self.panels.len(), 1);
-        state.owners.resize(self.panels.len(), 0);
-        state.focused.resize(self.panels.len(), None);
-        state.navigation.resize_with(self.panels.len(), || {
-            Navigation::new(Axis::Vertical).end_policy(EndPolicy::Wrap)
-        });
-        let active_depth = state.focused.iter().rposition(Option::is_some);
-        state.keyboard_target.resize(self.panels.len(), false);
-        state.entry_information.resize(self.panels.len(), false);
+        state.hold(self.panels.len());
+        let active_depth = state.panels.iter().rposition(|held| held.focused.is_some());
         // A window's chain opened from the keyboard enters as a focused
         // trigger's keyboard opening does
-        let keyboard_entry = state.keyboard_entry.take().or_else(|| {
+        let keyboard_entry = state.chain.keyboard_entry.take().or_else(|| {
             self.window
                 .as_ref()
                 .is_some_and(|window| window.keyboard_open)
                 .then_some(0)
         });
-        for (index, panel) in self.panels.iter().enumerate() {
-            let previous = state.navigation[index].current().cloned();
-            state.navigation[index].reconcile(
-                &panel
-                    .targets
-                    .iter()
-                    .map(|target| {
-                        Entry::new(
-                            target.id.clone(),
-                            target.activate.is_some() || target.open.is_some(),
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            let current = state.navigation[index].current().cloned();
-            if active_depth == Some(index)
-                && state.keys.get(index) == Some(&panel.key)
-                && previous.is_some()
-                && previous != current
-            {
-                state.pending_focus = current;
-            }
-            state.focused[index] = state.navigation[index]
-                .current()
-                .and_then(|id| panel.targets.iter().position(|target| &target.id == id));
-        }
-        state.initial_focus.resize(self.panels.len(), false);
-        state.plans.resize(self.panels.len(), None);
-        for (i, panel) in self.panels.iter_mut().enumerate() {
+        let levels = self
+            .panels
+            .iter_mut()
+            .zip(&mut state.panels)
+            .zip(tree.children.iter_mut().skip(1));
+        for (depth, ((panel, held), content)) in levels.enumerate() {
             // A view rebuild may change callbacks or app-owned values without
             // changing geometry. Retention applies only between such diffs.
             panel.retained.clear();
-            panel.reset_native = state.keys.get(i) != Some(&panel.key);
+            panel.reset_native = held.key != Some(panel.key);
+            held.source = panel.source.clone();
             if panel.reset_native {
-                tree.children[i + 1] = Tree::empty();
-                state.focused[i] = None;
-                state.navigation[i].clear();
-                state.keyboard_target[i] = keyboard_entry == Some(i);
-                state.entry_information[i] = keyboard_entry == Some(i);
-                state.reported_no_fit = None;
-                state.initial_focus[i] = panel.focus_first;
-                state.plans[i] = None;
+                *content = Tree::empty();
+                let entered = keyboard_entry == Some(depth);
+                held.key = Some(panel.key);
+                held.navigation.clear();
+                held.focused = None;
+                held.keyboard_target = entered;
+                held.entry_information = entered;
+                held.initial_focus = panel.focus_first;
+                held.plan = None;
+                state.chain.reported_no_fit = None;
             }
+            let previous = held.navigation.current().cloned();
+            held.navigation.reconcile(&panel.entries());
+            let current = held.navigation.current().cloned();
+            if active_depth == Some(depth) && previous.is_some() && previous != current {
+                state.chain.pending_focus = current.clone();
+            }
+            held.focused =
+                current.and_then(|id| panel.targets.iter().position(|target| target.id == id));
         }
-        state.keys = self.panels.iter().map(|panel| panel.key).collect();
         if self.panels.is_empty() {
-            state.reported_no_fit = None;
+            state.chain.reported_no_fit = None;
         }
     }
     forward_widget!(Message, Theme, Renderer; size, drag_destinations, a11y_nodes);
@@ -631,7 +682,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             .as_widget_mut()
             .layout_in(&mut tree.children, renderer, limits);
         let state = tree.state.downcast_mut::<State>();
-        state.plans.resize(self.panels.len(), None);
+        state.hold(self.panels.len());
         if state.capture_return_focus {
             state.capture_return_focus = false;
             let mut probe = FocusProbe::default();
@@ -660,16 +711,20 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         // This geometry is never drawn, published, or used for input:
         // Chain::layout still queries the current live source and commits a
         // fresh fitting plan, including after expansion or source movement.
-        for (i, panel) in self.panels.iter_mut().enumerate() {
-            let span = state
-                .spans
-                .get(i)
-                .copied()
-                .unwrap_or(1)
-                .min(panel.embedded.len() + 1);
+        let levels = self
+            .panels
+            .iter_mut()
+            .zip(&state.panels)
+            .zip(tree.children.iter_mut().skip(1));
+        for ((panel, held), tree) in levels {
+            let stages = composition(
+                &panel.stages,
+                &panel.embedded,
+                held.span.min(panel.embedded.len() + 1),
+            );
             if !panel.reset_native
-                && let Some(plan) = &state.plans[i]
-                && let Some(stage) = panel.stages_for(span).get(plan.stage.stage_index)
+                && let Some(plan) = &held.plan
+                && let Some(stage) = stages.get(plan.stage.stage_index)
                 && let Ok(geometry) = stage
                     .content
                     .query_at(
@@ -693,17 +748,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                 current.bounds.height = geometry.size.height;
                 current.stage.level = stage.level;
                 current.stage.geometry = geometry;
-                let stages = if span == 1 {
-                    &panel.stages
-                } else {
-                    &panel.embedded[span - 2]
-                };
-                let _ = current.commit(
-                    stages,
-                    renderer,
-                    &mut panel.content,
-                    &mut tree.children[i + 1],
-                );
+                let _ = current.commit(stages, renderer, &mut panel.content, tree);
             }
         }
         node
@@ -768,10 +813,22 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             base_overlay
         } else {
             let base_registry = self.anchors.snapshot();
+            let levels = self
+                .panels
+                .iter_mut()
+                .zip(panel_trees)
+                .zip(&mut state.panels)
+                .map(|((panel, tree), held)| Level {
+                    panel,
+                    tree,
+                    held,
+                    node: layout::Node::default(),
+                    refused: false,
+                })
+                .collect();
             let chain = overlay::Element::new(Box::new(Chain {
-                panels: &mut self.panels,
-                trees: panel_trees,
-                state,
+                levels,
+                state: &mut state.chain,
                 dismiss: self.dismiss.as_ref(),
                 close: self.close.as_deref(),
                 no_fit: self.no_fit.as_deref(),
@@ -805,10 +862,28 @@ impl<'a, Message: Clone + 'a> From<Host<'a, Message>> for Element<'a, Message> {
     }
 }
 
+/// One open level of the chain, with all that is the level's own
+struct Level<'b, 'a, Message> {
+    panel: &'b mut Panel<'a, Message>,
+    tree: &'b mut Tree,
+    held: &'b mut PanelState,
+    /// Its card, while the chain is being laid out; empty where it has none
+    /// of its own
+    node: layout::Node,
+    /// A card of its own beside its parent was refused in this layout
+    refused: bool,
+}
+
+impl<Message> Level<'_, '_, Message> {
+    fn has_target(&self, id: &Id) -> bool {
+        self.panel.targets.iter().any(|target| &target.id == id)
+    }
+}
+
 struct Chain<'b, 'a, Message> {
-    panels: &'b mut [Panel<'a, Message>],
-    trees: &'b mut [Tree],
-    state: &'b mut State,
+    /// The chain's levels by depth, the root first
+    levels: Vec<Level<'b, 'a, Message>>,
+    state: &'b mut ChainState,
     dismiss: Option<&'b Message>,
     close: Option<&'b (dyn Fn(usize) -> Message + 'a)>,
     no_fit: Option<&'b (dyn Fn(usize) -> Message + 'a)>,
@@ -821,7 +896,173 @@ struct Chain<'b, 'a, Message> {
     base_registry: anchor::RegistrySnapshot,
 }
 
-impl<Message: Clone> Chain<'_, '_, Message> {
+impl<'b, 'a, Message> Chain<'b, 'a, Message> {
+    /// The levels the card of level `index` shows: that one and those
+    /// embedded in it, `span` together
+    fn shown_by<'c>(
+        &'c mut self,
+        index: usize,
+        span: usize,
+    ) -> impl Iterator<Item = &'c mut Level<'b, 'a, Message>> {
+        self.levels.iter_mut().skip(index).take(span)
+    }
+    /// The room round the visible surface of `card`, for the level beside it
+    fn insets_of(&self, card: Option<&ChainCard>) -> Padding {
+        card.and_then(|card| self.levels.get(card.index))
+            .map_or(Padding::ZERO, |level| level.panel.surface_insets)
+    }
+    /// Whether the window has the panel's source, in view or not
+    fn has_source(&self, panel: &Panel<'_, Message>) -> bool {
+        panel
+            .source
+            .as_ref()
+            .is_some_and(|source| self.anchors.present(source))
+    }
+    /// What Left and Right publish at the ends of a menu bar's menu
+    fn lateral(&self) -> Option<&(Message, Message)> {
+        self.levels.first()?.panel.lateral.as_ref()
+    }
+    /// Record which card shows each level. Where that has changed, native
+    /// controls move between physical surfaces, and the same compatible
+    /// state goes with them. Trial trees have never consumed this state.
+    fn assign_cards(&mut self, cards: &[ChainCard]) {
+        let mut assigned = vec![(None, 1); self.levels.len()];
+        for card in cards {
+            let shown = assigned.iter_mut().skip(card.index).take(card.span);
+            for (embedded, level) in shown.enumerate() {
+                *level = (Some(card.index), if embedded == 0 { card.span } else { 1 });
+            }
+        }
+        let moved = self
+            .levels
+            .iter()
+            .zip(&assigned)
+            .any(|(level, assigned)| (level.held.card, level.held.span) != *assigned);
+        if moved {
+            for (depth, level) in self.levels.iter_mut().enumerate() {
+                level.panel.retained.clear();
+                if level.held.card != Some(depth) || level.held.plan.is_none() {
+                    continue;
+                }
+                // The surface's named state goes to the store, from
+                // which the surface that now owns the controls takes
+                // it, and the tree it was in starts again. Where the
+                // store cannot be had (`with_named_states`) the tree
+                // is left whole: its state stays where it is, and the
+                // controls start afresh on their new surface.
+                with_named_states(|registry| {
+                    // A previous shape with no valid geometry can leave
+                    // placeholders after iced extracts its named state.
+                    // A placeholder cannot seed a stateful widget.
+                    registry.extend(level.tree.take_all_named().into_iter().filter(
+                        |(_, (tag, state, _))| {
+                            *tag == tree::Tag::stateless() || !matches!(state, tree::State::None)
+                        },
+                    ));
+                    *level.tree = Tree::empty();
+                });
+            }
+        }
+        for (level, (card, span)) in self.levels.iter_mut().zip(assigned) {
+            level.held.card = card;
+            level.held.span = span;
+        }
+    }
+}
+
+/// What a new card keeps clear of beside its parent: the cards before that
+fn obstacles(cards: &[ChainCard]) -> Vec<Rectangle> {
+    cards
+        .iter()
+        .take(cards.len().saturating_sub(1))
+        .map(|card| card.plan.bounds)
+        .collect()
+}
+
+impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
+    /// Select one logical target, then apply one native focus operation
+    /// across the whole accepted chain (`cards`). Separate physical cards
+    /// share a keyboard route; focusing a child must unfocus its ancestors.
+    /// `before` is the card each level was shown by before this layout: a
+    /// target whose card has changed is focused again on its new one.
+    fn settle_focus(&mut self, cards: &[ChainCard], before: &[Option<usize>], renderer: &Renderer) {
+        let pending = self.state.pending_focus.take().filter(|id| {
+            cards
+                .iter()
+                .flat_map(|card| self.levels.iter().skip(card.index).take(card.span))
+                .any(|level| level.has_target(id))
+        });
+        let previous = self
+            .levels
+            .iter()
+            .take(self.state.visible_count)
+            .rev()
+            .find_map(|level| level.panel.targets.get(level.held.focused?))
+            .map(|target| target.id.clone());
+        let mut initial = None;
+        let mut information_entry = None;
+        for card in cards {
+            for level in self.shown_by(card.index, card.span) {
+                if !level.held.initial_focus {
+                    continue;
+                }
+                level.held.initial_focus = false;
+                let informs = std::mem::take(&mut level.held.entry_information);
+                let targets = &level.panel.targets;
+                if let Some(target) = targets
+                    .get(level.panel.initial_target)
+                    .or_else(|| targets.first())
+                {
+                    initial = Some(target.id.clone());
+                    if informs {
+                        information_entry = Some(target.id.clone());
+                    }
+                }
+            }
+        }
+        let moved = self
+            .levels
+            .iter()
+            .zip(before)
+            .any(|(level, before)| level.held.card != *before);
+        let Some(target) = initial
+            .or(pending)
+            .or_else(|| moved.then_some(previous).flatten())
+        else {
+            return;
+        };
+        let keyboard = self
+            .levels
+            .iter()
+            .take(self.state.visible_count)
+            .find(|level| level.has_target(&target))
+            .is_some_and(|level| level.held.keyboard_target);
+        let mut native_focus = operation::focusable::focus::<()>(target.clone());
+        for card in cards {
+            let Some(level) = self.levels.get_mut(card.index) else {
+                continue;
+            };
+            let layout = Layout::new(&level.node);
+            let content = level.panel.content.as_widget_mut();
+            content.operate(level.tree, layout, renderer, &mut native_focus);
+            content.operate(
+                level.tree,
+                layout,
+                renderer,
+                &mut show_keyboard_target(target.clone(), keyboard),
+            );
+        }
+        for level in self.levels.iter_mut().take(self.state.visible_count) {
+            let targets = &level.panel.targets;
+            level.held.focused = targets.iter().position(|entry| entry.id == target);
+            if level.held.focused.is_some() {
+                level.held.navigation.set_current(&target);
+            }
+        }
+        if information_entry.as_ref() == Some(&target) {
+            self.anchors.keyboard_target(&target);
+        }
+    }
     fn dismiss(&self, shell: &mut Shell<'_, Message>) {
         if let Some(message) = self.dismiss {
             shell.publish(message.clone());
@@ -835,51 +1076,38 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
 {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
         self.viewport = Rectangle::with_size(bounds);
-        self.state.focused.resize(self.panels.len(), None);
-        self.state.keyboard_target.resize(self.panels.len(), false);
-        self.state
-            .entry_information
-            .resize(self.panels.len(), false);
-        self.state.navigation.resize_with(self.panels.len(), || {
-            Navigation::new(Axis::Vertical).end_policy(EndPolicy::Wrap)
-        });
-        for (index, panel) in self.panels.iter().enumerate() {
-            self.state.navigation[index].reconcile(
-                &panel
-                    .targets
-                    .iter()
-                    .map(|target| {
-                        Entry::new(
-                            target.id.clone(),
-                            target.activate.is_some() || target.open.is_some(),
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            );
+        for level in &mut self.levels {
+            level.held.navigation.reconcile(&level.panel.entries());
+            level.refused = false;
         }
-        self.state.plans.resize(self.panels.len(), None);
-        let original_owners = self.state.owners.clone();
+        let original_cards: Vec<_> = self.levels.iter().map(|level| level.held.card).collect();
+        // No card embeds a level opened by hover
+        let lateral_only = self
+            .levels
+            .iter()
+            .position(|level| level.panel.lateral_only);
         // Native scrolling can make a declared source unavailable for a
         // detached card even when a fresh trial starts with scroll offset zero.
-        // Each rejected detached boundary is permanent for this negotiation,
-        // so at most one retry per logical level is possible.
-        let mut rejected_detached = vec![false; self.panels.len()];
-        // No card embeds a level opened by hover
-        let lateral_only = self.panels.iter().position(|panel| panel.lateral_only);
+        // Each refused detached boundary (`Level::refused`) is permanent for
+        // this negotiation, so at most one retry per logical level is possible.
         loop {
             let selection = choose_attached_chain(
-                self.panels.len(),
+                self.levels.len(),
                 |index| {
-                    let span = self.panels[index].embedded.len() + 1;
+                    let span = self
+                        .levels
+                        .get(index)
+                        .map_or(1, |level| level.panel.embedded.len() + 1);
                     match lateral_only {
                         Some(level) if index < level => span.min(level - index),
                         _ => span,
                     }
                 },
                 |prefix, index, span| {
-                    if rejected_detached[index] {
-                        return Err(ChainFailure::NoFit(NoFit { attempted: 0 }));
-                    }
+                    let panel = match self.levels.get(index) {
+                        Some(level) if !level.refused => &*level.panel,
+                        _ => return Err(ChainFailure::NoFit(NoFit { attempted: 0 })),
+                    };
                     // All source discovery for trial ownership uses fresh trees
                     // and a reversible registry. No trial consumes named state or
                     // changes live focus, hover ownership, or accepted reports.
@@ -887,17 +1115,15 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                     let _speculation = crate::layout::speculate();
                     let _registry = self.anchors.transaction(&self.base_registry);
                     for card in prefix {
-                        let parent = &self.panels[card.index];
+                        let stages = self
+                            .levels
+                            .get(card.index)
+                            .map_or(&[][..], |parent| parent.panel.stages_for(card.span));
                         let mut content = widget::space().into();
                         let mut tree = Tree::empty();
                         let node = card
                             .plan
-                            .commit(
-                                parent.stages_for(card.span),
-                                renderer,
-                                &mut content,
-                                &mut tree,
-                            )
+                            .commit(stages, renderer, &mut content, &mut tree)
                             .map_err(ChainFailure::NoFit)?;
                         drop(content.as_widget_mut().overlay(
                             &mut tree,
@@ -907,23 +1133,16 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                             Vector::ZERO,
                         ));
                     }
-                    let panel = &self.panels[index];
                     let attachment = resolved_attachment(
                         panel,
                         prefix.last(),
-                        prefix.last().map_or(Padding::ZERO, |parent| {
-                            self.panels[parent.index].surface_insets
-                        }),
+                        self.insets_of(prefix.last()),
                         &self.anchors,
                         self.translation,
                     )
                     .ok_or_else(|| {
                         let error = NoFit { attempted: 0 };
-                        if panel
-                            .source
-                            .as_ref()
-                            .is_some_and(|source| self.anchors.present(source))
-                        {
+                        if self.has_source(panel) {
                             // A valid row can be outside its parent's explicit
                             // scrolling viewport. It still permits embedding.
                             ChainFailure::NoFit(error)
@@ -931,257 +1150,125 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                             ChainFailure::MissingSource(error)
                         }
                     })?;
-                    let obstacles: Vec<_> = prefix
-                        .iter()
-                        .take(prefix.len().saturating_sub(1))
-                        .map(|card| card.plan.bounds)
-                        .collect();
                     choose_attached_avoiding(
                         panel.stages_for(span),
                         renderer,
                         self.viewport,
                         &attachment,
-                        &obstacles,
+                        &obstacles(prefix),
                     )
                     .map_err(ChainFailure::NoFit)
                 },
             );
-            let old_owners = self.state.owners.clone();
-            let mut owners = vec![usize::MAX; self.panels.len()];
-            let mut spans = vec![1; self.panels.len()];
-            for card in &selection.cards {
-                owners[card.index..card.index + card.span].fill(card.index);
-                spans[card.index] = card.span;
-            }
-            // Moving named native controls between physical surfaces transfers the
-            // same compatible state. Trial trees have never consumed this state.
-            if owners != old_owners || spans != self.state.spans {
-                for (index, tree) in self.trees.iter_mut().enumerate() {
-                    if old_owners.get(index) != Some(&index)
-                        || !self.state.plans.get(index).is_some_and(Option::is_some)
-                    {
-                        continue;
-                    }
-                    // The surface's named state goes to the store, from
-                    // which the surface that now owns the controls takes
-                    // it, and the tree it was in starts again. Where the
-                    // store cannot be had (`with_named_states`) the tree
-                    // is left whole: its state stays where it is, and the
-                    // controls start afresh on their new surface.
-                    with_named_states(|registry| {
-                        // A previous shape with no valid geometry can leave
-                        // placeholders after iced extracts its named state.
-                        // A placeholder cannot seed a stateful widget.
-                        registry.extend(tree.take_all_named().into_iter().filter(
-                            |(_, (tag, state, _))| {
-                                *tag == tree::Tag::stateless()
-                                    || !matches!(state, tree::State::None)
-                            },
-                        ));
-                        *tree = Tree::empty();
-                    });
-                }
-                for panel in self.panels.iter_mut() {
-                    panel.retained.clear();
-                }
-            }
-            self.state.owners = owners;
-            self.state.spans = spans;
-            // Embedded logical levels no longer own native content. Never replay
-            // a previous detached card during the next named-state reconciliation.
-            self.state.plans.fill(None);
+            self.assign_cards(&selection.cards);
             self.state.visible_count = selection
                 .no_fit
                 .as_ref()
-                .map_or(self.panels.len(), |(index, _)| *index);
-            let mut nodes: Vec<_> = self
-                .panels
-                .iter()
-                .map(|_| layout::Node::new(Size::ZERO))
-                .collect();
+                .map_or(self.levels.len(), |(index, _)| *index);
             self.anchors.restore(&self.base_registry);
-            for panel in self.panels.iter_mut() {
-                panel.selection = Err(NoFit { attempted: 0 });
+            for level in &mut self.levels {
+                // Embedded logical levels no longer own native content. Never
+                // replay a previous detached card during the next named-state
+                // reconciliation.
+                level.held.plan = None;
+                level.panel.selection = Err(NoFit { attempted: 0 });
+                level.node = layout::Node::new(Size::ZERO);
             }
             let mut retry = false;
             let mut accepted_cards: Vec<ChainCard> = Vec::new();
             for card in &selection.cards {
-                let Some(attachment) = resolved_attachment(
-                    &self.panels[card.index],
-                    accepted_cards.last(),
-                    accepted_cards.last().map_or(Padding::ZERO, |parent| {
-                        self.panels[parent.index].surface_insets
-                    }),
+                let parent = accepted_cards.last();
+                let insets = self.insets_of(parent);
+                let Some(level) = self.levels.get(card.index) else {
+                    break;
+                };
+                let attachment = resolved_attachment(
+                    level.panel,
+                    parent,
+                    insets,
                     &self.anchors,
                     self.translation,
-                ) else {
+                );
+                let embeds = attachment.is_some() || self.has_source(level.panel);
+                let _isolation = level.panel.reset_native.then(isolate_named_state);
+                let placed = attachment.and_then(|attachment| {
+                    let Level {
+                        panel, tree, node, ..
+                    } = self.levels.get_mut(card.index)?;
+                    panel.reset_native = false;
+                    let (plan, placed) = commit_attached_retaining_avoiding(
+                        composition(&panel.stages, &panel.embedded, card.span),
+                        renderer,
+                        self.viewport,
+                        &attachment,
+                        &mut panel.content,
+                        tree,
+                        &mut panel.retained,
+                        &obstacles(&accepted_cards),
+                    )
+                    .ok()?;
+                    *node = placed;
+                    Some(plan)
+                });
+                let Some(plan) = placed else {
                     self.state.visible_count = card.index;
                     if card.index > 0
-                        && self.panels[card.index]
-                            .source
-                            .as_ref()
-                            .is_some_and(|source| self.anchors.present(source))
+                        && embeds
+                        && let Some(level) = self.levels.get_mut(card.index)
                     {
-                        rejected_detached[card.index] = true;
+                        level.refused = true;
                         retry = true;
                     }
                     break;
                 };
-                let panel = &mut self.panels[card.index];
-                let stages = if card.span == 1 {
-                    &panel.stages
-                } else {
-                    &panel.embedded[card.span - 2]
-                };
-                let _isolation = panel.reset_native.then(isolate_named_state);
-                panel.reset_native = false;
-                let obstacles: Vec<_> = accepted_cards
-                    .iter()
-                    .take(accepted_cards.len().saturating_sub(1))
-                    .map(|ancestor| ancestor.plan.bounds)
-                    .collect();
-                match commit_attached_retaining_avoiding(
-                    stages,
-                    renderer,
-                    self.viewport,
-                    &attachment,
-                    &mut panel.content,
-                    &mut self.trees[card.index],
-                    &mut panel.retained,
-                    &obstacles,
-                ) {
-                    Ok((plan, node)) => {
-                        self.state.plans[card.index] = Some(plan.clone());
-                        for panel in self.panels.iter_mut().skip(card.index).take(card.span) {
-                            panel.selection = Ok(plan.clone());
-                            panel.reset_native = false;
-                        }
-                        accepted_cards.push(ChainCard {
-                            index: card.index,
-                            span: card.span,
-                            plan,
-                        });
-                        let panel = &mut self.panels[card.index];
-                        drop(panel.content.as_widget_mut().overlay(
-                            &mut self.trees[card.index],
-                            Layout::new(&node),
-                            renderer,
-                            &self.viewport,
-                            Vector::ZERO,
-                        ));
-                        nodes[card.index] = node;
-                    }
-                    Err(_) => {
-                        self.state.visible_count = card.index;
-                        if card.index > 0 {
-                            rejected_detached[card.index] = true;
-                            retry = true;
-                        }
-                        break;
-                    }
+                for level in self.shown_by(card.index, card.span) {
+                    level.panel.selection = Ok(plan.clone());
+                    level.panel.reset_native = false;
                 }
+                if let Some(level) = self.levels.get_mut(card.index) {
+                    level.held.plan = Some(plan.clone());
+                    drop(level.panel.content.as_widget_mut().overlay(
+                        level.tree,
+                        Layout::new(&level.node),
+                        renderer,
+                        &self.viewport,
+                        Vector::ZERO,
+                    ));
+                }
+                accepted_cards.push(ChainCard {
+                    index: card.index,
+                    span: card.span,
+                    plan,
+                });
             }
             if retry {
                 continue;
             }
-            // Select one logical target, then apply one native focus operation
-            // across the whole accepted chain. Separate physical cards share
-            // a keyboard route; focusing a child must unfocus its ancestors.
-            let pending = self.state.pending_focus.take().filter(|id| {
-                accepted_cards.iter().any(|card| {
-                    (card.index..card.index + card.span).any(|depth| {
-                        self.panels[depth]
-                            .targets
-                            .iter()
-                            .any(|target| &target.id == id)
-                    })
-                })
-            });
-            let previous = (0..self.state.visible_count).rev().find_map(|depth| {
-                self.state.focused[depth]
-                    .and_then(|at| self.panels[depth].targets.get(at))
-                    .map(|target| target.id.clone())
-            });
-            let mut initial = None;
-            let mut information_entry = None;
-            for card in &accepted_cards {
-                for depth in card.index..card.index + card.span {
-                    if self.state.initial_focus.get(depth) == Some(&true) {
-                        self.state.initial_focus[depth] = false;
-                        let at = self.panels[depth].initial_target;
-                        if let Some(target) = self.panels[depth]
-                            .targets
-                            .get(at)
-                            .or_else(|| self.panels[depth].targets.first())
-                        {
-                            initial = Some(target.id.clone());
-                            if self.state.entry_information[depth] {
-                                information_entry = Some(target.id.clone());
-                            }
-                        }
-                        self.state.entry_information[depth] = false;
-                    }
-                }
-            }
-            let focus = initial.or(pending).or_else(|| {
-                (self.state.owners != original_owners)
-                    .then_some(previous)
-                    .flatten()
-            });
-            if let Some(target) = focus {
-                let depth = (0..self.state.visible_count).find(|depth| {
-                    self.panels[*depth]
-                        .targets
-                        .iter()
-                        .any(|entry| entry.id == target)
-                });
-                let keyboard = depth.is_some_and(|depth| self.state.keyboard_target[depth]);
-                let mut native_focus = operation::focusable::focus::<()>(target.clone());
-                for card in &accepted_cards {
-                    let panel = &mut self.panels[card.index];
-                    let layout = Layout::new(&nodes[card.index]);
-                    panel.content.as_widget_mut().operate(
-                        &mut self.trees[card.index],
-                        layout,
-                        renderer,
-                        &mut native_focus,
-                    );
-                    panel.content.as_widget_mut().operate(
-                        &mut self.trees[card.index],
-                        layout,
-                        renderer,
-                        &mut show_keyboard_target(target.clone(), keyboard),
-                    );
-                }
-                for depth in 0..self.state.visible_count {
-                    self.state.focused[depth] = self.panels[depth]
-                        .targets
-                        .iter()
-                        .position(|entry| entry.id == target);
-                    if self.state.focused[depth].is_some() {
-                        self.state.navigation[depth].set_current(&target);
-                    }
-                }
-                if information_entry.as_ref() == Some(&target) {
-                    self.anchors.keyboard_target(&target);
-                }
-            }
-            if self.state.visible_count == self.panels.len() {
+            self.settle_focus(&accepted_cards, &original_cards, renderer);
+            let visible = self.state.visible_count;
+            if visible == self.levels.len() {
                 self.state.reported_no_fit = None;
             }
-            for plan in &mut self.state.plans[self.state.visible_count..] {
-                *plan = None;
+            for level in self.levels.iter_mut().skip(visible) {
+                level.held.plan = None;
             }
             self.anchors.set_surfaces(
                 selection
                     .cards
                     .iter()
-                    .filter(|card| card.index < self.state.visible_count)
-                    .map(|card| nodes[card.index].bounds())
+                    .filter(|card| card.index < visible)
+                    .filter_map(|card| self.levels.get(card.index))
+                    .map(|level| level.node.bounds())
                     .collect(),
             );
             self.anchors.prune_information();
-            return layout::Node::with_children(bounds, nodes);
+            return layout::Node::with_children(
+                bounds,
+                self.levels
+                    .iter_mut()
+                    .map(|level| std::mem::take(&mut level.node))
+                    .collect(),
+            );
         }
     }
     fn draw(
@@ -1193,23 +1280,17 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         cursor: mouse::Cursor,
     ) {
         let top = hit_panel(layout, cursor);
-        for (i, ((panel, tree), child)) in self
-            .panels
-            .iter()
-            .zip(self.trees.iter())
-            .zip(layout.children())
-            .enumerate()
-        {
+        for (depth, (level, child)) in self.levels.iter().zip(layout.children()).enumerate() {
             if child.bounds().width == 0.0 {
                 continue;
             }
-            panel.content.as_widget().draw(
-                tree,
+            level.panel.content.as_widget().draw(
+                level.tree,
                 renderer,
                 theme,
                 style,
                 child,
-                if top == Some(i) {
+                if top == Some(depth) {
                     cursor
                 } else {
                     mouse::Cursor::Unavailable
@@ -1220,19 +1301,15 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
     }
     fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
         operation.traverse(&mut |operation| {
-            for ((panel, tree), child) in self
-                .panels
-                .iter_mut()
-                .zip(self.trees.iter_mut())
-                .zip(layout.children())
-            {
+            for (level, child) in self.levels.iter_mut().zip(layout.children()) {
                 if child.bounds().width == 0.0 {
                     continue;
                 }
-                panel
+                level
+                    .panel
                     .content
                     .as_widget_mut()
-                    .operate(tree, child, renderer, operation);
+                    .operate(level.tree, child, renderer, operation);
             }
         });
     }
@@ -1272,21 +1349,18 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         let Some(index) = hit_panel(layout, cursor) else {
             return mouse::Interaction::None;
         };
-        // The panel the pointer is over has its layout, its content and
-        // its tree at the same number. Where one of the three is missing,
-        // which this overlay's own layout does not leave, the pointer is
-        // over nothing of this overlay's.
-        let (Some(child), Some(panel), Some(tree)) = (
-            layout.children().nth(index),
-            self.panels.get(index),
-            self.trees.get(index),
-        ) else {
+        // The level the pointer is over has its layout at the same number.
+        // Where either is missing, which this overlay's own layout does not
+        // leave, the pointer is over nothing of this overlay's.
+        let (Some(child), Some(level)) = (layout.children().nth(index), self.levels.get(index))
+        else {
             return mouse::Interaction::None;
         };
-        panel
+        level
+            .panel
             .content
             .as_widget()
-            .mouse_interaction(tree, child, cursor, &self.viewport, renderer)
+            .mouse_interaction(level.tree, child, cursor, &self.viewport, renderer)
             .max(mouse::Interaction::Idle)
     }
     fn overlay<'b>(
@@ -1297,16 +1371,15 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         // Preserve arbitrary nested child overlays, including explanations for
         // disabled rows. Base overlays are also forwarded by Host::overlay.
         let overlays: Vec<_> = self
-            .panels
+            .levels
             .iter_mut()
-            .zip(self.trees.iter_mut())
             .zip(layout.children())
-            .filter_map(|((panel, tree), child)| {
+            .filter_map(|(level, child)| {
                 if child.bounds().width == 0.0 {
                     return None;
                 }
-                panel.content.as_widget_mut().overlay(
-                    tree,
+                level.panel.content.as_widget_mut().overlay(
+                    level.tree,
                     child,
                     renderer,
                     &self.viewport,
@@ -1347,7 +1420,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         self.anchors.update_timer(event, shell);
         let layouts: Vec<_> = layout.children().collect();
         let count = self.state.visible_count;
-        if count < self.panels.len() && self.state.reported_no_fit != Some(count) {
+        if count < self.levels.len() && self.state.reported_no_fit != Some(count) {
             self.state.reported_no_fit = Some(count);
             if let Some(no_fit) = self.no_fit {
                 shell.publish(no_fit(count));
@@ -1357,40 +1430,47 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         let keyboard = matches!(event, Event::Keyboard(_));
         // Native children have first refusal, including editors, sliders and
         // any future custom control. Keys only reach the deepest open panel.
-        for i in (0..count).rev() {
-            if self.state.owners[i] != i {
+        let keys_go_to = count
+            .checked_sub(1)
+            .and_then(|last| self.levels.get(last))
+            .and_then(|last| last.held.card);
+        for depth in (0..count).rev() {
+            let Some((level, layout)) = self.levels.get_mut(depth).zip(layouts.get(depth)) else {
+                continue;
+            };
+            if level.held.card != Some(depth) || (keyboard && keys_go_to != Some(depth)) {
                 continue;
             }
-            if keyboard && self.state.owners[count - 1] != i {
-                continue;
-            }
+            // The levels this one's card shows, itself the first
+            let shows = depth..(depth + level.held.span).min(count);
             let mut before = FocusProbe::default();
-            self.panels[i].content.as_widget_mut().operate(
-                &mut self.trees[i],
-                layouts[i],
-                renderer,
-                &mut before,
-            );
+            level
+                .panel
+                .content
+                .as_widget_mut()
+                .operate(level.tree, *layout, renderer, &mut before);
             if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
                 self.state.keyboard_entry = None;
                 if is_opening_event(event)
                     && before.focused.as_ref().is_some_and(|id| {
-                        (i..(i + self.state.spans[i]).min(count)).any(|depth| {
-                            self.panels[depth]
-                                .targets
-                                .iter()
-                                .any(|target| &target.id == id && target.open.is_some())
-                        })
+                        let shown = self.levels.get(shows.clone()).unwrap_or_default();
+                        shown
+                            .iter()
+                            .flat_map(|level| &level.panel.targets)
+                            .any(|target| &target.id == id && target.open.is_some())
                     })
                 {
                     self.state.keyboard_entry = Some(count);
                 }
             }
-            self.panels[i].content.as_widget_mut().update(
-                &mut self.trees[i],
+            let Some(level) = self.levels.get_mut(depth) else {
+                continue;
+            };
+            level.panel.content.as_widget_mut().update(
+                level.tree,
                 event,
-                layouts[i],
-                if top == Some(i) {
+                *layout,
+                if top == Some(depth) {
                     cursor
                 } else {
                     mouse::Cursor::Unavailable
@@ -1401,29 +1481,29 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 &self.viewport,
             );
             let mut probe = FocusProbe::default();
-            self.panels[i].content.as_widget_mut().operate(
-                &mut self.trees[i],
-                layouts[i],
-                renderer,
-                &mut probe,
-            );
-            for depth in i..(i + self.state.spans[i]).min(count) {
-                self.state.focused[depth] = probe.focused.as_ref().and_then(|id| {
-                    self.panels[depth]
+            level
+                .panel
+                .content
+                .as_widget_mut()
+                .operate(level.tree, *layout, renderer, &mut probe);
+            for level in self.levels.get_mut(shows).unwrap_or_default() {
+                level.held.focused = probe.focused.as_ref().and_then(|id| {
+                    level
+                        .panel
                         .targets
                         .iter()
                         .position(|target| &target.id == id)
                 });
                 if let Some(id) = &probe.focused
-                    && self.state.navigation[depth].set_current(id)
+                    && level.held.navigation.set_current(id)
                 {
                     if matches!(
                         event,
                         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                     ) {
-                        self.state.keyboard_target[depth] = false;
+                        level.held.keyboard_target = false;
                     } else if is_navigation_event(event) && before.focused != probe.focused {
-                        self.state.keyboard_target[depth] = true;
+                        level.held.keyboard_target = true;
                     }
                 }
             }
@@ -1455,7 +1535,9 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             if cursor.position().is_some_and(|point| {
                 self.anchors.trigger_at(
                     point,
-                    self.panels.first().and_then(|panel| panel.source.as_ref()),
+                    self.levels
+                        .first()
+                        .and_then(|level| level.panel.source.as_ref()),
                     matches!(
                         event,
                         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
@@ -1488,10 +1570,9 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             }
             return;
         }
-        let lateral = self.panels.first().and_then(|panel| panel.lateral.as_ref());
         if key == Named::ArrowLeft
             && count == 1
-            && let Some((previous, _)) = lateral
+            && let Some((previous, _)) = self.lateral()
         {
             self.anchors.leave_keyboard_target();
             shell.publish(previous.clone());
@@ -1512,15 +1593,9 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             }
             return;
         }
-        let Some(i) = count.checked_sub(1) else {
+        let Some(deepest) = count.checked_sub(1) else {
             return;
         };
-        let owner = self.state.owners[i];
-        let targets = &self.panels[i].targets;
-        if targets.is_empty() {
-            return;
-        }
-        let current = self.state.navigation[i].current().cloned();
         let direction = match key {
             Named::ArrowDown => Some(Direction::Next),
             Named::ArrowUp => Some(Direction::Previous),
@@ -1529,55 +1604,70 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             _ => None,
         };
         if let Some(direction) = direction {
-            let Some(target) = self.state.navigation[i].navigate(direction).cloned() else {
+            let Some(last) = self.levels.get_mut(deepest) else {
                 return;
             };
-            let next_index = targets.iter().position(|entry| entry.id == target);
+            if last.panel.targets.is_empty() {
+                return;
+            }
+            let Some(target) = last.held.navigation.navigate(direction).cloned() else {
+                return;
+            };
+            let focused = last
+                .panel
+                .targets
+                .iter()
+                .position(|entry| entry.id == target);
+            let card = last.held.card;
             let mut native_focus = operation::focusable::focus::<()>(target.clone());
-            for (index, child_layout) in layouts.iter().enumerate().take(count) {
-                if self.state.owners[index] != index {
+            let shown = self.levels.iter_mut().zip(&layouts).take(count);
+            for (depth, (level, layout)) in shown.enumerate() {
+                if level.held.card != Some(depth) {
                     continue;
                 }
-                self.panels[index].content.as_widget_mut().operate(
-                    &mut self.trees[index],
-                    *child_layout,
-                    renderer,
-                    &mut native_focus,
-                );
+                let content = level.panel.content.as_widget_mut();
+                content.operate(level.tree, *layout, renderer, &mut native_focus);
+                // The card the target is on shows it as the keyboard's
+                if card == Some(depth) {
+                    content.operate(
+                        level.tree,
+                        *layout,
+                        renderer,
+                        &mut show_keyboard_target(target.clone(), true),
+                    );
+                    content.operate(
+                        level.tree,
+                        *layout,
+                        renderer,
+                        &mut RevealTarget::new(target.clone()),
+                    );
+                }
             }
-
-            self.panels[owner].content.as_widget_mut().operate(
-                &mut self.trees[owner],
-                layouts[owner],
-                renderer,
-                &mut show_keyboard_target(target.clone(), true),
-            );
-            self.panels[owner].content.as_widget_mut().operate(
-                &mut self.trees[owner],
-                layouts[owner],
-                renderer,
-                &mut RevealTarget::new(target.clone()),
-            );
-            self.state.focused.fill(None);
-            self.state.focused[i] = next_index;
-            self.state.keyboard_target[i] = true;
+            for (depth, level) in self.levels.iter_mut().enumerate() {
+                level.held.focused = None;
+                if depth == deepest {
+                    level.held.focused = focused;
+                    level.held.keyboard_target = true;
+                }
+            }
             self.anchors.keyboard_target(&target);
             self.anchors.update_timer(event, shell);
             shell.capture_event();
             shell.invalidate_layout();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
-        } else if let Some(target) = current
-            .as_ref()
-            .and_then(|id| targets.iter().find(|target| &target.id == id))
-        {
-            let action = match key {
+        } else {
+            let target = self.levels.get(deepest).and_then(|last| {
+                let current = last.held.navigation.current()?;
+                last.panel.targets.iter().find(|entry| &entry.id == current)
+            });
+            let action = target.and_then(|target| match key {
                 Named::Enter => target.activate.as_ref(),
                 Named::ArrowRight => target
                     .open
                     .as_ref()
-                    .or_else(|| lateral.map(|(_, next)| next)),
+                    .or_else(|| self.lateral().map(|(_, next)| next)),
                 _ => None,
-            };
+            });
             if let Some(action) = action {
                 shell.publish(action.clone());
                 shell.capture_event();

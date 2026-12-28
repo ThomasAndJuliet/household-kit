@@ -252,7 +252,9 @@ fn replacing_a_panel_key_resets_native_focus_but_same_key_retains_it() {
         .0
         .is_empty()
     );
-    assert_eq!(tree.state.downcast_ref::<State>().focused, vec![None]);
+    let kept = &tree.state.downcast_ref::<State>().panels;
+    assert_eq!(kept.len(), 1);
+    assert!(kept.iter().all(|panel| panel.focused.is_none()));
 }
 
 fn empty_panel(anchor: Rectangle) -> Panel<'static, Message> {
