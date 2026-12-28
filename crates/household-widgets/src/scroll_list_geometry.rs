@@ -479,8 +479,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         self.items.len()
     }
 
-    pub fn item(&self, index: usize) -> &Item<K> {
-        &self.items[index]
+    pub fn item(&self, index: usize) -> Option<&Item<K>> {
+        self.items.get(index)
     }
 
     /// The index of the item an application means by `key`
@@ -579,7 +579,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// `before` counts how many items had each key before this one
     fn which(&self, i: usize, key: K, before: &mut Option<HashMap<K, usize>>) -> Which<K> {
         if before.is_none()
-            && let Some(item) = self.items.get(i)
+            && let Some(item) = self.item(i)
             && item.which.key == key
         {
             return item.which;
@@ -600,7 +600,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// The estimate of item `which`, now told as `spec`, if it is one of the
     /// items already and its content is the same
     fn estimate_for(&self, which: Which<K>, spec: &ItemSpec<K>) -> Option<Rc<Estimate>> {
-        let item = self.items.get(self.index(which)?)?;
+        let item = self.item(self.index(which)?)?;
         item.shows_what(spec).then(|| item.estimate.clone())
     }
 
@@ -914,9 +914,11 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// Item `index` was laid out `extent` long, its gap included, at the
     /// current cross size
     pub fn measured(&mut self, index: usize, extent: f32) {
+        let Some(item) = self.items.get(index) else {
+            return;
+        };
         self.counts.measured += 1;
         let size = self.under.metrics.size;
-        let item = &self.items[index];
         if item.under.is_some() && (item.extent - extent).abs() < 0.01 {
             return;
         }
@@ -1020,7 +1022,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// The place of a view that starts at `offset`, in or before item
     /// `index`
     fn place_in(&self, index: usize, offset: f32) -> Option<Place<K>> {
-        let item = self.items.get(index)?;
+        let item = self.item(index)?;
         Some(Place {
             which: item.which,
             into: offset - self.start_at(index)?,
@@ -1050,7 +1052,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// to go back to, and a part of an estimate is not
     pub fn offset_of_place(&self, place: Place<K>) -> Option<f32> {
         let index = self.index(place.which)?;
-        let item = self.item(index);
+        let item = self.item(index)?;
         if !item.shown {
             return None;
         }
@@ -1070,7 +1072,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
 
     /// Where item `index` starts (past its gap) in the content
     pub fn start_at(&self, index: usize) -> Option<f32> {
-        let gap = self.items.get(index)?.gap;
+        let gap = self.item(index)?.gap;
         Some(self.lead + self.positions.prefix(index) + gap)
     }
 
@@ -1101,7 +1103,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         with_heading: bool,
         built: bool,
     ) -> Option<()> {
-        let to = self.items.get(index)?.which;
+        let to = self.item(index)?.which;
         self.keyboard_target = Some(to);
         self.jump = Some(Jump {
             to,
@@ -1241,7 +1243,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         // taken again, it would be a place in the estimate
         let kept = self.pending.take().filter(|place| {
             self.index(place.which)
-                .is_some_and(|index| self.item(index).shown && !self.item(index).is_laid_out())
+                .and_then(|index| self.item(index))
+                .is_some_and(|item| item.shown && !item.is_laid_out())
         });
         // Where a jump went is kept one layout more, while the items around
         // it that the first built are measured
@@ -1349,9 +1352,9 @@ mod tests {
         let passes = geometry.counts.passes;
         assert_eq!(geometry.counts.estimated, 5000, "each new item, once");
         let before = geometry.offset_of(4000);
-        let old = geometry.item(10).extent;
+        let old = geometry.item(10).unwrap().extent;
         geometry.measured(10, 123.0);
-        assert!(geometry.item(10).is_laid_out());
+        assert!(geometry.item(10).unwrap().is_laid_out());
         assert!(
             (geometry.offset_of(4000) - before - (123.0 - old)).abs() < 0.05,
             "later items shift by the delta"
@@ -1449,7 +1452,7 @@ mod tests {
         // Taken where the item was only estimated
         let mut geometry = laid_out();
         let start = geometry.start_of(1).unwrap();
-        let extent = geometry.item(1).content_extent();
+        let extent = geometry.item(1).unwrap().content_extent();
         let place = geometry.place_at(start + extent / 2.0).unwrap();
         geometry.measured(1, 10.0 + 900.0);
         assert!((geometry.offset_of_place(place).unwrap() - start - 450.0).abs() < 0.01);
@@ -1491,11 +1494,11 @@ mod tests {
         sync(&mut geometry, 1, 3, true, spec, |_| prose(2000));
         geometry.measured(0, 200.0);
         geometry.set_cross(300.0, TextMetrics::default(), UNDER);
-        assert!(!geometry.item(0).is_laid_out());
+        assert!(!geometry.item(0).unwrap().is_laid_out());
         geometry.measured(0, 390.0);
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        assert!(geometry.item(0).is_laid_out());
-        assert_eq!(geometry.item(0).extent, 200.0);
+        assert!(geometry.item(0).unwrap().is_laid_out());
+        assert_eq!(geometry.item(0).unwrap().extent, 200.0);
         geometry.set_cross(
             600.0,
             TextMetrics {
@@ -1505,12 +1508,15 @@ mod tests {
             UNDER,
         );
         assert!(
-            !geometry.item(0).is_laid_out(),
+            !geometry.item(0).unwrap().is_laid_out(),
             "at the same cross size, in larger text, it is not what it was"
         );
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-        assert!(geometry.item(0).is_laid_out(), "the text size is back too");
-        assert_eq!(geometry.item(0).extent, 200.0);
+        assert!(
+            geometry.item(0).unwrap().is_laid_out(),
+            "the text size is back too"
+        );
+        assert_eq!(geometry.item(0).unwrap().extent, 200.0);
     }
 
     // An extent has the room before the item in it, the one kept for
@@ -1530,9 +1536,9 @@ mod tests {
                 ..spec(if moves && i < 2 { 1 - i } else { i })
             };
             sync(&mut geometry, 2, 3, true, changed, |_| prose(2000));
-            assert_eq!(geometry.item(2).extent, 430.0, "moves: {moves}");
+            assert_eq!(geometry.item(2).unwrap().extent, 430.0, "moves: {moves}");
             geometry.set_cross(600.0, TextMetrics::default(), UNDER);
-            assert_eq!(geometry.item(2).extent, 230.0, "moves: {moves}");
+            assert_eq!(geometry.item(2).unwrap().extent, 230.0, "moves: {moves}");
         }
     }
 
@@ -1547,23 +1553,23 @@ mod tests {
         // Another font, or another interface size: the extent at this
         // cross size is forgotten, and so is the one at the size before
         geometry.set_cross(300.0, TextMetrics::default(), UNDER + 1);
-        assert!(!geometry.item(0).is_laid_out());
+        assert!(!geometry.item(0).unwrap().is_laid_out());
         // No item keeps a height: each is estimated again (with the share
         // its class learned, which
         // `a_learned_share_outlasts_a_change_of_metrics_and_of_surroundings`
         // is about)
         for i in 0..3 {
-            assert!(!geometry.item(i).is_laid_out(), "item {i}");
-            assert_ne!(geometry.item(i).extent, 390.0, "item {i}");
+            assert!(!geometry.item(i).unwrap().is_laid_out(), "item {i}");
+            assert_ne!(geometry.item(i).unwrap().extent, 390.0, "item {i}");
         }
         geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
-        assert!(!geometry.item(0).is_laid_out());
+        assert!(!geometry.item(0).unwrap().is_laid_out());
         // Laid out again, it is kept as before
         geometry.measured(0, 230.0);
         geometry.set_cross(300.0, TextMetrics::default(), UNDER + 1);
         geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
-        assert!(geometry.item(0).is_laid_out());
-        assert_eq!(geometry.item(0).extent, 230.0);
+        assert!(geometry.item(0).unwrap().is_laid_out());
+        assert_eq!(geometry.item(0).unwrap().extent, 230.0);
     }
 
     // A content estimate's learned share carries no size: it is how much
@@ -1582,7 +1588,7 @@ mod tests {
             let mut never = Geometry::default();
             never.set_cross(600.0, metrics, UNDER);
             sync(&mut never, 1, 3, true, spec, |_| prose(2000));
-            never.item(1).extent - 10.0
+            never.item(1).unwrap().extent - 10.0
         };
         let mut geometry = Geometry::default();
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
@@ -1600,12 +1606,12 @@ mod tests {
             },
             |_| prose(2000),
         );
-        let share = (geometry.item(1).extent - 10.0) / fresh(TextMetrics::default());
+        let share = (geometry.item(1).unwrap().extent - 10.0) / fresh(TextMetrics::default());
         assert!(share > 1.05, "the class learned a share: {share}");
         for (metrics, under) in [(larger, UNDER), (larger, UNDER + 1)] {
             geometry.set_cross(600.0, metrics, under);
-            assert!(!geometry.item(1).is_laid_out());
-            let kept = (geometry.item(1).extent - 10.0) / fresh(metrics);
+            assert!(!geometry.item(1).unwrap().is_laid_out());
+            let kept = (geometry.item(1).unwrap().extent - 10.0) / fresh(metrics);
             assert!((kept - share).abs() < 0.001, "{kept} against {share}");
         }
     }
@@ -1635,8 +1641,12 @@ mod tests {
             geometry.measured(0, 10.0 + 44.0);
             geometry.set_cross(600.0, metrics, under);
             for i in 0..3 {
-                assert!(!geometry.item(i).is_laid_out());
-                assert_eq!(geometry.item(i).extent, estimate + 10.0, "item {i}");
+                assert!(!geometry.item(i).unwrap().is_laid_out());
+                assert_eq!(
+                    geometry.item(i).unwrap().extent,
+                    estimate + 10.0,
+                    "item {i}"
+                );
             }
         }
     }
@@ -1728,7 +1738,7 @@ mod tests {
             ems: 2.0,
         });
         assert_eq!(
-            geometry.item(1).extent,
+            geometry.item(1).unwrap().extent,
             30.0 + 10.0,
             "two ems of 15 px and the gap"
         );
@@ -1745,7 +1755,7 @@ mod tests {
             |_| Estimate::Fixed { ems: 2.0 },
         );
         assert_eq!(
-            geometry.item(1).extent,
+            geometry.item(1).unwrap().extent,
             44.0 + 10.0,
             "the class's learned extent"
         );
@@ -1761,7 +1771,7 @@ mod tests {
         });
         geometry.content_extent_known(1, 100.0);
         assert_eq!(
-            geometry.item(1).extent,
+            geometry.item(1).unwrap().extent,
             100.0 + 30.0 + 10.0,
             "content, two ems around it, the gap"
         );
@@ -1784,12 +1794,16 @@ mod tests {
         geometry.content_extent_known(0, 100.0);
         geometry.measured(0, 100.0 + 50.0 + 10.0);
         geometry.content_extent_known(1, 100.0);
-        assert_eq!(geometry.item(1).extent, 100.0 + 50.0 + 10.0, "learned");
+        assert_eq!(
+            geometry.item(1).unwrap().extent,
+            100.0 + 50.0 + 10.0,
+            "learned"
+        );
         // Other surroundings: 50 was a length under the old ones
         geometry.set_cross(600.0, TextMetrics::default(), UNDER + 1);
         geometry.content_extent_known(2, 100.0);
         assert_eq!(
-            geometry.item(2).extent,
+            geometry.item(2).unwrap().extent,
             100.0 + 30.0 + 10.0,
             "the caller's two ems again"
         );

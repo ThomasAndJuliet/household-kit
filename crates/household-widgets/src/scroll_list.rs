@@ -438,12 +438,12 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// Whether item `index` meets the view, rather than only being near it
     pub fn on_screen(&self, index: usize) -> bool {
         let geometry = self.geometry.borrow();
-        if index >= geometry.len() || !geometry.item(index).shown {
+        let Some(item) = geometry.item(index).filter(|item| item.shown) else {
             return false;
-        }
+        };
         let view = geometry.view_start(self.page_extent());
         let at = geometry.lead + geometry.offset_of(index);
-        at + geometry.item(index).extent >= view && at <= view + self.page_extent()
+        at + item.extent >= view && at <= view + self.page_extent()
     }
 
     /// The reader's place, as last laid out or scrolled: what the list keeps
@@ -530,7 +530,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     pub fn measured_keys(&self) -> Vec<K> {
         let geometry = self.geometry.borrow();
         (0..geometry.len())
-            .map(|i| geometry.item(i))
+            .filter_map(|i| geometry.item(i))
             .filter(|item| item.shown && item.is_laid_out())
             .map(|item| item.which.key)
             .collect()
@@ -722,9 +722,13 @@ enum Key<K> {
 enum Role {
     /// Before the items, with the gap before it
     Leading(f32),
-    /// The item at this index, and whether it is provisional: then its
-    /// extent stays the estimate
-    Item(usize, bool),
+    /// The item at `index`, with the gap before it, and whether it is
+    /// provisional: then its extent stays the estimate
+    Item {
+        index: usize,
+        gap: f32,
+        provisional: bool,
+    },
     /// After the items, with the gap before it
     Trailing(f32),
 }
@@ -853,16 +857,25 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
         indices.sort_unstable();
         let mut built = 0;
         for index in indices {
-            if !self.state.geometry.borrow().item(index).shown {
+            let shown = {
+                let geometry = self.state.geometry.borrow();
+                let item = geometry.item(index).filter(|item| item.shown);
+                item.map(|item| (item.which, item.gap))
+            };
+            let Some((which, gap)) = shown else {
                 continue;
-            }
+            };
             built += 1;
-            let which = self.state.geometry.borrow().item(index).which;
             let ListChild {
                 element,
                 provisional,
             } = child(index);
-            self.push(Key::Item(which), Role::Item(index, provisional), element);
+            let role = Role::Item {
+                index,
+                gap,
+                provisional,
+            };
+            self.push(Key::Item(which), role, element);
         }
         self.state.geometry.borrow_mut().counts.built += built;
         self.items_added = true;
@@ -1096,10 +1109,13 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
                     nodes.push(node.move_to(axis.point(at + gap, cross_start)));
                     at += gap + extent;
                 }
-                Role::Item(index, provisional) => {
+                Role::Item {
+                    index,
+                    gap,
+                    provisional,
+                } => {
                     let lead = *items_lead.get_or_insert(at);
                     let mut geometry = self.geometry.borrow_mut();
-                    let gap = geometry.item(index).gap;
                     if commit && !provisional {
                         geometry.measured(index, gap + extent);
                     }
@@ -1348,11 +1364,11 @@ impl Operation for FocusFirst {
 }
 
 impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
-    /// The index among the children of item `key`'s child, if it is built
+    /// The index among the children of item `index`'s child, if it is built
     fn child_of(&self, index: usize) -> Option<usize> {
         self.roles
             .iter()
-            .position(|role| matches!(role, Role::Item(i, _) if *i == index))
+            .position(|role| matches!(role, Role::Item { index: i, .. } if *i == index))
     }
 
     fn operate_child(
@@ -1426,7 +1442,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
             .zip(&self.keys)
             .enumerate()
             .filter_map(|(child, (role, key))| match (role, key) {
-                (Role::Item(index, _), Key::Item(which)) => Some((child, *index, *which)),
+                (Role::Item { index, .. }, Key::Item(which)) => Some((child, *index, *which)),
                 _ => None,
             })
             .collect();
