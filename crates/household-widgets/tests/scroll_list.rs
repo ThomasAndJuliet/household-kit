@@ -2352,3 +2352,22 @@ fn items_under_one_key_keep_their_own_state_and_the_keyboard() {
     let moved = focused(&ROWS[1..], 2, None, None);
     assert_eq!(moved, (Some(row_id(3)), Some(7)));
 }
+
+/// One state given to two lists of the same view is a mistake that costs no
+/// more than what it shows: the items the first list was built from are gone
+/// when it is laid out, since the second told the state its own
+#[test]
+fn one_state_shown_by_two_lists_does_not_panic() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    for _ in 0..2 {
+        window.show(
+            &mut state,
+            |state| {
+                let lists = [20, 3].map(|count| list(state, count, 1, true, |_| 50.0));
+                widget::Column::with_children(lists).into()
+            },
+            None,
+        );
+    }
+}
