@@ -1719,3 +1719,51 @@ fn a_row_removed_at_the_next_revision_is_noticed() {
     window.show(&mut state, |state| sized(state, 5, &all), None);
     assert_eq!(state.index_of(60), Some(60), "it is there");
 }
+
+/// Lay `items` out at list revision `revision` and say where the view
+/// stands then; `scroll_to` scrolls it after that, and the list is told
+fn view_of(
+    window: &mut Window,
+    state: &mut ListState<u64>,
+    revision: u64,
+    items: &[(u64, f32)],
+    scroll_to: Option<f32>,
+) -> f32 {
+    let mut look = Offset {
+        id: state.id().clone(),
+        y: None,
+        scroll_to,
+    };
+    window.show(
+        state,
+        |state| sized(state, revision, items),
+        Some(&mut look),
+    );
+    look.y.expect("the scrollable")
+}
+
+/// The reader scrolls, and items change before the list is laid out again:
+/// the place is what the reader scrolled to, among the items as they were
+#[test]
+fn a_scroll_and_a_change_before_one_layout_keep_the_place() {
+    // Three rows of 100 arrive above
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let rows = hundreds(0..60);
+    view_of(&mut window, &mut state, 1, &rows, Some(1050.0));
+    view_of(&mut window, &mut state, 1, &rows, Some(1070.0));
+    let more = hundreds((1000..1003).chain(0..60));
+    let y = view_of(&mut window, &mut state, 2, &more, None);
+    assert_eq!(y, 1370.0, "the rows above moved it down by 300");
+
+    // The item being read grows from 600 to 800
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let mut rows = hundreds(0..60);
+    rows[10].1 = 600.0;
+    view_of(&mut window, &mut state, 1, &rows, Some(1300.0));
+    view_of(&mut window, &mut state, 1, &rows, Some(1310.0));
+    rows[10].1 = 800.0;
+    let y = view_of(&mut window, &mut state, 2, &rows, None);
+    assert!((1000.0..1800.0).contains(&y), "still in the item: {y}");
+}

@@ -297,9 +297,11 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         self.page = bounds;
         self.content = content;
         self.offset = Some(offset);
-        self.geometry.borrow_mut().scrolling_up = false;
+        let mut geometry = self.geometry.borrow_mut();
+        geometry.scrolling_up = false;
+        geometry.scrolled(offset);
         if !self.follow
-            && let Some(place) = self.geometry.borrow().place_at(offset)
+            && let Some(place) = geometry.place_at(offset)
         {
             self.place = Some(place);
         }
@@ -489,8 +491,8 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         }
     }
 
-    /// The view as last laid out: its start, its content's extent and its
-    /// own, or as last scrolled before the first layout
+    /// The view as last laid out or scrolled: its start, its content's
+    /// extent and its own
     pub fn stands(&self) -> (f32, f32, f32) {
         match self.geometry.borrow().last {
             Some(last) => {
