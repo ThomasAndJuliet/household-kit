@@ -730,16 +730,20 @@ its stress cases; tests here cover geometry, reducer and native event boundaries
 
 ## Checks and CI
 
-From the workspace root:
+Run the [workspace preflight](../../README.md#checks) before pushing. To
+repeat just the `widgets` job from the workspace root, run
 
 ```sh
-cargo fmt --all --check
-cargo clippy -p household-widgets --all-targets --all-features --locked -- -D warnings
+scripts/preflight widgets
 cargo test -p household-widgets --locked
 cargo test -p household-widgets --all-features --locked
 ```
 
-The `widgets` job of the root `.github/workflows/ci.yml` runs the last three (formatting is checked for the whole workspace by the `check` job). It builds libcosmic, so it installs libcosmic's system libraries first. The runner rule is the workspace's: pushes, same-repository pull requests and manual runs use the household's self-hosted runner (or a GitHub-hosted one when the `CI_RUNNER` variable is `hosted`); pull requests from forks run on a GitHub-hosted runner with a read-only token and never on the self-hosted runner. No secret is used.
+The `check` job checks formatting across the workspace. The `widgets` job
+installs libcosmic's system libraries and the COSMIC icon theme first. Pushes,
+same-repository pull requests and manual runs use the household's self-hosted
+runner unless `CI_RUNNER` is `hosted`. Pull requests from forks always use a
+GitHub-hosted runner with a read-only token.
 
 ## Licence
 

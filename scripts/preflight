@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run both CI checks before pushing. CI splits them between its two jobs.
+set -eu
+cd "$(dirname "$0")/.."
+
+check_base() {
+    cargo fmt --all --check
+    cargo clippy --workspace --exclude household-widgets --all-targets --locked -- -D warnings
+}
+
+check_widgets() {
+    cargo clippy -p household-widgets --all-targets --all-features --locked -- -D warnings
+}
+
+case "$*" in
+    '')
+        check_base
+        check_widgets
+        ;;
+    base) check_base ;;
+    widgets) check_widgets ;;
+    *) echo "Usage: scripts/preflight [base|widgets]" >&2; exit 2 ;;
+esac
