@@ -815,9 +815,13 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
     /// The items: `len` of them, item `i` described by `spec(i)`, its
     /// estimate by `estimate(i)` (asked only when its revision changed) and
     /// its child by `child(i)` (asked only for items that are built: every
-    /// shown item, or those near the view when virtualised). Nothing is
-    /// recomputed while `revision` stays the same. The first shown item has
-    /// no gap before it when nothing leads the list
+    /// shown item, or those near the view when virtualised). The first
+    /// shown item has no gap before it when nothing leads the list.
+    ///
+    /// `revision` must change whenever anything `spec` answers does: the
+    /// items' keys, their order, or what is said of one. While it and `len`
+    /// stay the same the list asks for neither specs nor estimates, and
+    /// goes on with the items it has
     pub fn items(
         mut self,
         revision: u64,
@@ -828,7 +832,6 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
     ) -> Self {
         debug_assert!(!self.items_added, "a list has one run of items");
         let leading = !self.children.is_empty();
-        let revision = mix(mix(revision, len as u64), u64::from(leading));
         Geometry::sync(&self.state.geometry, revision, len, leading, spec, estimate);
         let window = if self.virtualised {
             self.state.window()

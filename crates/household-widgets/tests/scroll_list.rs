@@ -12,6 +12,7 @@ mod test_fonts;
 #[cfg(feature = "spec")]
 use household_widgets::spec as test_fonts;
 
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cosmic::iced::advanced::layout::{Layout, Limits, Node};
@@ -1655,4 +1656,66 @@ fn the_lists_items_are_in_the_accessibility_tree() {
             "where row {i} is"
         );
     }
+}
+
+/// The rows `items`, each its key and how long it is, at list revision
+/// `revision`. The rows are looked up as an application looks up its own:
+/// asking for one that is not there panics
+fn sized<'a>(
+    state: &'a ListState<u64>,
+    revision: u64,
+    items: &[(u64, f32)],
+) -> Element<'a, Message> {
+    let items: Rc<[(u64, f32)]> = items.into();
+    let told = items.clone();
+    scroll_list(state)
+        .virtualised(true)
+        .items(
+            revision,
+            items.len(),
+            move |i| ItemSpec {
+                key: told[i].0,
+                revision: told[i].1 as u64,
+                class: EstimateClass(0),
+                gap: 0.0,
+                shown: true,
+                navigable: false,
+            },
+            |_| Estimate::Fixed { ems: 100.0 / 15.0 },
+            move |i| ListChild::new(widget::Space::new().width(Length::Fill).height(items[i].1)),
+        )
+        .on_action(Message::List)
+        .into()
+}
+
+/// Rows of 100 pixels with the keys `keys`
+fn hundreds(keys: impl IntoIterator<Item = u64>) -> Vec<(u64, f32)> {
+    keys.into_iter().map(|key| (key, 100.0)).collect()
+}
+
+/// The list's items changed whenever its revision or their number did,
+/// whatever the two numbers are: an application that counts its revisions
+/// up by one gives a next revision and a number of rows that differ in the
+/// same bits
+#[test]
+fn a_row_removed_at_the_next_revision_is_noticed() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let (all, fewer) = (hundreds(0..61), hundreds((0..61).filter(|&key| key != 30)));
+    window.show(&mut state, |state| sized(state, 2, &all), None);
+    // At the end, where the last row is built
+    let mut look = Offset {
+        id: state.id().clone(),
+        y: None,
+        scroll_to: Some(5600.0),
+    };
+    window.show(&mut state, |state| sized(state, 2, &all), Some(&mut look));
+    window.show(&mut state, |state| sized(state, 3, &fewer), None);
+    assert_eq!(state.index_of(30), None, "it is gone");
+    assert_eq!(state.index_of(60), Some(59));
+    assert!((state.content_extent() - 6000.0).abs() < 0.5);
+    // And one added
+    window.show(&mut state, |state| sized(state, 4, &all[..60]), None);
+    window.show(&mut state, |state| sized(state, 5, &all), None);
+    assert_eq!(state.index_of(60), Some(60), "it is there");
 }
