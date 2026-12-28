@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::{Level, child};
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::renderer::{Headless, Renderer as _};
 use cosmic::iced::{Color, Point};
 use std::cell::RefCell;
@@ -16,9 +17,6 @@ enum Message {
     NoFit(usize),
 }
 
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-}
 fn key(named: keyboard::key::Named) -> Event {
     Event::Keyboard(keyboard::Event::KeyPressed {
         key: keyboard::Key::Named(named),
@@ -539,4 +537,65 @@ fn page_keys_are_deliberate_navigation_for_information() {
     }
     assert!(!is_navigation_event(&key(Named::Enter)));
     assert!(!is_navigation_event(&character("a")));
+}
+
+// A host's tree holds its content's tree and then its panels'. Given a
+// tree without them, which no host's own tree is, a host shows no overlay:
+// no user application may panic over a tree.
+#[test]
+fn a_host_given_a_tree_without_its_content_shows_no_overlay() {
+    let renderer = renderer();
+    let mut host = host(base()).chain(vec![editor(Rc::new(RefCell::new(String::new())))]);
+    let mut tree = Tree::new(&host as &dyn Widget<Message, Theme, Renderer>);
+    tree.children.clear();
+    let size = Size::new(400.0, 300.0);
+    let node = layout::Node::new(size);
+    assert!(
+        host.overlay(
+            &mut tree,
+            Layout::new(&node),
+            &renderer,
+            &Rectangle::with_size(size),
+            Vector::ZERO,
+        )
+        .is_none()
+    );
+}
+
+// The pointer's shape over a chain of panels is asked of the panel it is
+// over. Given a layout with a box for a panel the chain does not have,
+// which its own layout does not make, the pointer is over nothing of the
+// chain's.
+#[test]
+fn the_pointer_over_a_box_that_is_no_panels_is_over_nothing() {
+    let renderer = renderer();
+    let mut host = host(base()).chain(vec![editor(Rc::new(RefCell::new(String::new())))]);
+    let mut tree = Tree::new(&host as &dyn Widget<Message, Theme, Renderer>);
+    let size = Size::new(400.0, 300.0);
+    let node = root_node(&mut host, &mut tree, &renderer, size);
+    let overlay = host
+        .overlay(
+            &mut tree,
+            Layout::new(&node),
+            &renderer,
+            &Rectangle::with_size(size),
+            Vector::ZERO,
+        )
+        .unwrap();
+    // One panel, and a layout with two boxes, the pointer over the second.
+    let foreign = layout::Node::with_children(
+        size,
+        vec![
+            layout::Node::new(Size::ZERO),
+            layout::Node::new(Size::new(50.0, 50.0)),
+        ],
+    );
+    assert_eq!(
+        overlay.as_overlay().mouse_interaction(
+            Layout::new(&foreign),
+            mouse::Cursor::Available(Point::new(10.0, 10.0)),
+            &renderer,
+        ),
+        mouse::Interaction::None
+    );
 }

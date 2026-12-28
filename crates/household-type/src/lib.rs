@@ -21,6 +21,22 @@
 //! ([`reference::compare`]), so an app that drifts from these values, or
 //! from the other app, fails its tests.
 
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 pub mod reference;
 
 /// A view's typography
@@ -404,7 +420,15 @@ pub struct Block {
 impl Style {
     /// Heading `level`'s style (1 to 6; others as 6)
     pub fn heading(&self, level: u8) -> Heading {
-        self.headings[usize::from(level.clamp(1, 6)) - 1]
+        let [first, second, third, fourth, fifth, sixth] = self.headings;
+        match level {
+            0 | 1 => first,
+            2 => second,
+            3 => third,
+            4 => fourth,
+            5 => fifth,
+            _ => sixth,
+        }
     }
 
     /// Heading `level`'s size with the text at `size`, unrounded
@@ -474,6 +498,21 @@ mod tests {
         assert!((p.inline_code_size(20.0) - 15.824).abs() < 1e-4);
         assert!((p.heading_size(2, 20.0) - 26.4).abs() < 1e-4);
         assert_eq!(p.heading(5).line, 1.4);
+    }
+
+    #[test]
+    fn a_headings_style_is_its_levels_and_the_nearest_ones_past_the_ends() {
+        // Six that differ, as the last ones of the styles as they are do not
+        let mut style = paper();
+        let scales = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        for (heading, scale) in style.headings.iter_mut().zip(scales) {
+            heading.scale = scale;
+        }
+        for (level, scale) in (1..).zip(scales) {
+            assert_eq!(style.heading(level).scale, scale, "level {level}");
+        }
+        assert_eq!(style.heading(0).scale, 1.0);
+        assert_eq!(style.heading(u8::MAX).scale, 6.0);
     }
 
     #[test]

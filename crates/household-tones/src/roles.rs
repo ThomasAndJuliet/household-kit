@@ -69,19 +69,25 @@ impl Role {
         }
     }
 
-    /// Its colour in `mode`. Darkish has none of its own: it is the hover
-    /// wash laid over the surface below ([`hover`])
+    /// The role as one with a colour of its own. Darkish has none: it is
+    /// the hover wash laid over the surface below ([`hover`])
+    pub fn fixed(self) -> Option<FixedRole> {
+        match self {
+            Role::Darkest => Some(FixedRole::Darkest),
+            Role::Dark => Some(FixedRole::Dark),
+            Role::Darkish => None,
+            Role::Mid => Some(FixedRole::Mid),
+            Role::Lightish => Some(FixedRole::Lightish),
+            Role::Light => Some(FixedRole::Light),
+            Role::Lightest => Some(FixedRole::Lightest),
+        }
+    }
+
+    /// Its colour in `mode`, if it has one of its own ([`fixed`](Self::fixed)).
+    /// Whoever asks a role known to have one asks the [`FixedRole`], which
+    /// always answers
     pub fn tone(self, mode: Mode) -> Option<Srgb> {
-        let (light, dark) = match self {
-            Role::Darkest => (0x222222, 0xebebeb),
-            Role::Dark => (0x525252, 0xd0d0d0),
-            Role::Darkish => return None,
-            Role::Mid => (0xcbcbcb, 0x434343),
-            Role::Lightish => (0xd7d7d7, 0x272727),
-            Role::Light => (0xebebeb, 0x1b1b1b),
-            Role::Lightest => (0xf5f5f5, 0x343434),
-        };
-        Some(Srgb::hex(if mode == Mode::Dark { dark } else { light }))
+        self.fixed().map(|role| role.tone(mode))
     }
 
     /// Whether its dark value is its light one's mirror (the same contrast
@@ -89,6 +95,52 @@ impl Role {
     /// keeping elevation
     pub fn mirrors(self) -> bool {
         self != Role::Lightest
+    }
+}
+
+/// A role whose colour is fixed: every [`Role`] but Darkish, whose colour
+/// is whatever the hover wash makes of the surface it lies on.
+///
+/// Text and surfaces are drawn in these. A function that draws in one takes
+/// or names this type, and so has a colour in either mode with nothing to
+/// fall back on: `FixedRole::Dark.tone(mode)`. [`Role`] is for what speaks of
+/// all seven (their names, their order), and gives this where it can
+/// ([`Role::fixed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FixedRole {
+    Darkest,
+    Dark,
+    Mid,
+    Lightish,
+    Light,
+    Lightest,
+}
+
+impl FixedRole {
+    /// Its colour in `mode`
+    pub fn tone(self, mode: Mode) -> Srgb {
+        let (light, dark) = match self {
+            FixedRole::Darkest => (0x222222, 0xebebeb),
+            FixedRole::Dark => (0x525252, 0xd0d0d0),
+            FixedRole::Mid => (0xcbcbcb, 0x434343),
+            FixedRole::Lightish => (0xd7d7d7, 0x272727),
+            FixedRole::Light => (0xebebeb, 0x1b1b1b),
+            FixedRole::Lightest => (0xf5f5f5, 0x343434),
+        };
+        Srgb::hex(if mode == Mode::Dark { dark } else { light })
+    }
+}
+
+impl From<FixedRole> for Role {
+    fn from(role: FixedRole) -> Self {
+        match role {
+            FixedRole::Darkest => Role::Darkest,
+            FixedRole::Dark => Role::Dark,
+            FixedRole::Mid => Role::Mid,
+            FixedRole::Lightish => Role::Lightish,
+            FixedRole::Light => Role::Light,
+            FixedRole::Lightest => Role::Lightest,
+        }
     }
 }
 
@@ -125,33 +177,31 @@ pub enum Arrangement {
 
 impl Arrangement {
     /// The role of a surface's colour
-    pub fn role(self, surface: Surface) -> Role {
+    pub fn role(self, surface: Surface) -> FixedRole {
         let page = matches!(surface, Surface::Page | Surface::PromptBox);
         match (surface, self) {
-            (Surface::Popup, _) => Role::Lightest,
-            (_, Arrangement::A) if page => Role::Light,
-            (_, Arrangement::A) => Role::Lightish,
-            (_, Arrangement::B) if page => Role::Lightish,
-            (_, Arrangement::B) => Role::Light,
+            (Surface::Popup, _) => FixedRole::Lightest,
+            (_, Arrangement::A) if page => FixedRole::Light,
+            (_, Arrangement::A) => FixedRole::Lightish,
+            (_, Arrangement::B) if page => FixedRole::Lightish,
+            (_, Arrangement::B) => FixedRole::Light,
         }
     }
 
     /// A surface's colour in `mode`
     pub fn tone(self, surface: Surface, mode: Mode) -> Srgb {
-        self.role(surface)
-            .tone(mode)
-            .expect("surfaces have tones of their own")
+        self.role(surface).tone(mode)
     }
 }
 
 /// The role of text: darkest below 18 px on any surface, and for headings,
 /// captions and interface items at any size; dark only for body text
 /// (`body`, text read in paragraphs) of 18 px or more
-pub fn text_role(size_px: f32, body: bool) -> Role {
+pub fn text_role(size_px: f32, body: bool) -> FixedRole {
     if body && size_px >= 18.0 {
-        Role::Dark
+        FixedRole::Dark
     } else {
-        Role::Darkest
+        FixedRole::Darkest
     }
 }
 
@@ -193,6 +243,23 @@ mod tests {
         assert!(l(Role::Mid, Mode::Light) < l(Role::Lightish, Mode::Light));
     }
 
+    /// Every role but Darkish is a fixed one of the same name, and the two
+    /// say the same colour
+    #[test]
+    fn every_role_but_darkish_is_fixed() {
+        for role in Role::ALL {
+            let Some(fixed) = role.fixed() else {
+                assert_eq!(role, Role::Darkish);
+                continue;
+            };
+            assert_eq!(Role::from(fixed), role);
+            for mode in [Mode::Light, Mode::Dark] {
+                assert_eq!(role.tone(mode), Some(fixed.tone(mode)));
+            }
+        }
+        assert_eq!(Role::Darkish.fixed(), None);
+    }
+
     #[test]
     fn the_arrangements_swap_page_and_cards() {
         assert_eq!(Arrangement::default(), Arrangement::A);
@@ -201,17 +268,17 @@ mod tests {
                 Arrangement::A.role(Surface::Page),
                 Arrangement::A.role(Surface::Card)
             ),
-            (Role::Light, Role::Lightish)
+            (FixedRole::Light, FixedRole::Lightish)
         );
         assert_eq!(
             (
                 Arrangement::B.role(Surface::PromptBox),
                 Arrangement::B.role(Surface::Sidebar)
             ),
-            (Role::Lightish, Role::Light)
+            (FixedRole::Lightish, FixedRole::Light)
         );
         for a in [Arrangement::A, Arrangement::B] {
-            assert_eq!(a.role(Surface::Popup), Role::Lightest);
+            assert_eq!(a.role(Surface::Popup), FixedRole::Lightest);
             assert_eq!(a.role(Surface::SidePanel), a.role(Surface::Card));
             assert_eq!(a.role(Surface::PromptBox), a.role(Surface::Page));
         }
@@ -228,10 +295,10 @@ mod tests {
 
     #[test]
     fn small_text_is_darkest_and_large_body_text_dark() {
-        assert_eq!(text_role(16.0, true), Role::Darkest);
-        assert_eq!(text_role(20.0, true), Role::Dark);
-        assert_eq!(text_role(24.0, false), Role::Darkest, "a heading");
-        assert_eq!(text_role(12.0, false), Role::Darkest);
+        assert_eq!(text_role(16.0, true), FixedRole::Darkest);
+        assert_eq!(text_role(20.0, true), FixedRole::Dark);
+        assert_eq!(text_role(24.0, false), FixedRole::Darkest, "a heading");
+        assert_eq!(text_role(12.0, false), FixedRole::Darkest);
     }
 
     /// Judged by APCA's font table ([`crate::fonts`]), the pairs that pass:

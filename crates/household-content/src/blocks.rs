@@ -881,6 +881,8 @@ fn splice_analysis(
 /// The differential test's random documents and edits, for tests here
 /// and in the apps (Cerea's worker uses them)
 #[doc(hidden)]
+// It slices no string, and `blocks`' exception would cover that too
+#[cfg_attr(not(test), deny(clippy::string_slice))]
 pub mod testing {
     use std::ops::Range;
 

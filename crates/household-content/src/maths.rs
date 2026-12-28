@@ -110,8 +110,10 @@ impl<'a> OffsetMap<'a> {
     /// start; at its end, the end of what it replaced
     pub fn source(&self, at: usize) -> usize {
         // The last rewrite starting at or before `at`
-        let i = self.rewrites.partition_point(|r| r.out.start <= at);
-        let Some(r) = i.checked_sub(1).map(|i| &self.rewrites[i]) else {
+        let after = self.rewrites.partition_point(|r| r.out.start <= at);
+        let last = after.checked_sub(1).and_then(|i| self.rewrites.get(i));
+        // Before them all, nothing has moved
+        let Some(r) = last else {
             return at;
         };
         if at >= r.out.end {
@@ -169,8 +171,7 @@ fn closing_mark(line: &str, close: Close<'_>, depth: &mut usize) -> Option<Range
     };
     let bytes = line.as_bytes();
     let mut at = 0;
-    while at < bytes.len() {
-        let rest = &bytes[at..];
+    while let Some(rest @ [first, ..]) = bytes.get(at..) {
         match close {
             Close::Dollars if rest.starts_with(b"$$") => return Some(at..at + 2),
             Close::Bracket if rest.starts_with(b"\\]") => return Some(at..at + 2),
@@ -184,7 +185,7 @@ fn closing_mark(line: &str, close: Close<'_>, depth: &mut usize) -> Option<Range
             _ => {}
         }
         // A backslash escapes what follows it
-        at += if bytes[at] == b'\\' { 2 } else { 1 };
+        at += if *first == b'\\' { 2 } else { 1 };
     }
     None
 }
@@ -619,5 +620,21 @@ pub(crate) mod tests {
     fn the_marker_is_absent_from_the_text() {
         assert_eq!(break_marker("plain"), "\u{e000}0\u{e001}");
         assert_eq!(break_marker("\u{e000}0\u{e001}"), "\u{e000}1\u{e001}");
+    }
+
+    /// What a backslash escapes closes nothing, and one at the line's end
+    /// escapes nothing
+    #[test]
+    fn a_closing_mark_is_found_past_what_is_escaped() {
+        let mark = |line, close| closing_mark(line, close, &mut 0);
+        assert_eq!(mark("a$$", Close::Dollars), Some(1..3));
+        assert_eq!(mark(r"\$$$", Close::Dollars), Some(2..4));
+        assert_eq!(mark(r"\\\]", Close::Bracket), Some(2..4));
+        assert_eq!(mark(r"a\", Close::Dollars), None);
+        assert_eq!(mark("", Close::Dollars), None);
+        let mut depth = 1;
+        let nested = r"\end{a}\end{a}";
+        let close = closing_mark(nested, Close::Environment("a"), &mut depth);
+        assert_eq!((close, depth), (Some(7..14), 0));
     }
 }

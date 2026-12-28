@@ -20,6 +20,7 @@
 //! queue them on the current window, and the root publishes them as
 //! [`UiEvent::Internal`] for the app to give back to [`WindowUi::apply`].
 
+use crate::forward::InChild;
 use crate::popup::{Anchors, Panel};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -329,18 +330,17 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         let session = self.chain.as_ref().map(|chain| chain.session);
         // The declaration a declared root's source refreshes while it is open
         {
-            let mut slot = self.context.declared.borrow_mut();
             let open = self
                 .chain
                 .as_ref()
                 .and_then(|chain| chain.declared.as_ref())
                 .map(|declared| declared.source.clone());
-            if open != slot.open {
-                *slot = Slot {
+            self.context.redeclare(|slot| {
+                (open != slot.open).then(|| Slot {
                     open,
                     ..Slot::default()
-                };
-            }
+                })
+            });
         }
         debug_assert!(
             session.is_some() || provided.is_empty(),
@@ -577,11 +577,27 @@ pub(crate) struct Scope(());
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        CURRENT.with(|stack| stack.borrow_mut().pop());
+        // Taken off first and dropped after, as in `Context::redeclare`
+        let left = CURRENT.with_borrow_mut(Vec::pop);
+        drop(left);
     }
 }
 
 impl Context {
+    /// Put what `change` makes of the declaration in its place, if it makes
+    /// anything. `change` only reads the one there, and that is dropped once
+    /// the borrow is over: its payload is an app's value, and what its
+    /// `Drop` does may come back here
+    fn redeclare(&self, change: impl FnOnce(&Slot) -> Option<Slot>) {
+        let mut slot = self.declared.borrow_mut();
+        let before = change(&slot).map(|new| std::mem::replace(&mut *slot, new));
+        drop(slot);
+        drop(before);
+    }
+    /// Whether the open declared menu is `source`'s
+    fn has_open(&self, source: &Id) -> bool {
+        self.declared.borrow().open.as_ref() == Some(source)
+    }
     pub(crate) fn enter(&self) -> Scope {
         CURRENT.with(|stack| stack.borrow_mut().push(self.clone()));
         Scope(())
@@ -653,10 +669,11 @@ pub(crate) enum Owner {
     #[cfg(test)]
     Anchors(Anchors),
     Window,
-    /// The current window if there is one: legacy tooltip sites also appear
-    /// in views no window owner mounts (a native popup's menu), where they
-    /// show nothing.
-    Legacy,
+    /// The current window if there is one, and nothing where there is
+    /// none: a tip (`hover_card::tip`), whose part or control also appears
+    /// in views that no window owner mounts (a native popup's menu, the
+    /// file chooser), where it shows nothing.
+    WindowIfAny,
 }
 
 impl Owner {
@@ -665,7 +682,7 @@ impl Owner {
         match self {
             #[cfg(test)]
             Self::Anchors(anchors) => Some(anchors.clone()),
-            Self::Legacy => current().map(|context| context.anchors),
+            Self::WindowIfAny => current().map(|context| context.anchors),
             Self::Window => {
                 let context = current();
                 debug_assert!(
@@ -720,7 +737,8 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     /// A traversal of the window begins: the menu bars declare F10's menu
     /// anew.
     pub(crate) fn begin(&self) {
-        self.context.first_menu.borrow_mut().take();
+        // The app's root in the opener is dropped with nothing borrowed
+        drop(self.context.first_menu.take());
     }
     /// F10: open the window's first top menu with its first row the
     /// keyboard's target, or close it when it is the one open. False when
@@ -729,7 +747,9 @@ impl<'a, Message: 'a> Binding<'a, Message> {
         let opener = self.context.first_menu.borrow().clone();
         match opener {
             Some(opener) => {
-                self.context.queue.borrow_mut().push(opener());
+                // The opener clones the app's root: with nothing borrowed
+                let opening = opener();
+                self.context.queue.borrow_mut().push(opening);
                 true
             }
             None => false,
@@ -995,10 +1015,10 @@ pub fn focus_regions<'a, M: Clone + 'a>(
 /// [`MenuSurface`](crate::menu_surface::MenuSurface).
 pub fn menu_surface<M: Clone + 'static>(
     menu: crate::menu::Menu<M>,
-    style: crate::menu::MenuStyle<M>,
+    find_icon: crate::menu::FindIcon,
     namespace: String,
 ) -> crate::menu_surface::MenuSurface<M> {
-    crate::menu_surface::MenuSurface::owned(menu, style, Owner::Window, namespace)
+    crate::menu_surface::MenuSurface::owned(menu, find_icon, Owner::Window, namespace)
 }
 
 // --- Triggers ---------------------------------------------------------------
@@ -1020,7 +1040,7 @@ pub(super) struct Opener<'a> {
 }
 
 impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, drag_destinations);
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -1034,8 +1054,8 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
     ) {
         let mut toggles = Vec::new();
         let mut local = Shell::new(&mut toggles);
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -1058,8 +1078,8 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        let inner = self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
+        let inner = self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
             layout,
             renderer,
             viewport,
@@ -1069,17 +1089,6 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
             inner,
             on_toggle: self.on_toggle.clone(),
         })))
-    }
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }
 
@@ -1162,6 +1171,10 @@ mod declared;
 pub use declared::{
     Declaration, Declared, Invocation, context_menu, context_root, first_menu, menu_button,
 };
+
+#[cfg(test)]
+#[path = "window_fixture.rs"]
+pub(crate) mod fixture;
 
 #[cfg(test)]
 #[path = "window_tests.rs"]

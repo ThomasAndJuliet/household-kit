@@ -25,8 +25,8 @@
 //! Terminal sets it up): they share the strip's width equally, each as wide
 //! as the strip is divided by the tabs, never narrower than the seven
 //! characters and the tab's other contents need ([`MINIMUM_TITLE_CHARS`]),
-//! with COSMIC's `space_s` (16) before the icon and after the title (eight
-//! after a close control) and `space_xxs` (8) between parts. COSMIC's tab bar has no maximum
+//! with `SPACE_S` (16) before the icon and after the title (eight
+//! after a close control) and `SPACE_XXS` (8) between parts. COSMIC's tab bar has no maximum
 //! width: the 250 pixels it is built with is only the measure of a tab
 //! given its natural width, which a bar filling its width never uses.
 //!
@@ -38,9 +38,11 @@
 //! beyond them is not designed yet and does nothing.
 
 use crate::button::Button;
+use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
 use crate::menu::{Menu, MenuItem};
 use crate::spacing::Kind;
+use crate::text_style::TextStyle;
 use crate::tooltip::Tip;
 use crate::window::{Toggle, hover_box, trigger};
 use cosmic::iced::advanced::renderer::Renderer as _;
@@ -51,9 +53,14 @@ use cosmic::{Element, Renderer, Theme, widget};
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// The style a tab's title is in: the design draws one tab, a control high,
+/// with its title in `Interface`. The title is a box the app supplies, and
+/// this is the style it is to be in: the strip measures a title's least
+/// room in it, and a tab's icon and the close control's are letter-sized
+/// beside it.
+pub const TITLE: TextStyle = TextStyle::Interface;
 /// The least a title is given, in characters' worth of the UI font
 pub const MINIMUM_TITLE_CHARS: f32 = 7.0;
-const ICON_SIZE: f32 = 16.0;
 /// Pointer travel before a press on a tab is a drag: the 25 pixels Terminal
 /// gave libcosmic's tab bar
 const DRAG_THRESHOLD: f32 = 25.0;
@@ -79,6 +86,8 @@ pub enum Overflow {
 
 /// Pure strip geometry, in pixels along the strip. `total` is the tabs'
 /// whole width, `viewport` the width they show through.
+// It passes, and `tab_strip`'s exception would cover it too
+#[cfg_attr(not(test), deny(clippy::indexing_slicing))]
 pub mod geometry {
     /// The furthest the strip scrolls
     pub fn max_offset(total: f32, viewport: f32) -> f32 {
@@ -313,10 +322,13 @@ impl TabStripModel {
 /// One tab as the app describes it
 pub struct Tab<'a, M> {
     pub id: TabId,
-    /// The title box, built for `emphasised` (selected or hovered; the
-    /// app's semibold). The strip gives it room: at least seven characters.
+    /// The title box, built for `emphasised` (selected or hovered), in
+    /// the style [`TITLE`] and its emphasised fellow. The strip gives it room: at least seven characters.
     pub title: Rc<dyn Fn(bool) -> Child<'a, M> + 'a>,
-    /// The tab's icon, 16 pixels as the app makes it (its colours its own)
+    /// The tab's icon, as the app makes it (its colours its own). Its
+    /// size is the strip's to say: the strip draws it letter-sized beside
+    /// the title ([`TextStyle::letter_sized`] of [`TITLE`]), which is the
+    /// room it counts for it, whatever size it was made at.
     pub icon: Option<widget::icon::Icon>,
     /// The selected underline's colour (the tab's identity), else the accent
     pub identity: Option<Color>,
@@ -340,8 +352,7 @@ pub struct TabStrip<'a, M, R> {
     on_reorder: Option<Rc<dyn Fn(TabId, usize) -> M + 'a>>,
     decorate: Option<Decorate<'a, M>>,
     close_control: Option<(f32, CloseControl<'a, M>)>,
-    title_size: f32,
-    /// Set by the app; otherwise a control's height, `space_l`
+    /// Set by the app; otherwise a control's height
     height: Option<f32>,
     editor: Option<Id>,
 }
@@ -371,7 +382,6 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             on_reorder: None,
             decorate: None,
             close_control: None,
-            title_size: 14.0,
             height: None,
             editor: None,
         }
@@ -417,14 +427,6 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
         self
     }
 
-    /// The titles' font size (the app's body size, 14 by default), which
-    /// the minimum allocation is measured in
-    pub fn title_size(mut self, size: f32) -> Self {
-        assert!(size.is_finite() && size > 0.0);
-        self.title_size = size;
-        self
-    }
-
     /// The control F6 moves to from the tabs (and back from): the content
     /// the tabs are for. Without one, F6 has nowhere to go from the tabs.
     pub fn editor(mut self, editor: Id) -> Self {
@@ -432,30 +434,26 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
         self
     }
 
-    /// The tabs' height (`space_l`, as COSMIC's tab bar has it, by default)
+    /// The tabs' height (a control's, by default). A height that is none
+    /// (not a number, without end, nothing or less) is not taken, and the
+    /// tabs stay a control high.
     pub fn tab_height(mut self, height: f32) -> Self {
-        assert!(height.is_finite() && height > 0.0);
-        self.height = Some(height);
+        self.height = Some(height).filter(|height| height.is_finite() && *height > 0.0);
         self
     }
 
+    /// The strip, each tab with the [`Tab`](Kind::Tab) kind's inset and gap
+    /// and a control high
     pub fn view(self) -> Element<'a, M> {
-        self.view_in(&cosmic::theme::spacing())
-    }
-
-    /// [`view`](Self::view) with the given spacing steps: the tab's
-    /// [`Tab`](Kind::Tab) inset and gap, and the control height
-    fn view_in(self, spacing: &cosmic::cosmic_theme::Spacing) -> Element<'a, M> {
-        let height = self
-            .height
-            .unwrap_or_else(|| crate::spacing::control_height(spacing));
+        let height = self.height.unwrap_or_else(crate::spacing::control_height);
         let ns = self.namespace.clone();
-        let ch = crate::menu::measured_width("0", self.title_size, cosmic::font::default());
+        let ch = TITLE.width_of("0");
+        let icon_size = TITLE.letter_sized();
         let minimum = ch * MINIMUM_TITLE_CHARS;
         // The space before a tab's content, and after it where it has no close
         // control, and between its parts. A close control is a nested control
         // sized by its tab: it sits one gap from the tab's end
-        let (inset, gap) = (Kind::Tab.inset(spacing).left, Kind::Tab.gap(spacing));
+        let (inset, gap) = (Kind::Tab.inset().left, Kind::Tab.gap());
         let close_end = gap;
         let mut minimums = Vec::new();
         let selected_id = self.model.selected;
@@ -481,8 +479,8 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             let mut parts: Vec<Element<'a, M>> = Vec::new();
             let (mut least, mut end) = (inset + minimum, inset);
             if let Some(icon) = tab.icon {
-                parts.push(icon.into());
-                least += ICON_SIZE + gap;
+                parts.push(icon.size(icon_size).into());
+                least += f32::from(icon_size) + gap;
             }
             parts.push(Element::new(title));
             if let Some(close) = tab.on_close {
@@ -493,7 +491,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                     let mut button = widget::button::icon(
                         widget::icon::from_name("window-close-symbolic").handle(),
                     )
-                    .icon_size(ICON_SIZE as u16)
+                    .icon_size(icon_size)
                     .padding(0)
                     .on_press(close);
                     {
@@ -516,7 +514,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                         });
                     }
                     parts.push(button.into());
-                    least += ICON_SIZE + gap;
+                    least += f32::from(icon_size) + gap;
                 }
                 end = close_end;
             }
@@ -549,13 +547,13 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                 crate::popup::focus_target(id.clone(), Element::new(wash)).on_activate(activate);
             let mut card = vec![engine::child({
                 let action = tab.action.clone();
-                move |_| widget::text(action.clone()).into()
+                move |_| TextStyle::Interface.text(action.clone()).into()
             })];
             card.extend(tab.preview);
             let informed = hover_box(
                 id.clone(),
                 focusable,
-                engine::column_child(card, Kind::InformationCard.gap(spacing)),
+                engine::column_child(card, Kind::InformationCard.gap()),
                 vec![AnchorCandidate::new(
                     engine::Side::Below,
                     engine::Alignment::CenterBounded,
@@ -575,7 +573,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             } else {
                 ("go-next-symbolic", "Tabs hidden on the right")
             };
-            // The shared button's Icon look: a `space_l` square, as every
+            // The shared button's Icon look: a control-high square, as every
             // control is tall, its name in a tooltip
             fn button<'b, N: Clone + 'static>(
                 name: &str,
@@ -585,7 +583,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                 Button::icon(
                     widget::icon::icon(widget::icon::from_name(name).handle()),
                     tip,
-                    Tip::new(tip, move || widget::text(tip).into()),
+                    Tip::text(tip),
                 )
                 .on_press_maybe(press)
                 .into()
@@ -1012,8 +1010,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             _ => mouse::Cursor::Unavailable,
         };
         renderer.with_layer(clip, |renderer| {
-            for index in 0..self.count {
-                let layout = layout.children().nth(index).unwrap();
+            for (index, layout) in layout.children().take(self.count).enumerate() {
                 self.children[index].as_widget().draw(
                     &tree.children[index],
                     renderer,
@@ -1053,12 +1050,15 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         if self.overflowing(state) {
             let (left, right) = self.buttons(state);
             for index in [left, right] {
+                let Some(layout) = layout.children().nth(index) else {
+                    continue;
+                };
                 self.children[index].as_widget().draw(
                     &tree.children[index],
                     renderer,
                     theme,
                     style,
-                    layout.children().nth(index).unwrap(),
+                    layout,
                     cursor,
                     viewport,
                 );
@@ -1169,8 +1169,8 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
         if over != self.hovered.replace(over) {
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -1188,8 +1188,8 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let inner = self.content.as_widget().mouse_interaction(
-            &tree.children[0],
+        let inner = self.content.as_widget().mouse_interaction_in(
+            &tree.children,
             layout,
             cursor,
             viewport,
@@ -1261,8 +1261,8 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
             text_color: colour,
             ..*style
         };
-        self.content.as_widget().draw(
-            &tree.children[0],
+        self.content.as_widget().draw_in(
+            &tree.children,
             renderer,
             theme,
             &style,
@@ -1340,7 +1340,9 @@ impl<M> Widget<M, Theme, Renderer> for Emphasis<'_, M> {
         operation: &mut dyn Operation,
     ) {
         let mut layouts = layout.children();
-        let (normal, strong) = (layouts.next().unwrap(), layouts.next().unwrap());
+        let (Some(normal), Some(strong)) = (layouts.next(), layouts.next()) else {
+            return;
+        };
         let (element, tree, layout) = if self.emphasised() {
             (&mut self.strong, &mut tree.children[1], strong)
         } else {
@@ -1362,7 +1364,9 @@ impl<M> Widget<M, Theme, Renderer> for Emphasis<'_, M> {
         viewport: &Rectangle,
     ) {
         let mut layouts = layout.children();
-        let (normal, strong) = (layouts.next().unwrap(), layouts.next().unwrap());
+        let (Some(normal), Some(strong)) = (layouts.next(), layouts.next()) else {
+            return;
+        };
         let (element, tree, layout) = if self.emphasised() {
             (&mut self.strong, &mut tree.children[1], strong)
         } else {
@@ -1383,7 +1387,9 @@ impl<M> Widget<M, Theme, Renderer> for Emphasis<'_, M> {
         viewport: &Rectangle,
     ) {
         let mut layouts = layout.children();
-        let (normal, strong) = (layouts.next().unwrap(), layouts.next().unwrap());
+        let (Some(normal), Some(strong)) = (layouts.next(), layouts.next()) else {
+            return;
+        };
         let (element, tree, layout) = if self.emphasised() {
             (&self.strong, &tree.children[1], strong)
         } else {

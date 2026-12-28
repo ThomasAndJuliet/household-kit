@@ -10,106 +10,137 @@
 //! The trigger is a [`menu_button`](crate::window::menu_button); the app's
 //! window adapter builds the list's panels from [`DropdownMenu::rendered`],
 //! as whole rows with the selected value in a grey fill and
-//! semibold text ([`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)),
-//! as wide as the trigger ([`DropdownMenu::width`]), the keyboard's target
-//! the selected option ([`DropdownMenu::selected`]).
+//! emphasised text, no narrower than the trigger ([`DropdownMenu::width`],
+//! given to [`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)),
+//! with the session's disclosures, the keyboard's target the selected option ([`DropdownMenu::selected`]).
 //!
 //! The trigger ([`Face`]) is a control, so it is [`control_height`] tall
-//! (`space_l`) with its label and caret centred in that, as every control is.
+//! with its label and caret centred in that, as every control is.
 //! It is not the shared [`Button`](crate::button::Button): its paint is the
 //! theme's pick-list style at rest and hovered (a field's, not a button
 //! look's), which no look draws, and it keeps that. Its sides are
-//! `space_xxs` and the 16 px `pan-down-symbolic` caret sits `space_xxxs`
-//! from the right edge; the label is 14 px by default in 1.2 line height.
-//! A label larger than the control's line makes the face taller, never
-//! clipped, and a narrow form may give the face less than its height.
+//! `SPACE_XXS` and the `pan-down-symbolic` caret, letter-sized beside the
+//! text as a value's own icon is, sits `SPACE_XXXS` from the right edge.
+//! Its text is in the `Interface` style of the type scale ([`TextStyle`])
+//! and follows the interface size, and its icons with it. The face draws
+//! the text itself. It keeps the value's words and nothing of their type:
+//! it asks the style for the text and its width, and the control's height,
+//! each time it is laid out or drawn, and where its caller gives it no
+//! width it asks what its widest choice needs then too. So nothing it
+//! measures outlasts a change of the interface size or a font that arrives
+//! (a style keeps its widths under what text is set in). A face that is kept across such a
+//! change is therefore laid out and drawn as text is set then. A narrow
+//! form may give the face less than its height.
+//!
+//! The open list is not this module's type: its rows are the menu's, in
+//! the menu's styles, which follow the interface size as the trigger does.
+//! An option that fits the trigger does not always fit a row as wide as
+//! the trigger: the chosen option is emphasised in the list, and every row
+//! has the icon's column when any option has an icon. So the list is as
+//! wide as the trigger or as its own rows need, whichever is more, and the
+//! rows say what they need
+//! ([`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)).
+//! The options a dropdown holds back are behind the menu's own "show the
+//! rest" row, so the list is measured with them shown and hidden, and
+//! revealing them changes its height and never its width, also when the
+//! revealed list has to scroll: such a list counts the scrollbar's column
+//! in its width from the start, and its rows have that room until it does.
 
-use crate::menu::{ICON_SIZE, Menu, MenuItem, MenuMark, Row, measured_width};
-use crate::spacing::control_height;
-use crate::window::{ChainRequest, Declaration, Declared, Toggle, UiEvent, menu_button};
+use crate::menu::{Menu, MenuItem, MenuMark};
+use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
+use crate::text_style::TextStyle;
+use crate::window::{Declaration, Declared, Toggle, UiEvent, menu_button};
 use cosmic::Element;
-use cosmic::cosmic_theme::Spacing;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{
     Clipboard, Layout, Shell, Widget, image, layout, mouse, renderer, svg, text,
 };
 use cosmic::iced::widget::pick_list::{Catalog, Status};
-use cosmic::iced::{Event, Length, Pixels, Rectangle, Size, alignment};
+use cosmic::iced::{Event, Length, Rectangle, Size, alignment};
 use cosmic::widget::{self, icon};
 use cosmic::{Renderer, Theme};
 use std::marker::PhantomData;
+use std::rc::Rc;
 
-const TEXT_SIZE: f32 = 14.0;
-const CARET: f32 = 16.0;
-const REVEAL: usize = 0;
+/// The style of the closed dropdown's text: the design's for a dropdown.
+const TEXT: TextStyle = TextStyle::Interface;
+
+/// The size of the face's two icons, the caret and a choice's own: each is
+/// letter-sized beside the face's text
+fn icon_size() -> f32 {
+    f32::from(TEXT.letter_sized())
+}
 
 /// What a dropdown declares to its window: the list as a menu, and the
-/// width of its trigger, which the list is as wide as.
+/// width of its trigger, which the list is no narrower than.
 #[derive(Clone)]
 pub struct DropdownMenu<M> {
-    /// All choices for declaration tracking. The optional tail is the final
-    /// `Row::Folder`, with its label and choices. Use [`Self::rendered`]
-    /// for the rows to display.
+    /// The list: every choice, with those a dropdown holds back
+    /// ([`Dropdown::reveal_after`]) behind the menu's own "show the rest"
+    /// row ([`Row::More`](crate::menu::Row::More)), the last of its rows. Use [`Self::rendered`]
+    /// for the menu a window draws.
     pub menu: Menu<M>,
-    pub width: f32,
+    /// How wide the trigger is: asked when it is wanted ([`Self::width`])
+    width: TriggerWidth,
     /// The selected option, which the keyboard's target starts on
     pub selected: Option<usize>,
 }
 
-impl<M: Clone> DropdownMenu<M> {
-    /// The choices visible in this open session, with the disclosure as a
-    /// window action. Activating it replaces the disclosure with its choices
-    /// in this same menu.
-    pub fn rendered<R: 'static, X>(
-        &self,
-        request: &ChainRequest<'_, R>,
-        lift: impl Fn(M) -> X,
-    ) -> Menu<UiEvent<R, X>> {
-        let application = |message| UiEvent::Application(lift(message));
-        let Some((Row::Folder(label, hidden), visible)) = self.menu.rows().split_last() else {
-            return self.menu.clone().map(application);
-        };
-        let menu = visible.iter().fold(Menu::new(), |menu, row| match row {
-            Row::Item(item) => menu.item(MenuItem {
-                label: item.label.clone(),
-                message: application(item.message.clone()),
-                icon: item.icon.clone(),
-                shortcut: item.shortcut.clone(),
-                mark: item.mark,
-                disabled_reason: item.disabled_reason.clone(),
-                destructive: item.destructive,
-                detail: item.detail.clone(),
-            }),
-            Row::Divider => menu.divider(),
-            Row::Folder(label, submenu) => {
-                menu.folder(label.clone(), submenu.clone().map(application))
+/// How wide a dropdown's trigger is: the width its application gave it, or
+/// what it needs to show any of its choices whole. The second is a
+/// measurement of text, so it is not a number: it is the choices' words
+/// (and which of them has an icon), measured when the width is asked, as
+/// text is set then. A dropdown kept while the interface size changes or a
+/// font arrives is therefore as wide as its choices need afterwards.
+///
+/// Not right yet: a dropdown given a length that is not fixed (one that
+/// fills its row) declares what its choices need, since what the trigger
+/// is given is not known where the list is declared, so its list can be
+/// narrower than its trigger. That goes when the kit builds a dropdown's
+/// list itself, from the trigger's box.
+#[derive(Clone, Debug)]
+enum TriggerWidth {
+    Given(f32),
+    Widest(Rc<[(String, bool)]>),
+}
+
+impl TriggerWidth {
+    fn now(&self) -> f32 {
+        match self {
+            Self::Given(width) => *width,
+            Self::Widest(choices) => {
+                let leading = leading_width();
+                choice_width(
+                    choices
+                        .iter()
+                        .map(|(label, icon)| (label.as_str(), if *icon { leading } else { 0.0 })),
+                )
             }
-            Row::More(label, rest) => menu.more(label.clone(), rest.clone().map(application)),
-        });
-        if request.is_expanded(REVEAL) {
-            let hidden = hidden.clone().map(application);
-            if menu.is_empty() {
-                hidden
-            } else {
-                menu.append(hidden)
-            }
-        } else {
-            let menu = if menu.is_empty() {
-                menu
-            } else {
-                menu.divider()
-            };
-            menu.item(MenuItem {
-                label: label.clone(),
-                message: request.expand(REVEAL, true),
-                icon: Some(icon::from_name("go-down-symbolic").handle()),
-                shortcut: None,
-                mark: None,
-                disabled_reason: None,
-                destructive: false,
-                detail: None,
-            })
         }
+    }
+}
+
+impl<M> DropdownMenu<M> {
+    /// The width of the trigger, which the list is no narrower than
+    /// ([`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)):
+    /// measured now, where it is the choices' own
+    pub fn width(&self) -> f32 {
+        self.width.now()
+    }
+}
+
+impl<M: Clone> DropdownMenu<M> {
+    /// The list as a window draws it: the same menu, its messages the
+    /// application's. Its "show the rest" row is the menu's own, so the
+    /// surface that draws it is given the session's disclosures as every
+    /// menu with such a row is
+    /// ([`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures)),
+    /// and revealing the rest changes the list's height and never its
+    /// width.
+    pub fn rendered<R: 'static, X>(&self, lift: impl Fn(M) -> X) -> Menu<UiEvent<R, X>> {
+        self.menu
+            .clone()
+            .map(|message| UiEvent::Application(lift(message)))
     }
 }
 
@@ -124,44 +155,30 @@ pub struct DropdownOption {
 /// The width a trigger needs to show any of `labels` whole: the widest, the
 /// caret, and the padding
 pub fn trigger_width(labels: &[DropdownOption]) -> f32 {
-    trigger_width_in(labels, &cosmic::theme::spacing())
+    choice_width(labels.iter().map(|option| (option.label.as_str(), 0.0)))
 }
 
-/// [`trigger_width`] at the given spacing steps
-pub fn trigger_width_in(labels: &[DropdownOption], spacing: &Spacing) -> f32 {
-    choice_width(
-        labels.iter().map(|option| (option.label.as_str(), 0.0)),
-        TEXT_SIZE,
-        spacing,
-    )
-}
-
-fn choice_width<'a>(
-    choices: impl Iterator<Item = (&'a str, f32)>,
-    text_size: f32,
-    spacing: &Spacing,
-) -> f32 {
-    let (padding, gap) = face_space(spacing);
-    let font = cosmic::font::default();
+fn choice_width<'a>(choices: impl Iterator<Item = (&'a str, f32)>) -> f32 {
+    let (padding, gap) = face_space();
     let text = choices
-        .map(|(label, leading_width)| measured_width(label, text_size, font) + leading_width)
+        .map(|(label, leading_width)| TEXT.width_of(label) + leading_width)
         .fold(0.0, f32::max);
-    (text + gap + CARET + 2.0 * padding).ceil()
+    (text + gap + icon_size() + 2.0 * padding).ceil()
 }
 
-/// The face's side room and the gap its caret sits in: `space_xxs` and
-/// `space_xxxs` (the Field kind's steps). A control's vertical room is not a
+/// The face's side room and the gap its caret sits in: `SPACE_XXS` and
+/// `SPACE_XXXS` (the Field kind's steps). A control's vertical room is not a
 /// padding: the face is [`control_height`] tall and centres its content
-fn face_space(spacing: &Spacing) -> (f32, f32) {
-    (f32::from(spacing.space_xxs), f32::from(spacing.space_xxxs))
+fn face_space() -> (f32, f32) {
+    (SPACE_XXS, SPACE_XXXS)
 }
 
 fn leading_width() -> f32 {
-    ICON_SIZE + icon_gap()
+    icon_size() + icon_gap()
 }
 
 pub(crate) fn icon_gap() -> f32 {
-    f32::from(cosmic::theme::spacing().space_xxs)
+    SPACE_XXS
 }
 
 /// The list as a menu: every option a row, the selected one marked, a
@@ -182,7 +199,12 @@ pub fn dropdown_menu<M>(
     }
     DropdownMenu {
         menu,
-        width: trigger_width(options),
+        width: TriggerWidth::Widest(
+            options
+                .iter()
+                .map(|option| (option.label.clone(), false))
+                .collect(),
+        ),
         selected,
     }
 }
@@ -213,7 +235,6 @@ pub struct Dropdown<'a, M, R, T> {
     locked: bool,
     selected: Option<usize>,
     choose: Box<dyn Fn(usize) -> M + 'a>,
-    text_size: f32,
     width: Option<Length>,
     name: Option<String>,
     _kinds: PhantomData<fn() -> (R, T)>,
@@ -245,7 +266,6 @@ pub fn dropdown<'a, M, R, T>(
         locked: false,
         selected,
         choose: Box::new(on),
-        text_size: TEXT_SIZE,
         width: None,
         name: None,
         _kinds: PhantomData,
@@ -257,26 +277,13 @@ impl<'a, M, R, T> Dropdown<'a, M, R, T> {
     /// and gap. This includes choices behind the disclosure and is independent
     /// of the current selection and any [`Self::width`] override.
     pub fn preferred_width(&self) -> f32 {
-        let icon_width = leading_width();
-        choice_width(
-            self.choices.iter().map(|choice| {
-                let leading = if choice.icon.is_some() {
-                    icon_width
-                } else {
-                    0.0
-                };
-                (choice.option.label.as_str(), leading)
-            }),
-            self.text_size,
-            &cosmic::theme::spacing(),
+        TriggerWidth::Widest(
+            self.choices
+                .iter()
+                .map(|choice| (choice.option.label.clone(), choice.icon.is_some()))
+                .collect(),
         )
-    }
-
-    /// The closed trigger's label size in logical pixels, 14 by default.
-    /// The window adapter supplies the open menu's typography.
-    pub fn text_size(mut self, size: f32) -> Self {
-        self.text_size = size;
-        self
+        .now()
     }
 
     /// The trigger's width, where not its options'
@@ -333,9 +340,18 @@ where
     T: Declaration + From<DropdownMenu<M>>,
 {
     fn from(dropdown: Dropdown<'a, M, R, T>) -> Self {
+        // The trigger's width: the application's, or what the choices need,
+        // which is measured when the trigger is laid out and when the list
+        // asks, and not here
         let preferred = match dropdown.width {
-            Some(Length::Fixed(fixed)) => fixed,
-            _ => dropdown.preferred_width(),
+            Some(Length::Fixed(fixed)) => TriggerWidth::Given(fixed),
+            _ => TriggerWidth::Widest(
+                dropdown
+                    .choices
+                    .iter()
+                    .map(|choice| (choice.option.label.clone(), choice.icon.is_some()))
+                    .collect(),
+            ),
         };
         let Dropdown {
             choices,
@@ -343,7 +359,6 @@ where
             locked,
             selected,
             choose,
-            text_size,
             width,
             name,
             ..
@@ -353,11 +368,14 @@ where
             .map(|choice| choice.option.label.clone())
             .unwrap_or_default();
         let leading = shown.and_then(|choice| choice.icon.clone());
-        let face_width = width.unwrap_or(Length::Fixed(preferred));
+        let width = match width {
+            Some(width) => FaceWidth::Given(width),
+            None => FaceWidth::Choices(preferred.clone()),
+        };
         if locked {
-            return Element::new(Face::new(label, leading, face_width, text_size, None));
+            return Element::new(Face::new(label, leading, width, None));
         }
-        let face = Face::new(label, leading, face_width, text_size, Some(Toggle));
+        let face = Face::new(label, leading, width, Some(Toggle));
 
         let reveal = reveal.filter(|(visible_count, _)| *visible_count < choices.len());
         let mut visible = Menu::new();
@@ -371,7 +389,7 @@ where
             }
         }
         let menu = match reveal {
-            Some((_, label)) => visible.folder(label, hidden),
+            Some((_, label)) => visible.more(label, hidden),
             None => visible,
         };
         let declared = DropdownMenu {
@@ -399,19 +417,24 @@ fn trigger<'a>(face: Face, id: Option<widget::Id>) -> Element<'a, Toggle> {
         .into()
 }
 
-/// libcosmic's dropdown trigger, drawn as it draws it
+/// The closed dropdown: the theme's pick-list paint, as libcosmic draws its
+/// own dropdown's trigger, around a text of the kit's type scale
 pub struct Face<M = Toggle> {
+    /// The value shown: its words. Their type is the style's, asked when
+    /// the face is laid out and drawn
     label: String,
-    label_width: f32,
-    prefix_width: f32,
-    text_size: f32,
     leading: Option<icon::Handle>,
-    leading_width: f32,
-    width: Length,
+    width: FaceWidth,
     on_press: Option<M>,
-    /// The steps it was built with: its padding, gap and height
-    spacing: Spacing,
-    caret: Option<svg::Handle>,
+}
+
+/// How wide a face is: one of the two, never both
+enum FaceWidth {
+    /// The length it was given
+    Given(Length),
+    /// What its dropdown's choices need, whatever its value, which is the
+    /// default of a dropdown: asked each time the face is laid out
+    Choices(TriggerWidth),
 }
 
 struct FaceParts {
@@ -424,92 +447,128 @@ impl<M> Face<M> {
     fn new(
         label: String,
         leading: Option<icon::Handle>,
-        width: Length,
-        text_size: f32,
+        width: FaceWidth,
         on_press: Option<M>,
     ) -> Self {
-        let caret = match icon::from_name("pan-down-symbolic").size(16).handle().data {
-            icon::Data::Svg(handle) => Some(handle),
-            icon::Data::Image(_) => None,
-        };
-        let font = cosmic::font::default();
         Self {
-            label_width: measured_width(&label, text_size, font),
-            prefix_width: measured_width("MM…", text_size, font).ceil(),
             label,
-            text_size,
-            leading_width: if leading.is_some() {
-                leading_width()
-            } else {
-                0.0
-            },
             leading,
             width,
             on_press,
-            spacing: cosmic::theme::spacing(),
-            caret,
         }
     }
 
-    /// The face at the given spacing steps rather than the theme's
-    #[cfg(test)]
-    pub(crate) fn in_spacing(mut self, spacing: Spacing) -> Self {
-        self.spacing = spacing;
-        self
+    /// The width the face asks for: its dropdown's choices' as text is set
+    /// now, or the one it was given
+    fn width(&self) -> Length {
+        match &self.width {
+            FaceWidth::Given(width) => *width,
+            FaceWidth::Choices(choices) => Length::Fixed(choices.now()),
+        }
     }
 
-    fn line_height(&self) -> f32 {
-        f32::from(LINE.to_absolute(Pixels(self.text_size)))
+    /// The room the value's own icon takes before its words: the icon and
+    /// its gap, or nothing where the value has no icon
+    fn leading_width(&self) -> f32 {
+        if self.leading.is_some() {
+            leading_width()
+        } else {
+            0.0
+        }
+    }
+
+    /// The caret's drawing, at the size it is drawn: asked of the icon
+    /// theme when the face is drawn (the theme keeps what it has found), so
+    /// the face keeps nothing an icon's size went into
+    fn caret() -> Option<svg::Handle> {
+        match icon::from_name("pan-down-symbolic")
+            .size(TEXT.letter_sized())
+            .handle()
+            .data
+        {
+            icon::Data::Svg(handle) => Some(handle),
+            icon::Data::Image(_) => None,
+        }
+    }
+
+    /// The width of the value's words, in the style
+    fn label_width(&self) -> f32 {
+        TEXT.width_of(&self.label)
+    }
+
+    /// The least of a value a face shows before it shows its caret: a
+    /// readable beginning and the ellipsis, the same for every value
+    fn prefix_width() -> f32 {
+        TEXT.width_of("MM…").ceil()
+    }
+
+    /// The text as it is drawn in a box of `label`: the value's words in
+    /// the style, centred on the box's height, and cut with an ellipsis
+    /// where the box is narrower than the text or an icon stands before it
+    fn drawn(&self, label: Size) -> text::Text<String, cosmic::iced::Font> {
+        let (wrapping, ellipsize) = if self.leading.is_some() || label.width < self.label_width() {
+            (
+                text::Wrapping::None,
+                text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
+            )
+        } else {
+            (text::Wrapping::default(), text::Ellipsize::default())
+        };
+        text::Text {
+            bounds: label,
+            align_x: text::Alignment::Left,
+            align_y: alignment::Vertical::Center,
+            wrapping,
+            ellipsize,
+            ..TEXT.plain(self.label.clone())
+        }
     }
 
     fn parts(&self, bounds: Rectangle) -> FaceParts {
         // Reserve a readable prefix and ellipsis before showing the caret.
-        // Measure the same prefix for every choice at this text size.
-        let (inset, gap) = face_space(&self.spacing);
-        let caret_fits = bounds.width >= CARET + self.prefix_width && bounds.height >= CARET;
-        let (caret_width, edge_gap) = if caret_fits { (CARET, gap) } else { (0.0, 0.0) };
+        // The prefix is the same for every choice.
+        let (inset, gap) = face_space();
+        let (label_width, prefix_width) = (self.label_width(), Self::prefix_width());
+        let icon = icon_size();
+        let own_width = self.leading_width();
+        let caret_fits = bounds.width >= icon + prefix_width && bounds.height >= icon;
+        let (caret_width, edge_gap) = if caret_fits { (icon, gap) } else { (0.0, 0.0) };
         let padding = 2.0 * inset + edge_gap;
         let room = bounds.width - caret_width;
         let leading_fits = self.leading.is_some()
-            && bounds.height >= ICON_SIZE
-            && room >= self.leading_width + padding + self.label_width.min(self.prefix_width);
-        let leading_width = if leading_fits {
-            self.leading_width
-        } else {
-            0.0
-        };
+            && bounds.height >= icon
+            && room >= own_width + padding + label_width.min(prefix_width);
+        let leading_width = if leading_fits { own_width } else { 0.0 };
         let room = room - leading_width;
         // Give a narrow label extra room by reducing all horizontal insets.
-        let inset_scale = ((room - self.label_width) / padding).clamp(0.0, 1.0);
+        let inset_scale = ((room - label_width) / padding).clamp(0.0, 1.0);
         let start = bounds.x + inset * inset_scale;
         FaceParts {
             label: Rectangle {
                 x: start + leading_width,
                 y: bounds.center_y(),
                 width: (room - padding * inset_scale).max(0.0),
-                height: self.line_height().min(bounds.height),
+                height: TEXT.line().min(bounds.height),
             },
             leading: leading_fits.then_some(Rectangle {
                 x: start,
-                y: bounds.center_y() - ICON_SIZE / 2.0,
-                width: ICON_SIZE,
-                height: ICON_SIZE,
+                y: bounds.center_y() - icon / 2.0,
+                width: icon,
+                height: icon,
             }),
             caret: caret_fits.then_some(Rectangle {
-                x: bounds.x + bounds.width - gap * inset_scale - CARET,
-                y: bounds.center_y() - CARET / 2.0,
-                width: CARET,
-                height: CARET,
+                x: bounds.x + bounds.width - gap * inset_scale - icon,
+                y: bounds.center_y() - icon / 2.0,
+                width: icon,
+                height: icon,
             }),
         }
     }
 }
 
-const LINE: text::LineHeight = text::LineHeight::Relative(1.2);
-
 impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
     fn size(&self) -> Size<Length> {
-        Size::new(self.width, Length::Shrink)
+        Size::new(self.width(), Length::Shrink)
     }
 
     fn layout(
@@ -518,16 +577,17 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let text = match self.width {
-            Length::Shrink => self.label_width.round(),
+        let width = self.width();
+        let text = match width {
+            Length::Shrink => self.label_width().round(),
             _ => 0.0,
         };
-        let (inset, gap) = face_space(&self.spacing);
+        let (inset, gap) = face_space();
         let intrinsic = Size::new(
-            text + self.leading_width + gap + CARET + 2.0 * inset,
-            control_height(&self.spacing).max(self.line_height()),
+            text + self.leading_width() + gap + icon_size() + 2.0 * inset,
+            control_height(),
         );
-        layout::Node::new(limits.resolve(self.width, Length::Shrink, intrinsic))
+        layout::Node::new(limits.resolve(width, Length::Shrink, intrinsic))
     }
 
     fn update(
@@ -614,8 +674,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             leading,
             caret,
         } = self.parts(bounds);
-        if let (Some(handle), Some(at)) = (&self.caret, caret) {
-            let handle = handle.clone();
+        if let (Some(handle), Some(at)) = (Self::caret(), caret) {
             renderer.draw_svg(svg::Svg::new(handle).color(color), at, at);
         }
         if let (Some(icon), Some(at)) = (&self.leading, leading) {
@@ -638,31 +697,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
         if label.width <= 0.0 || label.height <= 0.0 {
             return;
         }
-        let (wrapping, ellipsize) = if self.leading.is_some() || label.width < self.label_width {
-            (
-                text::Wrapping::None,
-                text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
-            )
-        } else {
-            (text::Wrapping::default(), text::Ellipsize::default())
-        };
-        renderer.fill_text(
-            text::Text {
-                content: self.label.clone(),
-                size: Pixels(self.text_size),
-                line_height: LINE,
-                font: cosmic::font::default(),
-                bounds: label.size(),
-                align_x: text::Alignment::Left,
-                align_y: alignment::Vertical::Center,
-                shaping: text::Shaping::Advanced,
-                wrapping,
-                ellipsize,
-            },
-            label.position(),
-            color,
-            *viewport,
-        );
+        renderer.fill_text(self.drawn(label.size()), label.position(), color, *viewport);
     }
 }
 

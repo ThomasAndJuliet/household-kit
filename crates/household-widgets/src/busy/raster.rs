@@ -13,6 +13,8 @@ use std::time::Duration;
 use cosmic::iced::futures::executor::block_on;
 use cosmic::iced::wgpu;
 
+use super::Mark;
+
 const FRAME_COUNT: u32 = 1440;
 const MAX_SIZE: u32 = 48;
 
@@ -47,8 +49,8 @@ struct Gpu {
 struct State<G = Gpu> {
     gpu: Option<G>,
     disabled: bool,
-    coverage: Option<(u32, Arc<Vec<u8>>)>,
-    tinted: Vec<(u32, [u8; 4], Arc<Frames>)>,
+    coverage: Option<(Image, Arc<Vec<u8>>)>,
+    tinted: Vec<(Image, [u8; 4], Arc<Frames>)>,
 }
 
 impl<G> Default for State<G> {
@@ -62,31 +64,76 @@ impl<G> Default for State<G> {
     }
 }
 
+/// One image of a mark: the mark, and the side of the image in physical
+/// pixels. What is kept is kept under both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Image {
+    mark: Mark,
+    pixels: u32,
+}
+
+impl Image {
+    /// What the shader is told (`raster.wgsl`, `Mark`): the image's side,
+    /// and the mark's size, ring and half stroke as [`Mark`] says them
+    fn shader_values(self) -> [u8; 16] {
+        let mut bytes = [0; 16];
+        let values = [
+            self.pixels.to_ne_bytes(),
+            self.mark.size().to_ne_bytes(),
+            self.mark.radius().to_ne_bytes(),
+            (self.mark.stroke() / 2.0).to_ne_bytes(),
+        ];
+        for (slot, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+            *slot = value;
+        }
+        bytes
+    }
+}
+
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 
-/// Rasterize at a finite physical/logical `scale` in (0, 3], using straight
-/// sRGB RGBA `ink`. Physical size is `ceil(16 * scale)`, with geometry scaled
-/// to that whole-pixel size. Return an error if setup, readback or scale fails;
-/// callers should retain their normal widget fallback. Must run off the UI
-/// thread: device setup, GPU readback, tinting and cache locking can all wait.
-/// Adapter selection permits software adapters: independent composition can
-/// still save parent redraws. After GPU failure or readback timeout, no more
-/// GPU work is submitted in this process; completed cached frames remain usable.
-pub fn frames(scale: f32, ink: [u8; 4]) -> Result<Arc<Frames>, RasterError> {
+/// Rasterize `mark` at a finite physical/logical `scale` in (0, 3], using
+/// straight sRGB RGBA `ink`. The mark is the one the spinner in the window
+/// would be ([`Spinner::mark`](super::Spinner::mark)), so the two are the
+/// same size with the same stroke.
+///
+/// **Make the mark on the interface's thread and hand it to the worker
+/// thread that calls this.** A mark's size follows the interface size, which
+/// is one for a thread ([`crate::text_style`], "One for a thread"): a mark
+/// made on the worker is that of the default size, whatever the setting is.
+///
+/// Physical size is `ceil(size * scale)`, with geometry scaled to that
+/// whole-pixel size, and an image more than [`MAX_SIZE`] across is refused.
+/// Beside the interface's text a mark is 16, 18 or 20 across letter-sized
+/// and 20, 22 or 24 line-sized. Of those the limit refuses, on a display
+/// scaled by 3, every one but 16; by 2.5, those of 20 and more; by 2.25,
+/// those of 22 and 24; and up to 2, none.
+///
+/// Return an error if setup, readback or scale fails, or the image is
+/// refused; callers should retain their normal widget fallback. Must run off
+/// the UI thread: device setup, GPU readback, tinting and cache locking can
+/// all wait. Adapter selection permits software adapters: independent
+/// composition can still save parent redraws. After GPU failure or readback
+/// timeout, no more GPU work is submitted in this process; completed cached
+/// frames remain usable.
+pub fn frames(mark: Mark, scale: f32, ink: [u8; 4]) -> Result<Arc<Frames>, RasterError> {
     if !scale.is_finite() || scale <= 0.0 || scale > 3.0 {
         return Err(RasterError("unsupported spinner scale".into()));
     }
-    let size = (16.0 * scale).ceil() as u32;
-    if size == 0 || size > MAX_SIZE {
+    let pixels = (mark.size() * scale).ceil() as u32;
+    if pixels == 0 || pixels > MAX_SIZE {
         return Err(RasterError("unsupported spinner size".into()));
     }
     let lock = STATE.get_or_init(|| Mutex::new(State::default()));
     let mut state = lock.lock().map_err(|e| RasterError(e.to_string()))?;
-    state.frames(size, ink, |gpu, size| {
+    state.frames(Image { mark, pixels }, ink, |gpu, image| {
         if gpu.is_none() {
             *gpu = Some(Gpu::new()?);
         }
-        gpu.as_ref().expect("GPU initialized").coverage(size)
+        match gpu {
+            Some(gpu) => gpu.coverage(image),
+            None => Err(RasterError("no spinner GPU".into())),
+        }
     })
 }
 
@@ -96,31 +143,31 @@ impl<G> State<G> {
     // never poisoned and completed frames survive a broken device.
     fn frames(
         &mut self,
-        size: u32,
+        image: Image,
         ink: [u8; 4],
-        rasterize: impl FnOnce(&mut Option<G>, u32) -> Result<Vec<u8>, RasterError>,
+        rasterize: impl FnOnce(&mut Option<G>, Image) -> Result<Vec<u8>, RasterError>,
     ) -> Result<Arc<Frames>, RasterError> {
         if let Some((_, _, frames)) = self
             .tinted
             .iter()
-            .find(|(s, color, _)| *s == size && *color == ink)
+            .find(|(kept, color, _)| *kept == image && *color == ink)
         {
             return Ok(Arc::clone(frames));
         }
         let coverage = match &self.coverage {
-            Some((cached_size, coverage)) if *cached_size == size => Arc::clone(coverage),
+            Some((kept, coverage)) if *kept == image => Arc::clone(coverage),
             _ => {
                 if self.disabled {
                     return Err(RasterError("spinner GPU disabled after failure".into()));
                 }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    rasterize(&mut self.gpu, size)
+                    rasterize(&mut self.gpu, image)
                 }))
                 .unwrap_or_else(|_| Err(RasterError("spinner GPU failed".into())));
                 match result {
                     Ok(data) => {
                         let data = Arc::new(data);
-                        self.coverage = Some((size, Arc::clone(&data)));
+                        self.coverage = Some((image, Arc::clone(&data)));
                         data
                     }
                     Err(error) => {
@@ -134,11 +181,11 @@ impl<G> State<G> {
                 }
             }
         };
-        let frames = Arc::new(tint(size, ink, &coverage));
+        let frames = Arc::new(tint(image.pixels, ink, &coverage));
         if self.tinted.len() == 2 {
             self.tinted.remove(0);
         }
-        self.tinted.push((size, ink, Arc::clone(&frames)));
+        self.tinted.push((image, ink, Arc::clone(&frames)));
         Ok(frames)
     }
 }
@@ -228,7 +275,8 @@ impl Gpu {
         })
     }
 
-    fn coverage(&self, size: u32) -> Result<Vec<u8>, RasterError> {
+    fn coverage(&self, image: Image) -> Result<Vec<u8>, RasterError> {
+        let size = image.pixels;
         if self.failed.load(Ordering::Acquire) {
             return Err(RasterError("spinner GPU device lost".into()));
         }
@@ -246,12 +294,12 @@ impl Gpu {
             mapped_at_creation: false,
         });
         let params = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("spinner size"),
+            label: Some("spinner mark"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        self.queue.write_buffer(&params, 0, &size.to_ne_bytes());
+        self.queue.write_buffer(&params, 0, &image.shader_values());
         let layout = self.pipeline.get_bind_group_layout(0);
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("spinner bindings"),
@@ -315,6 +363,20 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text_style::TextStyle;
+
+    /// The letter-sized mark beside the interface's text
+    fn mark() -> Mark {
+        super::super::spinner(TextStyle::Interface).mark()
+    }
+
+    /// An image of it `pixels` across
+    fn image(pixels: u32) -> Image {
+        Image {
+            mark: mark(),
+            pixels,
+        }
+    }
 
     #[test]
     fn tint_produces_premultiplied_wayland_pixels() {
@@ -330,7 +392,7 @@ mod tests {
     #[test]
     fn invalid_scales_fail_before_initializing_a_device() {
         for scale in [0.0, -1.0, f32::NAN, f32::INFINITY, 3.01] {
-            assert!(frames(scale, [255; 4]).is_err());
+            assert!(frames(mark(), scale, [255; 4]).is_err());
         }
     }
 
@@ -339,8 +401,8 @@ mod tests {
         for panic_instead in [false, true] {
             let mut state = State::<()>::default();
             let ink = [20, 40, 60, 255];
-            let cached = state.frames(1, ink, |_, _| Ok(vec![255])).unwrap();
-            let failure = state.frames(2, ink, |_, _| {
+            let cached = state.frames(image(1), ink, |_, _| Ok(vec![255])).unwrap();
+            let failure = state.frames(image(2), ink, |_, _| {
                 if panic_instead {
                     panic!("injected device failure");
                 }
@@ -351,13 +413,13 @@ mod tests {
             assert!(Arc::ptr_eq(
                 &cached,
                 &state
-                    .frames(1, ink, |_, _| panic!("cached hit submitted work"))
+                    .frames(image(1), ink, |_, _| panic!("cached hit submitted work"))
                     .unwrap()
             ));
             let other_ink = [80, 40, 20, 255];
             assert_eq!(
                 state
-                    .frames(1, other_ink, |_, _| panic!(
+                    .frames(image(1), other_ink, |_, _| panic!(
                         "cached coverage submitted work"
                     ))
                     .unwrap()
@@ -366,7 +428,9 @@ mod tests {
             );
             assert!(
                 state
-                    .frames(2, ink, |_, _| panic!("disabled device submitted work"))
+                    .frames(image(2), ink, |_, _| panic!(
+                        "disabled device submitted work"
+                    ))
                     .is_err()
             );
             assert!(state.tinted.len() <= 2);
@@ -391,20 +455,22 @@ mod tests {
             ..Default::default()
         };
         let ink = [1, 2, 3, 255];
-        let first = state.frames(1, ink, |_, _| Ok(vec![255])).unwrap();
+        let first = state.frames(image(1), ink, |_, _| Ok(vec![255])).unwrap();
         assert!(
             state
-                .frames(2, ink, |_, _| Err(RasterError("timeout".into())))
+                .frames(image(2), ink, |_, _| Err(RasterError("timeout".into())))
                 .is_err()
         );
         assert!(state.gpu.is_some());
         assert!(Arc::ptr_eq(
             &first,
-            &state.frames(1, ink, |_, _| panic!("cache miss")).unwrap()
+            &state
+                .frames(image(1), ink, |_, _| panic!("cache miss"))
+                .unwrap()
         ));
         assert!(
             state
-                .frames(2, ink, |_, _| panic!("device reused"))
+                .frames(image(2), ink, |_, _| panic!("device reused"))
                 .is_err()
         );
         may_drop.store(true, Ordering::SeqCst);
@@ -426,33 +492,143 @@ mod tests {
 
     // Independent geometric oracle: distance to the circular arc or to its
     // round end caps, in logical coordinates, then a one-physical-pixel edge.
-    // Angles come from the public fallback API, not a second motion formula.
-    fn expected_coverage(size: u32, x: u32, y: u32, frame: usize) -> u8 {
+    // Angles come from the public fallback API, not a second motion formula;
+    // the ring and the stroke are the mark's.
+    fn expected_coverage(mark: Mark, size: u32, x: u32, y: u32, frame: usize) -> u8 {
         let (start, sweep) = super::super::arc_at_frame(frame);
         let (start, sweep) = (f64::from(start), f64::from(sweep));
-        let scale = f64::from(size) / 16.0;
-        let px = (f64::from(x) + 0.5) / scale - 8.0;
-        let py = (f64::from(y) + 0.5) / scale - 8.0;
+        let (across, radius, half) = (
+            f64::from(mark.size()),
+            f64::from(mark.radius()),
+            f64::from(mark.stroke()) / 2.0,
+        );
+        let scale = f64::from(size) / across;
+        let px = (f64::from(x) + 0.5) / scale - across / 2.0;
+        let py = (f64::from(y) + 0.5) / scale - across / 2.0;
         let angle = (py.atan2(px) - start).rem_euclid(std::f64::consts::TAU);
         let distance = if angle <= sweep {
-            (px.hypot(py) - 7.0).abs()
+            (px.hypot(py) - radius).abs()
         } else {
-            let cap = |a: f64| (px - 7.0 * a.cos()).hypot(py - 7.0 * a.sin());
+            let cap = |a: f64| (px - radius * a.cos()).hypot(py - radius * a.sin());
             cap(start).min(cap(start + sweep))
         };
-        (((1.0 - distance) * scale + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
+        (((half - distance) * scale + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
     }
 
-    /// Run explicitly on a machine with a working wgpu adapter:
-    /// `neo-dev cargo test -p household-widgets --features spinner-gpu --locked
+    /// The mark on a surface of its own is the spinner in the window: at
+    /// each interface size and in both relations to its text, the image at
+    /// a scale of 1 is the spinner's box across, and the shader is told
+    /// that size and the stroke of the one rule.
+    #[test]
+    fn the_mark_on_its_own_surface_is_the_spinner_in_the_window() {
+        use cosmic::iced::Length;
+        let number =
+            |bytes: &[u8]| f32::from_ne_bytes(bytes.try_into().expect("four bytes of a number"));
+        for size in crate::view::InterfaceSize::ALL {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            let beside = TextStyle::Interface;
+            for (line_sized, across) in
+                [(false, beside.letter_sized()), (true, beside.line_sized())]
+            {
+                let spinner = super::super::spinner(beside);
+                let spinner = if line_sized {
+                    spinner.line_sized()
+                } else {
+                    spinner
+                };
+                let mark = spinner.mark();
+                let native: cosmic::Element<'_, ()> = spinner.into();
+                let across = f32::from(across);
+                assert_eq!(
+                    native.as_widget().size().width,
+                    Length::Fixed(across),
+                    "{size:?}"
+                );
+                assert_eq!(mark.size(), across, "{size:?}");
+                assert_eq!(mark.stroke(), across / 8.0 + 0.5, "{size:?}");
+                let image = Image {
+                    mark,
+                    pixels: (mark.size() * 1.0).ceil() as u32,
+                };
+                let told = image.shader_values();
+                assert_eq!(
+                    u32::from_ne_bytes([told[0], told[1], told[2], told[3]]),
+                    across as u32
+                );
+                assert_eq!(number(&told[4..8]), across, "{size:?}");
+                assert_eq!(
+                    number(&told[8..12]),
+                    (across - mark.stroke()) / 2.0,
+                    "{size:?}"
+                );
+                assert_eq!(number(&told[12..16]), mark.stroke() / 2.0, "{size:?}");
+            }
+        }
+    }
+
+    /// What is kept of one mark is not given for another of the same
+    /// image size: a mark 16 across at a scale of 1.25 and one 20 across
+    /// at a scale of 1 are both 20 pixels
+    #[test]
+    fn frames_kept_of_one_mark_are_not_another_marks() {
+        let _size =
+            crate::text_style::tests::WithInterfaceSize::set(crate::view::InterfaceSize::Fourteen);
+        let letter = super::super::spinner(TextStyle::Interface);
+        let line = super::super::spinner(TextStyle::Interface).line_sized();
+        let mut state = State::<()>::default();
+        let ink = [1, 2, 3, 255];
+        let pixels = 20;
+        let first = state
+            .frames(
+                Image {
+                    mark: letter.mark(),
+                    pixels,
+                },
+                ink,
+                |_, _| Ok(vec![255; 400]),
+            )
+            .expect("the first mark");
+        let second = state
+            .frames(
+                Image {
+                    mark: line.mark(),
+                    pixels,
+                },
+                ink,
+                |_, _| Ok(vec![0; 400]),
+            )
+            .expect("the second mark is drawn, not found");
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(first.pixels[0], second.pixels[0]);
+    }
+
+    /// That the shader draws the mark it is told: its size, its ring and its
+    /// stroke, against the geometry worked out here. **No other test holds
+    /// this.** The tests that run by default see what the shader is told
+    /// (`the_mark_on_its_own_surface_is_the_spinner_in_the_window`), and a
+    /// shader that used none of it would pass them, in CI as well, where
+    /// there is no adapter. So run this by hand after any change to this
+    /// module or to `raster.wgsl`, on a machine with a working wgpu adapter
+    /// to compare with: `cargo test -p household-widgets --features spinner-gpu --locked
     /// busy::raster::tests::adapter_matches_fallback_geometry -- --ignored`.
     #[test]
     #[ignore = "requires a working wgpu adapter"]
     fn adapter_matches_fallback_geometry() {
         let ink = [201_u8, 113, 47, 173];
-        for scale in [1.25, 1.5, 2.0] {
-            let frames = frames(scale, ink).expect("working GPU adapter and production WGSL");
-            assert_eq!(frames.size, (16.0_f32 * scale).ceil() as u32);
+        let _size =
+            crate::text_style::tests::WithInterfaceSize::set(crate::view::InterfaceSize::Fourteen);
+        let marks = [
+            mark(),
+            super::super::spinner(TextStyle::Interface)
+                .line_sized()
+                .mark(),
+        ];
+        for (mark, scale) in marks
+            .into_iter()
+            .flat_map(|mark| [1.25, 1.5, 2.0].map(|scale| (mark, scale)))
+        {
+            let frames = frames(mark, scale, ink).expect("working GPU adapter and production WGSL");
+            assert_eq!(frames.size, (mark.size() * scale).ceil() as u32);
             assert_eq!(frames.pixels.len(), super::super::SPINNER_FRAME_COUNT);
             assert!(
                 frames.pixels[0].as_chunks::<4>().0.iter().any(|p| p[3] > 0),
@@ -465,7 +641,7 @@ mod tests {
                 assert_eq!(image.len(), (frames.size * frames.size * 4) as usize);
                 for y in 0..frames.size {
                     for x in 0..frames.size {
-                        let coverage = expected_coverage(frames.size, x, y, frame);
+                        let coverage = expected_coverage(mark, frames.size, x, y, frame);
                         let alpha = (u16::from(coverage) * u16::from(ink[3]) + 127) / 255;
                         let channel = |c: u8| ((u16::from(c) * alpha + 127) / 255) as u8;
                         let expected = [

@@ -19,37 +19,95 @@
 //!   after the last: iced's `spacing` already works so, and a container that
 //!   draws its own gaps must too. The space around all the children is the
 //!   inset.
-//! - **The numbers are libcosmic's spacing steps**, `space_xxxs` ...
-//!   `space_l` ([`Spacing`]), which follow COSMIC's Density setting
-//!   (Compact, Standard, Spacious). Nothing here is a pixel value, so every
-//!   size follows the user's density. A widget asks for the steps with
-//!   [`cosmic::theme::spacing()`] when it builds its view and passes them
-//!   here; the functions take `&Spacing`, not the theme, so a test can ask
-//!   what Compact gives without a window.
+//! - **There is one scale, and it is here.** A space is one of six steps,
+//!   in pixels: [`SPACE_XXXS`] 4, [`SPACE_XXS`] 8, [`SPACE_XS`] 12,
+//!   [`SPACE_S`] 16, [`SPACE_M`] 24 and [`SPACE_L`] 32. They are named as
+//!   the design library names its variables (`space/xxxs` ... `space/l`),
+//!   and like those each has one value. A tighter place or a roomier one
+//!   is another kind of container, never a mode: the household apps have
+//!   no density setting (Juliet, 27 Nov 2026), and the desktop's Density
+//!   setting (Compact, Standard, Spacious) changes nothing that is laid
+//!   out from this module. The values are the ones COSMIC's own steps
+//!   have at Standard, so a household app beside a COSMIC one at Standard
+//!   is spaced as it is.
+//! - **Nothing in the kit asks the theme for a space.** A kind's inset and
+//!   gap, and a step read on its own, are the constants of this module;
+//!   the toolkit's `cosmic::theme::spacing()`, its `Spacing` and its
+//!   `Density` are refused in this crate by Clippy (`clippy.toml`). A
+//!   widget of the toolkit's that the kit still holds takes the desktop's
+//!   steps inside itself, and the kit does not work round that: such a
+//!   widget is spaced by the desktop's setting until the kit has its own.
+//!   One place reads the theme's steps, and spaces nothing by them: the
+//!   sizes kept between layouts are kept under them, so that no size of
+//!   such a widget outlasts a change of the setting (`layout_answers.rs`,
+//!   `surroundings`).
 //!
-//! The values are what the approved looks measure at Standard density,
-//! written as steps (Standard: `space_xxxs` 4, `space_xxs` 8, `space_xs` 12,
-//! `space_s` 16, `space_m` 24, `space_l` 32).
+//! The table is a draft until Juliet approves it (household rule 24c).
 //!
 //! | Kind | Inset | Gap |
 //! |---|---|---|
-//! | [`Page`](Kind::Page) | `space_m` at the sides | `space_m` between sections |
-//! | [`Card`](Kind::Card) | `space_s` | `space_m` |
-//! | [`InputCard`](Kind::InputCard) | `space_xs` | `space_xs` |
-//! | [`InformationCard`](Kind::InformationCard) | `space_xs` above and below, `space_s` at the sides | `space_xxxs` |
-//! | [`Popup`](Kind::Popup) | `space_xxxs` above and below, the surface's 1 px border at the sides | none between rows |
-//! | [`DenseRow`](Kind::DenseRow) | `space_xxxs` / `space_xxs` | `space_xxs` |
-//! | [`ListRow`](Kind::ListRow) | `space_xxs` / `space_xs` | `space_xxs` |
-//! | [`MenuRow`](Kind::MenuRow) | at least `space_l` tall, content centred; `space_xxs` at the sides | `space_xxs` |
-//! | [`GroupRelated`](Kind::GroupRelated) | none | `space_xs` |
-//! | [`GroupSeparate`](Kind::GroupSeparate) | none | `space_m` |
-//! | [`Toolbar`](Kind::Toolbar) | `space_xxs` | 0: its buttons touch |
-//! | [`Tab`](Kind::Tab) | `space_s` at the sides (a close control is nested: it sits one gap from the end) | `space_xxs` |
-//! | [`Header`](Kind::Header) | `space_xs` | `space_xxs` |
+//! | [`Page`](Kind::Page) | `SPACE_M` at the sides | `SPACE_M` between sections |
+//! | [`Card`](Kind::Card) | `SPACE_S` | `SPACE_M` |
+//! | [`InputCard`](Kind::InputCard) | `SPACE_XS` | `SPACE_XS` |
+//! | [`InformationCard`](Kind::InformationCard) | `SPACE_XS` above and below, `SPACE_S` at the sides | `SPACE_XXXS` |
+//! | [`Popup`](Kind::Popup) | `SPACE_XXXS` above and below, the surface's 1 px border at the sides | none between rows |
+//! | [`DenseRow`](Kind::DenseRow) | `SPACE_XXXS` / `SPACE_XXS` | `SPACE_XXS` |
+//! | [`ListRow`](Kind::ListRow) | `SPACE_XXS` / `SPACE_XS` | `SPACE_XXS` |
+//! | [`MenuRow`](Kind::MenuRow) | half a control's room about its line above and below (6); `SPACE_XXS` at the sides | `SPACE_XXS` |
+//! | [`GroupRelated`](Kind::GroupRelated) | none | `SPACE_XS` |
+//! | [`GroupSeparate`](Kind::GroupSeparate) | none | `SPACE_M` |
+//! | [`Toolbar`](Kind::Toolbar) | `SPACE_XXS` | 0: its buttons touch |
+//! | [`Tab`](Kind::Tab) | `SPACE_S` at the sides (a close control is nested: it sits one gap from the end) | `SPACE_XXS` |
+//! | [`Header`](Kind::Header) | `SPACE_XS` | `SPACE_XXS` |
+//! | [`Panel`](Kind::Panel) | `SPACE_XS` | `SPACE_XS` |
+//! | [`SettingsSection`](Kind::SettingsSection) | none | `SPACE_XXS` between the heading and the card |
+//! | [`SettingsCard`](Kind::SettingsCard) | none: its items run to its sides | a line's width (1), drawn as a line |
+//! | [`SettingRow`](Kind::SettingRow) | `SPACE_XXS` above and below, `SPACE_M` at the sides; at least a control and that inset high | `SPACE_XXS` |
+//! | [`PanelSettingRow`](Kind::PanelSettingRow) | `SPACE_XXS`; at least a control and that inset high | `SPACE_XXS` |
+//! | [`RowList`](Kind::RowList) | none | `SPACE_XXXS` |
 //!
-//! A row that centres its content in `space_l` has no pixel for the space
-//! above and below: it is what is left when the line of text is centred
-//! ([`centred_in_control`]).
+//! **Surfaces.** Two kinds paint their box, and the paint is a value in
+//! this table too ([`Kind::surface`], `surface`): a container of the kind
+//! draws it, and no application styles a container to make one.
+//!
+//! | Kind | Fill | Corners | Lines in its gaps |
+//! |---|---|---|---|
+//! | [`Page`](Kind::Page) | the household's page tone | square | none |
+//! | [`SettingsCard`](Kind::SettingsCard) | the household's card tone | small | the theme's divider |
+//!
+//! Neither draws a border. No other kind has a surface: what the other
+//! boxes paint changes with the pointer, the keys or the window's focus,
+//! and belongs to the component that has that state.
+//!
+//! A setting row's least height is said as that sum and never as a number
+//! ([`Kind::least_height`]): [`control_height`] and the row's inset above
+//! and below, so 48 at an interface size of 14, 50 at 16 and 52 at 18. A
+//! row of one line with a switch in it, which is lower than a control, is
+//! as high as a row with a dropdown.
+//!
+//! # Heights follow the line
+//!
+//! The height of a control is not a step of the scale. It is derived from
+//! the line of the interface's text, L (the
+//! line of the `Interface` style at the interface size in force), in two
+//! heights (Juliet, 27 Nov 2026, the design's "Heights and bounds"):
+//!
+//! - [`control_height`], L + 12: an action button, a split button, a
+//!   single-line text box, a dropdown's trigger, a menu's row, a menu
+//!   bar's title, a tab of the tab strip;
+//! - [`toggle_height`], L + 6: a switch, a segmented control, a radio
+//!   button, a chip.
+//!
+//! So 32 and 26 at the default size of 14, 34 and 28 at 16, 36 and 30 at
+//! 18. This replaces the two fixed heights there were before, `space_l`
+//! for a control and, for a toggle, the 26 of 22 Nov 2026 ("Let's go for
+//! 26px for everything", Juliet, after comparing 24 and 26): the later
+//! decision gives the same numbers at 14 and says where they come from.
+//! What has such a height asks one of the two functions and keeps no
+//! number; what does not yet is in the type module's list
+//! (`text_style.rs`, "Heights that do not follow the line"). A menu's row is a control high because its inset above
+//! and below is half the control's room about its line (6 at every size),
+//! so a row of one line is L + 12 and a second line adds its own height.
 //!
 //! # What is not a kind
 //!
@@ -96,28 +154,38 @@
 //! # Example
 //!
 //! ```
-//! use household_widgets::spacing::{Kind, centred_in_control};
-//! use cosmic::cosmic_theme::{Density, Spacing};
+//! use household_widgets::spacing::{Kind, SPACE_S, control_height, toggle_height};
 //!
-//! let standard = Spacing::default();
-//! // A card is padded `space_s` all round, with `space_m` between sections
-//! assert_eq!(Kind::Card.inset(&standard).left, 16.0);
-//! assert_eq!(Kind::Card.gap(&standard), 24.0);
-//! // A menu row is `space_l` tall with a 20 px line centred in it
-//! assert_eq!(centred_in_control(&standard, 20.0), 6.0);
+//! // A card is padded `SPACE_S` all round, with `SPACE_M` between sections
+//! assert_eq!(Kind::Card.inset().left, SPACE_S);
+//! assert_eq!(Kind::Card.gap(), 24.0);
+//! // A menu row has 6 above and below its lines
+//! assert_eq!(Kind::MenuRow.inset().top, 6.0);
 //!
-//! // The same kinds in Compact density are smaller, with no other change
-//! let compact = Spacing::from(Density::Compact);
-//! assert_eq!(Kind::Card.inset(&compact).left, 8.0);
-//! assert_eq!(centred_in_control(&compact, 20.0), 2.0);
+//! // The two heights at the default interface size
+//! assert_eq!(control_height(), 32.0);
+//! assert_eq!(toggle_height(), 26.0);
 //! ```
 
-use cosmic::cosmic_theme::Spacing;
+use crate::surface::{Corners, Surface};
+use crate::text_style::TextStyle;
 use cosmic::iced::Padding;
 
-/// The line of the label type role (14 px text on a 20 px line): what a
-/// control centres in its `space_l`. A type role, not a layout value
-pub const LABEL_LINE: f32 = 20.0;
+/// The smallest step of the scale (the module's documentation, "There is
+/// one scale"): the gap under a label's text, a popup's room above and
+/// below its rows
+pub const SPACE_XXXS: f32 = 4.0;
+/// The step between an icon and its text, and between the parts of a row
+pub const SPACE_XXS: f32 = 8.0;
+/// The step between actions that belong together, and round a panel
+pub const SPACE_XS: f32 = 12.0;
+/// The step at each side of a labelled control's content, and round a card
+pub const SPACE_S: f32 = 16.0;
+/// The step between things that are not related: sections, groups, a
+/// page's sides
+pub const SPACE_M: f32 = 24.0;
+/// The largest step the kit uses
+pub const SPACE_L: f32 = 32.0;
 
 /// What a container is for, which decides its inset and its gap (see the
 /// module's table)
@@ -137,12 +205,16 @@ pub enum Kind {
     DenseRow,
     /// A row in a content list
     ListRow,
-    /// A row in a menu: at least `space_l` tall, its content centred
+    /// A row in a menu. Above and below its lines is half the room a
+    /// control has about its line (6), at every interface size,
+    /// so a row of one line of the `Interface` style is a control high
+    /// ([`control_height`]) and a row with a second line is higher by that
+    /// line
     MenuRow,
     /// Actions in a form or dialog that belong together (Cancel · Save,
-    /// Use default · Change… · Open): `space_xs` apart (rule 24a)
+    /// Use default · Change… · Open): `SPACE_XS` apart (rule 24a)
     GroupRelated,
-    /// Groups that are not related (when in doubt, they are not): `space_m`
+    /// Groups that are not related (when in doubt, they are not): `SPACE_M`
     /// apart. Also the gap between the groups of a toolbar
     GroupSeparate,
     /// A bar or list of controls (not a form): the composer's tools and
@@ -158,99 +230,205 @@ pub enum Kind {
     Tab,
     /// A panel's header row
     Header,
+    /// A panel: a side list of conversations, a sidebar. The design's
+    /// fourteenth kind: `SPACE_XS` all round and between
+    Panel,
+    /// A section of a Settings page: its heading, then its card. No
+    /// inset, and `SPACE_XXS` between the two
+    SettingsSection,
+    /// The card of a section of a Settings page: its items one under
+    /// another, each running to the card's sides, with a line between
+    /// them. The line is the card's gap, a line's width, and the card
+    /// draws it: no divider is a part of a view. No inset, so it draws no
+    /// border
+    SettingsCard,
+    /// A setting's row in a card: its label and its control, `SPACE_XXS`
+    /// apart, `SPACE_XXS` above and below them and `SPACE_M` at the
+    /// sides, and at least a control and that inset high
+    /// ([`Kind::least_height`]). What holds the row says that it is this
+    /// kind, and no application chooses it
+    SettingRow,
+    /// A setting's row in a panel, where a card's side room would leave
+    /// the label too little: as [`Kind::SettingRow`] with `SPACE_XXS` at
+    /// the sides too
+    PanelSettingRow,
+    /// What holds rows that each have a wash of their own (the entries of
+    /// a navigation list, the rows of a list of conversations): no inset,
+    /// and `SPACE_XXXS` between the rows, so that two washes never touch
+    RowList,
 }
+
+/// The width of the line a card draws between its items
+/// ([`Kind::SettingsCard`]). It is the card's gap, and it is not a step of
+/// the scale: a line is drawn a pixel wide, as a border is, and the gap is
+/// exactly what the line takes.
+const LINE_WIDTH: f32 = 1.0;
 
 impl Kind {
     /// The space between the container's edge and its children
-    pub fn inset(self, spacing: &Spacing) -> Padding {
-        let [xxxs, xxs, xs, s, m] = steps(spacing);
+    pub fn inset(self) -> Padding {
         match self {
-            Self::Page => Padding::from([0.0, m]),
-            Self::Card => Padding::new(s),
-            Self::InputCard | Self::Header => Padding::new(xs),
-            Self::InformationCard => Padding::from([xs, s]),
-            Self::Popup => Padding::from([xxxs, crate::popup_surface::BORDER]),
-            Self::Toolbar => Padding::new(xxs),
-            Self::DenseRow => Padding::from([xxxs, xxs]),
-            Self::ListRow => Padding::from([xxs, xs]),
-            Self::MenuRow => Padding::from([centred_in_control(spacing, LABEL_LINE), xxs]),
-            Self::GroupRelated | Self::GroupSeparate => Padding::ZERO,
-            Self::Tab => Padding::from([0.0, s]),
+            Self::Page => Padding::from([0.0, SPACE_M]),
+            Self::Card => Padding::new(SPACE_S),
+            Self::InputCard | Self::Header | Self::Panel => Padding::new(SPACE_XS),
+            Self::InformationCard => Padding::from([SPACE_XS, SPACE_S]),
+            Self::Popup => Padding::from([SPACE_XXXS, crate::popup_surface::BORDER]),
+            Self::Toolbar => Padding::new(SPACE_XXS),
+            Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
+            Self::ListRow => Padding::from([SPACE_XXS, SPACE_XS]),
+            Self::MenuRow => Padding::from([control_line_inset(), SPACE_XXS]),
+            Self::GroupRelated
+            | Self::GroupSeparate
+            | Self::SettingsSection
+            | Self::SettingsCard
+            | Self::RowList => Padding::ZERO,
+            Self::Tab => Padding::from([0.0, SPACE_S]),
+            Self::SettingRow => Padding::from([SPACE_XXS, SPACE_M]),
+            Self::PanelSettingRow => Padding::new(SPACE_XXS),
         }
     }
 
     /// The space between the container's children: between neighbours,
     /// never after the last
-    pub fn gap(self, spacing: &Spacing) -> f32 {
-        let [xxxs, xxs, xs, _, m] = steps(spacing);
+    pub fn gap(self) -> f32 {
         match self {
-            Self::Page | Self::Card | Self::GroupSeparate => m,
-            Self::InputCard | Self::GroupRelated => xs,
+            Self::Page | Self::Card | Self::GroupSeparate => SPACE_M,
+            Self::InputCard | Self::GroupRelated | Self::Panel => SPACE_XS,
             Self::Toolbar => 0.0,
-            Self::InformationCard => xxxs,
-            Self::DenseRow | Self::ListRow | Self::MenuRow | Self::Tab | Self::Header => xxs,
+            Self::InformationCard | Self::RowList => SPACE_XXXS,
+            Self::DenseRow
+            | Self::ListRow
+            | Self::MenuRow
+            | Self::Tab
+            | Self::Header
+            | Self::SettingsSection
+            | Self::SettingRow
+            | Self::PanelSettingRow => SPACE_XXS,
             Self::Popup => 0.0,
+            Self::SettingsCard => LINE_WIDTH,
+        }
+    }
+
+    /// What a container of this kind paints in its own box, where the
+    /// kind has a surface (`surface`): its fill, its corners and whether
+    /// a line is drawn in each gap between its parts. None for a kind
+    /// whose box is not painted by its kind: a group, a row, and every
+    /// box whose paint answers the pointer, the keys or the window's
+    /// focus, which the component with that state draws (a pop-up's
+    /// surface, an information card, the composer's box, a header).
+    ///
+    /// A kind whose surface draws lines has no inset and no least height.
+    /// The lines are drawn in the gaps between the kind's parts by the
+    /// box that holds those parts, and that box is the kind's own only
+    /// where nothing of the kind goes round it: an inset or a least
+    /// height is a frame round the parts, whose box paints the fill and
+    /// has no gap to draw a line in. A test holds it for every kind
+    /// (`view::surface_tests`).
+    pub fn surface(self) -> Option<Surface> {
+        match self {
+            Self::Page => Some(Surface {
+                fill: household_tones::Surface::Page,
+                corners: Corners::Square,
+                lines: false,
+            }),
+            Self::SettingsCard => Some(Surface {
+                fill: household_tones::Surface::Card,
+                corners: Corners::Small,
+                lines: true,
+            }),
+            Self::Card
+            | Self::InputCard
+            | Self::InformationCard
+            | Self::Popup
+            | Self::DenseRow
+            | Self::ListRow
+            | Self::MenuRow
+            | Self::GroupRelated
+            | Self::GroupSeparate
+            | Self::Toolbar
+            | Self::Tab
+            | Self::Header
+            | Self::Panel
+            | Self::SettingsSection
+            | Self::SettingRow
+            | Self::PanelSettingRow
+            | Self::RowList => None,
+        }
+    }
+
+    /// The least height of a container of this kind, where the kind says
+    /// one: a setting's row is never lower than a control with the row's
+    /// inset above and below it, whatever it holds. So a row of one line
+    /// with a switch in it, which is a toggle high and not a control, is
+    /// as high as a row with a dropdown, and the rows of a card of
+    /// one-line settings are one height. It is read when a view is built,
+    /// as [`control_height`] is. None for every other kind, which is as
+    /// high as its parts and its inset.
+    ///
+    /// The least height is the height of the frame that gives the kind
+    /// its inset (`household_layout::Frame`), which holds parts that need
+    /// less in the middle of it. In everything else, a container of such a
+    /// kind is as one of a kind with an inset and no least height.
+    pub fn least_height(self) -> Option<f32> {
+        match self {
+            Self::SettingRow | Self::PanelSettingRow => {
+                let inset = self.inset();
+                Some(inset.top + control_height() + inset.bottom)
+            }
+            Self::Page
+            | Self::Card
+            | Self::InputCard
+            | Self::InformationCard
+            | Self::Popup
+            | Self::DenseRow
+            | Self::ListRow
+            | Self::MenuRow
+            | Self::GroupRelated
+            | Self::GroupSeparate
+            | Self::Toolbar
+            | Self::Tab
+            | Self::Header
+            | Self::Panel
+            | Self::SettingsSection
+            | Self::SettingsCard
+            | Self::RowList => None,
         }
     }
 }
 
-/// The height of every control: `space_l`, as libcosmic's own text button
-pub fn control_height(spacing: &Spacing) -> f32 {
-    f32::from(spacing.space_l)
+/// The room a control has about the line of its text, above and below
+/// together
+const CONTROL_ROOM: f32 = 12.0;
+
+/// What a control that is laid out as its line in an inset has above the
+/// line and below it (a menu's row, a one-line text box): half the
+/// control's room, so that it is a control high
+pub(crate) fn control_line_inset() -> f32 {
+    CONTROL_ROOM / 2.0
 }
 
-/// The height of every toggle: the segmented control (its bar and each part),
-/// the switch (26 x 52, keeping its 2:1 shape) and any check box or radio
-/// button the kit draws. Buttons stay [`control_height`].
-///
-/// Juliet, 22 Nov 2026: "you seem to have decided that the labelled toggles
-/// now have the spacing on a press button whereas it is a toggle and toggles
-/// are not that high." After comparing 24 and 26 px: "Let's go for 26px for
-/// everything." It is not a spacing step (the steps are 4, 8, 12, 16, 24,
-/// 32), so it is stated once, here, and every toggle asks for it; no toggle
-/// carries the number itself. It does not follow the Density setting, as the
-/// switch's 24 px height never did
-pub const TOGGLE_HEIGHT: f32 = 26.0;
+/// The room a toggle has about the line of its text, above and below
+/// together
+const TOGGLE_ROOM: f32 = 6.0;
 
-/// What is left above and below a line of `line` pixels centred in a
-/// control's height ([`control_height`]); none if the line is taller. This
-/// is where a menu row's 6 px comes from: `(space_l - 20) / 2`
-pub fn centred_in_control(spacing: &Spacing, line: f32) -> f32 {
-    ((control_height(spacing) - line) / 2.0).max(0.0)
+/// The height of every control: the line of the `Interface` style at the
+/// interface size in force, and 12 (the module's documentation, "Heights
+/// follow the line"). It is read when a view is built, as a style is
+pub fn control_height() -> f32 {
+    TextStyle::Interface.line() + CONTROL_ROOM
 }
 
-/// The steps the kinds are made of, smallest first:
-/// `space_xxxs`, `space_xxs`, `space_xs`, `space_s`, `space_m`
-fn steps(spacing: &Spacing) -> [f32; 5] {
-    [
-        f32::from(spacing.space_xxxs),
-        f32::from(spacing.space_xxs),
-        f32::from(spacing.space_xs),
-        f32::from(spacing.space_s),
-        f32::from(spacing.space_m),
-    ]
+/// The height of every toggle: the segmented control (its bar and each
+/// part), the switch (twice as wide as it is high) and any check box or
+/// radio button the kit draws. The line of the `Interface` style at the
+/// interface size in force, and 6
+pub fn toggle_height() -> f32 {
+    TextStyle::Interface.line() + TOGGLE_ROOM
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cosmic::cosmic_theme::Density;
-
-    const ALL: [Kind; 13] = [
-        Kind::Page,
-        Kind::Card,
-        Kind::InputCard,
-        Kind::InformationCard,
-        Kind::Popup,
-        Kind::DenseRow,
-        Kind::ListRow,
-        Kind::MenuRow,
-        Kind::GroupRelated,
-        Kind::GroupSeparate,
-        Kind::Toolbar,
-        Kind::Tab,
-        Kind::Header,
-    ];
 
     fn pad(top: f32, right: f32, bottom: f32, left: f32) -> Padding {
         Padding {
@@ -261,20 +439,70 @@ mod tests {
         }
     }
 
+    /// The scale's six steps, and what the kinds make of them: the values
+    /// the approved looks measure
     #[test]
-    fn standard_density_gives_the_approved_values() {
-        let s = Spacing::default();
-        assert_eq!(Kind::Page.inset(&s), pad(0.0, 24.0, 0.0, 24.0));
-        assert_eq!(Kind::Card.inset(&s), pad(16.0, 16.0, 16.0, 16.0));
-        assert_eq!(Kind::InformationCard.inset(&s), pad(12.0, 16.0, 12.0, 16.0));
-        assert_eq!(Kind::Popup.inset(&s), pad(4.0, 1.0, 4.0, 1.0));
-        assert_eq!(Kind::MenuRow.inset(&s), pad(6.0, 8.0, 6.0, 8.0));
-        assert_eq!(Kind::Tab.inset(&s), pad(0.0, 16.0, 0.0, 16.0));
-        assert_eq!(Kind::GroupRelated.gap(&s), 12.0);
-        assert_eq!(Kind::GroupSeparate.gap(&s), 24.0);
+    fn the_scale_and_the_kinds_give_the_approved_values() {
+        assert_eq!(
+            [SPACE_XXXS, SPACE_XXS, SPACE_XS, SPACE_S, SPACE_M, SPACE_L],
+            [4.0, 8.0, 12.0, 16.0, 24.0, 32.0]
+        );
+        assert_eq!(Kind::Page.inset(), pad(0.0, 24.0, 0.0, 24.0));
+        assert_eq!(Kind::Card.inset(), pad(16.0, 16.0, 16.0, 16.0));
+        assert_eq!(Kind::InformationCard.inset(), pad(12.0, 16.0, 12.0, 16.0));
+        assert_eq!(Kind::Popup.inset(), pad(4.0, 1.0, 4.0, 1.0));
+        assert_eq!(Kind::MenuRow.inset(), pad(6.0, 8.0, 6.0, 8.0));
+        assert_eq!(Kind::Tab.inset(), pad(0.0, 16.0, 0.0, 16.0));
+        assert_eq!(Kind::Panel.inset(), pad(12.0, 12.0, 12.0, 12.0));
+        assert_eq!(Kind::Panel.gap(), 12.0);
+        assert_eq!(Kind::GroupRelated.gap(), 12.0);
+        assert_eq!(Kind::GroupSeparate.gap(), 24.0);
         // A toolbar's buttons touch: their washes meet (21 Nov)
-        assert_eq!(Kind::Toolbar.gap(&s), 0.0);
-        assert_eq!(control_height(&s), 32.0);
+        assert_eq!(Kind::Toolbar.gap(), 0.0);
+    }
+
+    /// The Settings kinds, as the drawing of the Settings page has them
+    /// (`spec/view-settings.spec`): a label 24 from a card's side and 8
+    /// from a panel's, a card 8 under its heading, a pixel between two
+    /// rows of a card
+    #[test]
+    fn the_settings_kinds_have_the_drawn_spaces() {
+        assert_eq!(Kind::SettingsSection.inset(), Padding::ZERO);
+        assert_eq!(Kind::SettingsSection.gap(), 8.0);
+        assert_eq!(Kind::SettingsCard.inset(), Padding::ZERO);
+        assert_eq!(Kind::SettingsCard.gap(), 1.0);
+        assert_eq!(Kind::SettingRow.inset(), pad(8.0, 24.0, 8.0, 24.0));
+        assert_eq!(Kind::SettingRow.gap(), 8.0);
+        assert_eq!(Kind::PanelSettingRow.inset(), pad(8.0, 8.0, 8.0, 8.0));
+        assert_eq!(Kind::PanelSettingRow.gap(), 8.0);
+        assert_eq!(Kind::RowList.inset(), Padding::ZERO);
+        assert_eq!(Kind::RowList.gap(), 4.0);
+    }
+
+    /// A setting's row is at least a control and its inset high, at every
+    /// interface size, in a card and in a panel; no other kind says a
+    /// least height
+    #[test]
+    fn a_setting_row_is_at_least_a_control_and_its_inset_high() {
+        use crate::view::InterfaceSize;
+        for (size, least) in [
+            (InterfaceSize::Fourteen, 48.0),
+            (InterfaceSize::Sixteen, 50.0),
+            (InterfaceSize::Eighteen, 52.0),
+        ] {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            for kind in [Kind::SettingRow, Kind::PanelSettingRow] {
+                assert_eq!(kind.least_height(), Some(least), "{kind:?} {size:?}");
+                assert_eq!(
+                    kind.least_height(),
+                    Some(control_height() + kind.inset().top + kind.inset().bottom)
+                );
+            }
+        }
+        for kind in [Kind::ListRow, Kind::DenseRow, Kind::MenuRow, Kind::Card] {
+            assert_eq!(kind.least_height(), None, "{kind:?}");
+        }
+        assert_eq!(Kind::SettingsCard.least_height(), None);
     }
 
     /// A box's border is drawn inside its edge and takes no layout room, so
@@ -283,12 +511,11 @@ mod tests {
     fn insets_cover_the_thickest_border_of_their_box() {
         use crate::look::Look;
         let theme = cosmic::Theme::default();
-        let s = Spacing::default();
         let least = |inset: Padding| inset.top.min(inset.right).min(inset.bottom).min(inset.left);
         // The popup surface: its 1 px border, in every side
-        assert!(least(Kind::Popup.inset(&s)) >= crate::popup_surface::BORDER);
+        assert!(least(Kind::Popup.inset()) >= crate::popup_surface::BORDER);
         // The composer's box is the prominent look: 4 px when focused
-        assert!(least(Kind::InputCard.inset(&s)) >= Look::prominent().thickest_border(&theme));
+        assert!(least(Kind::InputCard.inset()) >= Look::prominent().thickest_border(&theme));
         // Text boxes: 2 px focused, with no kind padding of their own
         assert_eq!(Look::normal().thickest_border(&theme), 2.0);
         assert_eq!(Look::prominent().thickest_border(&theme), 4.0);
@@ -301,37 +528,45 @@ mod tests {
             Kind::Header,
         ] {
             assert!(
-                least(kind.inset(&s)) >= Look::normal().thickest_border(&theme),
+                least(kind.inset()) >= Look::normal().thickest_border(&theme),
                 "{kind:?}"
             );
         }
     }
 
+    /// The design's two heights at each interface size, the line and 12
+    /// and the line and 6
     #[test]
-    fn every_kind_follows_the_density() {
-        let (compact, standard, spacious) = (
-            Spacing::from(Density::Compact),
-            Spacing::default(),
-            Spacing::from(Density::Spacious),
-        );
-        for kind in ALL {
-            let sum = |s: &Spacing| {
-                let p = kind.inset(s);
-                p.top + p.right + p.bottom + p.left + kind.gap(s)
-            };
-            assert!(sum(&compact) <= sum(&standard), "{kind:?}");
-            assert!(sum(&standard) <= sum(&spacious), "{kind:?}");
+    fn the_two_heights_follow_the_line() {
+        use crate::view::InterfaceSize;
+        for (size, control, toggle) in [
+            (InterfaceSize::Fourteen, 32.0, 26.0),
+            (InterfaceSize::Sixteen, 34.0, 28.0),
+            (InterfaceSize::Eighteen, 36.0, 30.0),
+        ] {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            assert_eq!(control_height(), control, "{size:?}");
+            assert_eq!(toggle_height(), toggle, "{size:?}");
+            assert_eq!(control_height(), TextStyle::Interface.line() + 12.0);
+            assert_eq!(toggle_height(), TextStyle::Interface.line() + 6.0);
         }
-        assert_eq!(Kind::Card.inset(&compact).left, 8.0);
-        assert_eq!(Kind::MenuRow.inset(&compact).top, 2.0);
-        assert_eq!(control_height(&compact), 24.0);
     }
 
+    /// A menu row has half a control's room above and below, at every
+    /// interface size, so one line of the Interface style in it is a control
+    /// high
     #[test]
-    fn a_line_taller_than_the_control_leaves_nothing() {
-        assert_eq!(
-            centred_in_control(&Spacing::from(Density::Compact), 40.0),
-            0.0
-        );
+    fn a_menu_row_of_one_line_is_a_control_high() {
+        use crate::view::InterfaceSize;
+        for size in InterfaceSize::ALL {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            let inset = Kind::MenuRow.inset();
+            assert_eq!((inset.top, inset.bottom), (6.0, 6.0), "{size:?}");
+            assert_eq!(
+                inset.top + TextStyle::Interface.line() + inset.bottom,
+                control_height(),
+                "{size:?}"
+            );
+        }
     }
 }

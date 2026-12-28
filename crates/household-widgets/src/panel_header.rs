@@ -4,24 +4,21 @@
 
 use crate::layout::{Child, framed_child, row_child_top};
 use crate::spacing::Kind;
+use crate::surface::{Filled, filled};
 use cosmic::{theme, widget};
 
-/// The square panel surface shared with the application's top panel.
+/// The square panel surface shared with the application's top panel: the
+/// household's tone for a card under the theme, with what stands on it
+/// (`surface::filled`, the one place that says a household surface's
+/// fill), and square corners. A header is no kind of the view: it styles
+/// a container of the toolkit, and has its colours from where a kind's
+/// surface has them.
 pub fn style() -> theme::Container<'static> {
     theme::Container::custom(|theme| {
         use cosmic::iced::widget::container::Catalog;
-        use household_tones::{Arrangement, Mode, Surface};
-        let mode = if theme.cosmic().is_dark {
-            Mode::Dark
-        } else {
-            Mode::Light
-        };
-        let tone = Arrangement::A.tone(Surface::Card, mode);
-        let on = theme.cosmic().background(theme.transparent).on.into();
+        let Filled { fill, on } = filled(household_tones::Surface::Card, theme);
         let mut style = theme.style(&theme::Container::Card);
-        style.background = Some(cosmic::iced::Background::Color(
-            cosmic::iced::Color::from_rgb(tone.r, tone.g, tone.b),
-        ));
+        style.background = Some(cosmic::iced::Background::Color(fill));
         style.text_color = Some(on);
         style.icon_color = Some(on);
         style.border.radius = 0.0.into();
@@ -40,9 +37,8 @@ pub fn header<'a, Message: 'a>(
     menu: Child<'a, Message>,
     toggle: Child<'a, Message>,
 ) -> Child<'a, Message> {
-    let spacing = theme::spacing();
-    let gap = Kind::Header.gap(&spacing);
-    let padding = Kind::Header.inset(&spacing);
+    let gap = Kind::Header.gap();
+    let padding = Kind::Header.inset();
     let controls = row_child_top(
         vec![leading.fill_width(), menu.weight(0.0), toggle.weight(0.0)],
         gap,
@@ -61,16 +57,13 @@ pub fn header<'a, Message: 'a>(
 mod tests {
     use super::*;
     use crate::layout::{Level, SourceId, Stage, child, stages, wrap_child};
+    use crate::test_renderer::renderer;
     use cosmic::iced::Size;
     use cosmic::iced::advanced::{
         layout,
         widget::{Tree, Widget},
     };
     use cosmic::{Renderer, Theme};
-
-    fn renderer() -> Renderer {
-        crate::test_fonts::renderer().expect("headless renderer")
-    }
 
     fn box_child(width: f32, height: f32) -> Child<'static, ()> {
         child(move |_| {

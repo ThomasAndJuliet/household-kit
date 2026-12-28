@@ -46,9 +46,15 @@
 //! stays libcosmic's, and the rest of what libcosmic's input offers is
 //! passed on to it by `Field`'s builder methods.
 //!
+//! **Its type is the module's**: what is typed, the placeholder and a
+//! label over the box are in the `Interface` style, whatever the kind, and
+//! a caller gives no size or font. A plain box ([`text`], [`shown`]) is a
+//! control high. The helper text under a box is the toolkit's own, at the
+//! toolkit's size.
+//!
 //! ```ignore
 //! // the app's state: search: ShortTextBox, and Message::Search(Action)
-//! text_menu(short_text_box::search(&self.search, "", Message::Search), &words, style)
+//! text_menu(short_text_box::search(&self.search, "", Message::Search), &words, find_icon)
 //!     .history(TextMenuHistory::of(&self.search, Message::Search))
 //! // in update: Message::Search(action) => { self.search.perform(action); .. }
 //! ```
@@ -71,15 +77,17 @@ use cosmic::iced::advanced::renderer;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, Widget, tree};
 use cosmic::iced::advanced::{Clipboard, Shell, input_method, mouse, overlay};
 use cosmic::iced::keyboard::{self, Key, Modifiers, key::Named};
-use cosmic::iced::{Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Vector, touch};
-use cosmic::widget::text_context_menu::{TextAction, TextMenuContext, TextMenuTarget};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, touch};
+use cosmic::widget::text_context_menu::{TextAction, TextKind, TextMenuContext, TextMenuTarget};
 use cosmic::widget::text_input::{self, Appearance, StyleSheet, TextInput, cursor, value::Value};
 use cosmic::{Element, Renderer, Theme};
 
+use crate::forward::{InChild, diff_in};
 use crate::history::{History, Run, Turn, Undoable};
 use crate::kept;
 use crate::look::{Look, State};
 use crate::text_box::{self, history_key};
+use crate::text_style::TextStyle;
 
 /// Where the app puts a field's caret when it sets the value, in graphemes
 /// of the value (what a reader takes for one character, as libcosmic's
@@ -703,13 +711,33 @@ impl<M> Messages<'_, M> {
     }
 }
 
-/// A short text box, as libcosmic's `text_input`
+/// `input` in a plain box's room: as high as a control
+/// ([`control_height`](crate::spacing::control_height)), the line of its
+/// text with half the control's room above and below, and the scale's
+/// `SPACE_XS` at its sides (the library's Text box card: "12 px side
+/// padding"). No
+/// caller says a box's room: its height is the rule's.
+///
+/// The plain boxes are so. A box with the toolkit's icon button in it (a
+/// search box, a password's) is the toolkit's: the input takes no height,
+/// it is as high as that button, and the button's own padding says where
+/// its icon stands from the side. That lasts until this box is the kit's
+/// own on iced; nothing is to be changed in the toolkit for it. The box in
+/// a text and the editable label keep the toolkit's insets.
+fn a_control_high<M: Clone + 'static>(input: TextInput<'_, M>) -> TextInput<'_, M> {
+    input.padding([
+        crate::spacing::control_line_inset(),
+        crate::spacing::SPACE_XS,
+    ])
+}
+
+/// A short text box, as libcosmic's `text_input`: a control high
 pub fn text<'a, P: Clone, M: Clone + 'static>(
     text_box: &'a ShortTextBox<P>,
     placeholder: impl Into<Cow<'a, str>>,
     on_action: impl Fn(Action) -> M + 'a,
 ) -> Field<'a, M> {
-    let input = text_input::text_input(placeholder, text_box.value.as_str());
+    let input = a_control_high(text_input::text_input(placeholder, text_box.value.as_str()));
     Field::new(
         input,
         cosmic::theme::TextInput::Default,
@@ -813,7 +841,7 @@ pub fn shown<'a, M: Clone + 'static>(
     placeholder: impl Into<Cow<'a, str>>,
     on_action: impl Fn(Action) -> M + 'a,
 ) -> Field<'a, M> {
-    let input = text_input::text_input(placeholder, text_box.value.as_str());
+    let input = a_control_high(text_input::text_input(placeholder, text_box.value.as_str()));
     Field::new(
         input,
         cosmic::theme::TextInput::Default,
@@ -837,7 +865,13 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
     ) -> Self {
         let base = Rc::new(base);
         Self {
+            // What is typed, the placeholder and a label over the box are
+            // in the `Interface` style: the toolkit's input is told the
+            // style's size, line and font, and shapes in full itself
             input: input
+                .size(TextStyle::Interface.size())
+                .line_height(TextStyle::Interface.line_height())
+                .font(TextStyle::Interface.font())
                 .on_input(Change::Input)
                 .on_paste(Change::Pasted)
                 .style(field_style(base.clone(), Look::normal(), editable, false)),
@@ -942,18 +976,6 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
 
     pub fn width(self, width: impl Into<Length>) -> Self {
         self.with(|input| input.width(width))
-    }
-
-    pub fn padding(self, padding: impl Into<Padding>) -> Self {
-        self.with(|input| input.padding(padding))
-    }
-
-    pub fn size(self, size: impl Into<Pixels>) -> Self {
-        self.with(|input| input.size(size))
-    }
-
-    pub fn font(self, font: Font) -> Self {
-        self.with(|input| input.font(font))
     }
 
     /// A label above the field
@@ -1096,6 +1118,18 @@ struct FieldState {
     /// The field's tree as it was focused, while it is unfocused with a kept
     /// selection: what it is drawn from
     kept: Option<Tree>,
+    /// What text was set in ([`in_force`](crate::text_style::in_force))
+    /// when the input's paragraph was last known to be right for it.
+    ///
+    /// The toolkit's input keeps, in its state, the paragraph it places
+    /// the caret and the selection from, and shapes it again only when
+    /// the words change. The size and the line it is shaped at are the
+    /// module's, and they change with the interface size or a font while
+    /// the words stay; so the field tells the input its paragraph is stale
+    /// (`text_input::State::dirty`, which the input reads when it is next
+    /// laid out) whenever this number is no longer the one in force. The
+    /// state itself is kept: the focus, the caret and the selection stay.
+    set_in: u64,
 }
 
 impl<M: Clone + 'static> Field<'_, M> {
@@ -1110,7 +1144,9 @@ impl<M: Clone + 'static> Field<'_, M> {
     /// so the state is the one copied just before that press: a field that
     /// never had the focus has none
     fn keep(&self, tree: &mut Tree) {
-        let input = state(&tree.children[0]);
+        let Some(input) = tree.children.first().map(state) else {
+            return;
+        };
         let own = tree.state.downcast_mut::<FieldState>();
         let selected = input.cursor().selection(&input.tracked_value).is_some();
         if input.is_focused() || !selected {
@@ -1144,6 +1180,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         // A field shown anew does not carry out a request made before it
         tree::State::new(FieldState {
             done: self.put.map_or(0, |(request, _)| request),
+            set_in: crate::text_style::in_force(),
             ..FieldState::default()
         })
     }
@@ -1153,17 +1190,32 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        tree.children[0].diff(&mut self.input as &mut dyn Widget<Change<M>, Theme, Renderer>);
+        diff_in::<Change<M>, _, _>(&mut tree.children, &mut self.input);
+        let Some(input) = tree.children.first_mut() else {
+            return;
+        };
         let own = tree.state.downcast_mut::<FieldState>();
         if let Some(kept) = &mut own.kept {
             kept.children = Tree::new(self.as_input()).children;
+        }
+        // The input's paragraph was shaped for what text was set in then
+        let now = crate::text_style::in_force();
+        if own.set_in != now {
+            own.set_in = now;
+            state_mut(input).dirty = true;
+            // And so was the copy a kept selection is drawn from. (The
+            // state copied at a press, `focused`, is never here: the
+            // update that copies it hands it to `keep` before it ends.)
+            if let Some(kept) = &mut own.kept {
+                state_mut(kept).dirty = true;
+            }
         }
         // The caret and selection put where the box asks (an Undo)
         if let Some((request, span)) = self.put
             && request > own.done
         {
             own.done = request;
-            let input = state_mut(&mut tree.children[0]);
+            let input = state_mut(input);
             if span.selects() {
                 input.select_range(span.anchor, span.caret);
             } else {
@@ -1195,8 +1247,17 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let node = self.input.layout(&mut tree.children[0], renderer, limits);
+        let node = self.input.layout_in(&mut tree.children, renderer, limits);
         self.keep(tree);
+        // A kept selection is drawn from its own copy of the input's state,
+        // which nothing else lays out: told its paragraph is stale, it is
+        // laid out here as the input is, which shapes it again
+        let own = tree.state.downcast_mut::<FieldState>();
+        if let Some(kept) = &mut own.kept
+            && state(kept).dirty
+        {
+            let _ = self.input.layout(kept, renderer, limits);
+        }
         node
     }
 
@@ -1208,7 +1269,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         operation: &mut dyn Operation,
     ) {
         self.input
-            .operate(&mut tree.children[0], layout, renderer, operation);
+            .operate_in(&mut tree.children, layout, renderer, operation);
     }
 
     fn update(
@@ -1227,7 +1288,9 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
             own.held = *modifiers;
         }
         let held = own.held;
-        let input = &mut tree.children[0];
+        let Some(input) = tree.children.first_mut() else {
+            return;
+        };
         let focused = state(input).is_focused();
         // Undo and redo, the field's only while it is focused: otherwise the
         // key goes on to the app (its own Ctrl+Z). A password's field takes
@@ -1280,7 +1343,6 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         if focused && pressed && span_of(input).selects() {
             tree.state.downcast_mut::<FieldState>().focused = Some(state(input).clone());
         }
-        let input = &mut tree.children[0];
         // Shift+click: from where the selection began to the click. The
         // selection goes first, so that the click is a plain one
         let extend = (focused
@@ -1328,8 +1390,8 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
                 self.as_input()
                     .draw(kept, renderer, theme, style, layout, cursor, viewport);
             }),
-            None => self.as_input().draw(
-                &tree.children[0],
+            None => self.as_input().draw_in(
+                &tree.children,
                 renderer,
                 theme,
                 style,
@@ -1349,7 +1411,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         renderer: &Renderer,
     ) -> mouse::Interaction {
         self.input
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+            .mouse_interaction_in(&tree.children, layout, cursor, viewport, renderer)
     }
 
     fn overlay<'b>(
@@ -1361,7 +1423,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
         // What the input's overlays publish, the caret as it is now
-        let input = &tree.children[0];
+        let input = tree.children.first()?;
         let (at, cursor) = (span_of(input), state(input).cursor());
         let messages = self.messages.clone();
         let map = self.overlay_map.insert(Box::new(move |change| {
@@ -1369,13 +1431,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         }));
         let map: &'b dyn Fn(Change<M>) -> M = &**map;
         self.input
-            .overlay(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                viewport,
-                translation,
-            )
+            .overlay_in(&mut tree.children, layout, renderer, viewport, translation)
             .map(|overlay| overlay.map(map))
     }
 
@@ -1387,7 +1443,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         destinations: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
     ) {
         self.input
-            .drag_destinations(&tree.children[0], layout, renderer, destinations);
+            .drag_destinations_in(&tree.children, layout, renderer, destinations);
     }
 
     #[cfg(feature = "a11y")]
@@ -1397,7 +1453,7 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        self.input.a11y_nodes(layout, &tree.children[0], cursor)
+        self.input.a11y_nodes_in(layout, &tree.children, cursor)
     }
 }
 
@@ -1407,11 +1463,22 @@ impl<M: Clone + 'static> TextMenuTarget<M> for Field<'_, M> {
     }
 
     fn take_text_menu_request(&self, tree: &mut Tree) -> Option<Point> {
-        self.input.take_text_menu_request(&mut tree.children[0])
+        self.input
+            .take_text_menu_request(tree.children.first_mut()?)
     }
 
     fn text_menu_context(&self, tree: &Tree) -> TextMenuContext {
-        self.input.text_menu_context(&tree.children[0])
+        match tree.children.first() {
+            Some(input) => self.input.text_menu_context(input),
+            // An input that is not there: nothing to act on, nothing allowed
+            None => TextMenuContext {
+                kind: TextKind::Selectable,
+                secure: false,
+                has_selection: false,
+                has_text: false,
+                clipboard_has_text: false,
+            },
+        }
     }
 
     fn execute_text_menu_action(
@@ -1421,14 +1488,11 @@ impl<M: Clone + 'static> TextMenuTarget<M> for Field<'_, M> {
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
     ) {
-        self.forward(
-            &mut tree.children[0],
-            By::Other,
-            shell,
-            |field, input, own| {
+        if let Some(input) = tree.children.first_mut() {
+            self.forward(input, By::Other, shell, |field, input, own| {
                 field.execute_text_menu_action(input, action, clipboard, own);
-            },
-        );
+            });
+        }
     }
 }
 

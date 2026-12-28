@@ -6,15 +6,15 @@ use crate::layout::{
     self, Alignment, AnchorCandidate, Attachment, Level, Presentation, PresentationFamily,
     PresentationRequest, Side, Stage, UnsupportedPresentation,
 };
-use crate::menu::{Menu, MenuMark, MenuStyle, Row};
+use crate::menu::{FindIcon, Menu, MenuMark, Row, RowTone};
 use crate::menu_parts::{self, RowContour, RowSlots, TooltipChoice};
 #[cfg(test)]
 use crate::popup::Anchors;
 use crate::popup::{FocusTarget, Panel};
-use crate::spacing::Kind;
+use crate::spacing::{Kind, SPACE_XXS};
 use crate::window::Owner;
-use cosmic::cosmic_theme::Spacing;
 use cosmic::iced::advanced::widget::Id;
+use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use cosmic::iced::{Length, Rectangle, Size};
 use cosmic::{Element, widget};
 use std::collections::{HashMap, hash_map::DefaultHasher};
@@ -167,15 +167,6 @@ fn keys<M>(rows: &[Row<M>], more: &[Option<usize>]) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a menu has a [`Row::More`] anywhere, submenus included
-fn has_more<M>(menu: &Menu<M>) -> bool {
-    menu.rows().iter().any(|row| match row {
-        Row::More(_, _) => true,
-        Row::Folder(_, submenu) => has_more(submenu),
-        _ => false,
-    })
-}
-
 /// The session's disclosure state, as the window chain holds it
 struct Disclosure<M> {
     expanded: std::collections::BTreeSet<usize>,
@@ -193,21 +184,20 @@ impl<M> Clone for Disclosure<M> {
 
 pub struct MenuSurface<M> {
     menu: Menu<M>,
-    style: MenuStyle<M>,
+    find_icon: FindIcon,
     owner: Owner,
     namespace: String,
     candidates: Vec<AnchorCandidate>,
     presentation: Presentation,
-    choice_body: Option<fn(String) -> Element<'static, M>>,
+    /// Exclusive choices are shown by their whole row and have no radio
+    /// glyph ([`Self::choice_rows`])
+    whole_row_choices: bool,
     row_gap: f32,
-    emphasized_body: Option<fn(String) -> Element<'static, M>>,
-    preferred_width: Option<f32>,
+    preferred_width: Option<Preferred>,
     root_region: Option<Rectangle>,
     initial_target: Option<usize>,
     hover: Option<Hover<M>>,
     disclosure: Option<Disclosure<M>>,
-    /// The spacing steps the rows and card are built with
-    spacing: Spacing,
 }
 
 /// Opening submenus beside their menu by the pointer's resting on a row
@@ -232,44 +222,34 @@ impl<M: Clone + 'static> MenuSurface<M> {
     #[cfg(test)]
     pub(crate) fn new(
         menu: Menu<M>,
-        style: MenuStyle<M>,
+        find_icon: FindIcon,
         anchors: Anchors,
         namespace: String,
     ) -> Self {
-        Self::owned(menu, style, Owner::Anchors(anchors), namespace)
+        Self::owned(menu, find_icon, Owner::Anchors(anchors), namespace)
     }
 
     pub(crate) fn owned(
         menu: Menu<M>,
-        style: MenuStyle<M>,
+        find_icon: FindIcon,
         owner: Owner,
         namespace: String,
     ) -> Self {
         Self {
             menu,
-            style,
+            find_icon,
             owner,
             namespace,
             candidates: Attachment::below(Rectangle::default()).candidates,
             presentation: Presentation::default(),
-            choice_body: None,
+            whole_row_choices: false,
             row_gap: RowSlots::default().gap,
-            emphasized_body: None,
             preferred_width: None,
             root_region: None,
             initial_target: None,
             hover: None,
             disclosure: None,
-            spacing: cosmic::theme::spacing(),
         }
-    }
-
-    /// With the given spacing steps instead of the theme's, for tests of
-    /// the other densities
-    #[cfg(test)]
-    pub(crate) fn in_spacing(mut self, spacing: Spacing) -> Self {
-        self.spacing = spacing;
-        self
     }
 
     /// The session's disclosure state for the menu's [`Row::More`] rows:
@@ -345,33 +325,42 @@ impl<M: Clone + 'static> MenuSurface<M> {
         Ok(self)
     }
 
-    /// Show exclusive choices through their whole-row appearance instead of
-    /// radio glyphs. The callback preserves the application's body typography
-    /// and supplies its selected weight. Checkbox marks remain available.
-    pub fn choice_rows(mut self, selected_body: fn(String) -> Element<'static, M>) -> Self {
-        self.choice_body = Some(selected_body);
+    /// Show exclusive choices through their whole-row appearance (the chosen
+    /// row in a grey fill, its label emphasised) instead of radio glyphs.
+    /// Checkbox marks remain available.
+    pub fn choice_rows(mut self) -> Self {
+        self.whole_row_choices = true;
         self
     }
 
-    /// Show dropdown choices using the same themed icon gap as the trigger.
-    pub fn dropdown_rows(self, selected_body: fn(String) -> Element<'static, M>) -> Self {
-        let mut surface = self.choice_rows(selected_body);
+    /// A dropdown's list: [`Self::choice_rows`], with the same themed icon
+    /// gap as the trigger, in a card that prefers what its rows need to
+    /// show their words whole, and `trigger_width` where that is more. So
+    /// the list is as wide as its trigger and never so narrow that an
+    /// option wraps. What a row needs is measured through the rows
+    /// themselves, as they are drawn: each label in its style (the chosen
+    /// one emphasised), the icon column every row has when any row has an
+    /// icon, the row that reveals the rest. The trigger cannot say it: it
+    /// measures each option alone, in the one style of the closed dropdown.
+    pub fn dropdown_rows(self, trigger_width: f32) -> Self {
+        let mut surface = self.choice_rows();
         surface.row_gap = crate::dropdown::icon_gap();
+        surface.preferred_width = Some(Preferred::AtLeast(trigger_width));
         surface
     }
 
-    /// Preserve the app's body typography for semibold open disclosure titles.
-    /// The choice callback is used when this callback is not supplied.
-    pub fn emphasized_body(mut self, body: fn(String) -> Element<'static, M>) -> Self {
-        self.emphasized_body = Some(body);
-        self
-    }
-
-    /// Override this family or instance's preferred card width. Inline
-    /// descendants inherit their parent's allocation rather than negotiating
-    /// a second width; separate submenu cards retain this policy.
+    /// The card is exactly `width` wide, whatever its rows need: for a menu
+    /// whose width an application decides (a menu of a width family, which
+    /// is as wide as its fellows; a right-click menu kept at the width it
+    /// had). Rows that need more wrap. While the card fits its window the
+    /// rows take the whole inside of that width, in a menu with a
+    /// [`Row::More`] as in any other; where it scrolls, the scrollbar's
+    /// column comes out of the rows. Inline descendants inherit their
+    /// parent's allocation rather than negotiating a second width; separate
+    /// submenu cards retain this policy. A dropdown's list does not use
+    /// it: [`Self::dropdown_rows`] takes the trigger's width.
     pub fn preferred_width(mut self, width: f32) -> Self {
-        self.preferred_width = Some(width);
+        self.preferred_width = Some(Preferred::Exactly(width));
         self
     }
 
@@ -390,7 +379,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
     ) -> Vec<Panel<'a, M>> {
         let mut content = Content {
             menu: self.menu,
-            style: self.style,
+            find_icon: self.find_icon,
             owner: self.owner,
             namespace: self.namespace,
             path: Vec::new(),
@@ -398,14 +387,12 @@ impl<M: Clone + 'static> MenuSurface<M> {
             on_path: Rc::new(on_path),
             on_action: Rc::new(on_action),
             presentation: self.presentation,
-            choice_body: self.choice_body,
+            whole_row_choices: self.whole_row_choices,
             row_gap: self.row_gap,
-            emphasized_body: self.emphasized_body,
             preferred_width: self.preferred_width,
             hover: self.hover.clone(),
             disclosure: self.disclosure.clone(),
             reveal: Reveal::State,
-            spacing: self.spacing,
         };
         let mut definitions = vec![(content.clone(), source, self.candidates)];
         let mut stale = None;
@@ -490,7 +477,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
 #[derive(Clone)]
 struct Content<M> {
     menu: Menu<M>,
-    style: MenuStyle<M>,
+    find_icon: FindIcon,
     owner: Owner,
     namespace: String,
     path: Vec<usize>,
@@ -498,14 +485,12 @@ struct Content<M> {
     on_path: Rc<dyn Fn(Vec<usize>) -> M>,
     on_action: Rc<dyn Fn(M) -> M>,
     presentation: Presentation,
-    choice_body: Option<fn(String) -> Element<'static, M>>,
+    whole_row_choices: bool,
     row_gap: f32,
-    emphasized_body: Option<fn(String) -> Element<'static, M>>,
-    preferred_width: Option<f32>,
+    preferred_width: Option<Preferred>,
     hover: Option<Hover<M>>,
     disclosure: Option<Disclosure<M>>,
     reveal: Reveal,
-    spacing: Spacing,
 }
 
 impl<M: Clone + 'static> Content<M> {
@@ -543,6 +528,13 @@ impl<M: Clone + 'static> Content<M> {
             (self.on_path)(path.to_vec())
         }
     }
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::indexing_slicing,
+            reason = "the menus' rebuild as attached surfaces"
+        )
+    )]
     fn panel<'a>(&self, source: Id, candidates: Vec<AnchorCandidate>) -> Panel<'a, M> {
         let level = self.level();
         let keys = &level.keys;
@@ -591,11 +583,54 @@ impl<M: Clone + 'static> Content<M> {
         .focus_first()
     }
 
-    /// The width probes' contents: a menu with disclosures is measured fully
-    /// revealed and fully collapsed (the More row's own label counts), so its
-    /// width is the same before and after any expansion (rule 8b)
-    fn probe_variants(&self) -> Vec<Self> {
-        if !has_more(&self.menu) {
+    /// Whether the folder row `key` of this menu is the one that is open
+    fn is_open(&self, key: usize) -> bool {
+        self.open.get(self.path.len()) == Some(&key)
+    }
+
+    /// The content of `submenu`, the folder row `key` of this menu, for a
+    /// card that draws it inside itself
+    fn inside(&self, key: usize, submenu: &Menu<M>) -> Self {
+        let mut child = self.clone();
+        child.menu = submenu.clone();
+        child.path.push(key);
+        child
+    }
+
+    /// Whether this card can reveal rows, and so grow taller by a press on
+    /// a "show the rest" row, with `embedded` of its open submenus drawn
+    /// inside it: it has a [`Row::More`] of its own, shown or already
+    /// expanded, or a submenu that is drawn inside it can. A submenu that
+    /// opens beside it has a card of its own, and what that one reveals
+    /// changes nothing of this one. On a surface that was given no
+    /// disclosures ([`MenuSurface::disclosures`]) there is no such row to
+    /// press, in this card or in one of its submenus: every hidden row shows
+    /// from the start.
+    fn can_reveal(&self, embedded: usize) -> bool {
+        if self.disclosure.is_none() {
+            return false;
+        }
+        let is_more = |row: &Row<M>| matches!(row, Row::More(_, _));
+        if self.menu.rows().iter().any(is_more) {
+            return true;
+        }
+        let level = self.level();
+        embedded > 0
+            && (level.menu.rows().iter().zip(&level.keys)).any(|(row, key)| match row {
+                Row::Folder(_, submenu) if self.is_open(*key) => {
+                    self.inside(*key, submenu).can_reveal(embedded - 1)
+                }
+                _ => false,
+            })
+    }
+
+    /// The width probes' contents: a card that can reveal rows
+    /// ([`Self::can_reveal`]) is measured fully revealed and fully collapsed
+    /// (the More row's own label counts), so its rows need the same width
+    /// before and after any expansion (rule 8b; [`Self::counted_column`] is
+    /// the other half, for the card)
+    fn probe_variants(&self, can_reveal: bool) -> Vec<Self> {
+        if !can_reveal {
             return vec![self.clone()];
         }
         [Reveal::All, Reveal::None]
@@ -627,14 +662,42 @@ impl<M: Clone + 'static> Content<M> {
             .fold(0.0, f32::max)
     }
 
+    /// The scrollbar's column, as the card that fits counts it in its
+    /// width. Revealing rows can make a card scroll, and the card must then
+    /// be as wide as it was (rule 8b), so a card that can reveal rows
+    /// ([`Self::can_reveal`]) is wide enough for a scrollbar from the
+    /// start; one of an exact width is as wide as it was said to be. It is
+    /// room and not an empty strip: while the card fits, its rows take the
+    /// whole inside of it, and a row's wash and a divider end as far from
+    /// the right edge as from the left. When it scrolls the rows give the
+    /// column to the scrollbar; they start where they did, and only what
+    /// stands at their right end moves.
+    ///
+    /// Any other card counts no column, and is wider by one only where it
+    /// scrolls. A press on a folder that opens inside the card can make it
+    /// scroll too, and is not provided for here: it puts the submenu's rows
+    /// in the card, so the card is measured anew and its width can change
+    /// with or without a scrollbar.
+    fn counted_column(can_reveal: bool) -> f32 {
+        if can_reveal { SCROLLBAR } else { 0.0 }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "a presentation valid by its type, in the layout's interface"
+        )
+    )]
     fn stages<'a>(&self, embedded: usize) -> Vec<Stage<'a, M>> {
         let normal = self.clone();
+        let can_reveal = self.can_reveal(embedded);
+        let counted_column = Self::counted_column(can_reveal);
         let scrolling = self.clone();
         let preferred_width = self.preferred_width;
-        let variants = Rc::new(self.probe_variants());
-        let (preferred, minimum) = (variants.clone(), variants.clone());
-        let (scroll_minimum, scroll_preferred, scroll_minimum_for_width) =
-            (variants.clone(), variants.clone(), variants);
+        let variants = Rc::new(self.probe_variants(can_reveal));
+        let scroll_minimum = variants.clone();
+        let scroll_variants = variants.clone();
         vec![
             Stage::new(
                 Level::Preferred,
@@ -643,21 +706,14 @@ impl<M: Clone + 'static> Content<M> {
                         self.presentation.into(),
                         PresentationRequest::default(),
                         move |_| {
-                            let child = layout::child(move |_| normal.view(false, embedded))
-                                .minimum_width_with(move |level, renderer, _| {
-                                    Self::probed_width(&preferred, embedded, false, level, renderer)
-                                })
-                                .minimum_width_with(move |level, renderer, _| {
-                                    Self::probed_width(&minimum, embedded, true, level, renderer)
-                                })
-                                // Repeated native chrome subtraction must
-                                // not offer a fraction below a text run.
-                                .round_width_up();
-                            let child = if let Some(width) = preferred_width {
-                                child.preferred_width(width)
-                            } else {
-                                child
-                            };
+                            let child = layout::child(move |_| normal.view(false, embedded));
+                            let child = measured(
+                                child,
+                                preferred_width,
+                                variants,
+                                embedded,
+                                counted_column,
+                            );
                             crate::popup_surface::reserve_shadow(child)
                         },
                     )
@@ -674,41 +730,25 @@ impl<M: Clone + 'static> Content<M> {
                                 move |_| scrolling.view(true, embedded),
                                 move |level, renderer| {
                                     Size::new(
-                                        Self::probed_width(
-                                            &scroll_minimum,
-                                            embedded,
-                                            true,
-                                            level,
-                                            renderer,
-                                        ),
+                                        SCROLLBAR
+                                            + Self::probed_width(
+                                                &scroll_minimum,
+                                                embedded,
+                                                true,
+                                                level,
+                                                renderer,
+                                            ),
                                         72.0,
                                     )
                                 },
-                            )
-                            .minimum_width_with(move |level, renderer, _| {
-                                Self::probed_width(
-                                    &scroll_preferred,
-                                    embedded,
-                                    false,
-                                    level,
-                                    renderer,
-                                )
-                            })
-                            .minimum_width_with(move |level, renderer, _| {
-                                Self::probed_width(
-                                    &scroll_minimum_for_width,
-                                    embedded,
-                                    true,
-                                    level,
-                                    renderer,
-                                )
-                            })
-                            .round_width_up();
-                            let child = if let Some(width) = preferred_width {
-                                child.preferred_width(width)
-                            } else {
-                                child
-                            };
+                            );
+                            let child = measured(
+                                child,
+                                preferred_width,
+                                scroll_variants,
+                                embedded,
+                                SCROLLBAR,
+                            );
                             crate::popup_surface::reserve_shadow(child).grow_height(1.0)
                         },
                     )
@@ -718,15 +758,14 @@ impl<M: Clone + 'static> Content<M> {
     }
 
     /// A readable label run (first word, up to eight characters), measured
-    /// through the real body typography with every actual gutter and trailing
+    /// through the real rows, in their styles, with every actual gutter and trailing
     /// control, defines this family's useful width. Full labels are never
     /// shortened in the selected composition; native text wraps at that width.
     fn probe(&self, embedded: usize, minimum: bool) -> layout::Child<'static, M> {
         let content = self.clone();
-        let spacing = self.spacing;
         layout::child(move |_| {
             widget::container(content.rows_view(embedded, Some(minimum), false))
-                .padding(Kind::Popup.inset(&spacing))
+                .padding(Kind::Popup.inset())
                 .into()
         })
     }
@@ -737,7 +776,12 @@ impl<M: Clone + 'static> Content<M> {
             // The scrollbar takes its own column beside the rows: laid over
             // them it covered the inline frame's right border
             let scroll: Element<'static, M> = widget::scrollable(body)
-                .spacing(0)
+                .direction(Direction::Vertical(
+                    Scrollbar::new()
+                        .width(SCROLLBAR)
+                        .scroller_width(SCROLLBAR)
+                        .spacing(0),
+                ))
                 .id(Id::new(format!(
                     "{}:menu-scroll:{:?}",
                     self.namespace, self.path
@@ -756,13 +800,8 @@ impl<M: Clone + 'static> Content<M> {
             body
         };
         let card = widget::container(inner)
-            .padding(Kind::Popup.inset(&self.spacing))
+            .padding(Kind::Popup.inset())
             .width(Length::Fill)
-            .max_width(if self.preferred_width.is_some() {
-                f32::INFINITY
-            } else {
-                f32::from(self.menu.width())
-            })
             .class(crate::popup_surface::style());
         if scrolling {
             card.height(Length::Fill).into()
@@ -771,6 +810,20 @@ impl<M: Clone + 'static> Content<M> {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "a presentation valid by its type, in the layout's interface"
+        )
+    )]
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::indexing_slicing,
+            reason = "the menus' rebuild as attached surfaces"
+        )
+    )]
     fn rows_view(&self, embedded: usize, probe: Option<bool>, framed: bool) -> Element<'static, M> {
         let shown = self.level();
         let rows = shown.menu.rows();
@@ -789,38 +842,40 @@ impl<M: Clone + 'static> Content<M> {
         // border, drawn inside the edge) in its padding; the rows under it
         // get that inset from the frame, and their labels line up
         let row_padding = |inline: bool| {
-            let mut padding = Kind::MenuRow.inset(&self.spacing);
+            let mut padding = Kind::MenuRow.inset();
             if inline {
                 padding.left += frame_inset;
                 padding.right += frame_inset;
             }
             padding
         };
-        // The frame an open folder draws inside the menu stands one `space_xxs`
+        // The frame an open folder draws inside the menu stands one `SPACE_XXS`
         // from the menu's rows: the menu's own detail, not a kind
-        let nested_inset = f32::from(self.spacing.space_xxs);
+        let nested_inset = SPACE_XXS;
         let slots = RowSlots {
             mark_width: slot_rows
                 .iter()
-                .any(|row| matches!(row, Row::Item(item) if item.mark.is_some() && !(self.choice_body.is_some() && matches!(item.mark, Some(MenuMark::Radio(_))))))
-                .then_some(crate::menu::ICON_SIZE),
+                .any(|row| matches!(row, Row::Item(item) if item.mark.is_some() && !(self.whole_row_choices && matches!(item.mark, Some(MenuMark::Radio(_))))))
+                .then_some(f32::from(crate::menu::LABEL.letter_sized())),
             icon_width: slot_rows
                 .iter()
                 .any(|row| matches!(row, Row::Item(item) if item.icon.is_some()))
-                .then_some(crate::menu::ICON_SIZE),
+                .then_some(f32::from(crate::menu::LABEL.letter_sized())),
             gap: self.row_gap,
         };
-        let mut groups = vec![Vec::new()];
+        // The rows between two dividers are a group: `filling` is the one
+        // being filled, and a divider closes it into `groups`
+        let mut groups = Vec::new();
+        let mut filling = Vec::new();
         let ordered = crate::menu::ordered(rows);
         let last = ordered.iter().rev().flatten().next().copied();
         for at in ordered {
             let Some(at) = at else {
-                groups.push(Vec::new());
+                groups.push(std::mem::take(&mut filling));
                 continue;
             };
             let id = row_id(&self.namespace, &self.path, keys[at]);
-            let branch_open = self.open.get(self.path.len()) == Some(&keys[at])
-                && matches!(rows[at], Row::Folder(_, _));
+            let branch_open = matches!(rows[at], Row::Folder(_, _)) && self.is_open(keys[at]);
             let inline = embedded > 0 && branch_open;
             let contour = if inline {
                 RowContour::OpenTitle
@@ -829,102 +884,98 @@ impl<M: Clone + 'static> Content<M> {
             } else {
                 RowContour::Rounded
             };
-            let selected = matches!(&rows[at], Row::Item(item) if matches!(item.mark, Some(MenuMark::Radio(true))));
-            let (
-                mark,
-                icon,
-                label,
-                trailing,
-                message,
-                reason,
-                folder,
-                destructive,
-                detail,
-                tertiary,
-            ) = match &rows[at] {
-                Row::Divider => {
-                    groups.push(Vec::new());
-                    continue;
-                }
-                Row::Item(item) => {
-                    let mark = match item.mark {
-                        Some(MenuMark::Check(true)) => Some("object-select-symbolic"),
-                        Some(MenuMark::Radio(true)) if self.choice_body.is_none() => {
-                            Some("radio-chosen-symbolic")
-                        }
-                        Some(MenuMark::Radio(false)) if self.choice_body.is_none() => {
-                            Some("radio-empty-symbolic")
-                        }
-                        _ => None,
+            let selected = matches!(&rows[at], Row::Item(item) if item.is_chosen());
+            let (mark, icon, label, trailing, message, reason, folder, tone, detail, tertiary) =
+                match &rows[at] {
+                    Row::Divider => {
+                        groups.push(std::mem::take(&mut filling));
+                        continue;
                     }
-                    .map(|name| {
-                        widget::icon::icon((self.style.icon)(name))
-                            .size(crate::menu::ICON_SIZE as u16)
-                            .into()
-                    });
-                    let icon = item.icon.clone().map(|icon| {
-                        widget::icon::icon(icon)
-                            .size(crate::menu::ICON_SIZE as u16)
-                            .into()
-                    });
-                    let trailing = item
-                        .shortcut
-                        .as_ref()
-                        .map(|key| (self.style.body)(key.to_string()));
-                    (
-                        mark,
-                        icon,
-                        item.label.clone(),
-                        trailing,
-                        item.disabled_reason
-                            .is_none()
-                            .then(|| (self.on_action)(item.message.clone())),
-                        item.disabled_reason.clone(),
-                        false,
-                        item.destructive,
-                        item.detail.clone(),
-                        false,
-                    )
-                }
-                Row::Folder(label, _) => {
-                    let mut path = self.path.clone();
-                    path.push(keys[at]);
-                    let expanded = self.open.starts_with(&path);
-                    let toggle = self.folder_toggle(&path);
-                    (
+                    Row::Item(item) => {
+                        let colours = crate::menu::row_colours(item.tone());
+                        let mark = match item.mark {
+                            Some(MenuMark::Check(true)) => Some("object-select-symbolic"),
+                            Some(MenuMark::Radio(true)) if !self.whole_row_choices => {
+                                Some("radio-chosen-symbolic")
+                            }
+                            Some(MenuMark::Radio(false)) if !self.whole_row_choices => {
+                                Some("radio-empty-symbolic")
+                            }
+                            _ => None,
+                        }
+                        .map(|name| {
+                            widget::icon::icon((self.find_icon)(name))
+                                .size(crate::menu::LABEL.letter_sized())
+                                .class(colours.icon.clone())
+                                .into()
+                        });
+                        let icon = item.icon.clone().map(|icon| {
+                            let class = colours.of_icon(&icon);
+                            widget::icon::icon(icon)
+                                .size(crate::menu::LABEL.letter_sized())
+                                .class(class)
+                                .into()
+                        });
+                        let trailing = item.shortcut.as_ref().map(|key| {
+                            crate::menu::LABEL
+                                .text(key.to_string())
+                                .class(colours.shortcut)
+                                .into()
+                        });
+                        (
+                            mark,
+                            icon,
+                            item.label.clone(),
+                            trailing,
+                            item.disabled_reason
+                                .is_none()
+                                .then(|| (self.on_action)(item.message.clone())),
+                            item.disabled_reason.clone(),
+                            false,
+                            item.tone(),
+                            item.detail.clone(),
+                            false,
+                        )
+                    }
+                    Row::Folder(label, _) => {
+                        let mut path = self.path.clone();
+                        path.push(keys[at]);
+                        let expanded = self.open.starts_with(&path);
+                        let toggle = self.folder_toggle(&path);
+                        (
+                            None,
+                            None,
+                            label.clone(),
+                            Some(
+                                widget::icon::icon((self.find_icon)(if expanded && embedded > 0 {
+                                    "pan-down-symbolic"
+                                } else {
+                                    "pan-end-symbolic"
+                                }))
+                                .size(crate::menu::LABEL.letter_sized())
+                                .into(),
+                            ),
+                            Some(toggle),
+                            None,
+                            true,
+                            RowTone::Plain,
+                            None,
+                            false,
+                        )
+                    }
+                    Row::More(label, _) => (
                         None,
                         None,
                         label.clone(),
-                        Some(
-                            widget::icon::icon((self.style.icon)(if expanded && embedded > 0 {
-                                "pan-down-symbolic"
-                            } else {
-                                "pan-end-symbolic"
-                            }))
-                            .size(crate::menu::ICON_SIZE as u16)
-                            .into(),
-                        ),
-                        Some(toggle),
+                        None,
+                        self.expand(keys[at]),
+                        None,
+                        false,
+                        RowTone::Plain,
                         None,
                         true,
-                        false,
-                        None,
-                        false,
-                    )
-                }
-                Row::More(label, _) => (
-                    None,
-                    None,
-                    label.clone(),
-                    None,
-                    self.expand(keys[at]),
-                    None,
-                    false,
-                    false,
-                    None,
-                    true,
-                ),
-            };
+                    ),
+                };
             // A row's second line is shortened in the minimum probe as its
             // label is (a readable run, so the narrowest width still shows a
             // word of it), but never in the preferred probe or the drawn row,
@@ -947,45 +998,23 @@ impl<M: Clone + 'static> Content<M> {
             } else {
                 label
             };
-            let label = if branch_open {
-                if let Some(body) = self.emphasized_body.or(self.choice_body) {
-                    body(label)
-                } else {
-                    widget::text(label).font(cosmic::font::semibold()).into()
-                }
-            } else if tertiary {
-                // Rule 7: no box, accent, underlined, bold. The span is not a
-                // link: the whole row is the button, and the row is what
-                // activates. The click handler only gives the text its type.
-                let noop = (self.on_path)(self.path.clone());
-                cosmic::iced::widget::rich_text([cosmic::iced::widget::span(label)
-                    .underline(true)
-                    .font(cosmic::font::bold())])
-                .size(14.0)
-                .on_link_click(move |()| noop.clone())
-                .into()
-            } else if selected {
-                if let Some(body) = self.choice_body.or(self.emphasized_body) {
-                    body(label)
-                } else {
-                    widget::text(label).font(cosmic::font::semibold()).into()
-                }
-            } else if destructive {
-                widget::text(label)
-                    .size(14)
-                    .class(cosmic::theme::Text::Color(
-                        cosmic::theme::active().cosmic().destructive_color().into(),
-                    ))
-                    .into()
+            // The label in its style: a chosen row's, an open branch's
+            // and "Show more" are emphasised, and "Show more" is underlined
+            // as every Tertiary action is (rule 7); a destructive row
+            // differs by its colour alone, which the one rule for a row's
+            // colours gives. A second line is a caption.
+            let label: Element<'static, M> = if tertiary {
+                crate::menu::MORE.underlined(label).into()
             } else {
-                (self.style.body)(label)
+                crate::menu::label_style(branch_open || selected)
+                    .text(label)
+                    .class(crate::menu::row_colours(tone).label)
+                    .into()
             };
             let label = match detail {
                 Some(detail) => widget::column::with_children(vec![
                     label,
-                    widget::text::caption(detail)
-                        .shaping(cosmic::iced::advanced::text::Shaping::Advanced)
-                        .into(),
+                    crate::menu::DETAIL.text(detail).into(),
                 ])
                 .into(),
                 None => label,
@@ -1006,33 +1035,20 @@ impl<M: Clone + 'static> Content<M> {
                     cell.push(trailing);
                 }
                 pieces.push(widget::row(cell).spacing(slots.gap).into());
-                let row = widget::container(menu_parts::at_least_a_line(
-                    widget::row(pieces).spacing(slots.gap).into(),
-                    Length::Shrink,
-                ))
-                .padding(row_padding(inline))
-                .into();
+                let row = widget::container(widget::row(pieces).spacing(slots.gap))
+                    .padding(row_padding(inline))
+                    .into();
                 if inline && let Row::Folder(_, submenu) = &rows[at] {
-                    let mut child = self.clone();
-                    child.menu = submenu.clone();
-                    child.path.push(keys[at]);
+                    let child = self.inside(keys[at], submenu);
                     let group =
                         menu_parts::inline_group(row, child.rows_view(embedded - 1, probe, true));
-                    groups.last_mut().unwrap().push(inset_group(
-                        group,
-                        framed,
-                        last == Some(at),
-                        nested_inset,
-                    ));
+                    filling.push(inset_group(group, framed, last == Some(at), nested_inset));
                 } else {
-                    groups.last_mut().unwrap().push(row);
+                    filling.push(row);
                 }
                 continue;
             }
-            let row = menu_parts::at_least_a_line(
-                menu_parts::row_content(slots, mark, icon, label, trailing),
-                Length::Fill,
-            );
+            let row = menu_parts::row_content(slots, mark, icon, label, trailing);
             let activation = message.clone();
             let selected_style = selected;
             let row = menu_parts::action_row_with(
@@ -1053,14 +1069,7 @@ impl<M: Clone + 'static> Content<M> {
                 None => target.into(),
             };
             let row = if let Some(reason) = reason {
-                let body = self.style.body;
-                let text = crate::hover_card::normal_text_box_with(
-                    reason,
-                    PresentationRequest::default(),
-                    PresentationRequest::default(),
-                    body,
-                )
-                .expect("default text presentation");
+                let text = reason_box(reason).expect("default text presentation");
                 crate::hover_card::hover_box_owned(
                     self.owner.clone(),
                     id.clone(),
@@ -1083,27 +1092,90 @@ impl<M: Clone + 'static> Content<M> {
                 None => row,
             };
             if inline && let Row::Folder(_, submenu) = &rows[at] {
-                let mut child = self.clone();
-                child.menu = submenu.clone();
-                child.path.push(keys[at]);
+                let child = self.inside(keys[at], submenu);
                 let group =
                     menu_parts::inline_group(row, child.rows_view(embedded - 1, probe, true));
-                groups.last_mut().unwrap().push(inset_group(
-                    group,
-                    framed,
-                    last == Some(at),
-                    nested_inset,
-                ));
+                filling.push(inset_group(group, framed, last == Some(at), nested_inset));
             } else {
-                groups.last_mut().unwrap().push(row);
+                filling.push(row);
             }
         }
+        groups.push(filling);
         if probe.is_some() {
             widget::column(groups.into_iter().flatten()).into()
         } else {
             menu_parts::groups(groups, || widget::divider::horizontal::light().into())
         }
     }
+}
+
+/// The width a menu's card prefers, where it is not left to its rows
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Preferred {
+    /// This width, whatever the rows need
+    Exactly(f32),
+    /// What the rows need to show their words whole, and this where that
+    /// is more
+    AtLeast(f32),
+}
+
+/// The column a scrolling menu's scrollbar takes beside its rows
+const SCROLLBAR: f32 = crate::scroll::SCROLLBAR_WIDTH;
+
+/// `child`, the card of the menu whose forms are `variants`, with its
+/// widths declared: the one place a card's widths are said. The card
+/// itself fills what it is given and says no width of its own.
+///
+/// What the kit measures is rounded up to whole pixels, so that taking the
+/// card's insets off again never offers a row a fraction less than its
+/// text: the least and the preferred width the rows give, and the width of
+/// a card that is no narrower than something ([`Preferred::AtLeast`]),
+/// which is measured from the rows too. A card that is given no width
+/// prefers what its rows need and nothing more. A width a caller gives
+/// exactly ([`Preferred::Exactly`]) is kept as given.
+///
+/// `beside` is what every measured width counts beside what the rows need:
+/// nothing, or the scrollbar's column. In the card that scrolls the
+/// scrollbar stands there, and a row is still as wide as the rows were
+/// measured to need; in the card that fits the rows have it
+/// ([`Content::counted_column`]).
+fn measured<'a, M: Clone + 'static>(
+    child: layout::Child<'a, M>,
+    preferred: Option<Preferred>,
+    variants: Rc<Vec<Content<M>>>,
+    embedded: usize,
+    beside: f32,
+) -> layout::Child<'a, M> {
+    let (wide, narrow, wanted) = (variants.clone(), variants.clone(), variants);
+    let child = child
+        .minimum_width_with(move |level, renderer, _| {
+            beside + Content::probed_width(&wide, embedded, false, level, renderer)
+        })
+        .minimum_width_with(move |level, renderer, _| {
+            beside + Content::probed_width(&narrow, embedded, true, level, renderer)
+        });
+    let at_least = match preferred {
+        None => 0.0,
+        Some(Preferred::AtLeast(width)) => width,
+        Some(Preferred::Exactly(width)) => return child.round_width_up().preferred_width(width),
+    };
+    child
+        .preferred_width_with(move |level, renderer, _| {
+            at_least.max(beside + Content::probed_width(&wanted, embedded, false, level, renderer))
+        })
+        .round_width_up()
+}
+
+/// The box that says why a greyed row cannot be chosen: its words alone
+fn reason_box<M: 'static>(
+    reason: String,
+) -> Result<crate::layout::Child<'static, M>, crate::layout::UnsupportedPresentation> {
+    crate::hover_card::normal_text_box_with(
+        reason,
+        PresentationRequest::default(),
+        PresentationRequest::default(),
+        crate::tooltip::tip_words,
+    )
 }
 
 impl<M: Clone + 'static> Content<M> {
@@ -1147,6 +1219,7 @@ struct RestingState {
 
 mod resting {
     use super::{Resting, RestingState, SUBMENU_DELAY};
+    use crate::forward::InChild;
     use cosmic::iced::advanced::widget::{Operation, Tree, tree};
     use cosmic::iced::advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
@@ -1155,7 +1228,7 @@ mod resting {
     use cosmic::{Renderer, Theme};
 
     impl<M: Clone> Widget<M, Theme, Renderer> for Resting<'_, M> {
-        forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+        forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
         fn tag(&self) -> tree::Tag {
             tree::Tag::of::<RestingState>()
         }
@@ -1173,8 +1246,8 @@ mod resting {
             shell: &mut Shell<'_, M>,
             viewport: &Rectangle,
         ) {
-            self.content.as_widget_mut().update(
-                &mut tree.children[0],
+            self.content.as_widget_mut().update_in(
+                &mut tree.children,
                 event,
                 layout,
                 cursor,
@@ -1220,22 +1293,6 @@ mod resting {
                 _ => {}
             }
         }
-        fn overlay<'b>(
-            &'b mut self,
-            tree: &'b mut Tree,
-            layout: Layout<'b>,
-            renderer: &Renderer,
-            viewport: &Rectangle,
-            translation: Vector,
-        ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-            self.content.as_widget_mut().overlay(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                viewport,
-                translation,
-            )
-        }
     }
 }
 
@@ -1269,6 +1326,7 @@ pub fn menu_family() -> PresentationFamily {
 mod presentation_tests {
     use super::*;
     use crate::layout::{Detail, Emphasis};
+    use crate::test_renderer::renderer;
 
     #[test]
     fn menu_rejects_unsupported_defaults_and_honours_instance_override() {
@@ -1304,12 +1362,9 @@ mod presentation_tests {
     }
     #[test]
     fn family_preference_is_overrideable_without_changing_the_useful_floor() {
-        let renderer = crate::test_fonts::renderer().expect("native renderer");
+        let renderer = renderer();
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
-        }
-        fn body(text: String) -> Element<'static, ()> {
-            widget::text(text).into()
         }
         let measure = |width: Option<f32>| {
             let menu = Menu::new().item(crate::menu::MenuItem {
@@ -1322,12 +1377,7 @@ mod presentation_tests {
                 destructive: false,
                 detail: None,
             });
-            let surface = MenuSurface::new(
-                menu,
-                MenuStyle { icon, body },
-                Anchors::default(),
-                "width-policy".into(),
-            );
+            let surface = MenuSurface::new(menu, icon, Anchors::default(), "width-policy".into());
             let surface = if let Some(width) = width {
                 surface.preferred_width(width)
             } else {
@@ -1359,15 +1409,9 @@ mod presentation_tests {
             Layout, Widget,
             widget::{Operation, Tree},
         };
-        let renderer = crate::test_fonts::renderer().expect("native renderer");
+        let renderer = renderer();
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
-        }
-        fn body(text: String) -> Element<'static, ()> {
-            widget::text(text).into()
-        }
-        fn chosen(text: String) -> Element<'static, ()> {
-            widget::text(text).font(cosmic::font::semibold()).into()
         }
         #[derive(Default)]
         struct Labels(Vec<Rectangle>);
@@ -1395,14 +1439,10 @@ mod presentation_tests {
             let menu = Menu::new()
                 .item(item("First", MenuMark::Radio(true)))
                 .item(item("Second", second_mark));
-            let mut surface = MenuSurface::new(
-                menu,
-                MenuStyle { icon, body },
-                Anchors::default(),
-                "choice-test".into(),
-            );
+            let mut surface =
+                MenuSurface::new(menu, icon, Anchors::default(), "choice-test".into());
             if choice_rows {
-                surface = surface.choice_rows(chosen);
+                surface = surface.choice_rows();
             }
             let panel = surface
                 .panels(Id::new("choice-source"), vec![], |_| (), |_| ())
@@ -1449,15 +1489,6 @@ mod presentation_tests {
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
         }
-        fn body(text: String) -> Element<'static, ()> {
-            widget::text(text).size(14).into()
-        }
-        fn semibold(text: String) -> Element<'static, ()> {
-            widget::text(text)
-                .size(14)
-                .font(cosmic::font::semibold())
-                .into()
-        }
         #[derive(Default)]
         struct Label(Option<Rectangle>);
         impl Operation for Label {
@@ -1471,7 +1502,7 @@ mod presentation_tests {
             }
         }
         let render = |choice_rows: bool| {
-            let mut renderer = crate::test_fonts::renderer().expect("native renderer");
+            let mut renderer = renderer();
             let item = crate::menu::MenuItem {
                 label: "A selected menu choice".into(),
                 message: (),
@@ -1484,12 +1515,12 @@ mod presentation_tests {
             };
             let mut surface = MenuSurface::new(
                 Menu::new().item(item),
-                MenuStyle { icon, body },
+                icon,
                 Anchors::default(),
                 "selection".into(),
             );
             if choice_rows {
-                surface = surface.choice_rows(semibold);
+                surface = surface.choice_rows();
             }
             let panel = surface
                 .panels(Id::new("source"), vec![], |_| (), |_| ())
@@ -1560,15 +1591,6 @@ mod presentation_tests {
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
         }
-        fn body(text: String) -> Element<'static, ()> {
-            widget::text(text).size(14).into()
-        }
-        fn semibold(text: String) -> Element<'static, ()> {
-            widget::text(text)
-                .size(14)
-                .font(cosmic::font::semibold())
-                .into()
-        }
         #[derive(Default)]
         struct Labels(HashMap<String, Rectangle>);
         impl Operation for Labels {
@@ -1580,7 +1602,7 @@ mod presentation_tests {
             }
         }
         let paint = |mut element: Element<'static, ()>| {
-            let mut renderer = crate::test_fonts::renderer().expect("native renderer");
+            let mut renderer = renderer();
             let mut tree = Tree::new(element.as_widget());
             let size = Size::new(200.0, 120.0);
             let node = element.as_widget_mut().layout(
@@ -1630,7 +1652,7 @@ mod presentation_tests {
         };
         let content = Content {
             menu: Menu::new().folder("Effort", Menu::new().item(item)),
-            style: MenuStyle { icon, body },
+            find_icon: icon,
             owner: Owner::Anchors(Anchors::default()),
             namespace: "side-open".into(),
             path: vec![],
@@ -1638,14 +1660,12 @@ mod presentation_tests {
             on_path: Rc::new(|_| ()),
             on_action: Rc::new(|_| ()),
             presentation: Presentation::default(),
-            choice_body: Some(semibold),
+            whole_row_choices: true,
             row_gap: RowSlots::default().gap,
-            emphasized_body: Some(semibold),
             preferred_width: None,
             hover: None,
             disclosure: None,
             reveal: Reveal::State,
-            spacing: cosmic::theme::spacing(),
         };
         let (side, side_labels) = paint(content.rows_view(0, None, false));
         let reference = menu_parts::action_row_with(
@@ -1653,14 +1673,14 @@ mod presentation_tests {
                 RowSlots::default(),
                 None,
                 None,
-                semibold("Effort".into()),
+                crate::menu::CHOSEN.text("Effort").into(),
                 None,
             ),
             TooltipChoice::NoTooltip,
             Some(()),
             |button| {
                 button
-                    .padding(Kind::MenuRow.inset(&Spacing::default()))
+                    .padding(Kind::MenuRow.inset())
                     .class(menu_parts::row_style(false, true, RowContour::Rounded))
             },
         );
@@ -1701,9 +1721,6 @@ mod presentation_tests {
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
         }
-        fn body(text: String) -> Element<'static, ()> {
-            widget::text(text).size(14).into()
-        }
         let item = |label: &str| crate::menu::MenuItem {
             label: label.into(),
             message: (),
@@ -1720,7 +1737,7 @@ mod presentation_tests {
         }
         let content = Content {
             menu: Menu::new().folder("View", inner),
-            style: MenuStyle { icon, body },
+            find_icon: icon,
             owner: Owner::Anchors(Anchors::default()),
             namespace: "frame".into(),
             path: vec![],
@@ -1728,17 +1745,15 @@ mod presentation_tests {
             on_path: Rc::new(|_| ()),
             on_action: Rc::new(|_| ()),
             presentation: Presentation::default(),
-            choice_body: None,
+            whole_row_choices: false,
             row_gap: RowSlots::default().gap,
-            emphasized_body: None,
             preferred_width: None,
             hover: None,
             disclosure: None,
             reveal: Reveal::State,
-            spacing: cosmic::theme::spacing(),
         };
         let (w, h) = (240usize, 150usize);
-        let mut renderer = crate::test_fonts::renderer().expect("native renderer");
+        let mut renderer = renderer();
         let theme = cosmic::Theme::light();
         let mut element = content.view(true, 1);
         let mut tree = Tree::new(element.as_widget());
@@ -1780,7 +1795,7 @@ mod presentation_tests {
     fn real_menu_box_queries_and_commits_native_geometry() {
         use cosmic::iced::Size;
         use cosmic::iced::advanced::{Widget, layout as native_layout, widget::Tree};
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let item = crate::menu::MenuItem {
             label: "Open item".into(),
             message: (),
@@ -1794,12 +1809,9 @@ mod presentation_tests {
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
         }
-        fn body(text: String) -> Element<'static, ()> {
-            widget::text(text).into()
-        }
         let surface = MenuSurface::new(
             Menu::new().item(item),
-            MenuStyle { icon, body },
+            icon,
             Anchors::default(),
             "test-menu".into(),
         );
@@ -1892,6 +1904,9 @@ mod presentation_tests {
             &Rectangle::with_size(available),
         );
         let minimum_height = 72.0 + shadow.top + shadow.bottom;
+        // The card that scrolls is wider by its scrollbar's column, which
+        // stands beside the rows
+        let minimum_width = minimum_width + SCROLLBAR;
         assert_eq!(
             scrolling.content.query(Level::Mild, &renderer).minimum,
             Size::new(minimum_width, minimum_height)
@@ -1951,9 +1966,6 @@ mod presentation_tests {
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
         }
-        fn body(text: String) -> Element<'static, bool> {
-            widget::text(text).into()
-        }
         fn view(anchors: &Anchors) -> crate::popup::Host<'static, bool> {
             let item = crate::menu::MenuItem {
                 label: "Open item".into(),
@@ -1968,7 +1980,7 @@ mod presentation_tests {
             let trigger = anchors.trigger("source", widget::space().width(40).height(20));
             let panels = MenuSurface::new(
                 Menu::new().item(item),
-                MenuStyle { icon, body },
+                icon,
                 anchors.clone(),
                 "test-menu".into(),
             )
@@ -1977,7 +1989,7 @@ mod presentation_tests {
                 .anchors(anchors.clone())
                 .chain(panels)
         }
-        let mut renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let mut renderer = renderer();
         let anchors = Anchors::default();
         let size = Size::new(400.0, 300.0);
         let mut ui = UserInterface::build(

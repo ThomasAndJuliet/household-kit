@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The content boxes: what household-kit's content model
-//! (`household-content`) looks like on screen. Stage 2, step M2: the inline
-//! text box and the formula box.
+//! (`household-content`) looks like on screen: the inline text box and the
+//! formula box.
 //!
 //! - [`InlineText`] ([`inline_text`]): one box for every run of inline
 //!   text that is not a document — a tab's title, a list row's title, a
@@ -34,15 +34,21 @@
 //! its "=" (Cerea's fix `d50e53ab`). Every formula here is drawn through
 //! [`on_pixels`], at every scale.
 //!
-//! Text sizes come from the role ([`TextRole`]): hosts never pass sizes or
-//! formula scales. Formulas are set at the views' formula scale against
-//! the text (household-type's `maths.scale`).
+//! A box's type is a style of the type scale
+//! ([`TextStyle`](crate::text_style::TextStyle)): its size, its line and
+//! its font, at the interface size in force. Hosts never pass sizes or
+//! formula scales. A formula and a code span inside a styled text are
+//! sized by `household-type` from the style's size (`maths.scale`,
+//! `inline_code_size`): the one size derived outside the type module. Code
+//! is in the `Monospace` style's font.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroU16;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::thread::LocalKey;
 
 use cosmic::Renderer;
 use cosmic::font::Font;
@@ -53,6 +59,8 @@ use cosmic::iced::core::svg::Renderer as _;
 use cosmic::iced::{Color, Rectangle, Size};
 
 pub use household_content::inline::{InlineContent, InlineRun};
+
+use crate::text_style::TextStyle;
 
 #[path = "content_formula.rs"]
 mod formula_box;
@@ -67,49 +75,6 @@ pub use inline_box::{InlineMetrics, InlineText, LineMetrics, inline_text, inline
 /// information card
 pub const TEXT: crate::layout::InformationId = crate::layout::InformationId("content.text");
 
-/// What a run of text is in the interface, which decides its type: the
-/// COSMIC type ramp (`cosmic::widget::text`'s sizes, line heights and
-/// weights)
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TextRole {
-    /// Ordinary interface text: a tab's title, a list row's title
-    #[default]
-    Body,
-    /// Body text in semibold: a selected or hovered tab's title
-    BodyEmphasis,
-    /// Body text in bold, as `cosmic::widget::text::heading`
-    Heading,
-    Caption,
-    CaptionHeading,
-    /// A page's or panel's title, 1 (largest) to 4; any other as 4
-    Title(u8),
-}
-
-/// A role's type
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Type {
-    pub size: f32,
-    pub line: f32,
-    pub font: Font,
-}
-
-impl TextRole {
-    pub(crate) fn typography(self) -> Type {
-        let (size, line, font) = match self {
-            TextRole::Body => (14.0, 21.0, cosmic::font::default()),
-            TextRole::BodyEmphasis => (14.0, 21.0, cosmic::font::semibold()),
-            TextRole::Heading => (14.0, 21.0, cosmic::font::bold()),
-            TextRole::Caption => (12.0, 17.0, cosmic::font::default()),
-            TextRole::CaptionHeading => (12.0, 17.0, cosmic::font::semibold()),
-            TextRole::Title(1) => (35.0, 52.0, cosmic::font::semibold()),
-            TextRole::Title(2) => (29.0, 43.0, cosmic::font::semibold()),
-            TextRole::Title(3) => (24.0, 36.0, cosmic::font::bold()),
-            TextRole::Title(_) => (20.0, 30.0, cosmic::font::bold()),
-        };
-        Type { size, line, font }
-    }
-}
-
 /// The views' typography this box shares (household rule 33's defaults):
 /// formulas' size against the text, and how far a line grows for one
 pub(crate) fn style() -> household_type::Style {
@@ -117,6 +82,26 @@ pub(crate) fn style() -> household_type::Style {
 }
 
 /// How many lines an inline text may take
+///
+/// A count of lines is at least one by its type, so there is nothing for a
+/// box to refuse when it is given one. A count that is written out is a
+/// constant, and one of nought does not compile:
+///
+/// ```
+/// use household_widgets::content::Lines;
+/// use std::num::NonZeroU16;
+///
+/// const TWO: NonZeroU16 = NonZeroU16::new(2).unwrap();
+/// let lines = Lines::AtMost(TWO);
+/// ```
+///
+/// A bare number is not a count, whatever it is:
+///
+/// ```compile_fail,E0308
+/// use household_widgets::content::Lines;
+///
+/// let lines = Lines::AtMost(0);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Lines {
     /// One line, never wrapped: a tab's or a row's title. Its formulas are
@@ -124,9 +109,9 @@ pub enum Lines {
     /// ellipsis
     #[default]
     One,
-    /// Wrapped onto at most this many lines (at least 1), the last ending
-    /// in an ellipsis if the text goes on
-    AtMost(u16),
+    /// Wrapped onto at most this many lines, the last ending in an ellipsis
+    /// if the text goes on
+    AtMost(NonZeroU16),
     /// Wrapped onto as many lines as it needs; a line holding a tall
     /// formula grows, keeping the text's baseline centred
     Unlimited,
@@ -245,6 +230,8 @@ pub(crate) fn error_color() -> Color {
 
 /// Shaped text kept across rebuilds of the same view, so that a title is
 /// shaped once, not on every frame: by everything the shaping depends on
+///
+/// It is asked through [`kept_or_made`].
 pub(crate) struct ShapingCache<T> {
     entries: HashMap<u64, Arc<T>>,
 }
@@ -259,36 +246,57 @@ impl<T> ShapingCache<T> {
         }
     }
 
-    pub(crate) fn get_or(&mut self, key: u64, make: impl FnOnce() -> T) -> Arc<T> {
-        if let Some(found) = self.entries.get(&key) {
-            return found.clone();
-        }
+    fn keep(&mut self, key: u64, made: Arc<T>) {
         if self.entries.len() >= SHAPED_KEPT {
             self.entries.clear();
         }
-        let made = Arc::new(make());
-        self.entries.insert(key, made.clone());
-        made
+        self.entries.insert(key, made);
     }
 }
 
+/// What this thread's `store` has under `key`, or what `make` makes, which
+/// is then kept there.
+///
+/// The store is borrowed to look and again to keep, and not while `make`
+/// runs, so making one thing may ask for another of the same store and no
+/// caller can meet it borrowed. The thread may be ending and the store gone.
+/// Nothing here fails: in either case what was asked for would be made and
+/// not kept, as [`TextStyle::width_of`] does with its own store.
+pub(crate) fn kept_or_made<T>(
+    store: &'static LocalKey<RefCell<ShapingCache<T>>>,
+    key: u64,
+    make: impl FnOnce() -> T,
+) -> Arc<T> {
+    let found = store.try_with(|store| store.try_borrow().ok()?.entries.get(&key).cloned());
+    if let Ok(Some(found)) = found {
+        return found;
+    }
+    let made = Arc::new(make());
+    let _ = store.try_with(|store| {
+        if let Ok(mut store) = store.try_borrow_mut() {
+            store.keep(key, made.clone());
+        }
+    });
+    made
+}
+
 /// A key for everything shaping depends on besides the caller's own:
-/// the fonts loaded, the interface fonts and the error tone
+/// what text is set in (`text_style::in_force`: the interface and
+/// monospace fonts, the fonts loaded and the interface size) and the error
+/// tone
 pub(crate) fn shaping_key(hasher: &mut impl Hasher) {
-    // The tests shape in Open Sans, as the apps do (`test_fonts`)
-    #[cfg(test)]
-    crate::test_fonts::pin();
-    font_system()
-        .read()
-        .map(|fonts| fonts.version())
-        .unwrap_or_default()
-        .hash(hasher);
-    cosmic::font::default().hash(hasher);
-    cosmic::font::mono().hash(hasher);
+    crate::text_style::in_force().hash(hasher);
     error_color().into_rgba8().hash(hasher);
 }
 
 /// A buffer of `spans`, shaped `wrap`ped at `width`
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::string_slice,
+        reason = "the content crate's types: what a range or a leaf is of"
+    )
+)]
 pub(crate) fn shape_spans(
     text: &str,
     spans: &[(Range<usize>, Attrs<'static>)],
@@ -297,7 +305,7 @@ pub(crate) fn shape_spans(
     width: Option<f32>,
     wrap: cosmic_text::Wrap,
 ) -> Buffer {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "spec"))]
     crate::test_fonts::pin();
     let mut fonts = font_system().write().unwrap_or_else(|p| p.into_inner());
     let mut buffer = Buffer::new_empty(metrics);
@@ -401,6 +409,26 @@ mod tests {
         }
     }
 
+    /// The store of shaped texts never fails: what is asked for while the
+    /// store is borrowed is made and not kept, making one thing may ask for
+    /// another of the same store, and what is kept is made once. No caller
+    /// meets the store borrowed, so the test borrows it by hand
+    #[test]
+    fn a_store_that_cannot_be_had_is_done_without() {
+        thread_local! {
+            static STORE: RefCell<ShapingCache<u32>> = RefCell::new(ShapingCache::new());
+        }
+        let made_while_borrowed = STORE.with(|store| {
+            let _borrowed = store.borrow_mut();
+            kept_or_made(&STORE, 1, || 10)
+        });
+        assert_eq!(*made_while_borrowed, 10);
+        assert_eq!(*kept_or_made(&STORE, 1, || 11), 11, "it was not kept");
+        assert_eq!(*kept_or_made(&STORE, 1, || 12), 11, "and this was");
+        let outer = kept_or_made(&STORE, 2, || *kept_or_made(&STORE, 3, || 30) + 1);
+        assert_eq!((*outer, *kept_or_made(&STORE, 3, || 0)), (31, 30));
+    }
+
     #[test]
     fn formulas_are_set_once_and_failures_kept() {
         let a = set("x^2", false, 15.4).unwrap();
@@ -408,6 +436,111 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b));
         assert!(a.baseline > 0.0 && a.baseline < a.height);
         assert!(set(r"\frac{1}{", false, 15.4).is_err());
+    }
+
+    /// Shaped text is kept under what text is set in, so it does not
+    /// outlast a change of the interface size: asked again it is the kept
+    /// one, at another interface size it is shaped anew, and back at the
+    /// first it is the one kept from then
+    #[test]
+    fn shaped_text_does_not_outlast_the_interface_size() {
+        use crate::text_style::tests::WithInterfaceSize;
+        use crate::view::InterfaceSize;
+        let content = InlineContent::literal("Reading column");
+        let shaped = || inline_text(&content, TextStyle::Interface).shaped(None);
+        let at_14 = shaped();
+        assert!(Arc::ptr_eq(&at_14, &shaped()));
+        {
+            let _size = WithInterfaceSize::set(InterfaceSize::Eighteen);
+            let at_18 = shaped();
+            assert!(!Arc::ptr_eq(&at_14, &at_18));
+            assert!(Arc::ptr_eq(&at_18, &shaped()));
+        }
+        assert!(Arc::ptr_eq(&at_14, &shaped()));
+    }
+
+    /// A content box's type is its style's, at every interface size: plain
+    /// words on one line are as wide as the style measures them and one
+    /// line of the style high, and wrapped onto several lines they are
+    /// that many of the style's lines high. A code span is on the style's
+    /// line and is its words in the `Monospace` style's font at the size
+    /// `household-type` derives from the box's style, with nothing added at
+    /// its sides.
+    #[test]
+    fn a_content_box_is_set_in_its_style() {
+        use crate::text_style::tests::WithInterfaceSize;
+        const WORDS: &str = "The diameter is bounded by a polynomial in the rank";
+        let plain = InlineContent::literal(WORDS);
+        const CODE: &str = "diameter_bound";
+        const AFTER: &str = " checks it";
+        let code = InlineContent::parse(&format!("`{CODE}`{AFTER}"));
+        for size in crate::view::InterfaceSize::ALL {
+            let _size = WithInterfaceSize::set(size);
+            for style in [
+                TextStyle::Interface,
+                TextStyle::InterfaceEmphasised,
+                TextStyle::Caption,
+                TextStyle::CaptionEmphasised,
+                TextStyle::SectionHeading,
+                TextStyle::PageTitle,
+                TextStyle::Monospace,
+            ] {
+                let one = inline_text(&plain, style).metrics(None);
+                // A box's width is whole pixels, rounded up
+                assert!(
+                    (0.0..1.0).contains(&(one.size.width - style.width_of(WORDS))),
+                    "{style:?} at {size:?}: {} wide, the style {}",
+                    one.size.width,
+                    style.width_of(WORDS)
+                );
+                assert_eq!(one.size.height, style.line(), "{style:?} at {size:?}");
+                let wrapped = inline_text(&plain, style)
+                    .lines(Lines::Unlimited)
+                    .metrics(Some(120.0));
+                assert!(wrapped.lines > 2, "{wrapped:?}");
+                assert_eq!(
+                    wrapped.size.height,
+                    wrapped.lines as f32 * style.line(),
+                    "{style:?} at {size:?}"
+                );
+                let span = inline_text(&code, style).metrics(None);
+                assert_eq!(span.size.height, style.line(), "{style:?} at {size:?}");
+                // The monospace style measures the words at its own size
+                let derived = super::style().inline_code_size(style.size());
+                let words =
+                    TextStyle::Monospace.width_of(CODE) * derived / TextStyle::Monospace.size();
+                let wanted = words + style.width_of(AFTER);
+                assert!(
+                    (-0.01..1.0).contains(&(span.size.width - wanted)),
+                    "a code span in {style:?} at {size:?}: {} wide, not {wanted}",
+                    span.size.width
+                );
+            }
+        }
+    }
+
+    /// The words a source marks strong are in the scale's heavier weight,
+    /// semibold: as wide as the emphasised style of that size measures them
+    #[test]
+    fn strong_words_are_semibold() {
+        use crate::text_style::tests::WithInterfaceSize;
+        const STRONG: &str = "The diameter is bounded";
+        const AFTER: &str = " by a polynomial";
+        let content = InlineContent::parse(&format!("**{STRONG}**{AFTER}"));
+        for size in crate::view::InterfaceSize::ALL {
+            let _size = WithInterfaceSize::set(size);
+            for (style, emphasised) in [
+                (TextStyle::Interface, TextStyle::InterfaceEmphasised),
+                (TextStyle::Caption, TextStyle::CaptionEmphasised),
+            ] {
+                let width = inline_text(&content, style).metrics(None).size.width;
+                let wanted = emphasised.width_of(STRONG) + style.width_of(AFTER);
+                assert!(
+                    (-0.01..1.0).contains(&(width - wanted)),
+                    "{style:?} at {size:?}: {width} wide, not {wanted}"
+                );
+            }
+        }
     }
 
     /// The margin is the kit's: the same at every size, so a formula twice

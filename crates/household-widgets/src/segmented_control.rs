@@ -2,16 +2,22 @@
 
 //! Native conjoined choices for forms.
 //!
-//! The bar is a toggle, so it is [`TOGGLE_HEIGHT`] (26 px) tall, not a
-//! button's height (Juliet, 22 Nov 2026: "Let's go for 26px for
-//! everything"). Its [`OUTLINE`] is drawn by the bar inside its own edge
+//! The bar is a toggle, so it is a toggle high ([`toggle_height`]: 26 at
+//! the default interface size), not a button's height. Its [`OUTLINE`] is
+//! drawn by the bar inside its own edge
 //! and takes no layout room (household padding system: "the iced approach
 //! of considering the border as drawn inside the box"): the native parts are
 //! laid out one outline's width inside the bar, so a chosen end part's fill
 //! meets the outline and the outline never covers a part's fill or its
 //! keyboard focus, which libcosmic draws on the part's own edge. The chosen
-//! part is the muted accent with its label semibold, and every part is
-//! measured in both weights, so choosing one moves nothing.
+//! part is the muted accent with its label emphasised, and every part is
+//! measured in both styles, so choosing one moves nothing.
+//!
+//! Its words are in the styles of the type module ([`LABEL`], [`CHOSEN`]),
+//! which the toolkit's segmented button is told as a size, a line and a
+//! font for each state, since it shapes and keeps the paragraphs of its
+//! labels itself. What it keeps is made anew when what text is set in
+//! changes ([`in_force`]).
 
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
@@ -26,18 +32,32 @@ use cosmic::{Element, Renderer, Theme, theme, widget};
 
 use crate::hover_card::{TEXT_MIN_WIDTH, hover_box_owned};
 use crate::layout::{self as household_layout, AnchorCandidate, Side};
-use crate::menu::measured_width;
-use crate::spacing::TOGGLE_HEIGHT;
+use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
+use crate::text_style::{TextStyle, in_force};
 use crate::window::Owner;
 use crate::{TIP_WIDTH, Tip, muted_colours, tooltip_with};
 
-/// Every toggle's height ([`TOGGLE_HEIGHT`], 26 px), not a button's: "Let's
-/// go for 26px for everything" (Juliet, 22 Nov 2026)
-const HEIGHT: u16 = TOGGLE_HEIGHT as u16;
-const TEXT_SIZE: f32 = 14.0;
-const ICON_SIZE: u16 = 16;
+/// A part's label
+const LABEL: TextStyle = TextStyle::Interface;
+/// The chosen part's label
+const CHOSEN: TextStyle = TextStyle::InterfaceEmphasised;
 /// The stroke round the bar, inside its edge: a line, not a layout size
 pub const OUTLINE: f32 = 1.0;
+
+/// A font no part of a bar is drawn in: the label's, in the slant the
+/// label's is not. The two styles a bar is drawn in differ in weight and
+/// have one slant, so the other slant is neither of them.
+fn undrawn_font() -> cosmic::font::Font {
+    use cosmic::iced::font::Style;
+    let label = LABEL.font();
+    cosmic::font::Font {
+        style: match label.style {
+            Style::Normal => Style::Italic,
+            Style::Italic | Style::Oblique => Style::Normal,
+        },
+        ..label
+    }
+}
 
 /// One choice in a bar. A missing message disables activation.
 pub struct Choice<M> {
@@ -56,78 +76,58 @@ pub fn view<'a, M: Clone + 'static>(
     selected: Option<usize>,
     part_width: Option<f32>,
     reserve_icon: bool,
-    text_size: f32,
 ) -> Element<'a, M> {
     if choices.is_empty() {
-        return widget::Space::new().width(0).height(HEIGHT).into();
+        return widget::Space::new().width(0).height(toggle_height()).into();
     }
 
-    Element::new(Control::new(
-        choices,
-        selected,
-        part_width,
-        reserve_icon,
-        text_size,
-    ))
+    Element::new(Control::new(choices, selected, part_width, reserve_icon))
 }
 
-fn label_width(text: &str, text_size: f32) -> f32 {
-    measured_width(text, text_size, cosmic::font::default()).max(measured_width(
-        text,
-        text_size,
-        cosmic::font::semibold(),
-    ))
+/// The room a label takes whether its part is chosen or not
+fn label_width(text: &str) -> f32 {
+    LABEL.width_of(text).max(CHOSEN.width_of(text))
 }
 
-/// Width for a full label in either font weight, including the theme's insets
-/// and, when reserved, the icon and gap.
-pub fn preferred_part_width(label: &str, has_icon_slot: bool, text_size: f32) -> f32 {
-    let spacing = theme::spacing();
+/// Width for a full label in either style, including the theme's insets
+/// and, when reserved, the icon and gap: a whole number of pixels, rounded
+/// up, so that a part given exactly this loses nothing of its label to a
+/// fraction when its insets are taken off again.
+pub fn preferred_part_width(label: &str, has_icon_slot: bool) -> f32 {
     let icon_slot = if has_icon_slot {
-        f32::from(ICON_SIZE) + f32::from(spacing.space_xxs)
+        f32::from(LABEL.letter_sized()) + SPACE_XXS
     } else {
         0.0
     };
-    2.0 * f32::from(spacing.space_s) + icon_slot + label_width(label, valid_text_size(text_size))
+    (2.0 * SPACE_S + icon_slot + label_width(label)).ceil()
 }
 
-fn valid_text_size(text_size: f32) -> f32 {
-    if text_size.is_finite() && text_size > 0.0 {
-        text_size
-    } else {
-        TEXT_SIZE
-    }
+/// What a part's tip says: a tip's words, no wider than a tip is
+fn tip_content<M: 'static>(text: String) -> Element<'static, M> {
+    widget::container(crate::tooltip::tip_words(text))
+        .max_width(TIP_WIDTH)
+        .into()
 }
 
-fn tip_content<M: 'static>(text: String, text_size: f32) -> Element<'static, M> {
-    widget::container(
-        widget::text(text)
-            .size(text_size)
-            .wrapping(cosmic::iced::widget::text::Wrapping::WordOrGlyph),
-    )
-    .max_width(TIP_WIDTH)
-    .into()
-}
-
-fn tip_target<M: 'static>(text: Option<String>, text_size: f32) -> Element<'static, M> {
+fn tip_target<M: 'static>(text: Option<String>) -> Element<'static, M> {
     let space = widget::Space::new()
         .width(Length::Fill)
         .height(Length::Fill);
     match text {
         Some(text) => tooltip_with(
             space,
-            Tip::new(text.clone(), move || tip_content(text.clone(), text_size)),
+            Tip::new(text.clone(), move || tip_content(text.clone())),
             widget::tooltip::Position::Bottom,
         ),
         None => space.into(),
     }
 }
 
-fn keyboard_help<M: 'static>(id: Id, text: String, text_size: f32) -> Element<'static, M> {
-    let content = household_layout::child(move |_| tip_content(text.clone(), text_size))
+fn keyboard_help<M: 'static>(id: Id, text: String) -> Element<'static, M> {
+    let content = household_layout::child(move |_| tip_content(text.clone()))
         .minimum_width(|_, preferred| preferred.width.min(TEXT_MIN_WIDTH));
     hover_box_owned(
-        Owner::Legacy,
+        Owner::WindowIfAny,
         id,
         widget::Space::new().into(),
         content,
@@ -141,12 +141,18 @@ fn keyboard_help<M: 'static>(id: Id, text: String, text_size: f32) -> Element<'s
 struct Control<M> {
     model: SingleSelectModel,
     icons: Vec<(Entity, Icon)>,
+    /// The size the icons have now, which the toolkit draws them at. It is
+    /// the bar's own and not the tree's, since a bar can be built when text
+    /// is set in one size and first given a tree when it is set in another.
+    icon_size: u16,
     tips: Vec<Element<'static, M>>,
     disabled_reasons: String,
     keyboard_help: Element<'static, M>,
-    part_width: f32,
-    text_size: f32,
-    icon_minimum_width: f32,
+    /// The labels, of which the widest sets what a part prefers
+    labels: Vec<String>,
+    /// The width of a part its caller gave, for bars that are to match
+    given_part_width: Option<f32>,
+    has_icon_slot: bool,
     inset: u16,
     gap: u16,
     can_activate: bool,
@@ -159,30 +165,24 @@ impl<M: Clone + 'static> Control<M> {
         selected: Option<usize>,
         part_width: Option<f32>,
         reserve_icon: bool,
-        text_size: f32,
     ) -> Self {
         let part_width = part_width.filter(|width| width.is_finite() && *width >= 0.0);
-        let text_size = valid_text_size(text_size);
-        let spacing = theme::spacing();
-        let inset = spacing.space_s;
-        let gap = spacing.space_xxs;
+        // The toolkit's segmented button takes its parts' padding and the
+        // gap between an icon and its text in whole pixels
+        let inset = SPACE_S as u16;
+        let gap = SPACE_XXS as u16;
         let has_icon_slot = reserve_icon || choices.iter().any(|choice| choice.icon.is_some());
-        let preferred_width = choices
-            .iter()
-            .map(|choice| preferred_part_width(&choice.label, has_icon_slot, text_size))
-            .fold(0.0, f32::max);
-        let empty_icon = reserve_icon
-            .then(|| icon::icon(icon::from_raster_pixels(1, 1, &[0, 0, 0, 0][..])).size(ICON_SIZE));
+        let labels = choices.iter().map(|choice| choice.label.clone()).collect();
+        let empty_icon =
+            reserve_icon.then(|| icon::icon(icon::from_raster_pixels(1, 1, &[0, 0, 0, 0][..])));
+        let icon_size = LABEL.letter_sized();
         let mut model = SingleSelectModel::default();
         let mut tips = Vec::with_capacity(choices.len());
         let mut icons = Vec::new();
         let mut disabled_reasons = Vec::new();
         let mut can_activate = false;
         for (index, choice) in choices.into_iter().enumerate() {
-            let icon = choice
-                .icon
-                .map(|icon| icon.size(ICON_SIZE))
-                .or_else(|| empty_icon.clone());
+            let icon = choice.icon.or_else(|| empty_icon.clone());
             let enabled = choice.message.is_some();
             if !enabled && let Some(reason) = &choice.tip {
                 disabled_reasons.push(format!("{}\n{reason}", choice.label));
@@ -190,6 +190,7 @@ impl<M: Clone + 'static> Control<M> {
             // Insertion order gives each index the same native entity on rebuild.
             let id = model.insert().text(choice.label).id();
             if let Some(icon) = icon {
+                let icon = icon.size(icon_size);
                 model.icon_set(id, icon.clone());
                 icons.push((id, icon));
             }
@@ -201,24 +202,100 @@ impl<M: Clone + 'static> Control<M> {
             if selected == Some(index) {
                 model.activate(id);
             }
-            tips.push(tip_target(choice.tip, text_size));
+            tips.push(tip_target(choice.tip));
         }
         Self {
             model,
             icons,
+            icon_size,
             tips,
             disabled_reasons: disabled_reasons.join("\n\n"),
             keyboard_help: widget::Space::new().into(),
-            part_width: part_width.unwrap_or_else(|| preferred_width.ceil()),
-            text_size,
-            // Adding the icon slots must leave every label readable in full.
-            icon_minimum_width: preferred_width,
+            labels,
+            given_part_width: part_width,
+            has_icon_slot,
             inset,
             gap,
             can_activate,
             icons_fit: true,
         }
     }
+
+    /// Gives the icons the size that is letter-sized beside a label as text
+    /// is set now, if the bar was built, or last sized them, when that was
+    /// another.
+    fn size_icons(&mut self) {
+        let size = LABEL.letter_sized();
+        if self.icon_size == size {
+            return;
+        }
+        self.icon_size = size;
+        for (entity, icon) in &mut self.icons {
+            *icon = icon.clone().size(size);
+            if self.icons_fit {
+                self.model.icon_set(*entity, icon.clone());
+            }
+        }
+    }
+
+    /// What a part needs to show the widest label whole, as text is set
+    /// now. Adding the icon slots must leave every label readable in full,
+    /// so the icons are shown only in a part at least this wide.
+    fn widest_part(&self) -> f32 {
+        self.labels
+            .iter()
+            .map(|label| preferred_part_width(label, self.has_icon_slot))
+            .fold(0.0, f32::max)
+    }
+
+    /// Brings the bar to how text is set now: its icons, whose size the bar
+    /// knows, and the labels the toolkit has shaped, which are in `tree`
+    /// with the number of what text was set in when they were shaped. This
+    /// is asked when the bar is shown to the tree and again when it is laid
+    /// out, since a bar that is kept (by the toolkit's `lazy`) is laid out
+    /// without being shown to the tree. So nothing of type that a bar is
+    /// built with outlasts a change, but one number that is not its own: a
+    /// `part_width` its caller gave is the caller's, and stays what it was
+    /// until the caller gives another. A caller that measured it
+    /// ([`preferred_part_width`]) measures it again.
+    fn settle(&mut self, tree: &mut Tree) {
+        self.size_icons();
+        let now = in_force();
+        let set_in = tree.state.downcast_mut::<u64>();
+        if *set_in == now {
+            return;
+        }
+        *set_in = now;
+        // The toolkit keeps a paragraph of each label in its state and
+        // shapes it again only when the label or its font is another: not
+        // when the size or the line is, which is what changes with the
+        // interface size. Its state also holds the keyboard focus and the
+        // part that has it, and gives no way to remake the paragraphs
+        // alone. So the bar is first shown to that state in a font it is
+        // not drawn in, and then (by the caller) as it is: each label's
+        // font is another both times, and each paragraph is shaped twice,
+        // the second time as it is drawn now. Nothing else of the state is
+        // touched, so the focus stays where it was.
+        //
+        // This works round the toolkit and leans on what it keeps its
+        // paragraphs under. It lasts, with `undrawn_font`, until this
+        // control is the kit's own on iced and shapes its labels itself;
+        // nothing is to be changed in the toolkit for it, and nothing else
+        // is to be built on it. Should a move of the libcosmic pin bring a
+        // toolkit that shapes them again,
+        // `the_toolkit_keeps_a_labels_paragraph_through_a_change_of_size`
+        // fails, and the work-round can go sooner.
+        let Some(native_tree) = tree.children.first_mut() else {
+            return;
+        };
+        let other = undrawn_font();
+        self.native(Some(native_tree), f32::INFINITY)
+            .font_active(other)
+            .font_hovered(other)
+            .font_inactive(other)
+            .diff(native_tree);
+    }
+
     fn native(
         &self,
         tree: Option<&Tree>,
@@ -230,13 +307,16 @@ impl<M: Clone + 'static> Control<M> {
         let mut control = widget::segmented_control::horizontal(&self.model)
             .width(Length::Fill)
             // The parts, inside the bar's outline
-            .button_height(HEIGHT - 2 * OUTLINE as u16)
+            .button_height((toggle_height() - 2.0 * OUTLINE) as u16)
             .minimum_button_width(0)
             .button_alignment(Alignment::Start)
             .button_padding([inset, 0, inset, 0])
             .button_spacing(self.gap)
-            .font_active(cosmic::font::semibold())
-            .font_size(self.text_size)
+            .font_active(CHOSEN.font())
+            .font_hovered(LABEL.font())
+            .font_inactive(LABEL.font())
+            .font_size(LABEL.size())
+            .line_height(LABEL.line_height())
             .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
             // Paint separators inside the allocated width. Native horizontal
             // dividers add a pixel to each stride after dividing the width.
@@ -275,7 +355,7 @@ impl<M: Clone + 'static> Control<M> {
     }
 
     fn fit_icons(&mut self, segment_width: f32) {
-        let fits = segment_width >= self.icon_minimum_width;
+        let fits = segment_width >= self.widest_part();
         if self.icons_fit != fits {
             self.icons_fit = fits;
             for (entity, icon) in &self.icons {
@@ -289,13 +369,20 @@ impl<M: Clone + 'static> Control<M> {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::indexing_slicing,
+        reason = "the segmented control as the kit's own"
+    )
+)]
 impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Self>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(self.text_size)
+        tree::State::new(in_force())
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -314,21 +401,15 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
     }
 
     fn diff(&mut self, tree: &mut Tree) {
+        self.settle(tree);
         let native_tree = &mut tree.children[0];
-        let mut native = self.native(Some(native_tree), f32::INFINITY);
-        let old_size = tree.state.downcast_mut::<f32>();
-        if *old_size != self.text_size {
-            // The native paragraph cache keys on label and font. Recreate
-            // its state when the size changes so unchanged labels reshape.
-            *native_tree = Tree::new(&native as &dyn Widget<Entity, Theme, Renderer>);
-            *old_size = self.text_size;
-        }
-        native.diff(native_tree);
+        self.native(Some(native_tree), f32::INFINITY)
+            .diff(native_tree);
         tree.children[1].diff_children(&mut self.tips);
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Shrink, Length::Fixed(f32::from(HEIGHT)))
+        Size::new(Length::Shrink, Length::Fixed(toggle_height()))
     }
 
     fn layout(
@@ -337,17 +418,23 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        self.settle(tree);
         let count = self.model.len() as f32;
-        let height = f32::from(HEIGHT);
-        let preferred = Size::new((self.part_width * count).min(f32::MAX), height);
+        let part_width = self.given_part_width.unwrap_or_else(|| self.widest_part());
+        // What the bar prefers is its parts and the outline at both ends:
+        // the parts stand inside the outline, so a bar that preferred the
+        // parts alone would give each a little less than its label needs
+        let preferred = Size::new(
+            (part_width * count + 2.0 * OUTLINE).min(f32::MAX),
+            toggle_height(),
+        );
         let size = limits.resolve(Length::Shrink, self.size().height, preferred);
-        self.fit_icons(size.width / count);
-
-        // The parts inside the outline, which takes no room of the bar's
         let inner = Size::new(
             (size.width - 2.0 * OUTLINE).max(0.0),
             (size.height - 2.0 * OUTLINE).max(0.0),
         );
+        self.fit_icons(inner.width / count);
+
         let native_tree = &mut tree.children[0];
         let mut native = self.native(Some(native_tree), inner.width);
         native.diff(native_tree);
@@ -392,7 +479,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Control<M> {
         if !self.disabled_reasons.is_empty()
             && let Some(id) = native_tree.id.clone()
         {
-            self.keyboard_help = keyboard_help(id, self.disabled_reasons.clone(), self.text_size);
+            self.keyboard_help = keyboard_help(id, self.disabled_reasons.clone());
         }
         tree.children[2].diff(self.keyboard_help.as_widget_mut());
         layout::Node::with_children(size, children)

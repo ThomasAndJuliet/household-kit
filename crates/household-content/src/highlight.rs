@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 pub use household_highlight::Class;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
@@ -62,6 +62,13 @@ static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_ne
 pub type Lines = Arc<Vec<Vec<(Range<usize>, Class)>>>;
 
 static CACHE: LazyLock<Mutex<HashMap<u64, Lines>>> = LazyLock::new(Default::default);
+
+/// The cache, held. A thread that panicked while it held it leaves the lock
+/// poisoned and the cache as sound as before: each entry is put in whole,
+/// and one that was not put in is parsed again. So it is taken as it is
+fn cache() -> MutexGuard<'static, HashMap<u64, Lines>> {
+    CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// How many times code has been parsed, for tests of the cache (here and
 /// in the apps)
@@ -208,13 +215,14 @@ fn class_of(stack: &ScopeStack) -> Option<Class> {
             .filter_map(|(s, c)| Some((Scope::new(s).ok()?, *c)))
             .collect()
     });
-    static PLAIN: LazyLock<Scope> =
-        LazyLock::new(|| Scope::new(household_highlight::PLAIN_SCOPE).expect("a scope"));
+    // `None` if it were no scope: nothing is then kept plain by it
+    static PLAIN: LazyLock<Option<Scope>> =
+        LazyLock::new(|| Scope::new(household_highlight::PLAIN_SCOPE).ok());
     for scope in stack.as_slice().iter().rev() {
         for (prefix, class) in PREFIXES.iter() {
             if prefix.is_prefix_of(*scope) {
                 // An operator is barely a keyword: left plain
-                if PLAIN.is_prefix_of(*scope) {
+                if PLAIN.is_some_and(|plain| plain.is_prefix_of(*scope)) {
                     return None;
                 }
                 return Some(*class);
@@ -232,15 +240,15 @@ pub fn lines(code: &str, lang: &str) -> Lines {
         (code, lang).hash(&mut hasher);
         hasher.finish()
     };
-    if let Some(found) = CACHE.lock().unwrap().get(&key) {
+    if let Some(found) = cache().get(&key) {
         return found.clone();
     }
     let lines = Arc::new(syntax(lang).map_or_else(Vec::new, |syntax| parse(code, syntax)));
-    let mut cache = CACHE.lock().unwrap();
-    if cache.len() > 2048 {
-        cache.clear();
+    let mut kept = cache();
+    if kept.len() > 2048 {
+        kept.clear();
     }
-    cache.insert(key, lines.clone());
+    kept.insert(key, lines.clone());
     lines
 }
 
@@ -303,6 +311,31 @@ mod tests {
             .iter()
             .find(|(r, _)| r.start <= col && col < r.end)
             .map(|(_, c)| *c)
+    }
+
+    /// A thread that panics while it holds the cache takes nothing from the
+    /// others: the code is coloured as before, and still from the cache
+    #[test]
+    fn a_poisoned_cache_still_colours() {
+        let code = "fn poisoned() {}\n";
+        let before = lines(code, "rust");
+        std::thread::spawn(|| {
+            let _held = cache();
+            panic!("while the cache is held");
+        })
+        .join()
+        .unwrap_err();
+        assert!(CACHE.is_poisoned());
+        assert_eq!(class_at(code, "rust", "fn"), Some(Class::Keyword));
+        // The very lines, not the same ones parsed again
+        assert!(Arc::ptr_eq(&lines(code, "rust"), &before));
+    }
+
+    /// The scope kept plain is one syntect reads: were it not, operators
+    /// would be coloured as keywords
+    #[test]
+    fn the_plain_scope_is_a_scope() {
+        assert!(Scope::new(household_highlight::PLAIN_SCOPE).is_ok());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The formula box: LaTeX set by RaTeX in a role's type, in a line of text
+//! The formula box: LaTeX set by RaTeX in a style's type, in a line of text
 //! (its width and its baseline) or as a display block (centred in its
 //! width, made smaller to fit it). Formulas are drawn on whole pixels
 //! ([`super::on_pixels`]). One that can't be set shows its source, in the
@@ -18,33 +18,33 @@ use cosmic::iced::{Length, Point, Vector};
 use cosmic::{Element, Theme};
 use cosmic_text::Wrap;
 
-/// A formula in a text role
+/// A formula beside text of a style
 #[derive(Clone, Debug)]
 pub struct Formula<'a> {
     latex: Cow<'a, str>,
     display: bool,
-    role: TextRole,
+    style: TextStyle,
     width: Length,
 }
 
-/// `latex` set in a line of `role`'s text: as wide as it is, with its
+/// `latex` set in a line of `style`'s text: as wide as it is, with its
 /// baseline
-pub fn formula<'a>(latex: impl Into<Cow<'a, str>>, role: TextRole) -> Formula<'a> {
+pub fn formula<'a>(latex: impl Into<Cow<'a, str>>, style: TextStyle) -> Formula<'a> {
     Formula {
         latex: latex.into(),
         display: false,
-        role,
+        style,
         width: Length::Shrink,
     }
 }
 
-/// `latex` set as display maths beside `role`'s text: its box fills the
+/// `latex` set as display maths beside `style`'s text: its box fills the
 /// width it is given, the formula centred in it and made smaller to fit
-pub fn display_formula<'a>(latex: impl Into<Cow<'a, str>>, role: TextRole) -> Formula<'a> {
+pub fn display_formula<'a>(latex: impl Into<Cow<'a, str>>, style: TextStyle) -> Formula<'a> {
     Formula {
         latex: latex.into(),
         display: true,
-        role,
+        style,
         width: Length::Fill,
     }
 }
@@ -58,7 +58,7 @@ pub struct FormulaMetrics {
     pub drawn: Rectangle,
     /// From the top of its box
     pub baseline: f32,
-    /// Its size against the size it is set at in this role (below 1 when
+    /// Its size against the size it is set at in this style (below 1 when
     /// made smaller to fit)
     pub scale: f32,
     /// It could not be set: its source is shown
@@ -97,18 +97,18 @@ impl<'a> Formula<'a> {
         (
             &*self.latex,
             self.display,
-            self.role,
+            self.style,
             width.map(f32::to_bits),
         )
             .hash(&mut hasher);
         shaping_key(&mut hasher);
         let key = hasher.finish();
-        LAID.with(|cache| cache.borrow_mut().get_or(key, || self.lay(width)))
+        kept_or_made(&LAID, key, || self.lay(width))
     }
 
     fn lay(&self, width: Option<f32>) -> Laid {
-        let ty = self.role.typography();
-        let size = ty.size * style().maths.scale;
+        let ty = self.style;
+        let size = ty.size() * style().maths.scale;
         let mut scale = 1.0;
         let mut set = set(&self.latex, self.display, size);
         // A display formula wider than its box: smaller, in quarter pixels,
@@ -154,8 +154,8 @@ impl<'a> Formula<'a> {
                 }
             }
             Err(_) => {
-                let mono = attrs(cosmic::font::mono()).color(to_color(error_color()));
-                let code_size = style().inline_code_size(ty.size);
+                let mono = attrs(TextStyle::Monospace.font()).color(to_color(error_color()));
+                let code_size = style().inline_code_size(ty.size());
                 let spans = [(0..self.latex.len(), mono.clone())];
                 let wrap = if self.display {
                     Wrap::WordOrGlyph
@@ -166,12 +166,12 @@ impl<'a> Formula<'a> {
                     &self.latex,
                     &spans,
                     &mono,
-                    Metrics::new(code_size, ty.line),
+                    Metrics::new(code_size, ty.line()),
                     if self.display { width } else { None },
                     wrap,
                 );
                 let mut drawn = Size::ZERO;
-                let mut baseline = ty.line / 2.0;
+                let mut baseline = ty.line() / 2.0;
                 for (i, run) in buffer.layout_runs().enumerate() {
                     if i == 0 {
                         baseline = run.line_y;

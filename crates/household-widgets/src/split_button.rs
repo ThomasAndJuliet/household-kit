@@ -12,15 +12,15 @@
 //! it **draws nothing a [`Button`] of the same look does not**, except the
 //! divider and the chevron: no colour, fill, border or radius of its own.
 //!
-//! - **The action part** is the ordinary button's box: `space_l` tall, the
-//!   label (and an optional leading icon) with `space_s` at each side, the
+//! - **The action part** is the ordinary button's box: a control high, the
+//!   label (and an optional leading icon) with `SPACE_S` at each side, the
 //!   look's type and label colours, the pill's outer end (`radius_xl`) and
 //!   a square end at the divider.
-//! - **The menu part** is a `space_l` square holding a chevron in the look's
+//! - **The menu part** is a control-high square holding a chevron in the look's
 //!   label colour, rounded at the outer end and square at the divider.
 //! - **The divider** is always shown. Primary (and Destructive): a thin
 //!   (1 px) line in the on-fill colour, inset from the top and bottom by half
-//!   of `space_xs` (6 px at standard density). Secondary: its 2 px border
+//!   of `SPACE_XS` (6 px). Secondary: its 2 px border
 //!   colour, the full height, so it joins the outline. Tertiary (and the
 //!   other unboxed looks): a short 1 px line in the muted text tone (the
 //!   page's text mixed towards the page, as a disabled label is), inset as
@@ -41,7 +41,7 @@
 //!   pressed ([`Button::shown_as`]); no new fill.
 //! - **Width:** the parent's. By default the button is as wide as the label
 //!   needs and the square; [`SplitButton::width`] with `Length::Fill` makes
-//!   the action part fill, and the menu square stays `space_l`.
+//!   the action part fill, and the menu part stays a square.
 //! - **Looks:** Primary, Secondary, Tertiary, Destructive,
 //!   TertiaryDestructive and Plain. Icon is drawn as Plain.
 //!
@@ -134,7 +134,7 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> SplitButton<'a, M, R> {
         self
     }
 
-    /// A 16 px icon before the label
+    /// An action icon before the label
     pub fn leading_icon(mut self, icon: impl Into<widget::icon::Handle>) -> Self {
         self.leading = Some(icon.into());
         self
@@ -147,7 +147,7 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> SplitButton<'a, M, R> {
     }
 
     /// The button's width: `Length::Fill` makes the action part fill and the
-    /// menu part stays the `space_l` square
+    /// menu part stays the control-high square
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -178,17 +178,9 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
         if let Some(tip) = split.tip {
             action = action.tooltip(tip, Position::Bottom);
         }
-        let name = split.opener_name;
-        let words = name.clone();
-        let tip = Tip::new(name.clone(), move || widget::text(words.clone()).into());
-        let menu: Element<'a, Toggle> = Button::new(look, name)
-            .compact(true)
-            .leading_icon(widget::icon::from_name("pan-down-symbolic").handle())
-            .joined(true)
+        let menu: Element<'a, Toggle> = menu_part(look, split.opener_name)
             .shown_as(shown)
             .corners(part_corners(1, 2, radius))
-            .tooltip(tip, Position::Bottom)
-            .on_press(Toggle)
             .into();
         let menu = crate::window::trigger(
             split.id.clone(),
@@ -202,6 +194,17 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
             parts: [action.into(), menu],
         })
     }
+}
+
+/// The menu part: the compact square with the chevron, named `name`, which
+/// is its tooltip, in words alone
+fn menu_part<'a>(look: ButtonLook, name: String) -> Button<'a, Toggle> {
+    Button::new(look, name.clone())
+        .compact(true)
+        .leading_icon(widget::icon::from_name("pan-down-symbolic").handle())
+        .joined(true)
+        .tooltip(Tip::text(name), Position::Bottom)
+        .on_press(Toggle)
 }
 
 /// The two parts side by side and what is drawn over them (see the module's
@@ -294,7 +297,7 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
     fn size(&self) -> Size<Length> {
         Size::new(
             self.parts[0].as_widget().size().width,
-            Length::Fixed(crate::button::button_height()),
+            Length::Fixed(crate::spacing::control_height()),
         )
     }
 
@@ -304,14 +307,19 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let square = crate::button::button_height();
-        let menu = self.parts[1].as_widget_mut().layout(
-            &mut tree.children[1],
+        let [action, menu] = &mut self.parts;
+        // Children that are not the two parts' were not made for this button
+        let [action_tree, menu_tree] = tree.children.as_mut_slice() else {
+            return layout::Node::new(Size::ZERO);
+        };
+        let square = crate::spacing::control_height();
+        let menu = menu.as_widget_mut().layout(
+            menu_tree,
             renderer,
             &layout::Limits::new(Size::new(square, square), Size::new(square, square)),
         );
-        let action = self.parts[0].as_widget_mut().layout(
-            &mut tree.children[0],
+        let action = action.as_widget_mut().layout(
+            action_tree,
             renderer,
             &limits.shrink(Size::new(square, 0.0)),
         );
@@ -491,7 +499,6 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
         let secondary = crate::button::paint(look, false, None, State::Rest, theme)
             .border
             .is_some();
-        let space = theme.cosmic().spacing;
         // Secondary's outline, each part's in its own state's colour (a
         // disabled action fades as a button's border does)
         if secondary {
@@ -533,12 +540,9 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
             let colour = if let Some(on) = rest.text.filter(|_| look.filled()) {
                 on
             } else {
-                crate::button::fade(
-                    theme.cosmic().on_bg_color().into(),
-                    crate::look::page(theme),
-                )
+                crate::look::disabled_text(theme)
             };
-            (colour, 1.0, f32::from(space.space_xs) / 2.0)
+            (colour, 1.0, crate::spacing::SPACE_XS / 2.0)
         };
         let join = menu.x;
         renderer.fill_quad(

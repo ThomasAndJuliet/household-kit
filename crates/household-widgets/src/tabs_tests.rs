@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::widget::operation::Focusable;
 use cosmic::iced::{Point, keyboard};
-
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("native renderer")
-}
 
 fn model() -> Model {
     Model::new(
@@ -47,12 +44,136 @@ fn laid_out<'a>(
     (element, tree, node)
 }
 
+/// Every tab's label is in the `InterfaceEmphasised` style, current or not
+/// (the library's fixed-section navigation), at every interface size: two
+/// tabs differ in width by what their labels differ by in that style. And
+/// a tab's icon is letter-sized beside it: a tab of an icon alone is 2
+/// wider at each size up. The bars are measured in fresh trees: tabs on
+/// screen through a change of size are another matter (the module's
+/// description).
+#[test]
+fn a_bar_laid_out_afresh_has_the_modules_labels_and_icons_at_every_interface_size() {
+    use crate::text_style::TextStyle;
+    let renderer = renderer();
+    let model = model();
+    let mut icons = Vec::new();
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let full = model.ranges(false, &renderer);
+        let width = |tab: usize| full[tab].1 - full[tab].0;
+        let label = |tab: usize| TextStyle::InterfaceEmphasised.width_of(&model.items[tab].label);
+        // The first is the current tab, the others are not
+        for (a, b) in [(0, 1), (1, 2), (2, 3)] {
+            assert!(
+                ((width(a) - width(b)) - (label(a) - label(b))).abs() < 0.01,
+                "{size:?}: tabs {a} and {b} are {} and {} wide, their labels {} and {}",
+                width(a),
+                width(b),
+                label(a),
+                label(b)
+            );
+        }
+        let compact = model.ranges(true, &renderer);
+        icons.push(compact[1].1 - compact[1].0);
+    }
+    assert_eq!(
+        [icons[1] - icons[0], icons[2] - icons[1]],
+        [2.0, 2.0],
+        "{icons:?}"
+    );
+}
+
+/// The icon that is drawn in the compact bar is letter-sized beside the
+/// current tab's label, 16, 18 and 20 across: a black square for an icon, of
+/// a tab that is not current and so has no words, read from the picture
+#[test]
+fn the_icon_drawn_in_the_compact_bar_is_letter_sized() {
+    use cosmic::iced::Color;
+    use cosmic::iced::advanced::renderer::{Headless, Style};
+    const BLACK: [u8; 16] = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+    let page = Size::new(480.0, 60.0);
+    for (size, across) in crate::view::InterfaceSize::ALL
+        .into_iter()
+        .zip([16, 18, 20])
+    {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let mut renderer = renderer();
+        let tab = |label: &str| Tab {
+            label: label.into(),
+            icon: widget::icon::from_raster_pixels(2, 2, &BLACK[..]),
+        };
+        let model = Model::new(vec![tab("Current"), tab("Other")], 0);
+        let (element, tree, node) = laid_out(
+            strip(&model, Overflow::Dropdown, index),
+            Level::Strong,
+            &renderer,
+            page.width,
+            Tree::empty(),
+        );
+        element.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &Theme::light(),
+            &Style::default(),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &Rectangle::with_size(page),
+        );
+        let picture = renderer.screenshot(
+            Size::new(page.width as u32, page.height as u32),
+            1.0,
+            Color::WHITE,
+        );
+        // The second tab's black is its square alone. Read across the
+        // middle row of the bar, which the square is centred on
+        let (start, end) = model.ranges(true, &renderer)[1];
+        let row = (node.size().height / 2.0) as usize * page.width as usize;
+        let black = (start as usize..end as usize)
+            .filter(|x| {
+                picture[(row + x) * 4..][..3]
+                    .iter()
+                    .all(|&channel| channel < 96)
+            })
+            .count();
+        assert_eq!(black, across, "{size:?}");
+    }
+}
+
+/// A model is made once and kept, and its compact bar holds the icons at
+/// a size: kept through a change of the interface size and then laid out in a
+/// fresh tree, the compact bar is as wide as that of a model made at the new
+/// size. The tree is what a bar on screen keeps, and it is not part of this.
+#[test]
+fn a_kept_model_laid_out_afresh_at_a_new_size_is_as_wide_as_a_new_one() {
+    use crate::view::InterfaceSize;
+    let renderer = renderer();
+    let compact = |model: &Model| {
+        strip(model, Overflow::Dropdown, index)
+            .query(Level::Strong, &renderer)
+            .preferred
+            .width
+    };
+    let kept = model();
+    let at_fourteen = {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
+        compact(&kept)
+    };
+    let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
+    let made = compact(&model());
+    assert!(made > at_fourteen);
+    assert_eq!(compact(&kept), made);
+}
+
 #[test]
 fn intrinsic_native_sizes_and_viewport_minima_follow_policy_and_font() {
     let renderer = renderer();
     let mut previous: Option<(f32, f32)> = None;
-    for font_size in [14.0, 22.0] {
-        let model = model().font_size(font_size).button_height(48);
+    for size in [
+        crate::view::InterfaceSize::Fourteen,
+        crate::view::InterfaceSize::Eighteen,
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let model = model().button_height(48);
         let dropdown = strip(&model, Overflow::Dropdown, index);
         let full = dropdown.query(Level::Preferred, &renderer);
         let mild = dropdown.query(Level::Mild, &renderer);
@@ -152,7 +273,7 @@ fn compact_inactive_hover_keeps_its_full_name_in_the_native_tooltip() {
     // Native tooltip overlays implement layout/draw, but no Operation traversal.
     // Compare the actual overlay geometry with the full-name native bubble.
     let expected = measure_element::<usize>(
-        || crate::tip_bubble(widget::text(model.items[2].label.clone())).into(),
+        || crate::tip_bubble(crate::tooltip::tip_words(model.items[2].label.clone())).into(),
         &renderer,
     );
     assert!(
@@ -194,8 +315,12 @@ impl Operation for ScrollPosition {
 #[test]
 fn scrolling_tabs_reserve_a_separate_scrollbar_lane() {
     let renderer = renderer();
-    for (height, font) in [(32, 14.0), (48, 22.0)] {
-        let model = model().button_height(height).font_size(font);
+    for (height, size) in [
+        (32, crate::view::InterfaceSize::Fourteen),
+        (48, crate::view::InterfaceSize::Eighteen),
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let model = model().button_height(height);
         let component = strip(
             &model,
             Overflow::Scroll {
@@ -227,7 +352,7 @@ fn scrolling_tabs_reserve_a_separate_scrollbar_lane() {
 #[test]
 fn selecting_the_last_tab_reveals_it_without_equating_viewport_and_content() {
     let renderer = renderer();
-    let mut model = model().font_size(20.0).button_height(48);
+    let mut model = model().button_height(48);
     let policy = Overflow::Scroll {
         minimum_viewport: 100.0,
     };
@@ -240,10 +365,11 @@ fn selecting_the_last_tab_reveals_it_without_equating_viewport_and_content() {
     );
     model.select(3);
     assert_eq!(model.full.active(), model.full_ids[3]);
-    assert_eq!(model.compact.active(), model.compact_ids[3]);
-    assert!(model.compact.text(model.compact_ids[0]).is_none());
+    let compact = model.compact();
+    assert_eq!(compact.model.active(), compact.ids[3]);
+    assert!(compact.model.text(compact.ids[0]).is_none());
     assert_eq!(
-        model.compact.text(model.compact_ids[3]),
+        compact.model.text(compact.ids[3]),
         Some(model.items[3].label.as_str())
     );
     let (mut element, mut tree, node) = laid_out(
@@ -357,11 +483,9 @@ fn native_tab_keyboard_activation_reaches_the_same_index_callback() {
     assert_eq!(messages, vec![0]);
 }
 
-/// The gap between a tab's icon and text is `space_xxs`: 8 at Standard and
-/// 4 at Compact
+/// The gap between a tab's icon and text is the tab kind's, `SPACE_XXS`,
+/// in the whole pixels the toolkit's tab bar takes
 #[test]
-fn the_icon_text_gap_follows_the_density() {
-    use cosmic::cosmic_theme::{Density, Spacing};
-    assert_eq!(icon_text_gap(&Spacing::default()), 8);
-    assert_eq!(icon_text_gap(&Spacing::from(Density::Compact)), 4);
+fn the_icon_text_gap_is_the_tab_kinds() {
+    assert_eq!(icon_text_gap(), 8);
 }

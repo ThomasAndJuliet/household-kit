@@ -10,6 +10,7 @@
 //! follow `text_box_tests.rs`'s; the widget is driven through a real
 //! `UserInterface`, and what is drawn is read from iced's headless renderer.
 
+use crate::test_renderer::renderer;
 use std::sync::Arc;
 
 use cosmic::cosmic_theme::{ThemeBuilder, palette::Srgb as Palette};
@@ -436,8 +437,15 @@ fn a_field_at_fault_keeps_the_light_fill_and_one_error_border() {
             for state in ["rest", "hovered", "focused"] {
                 let mut window = Window::new();
                 let mut libcosmic = Window::new();
+                // libcosmic's own input in error, in the box a field has (a
+                // control high, so that the two borders are the same pixels)
                 let input = || {
                     widget::text_input("", "one")
+                        .padding([
+                            crate::spacing::control_line_inset(),
+                            crate::spacing::SPACE_XS,
+                        ])
+                        .line_height(crate::text_style::TextStyle::Interface.line_height())
                         .on_input(|_| Message::Submit)
                         .error("")
                 };
@@ -527,7 +535,7 @@ struct Window {
 
 impl Window {
     fn new() -> Self {
-        let renderer = crate::test_fonts::renderer().expect("a headless renderer");
+        let renderer = renderer();
         Self {
             renderer,
             cache: Cache::default(),
@@ -1469,5 +1477,282 @@ fn esc_closing_a_fields_menu_keeps_its_selection() {
         kept.count(tinted) > 100,
         "kept after Esc: {} pixels",
         kept.count(tinted)
+    );
+}
+
+/// A short text box's words are the module's, and a plain one is a control
+/// high: the Interface line and the control's room about it, at every
+/// interface size (32, 34, 36), as a password shown plain is
+#[test]
+fn a_plain_field_is_a_control_high() {
+    let mut window = Window::new();
+    let short: ShortTextBox = ShortTextBox::starting_with("words");
+    let password = PasswordBox::new();
+    use crate::view::InterfaceSize;
+    for (size, control) in [
+        (InterfaceSize::Fourteen, 32.0),
+        (InterfaceSize::Sixteen, 34.0),
+        (InterfaceSize::Eighteen, 36.0),
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        assert_eq!(crate::spacing::control_height(), control);
+        assert_eq!(window.size_of(field(&short)).height, control, "{size:?}");
+        assert_eq!(
+            window.size_of(shown_password(&password)).height,
+            control,
+            "{size:?}"
+        );
+    }
+}
+
+/// The toolkit places the caret and the selection from a paragraph it keeps
+/// in the input's state, shaped when the words last changed. A box kept
+/// through a change of the interface size is told its paragraph is stale,
+/// so a selection made at 14 covers the words as they are drawn at 18:
+/// as wide as one made in a box that was built at 18
+#[test]
+fn a_selection_kept_through_a_change_of_size_covers_the_words_as_drawn() {
+    use crate::view::InterfaceSize;
+    let theme = theme();
+    let accent = rgb8(theme.cosmic().accent_color().into());
+    let short: ShortTextBox = ShortTextBox::starting_with("hello world");
+    let select = [press("a", Code::KeyA, Modifiers::CTRL)];
+    // How much of the box is the selection: the accent in its rows (36 at
+    // the largest size), the letters drawn over it left out
+    let width = |shot: &Shot| shot.count_in(0..36, accent);
+
+    let mut kept = Window::new();
+    let at_fourteen = {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
+        kept.send(field(&short), &click(IN_FIELD));
+        kept.send(field(&short), &select);
+        width(&kept.shot(field(&short), &theme))
+    };
+    let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
+    let through = width(&kept.shot(field(&short), &theme));
+
+    let mut fresh = Window::new();
+    fresh.send(field(&short), &click(IN_FIELD));
+    fresh.send(field(&short), &select);
+    let built = width(&fresh.shot(field(&short), &theme));
+
+    assert!(at_fourteen > 400, "a selection is drawn: {at_fourteen}");
+    assert!(built > at_fourteen, "the words are wider at 18");
+    assert_eq!(
+        through, built,
+        "the selection kept from 14 ({at_fourteen} pixels there) covers the words at 18"
+    );
+}
+
+/// The input is told that its paragraph is stale only when what text is set
+/// in has changed. Shown to its tree again with nothing changed, a box that
+/// has been laid out leaves the paragraph as it is; shown after a change of
+/// the interface size, it does not.
+#[test]
+fn a_paragraph_is_shaped_again_only_when_text_is_set_otherwise() {
+    use crate::view::InterfaceSize;
+    use cosmic::iced::advanced::{layout, widget::Tree};
+    use cosmic::widget::text_input;
+    /// Whether the toolkit's input in `tree` is to shape its paragraph again
+    fn is_stale(tree: &Tree) -> bool {
+        if tree.tag == cosmic::iced::advanced::widget::tree::Tag::of::<text_input::State>() {
+            return tree.state.downcast_ref::<text_input::State>().dirty;
+        }
+        tree.children.iter().any(is_stale)
+    }
+    let renderer = renderer();
+    let short: ShortTextBox = ShortTextBox::starting_with("hello world");
+    let mut tree = Tree::empty();
+    let show = |tree: &mut Tree| {
+        let mut content: Element<'_, Message> = field(&short).into();
+        tree.diff(content.as_widget_mut());
+        content
+    };
+    let mut content = show(&mut tree);
+    let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, 100.0));
+    let _ = content
+        .as_widget_mut()
+        .layout(&mut tree, &renderer, &limits);
+    assert!(!is_stale(&tree), "laid out, its paragraph is shaped");
+    show(&mut tree);
+    assert!(!is_stale(&tree), "nothing has changed");
+    let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
+    show(&mut tree);
+    assert!(is_stale(&tree), "text is set at another size");
+}
+
+/// The same of a selection kept unfocused, which is drawn from the field's
+/// own copy of the input's state: it too covers the words as drawn
+#[test]
+fn an_unfocused_selection_kept_through_a_change_of_size_covers_the_words() {
+    use crate::view::InterfaceSize;
+    let theme = theme();
+    let short: ShortTextBox = ShortTextBox::starting_with("hello world");
+    let select = [press("a", Code::KeyA, Modifiers::CTRL)];
+    // The selection's tint over the box's own background, in the box's rows
+    let tinted = |shot: &Shot| {
+        let beneath = shot.at(Point::new(300.0, 16.0));
+        shot.count_in(0..36, accent_and_tint(&theme, beneath).1)
+    };
+
+    let mut kept = Window::new();
+    let at_fourteen = {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
+        kept.send(field(&short), &click(IN_FIELD));
+        kept.send(field(&short), &select);
+        kept.send(field(&short), &click(BELOW));
+        tinted(&kept.shot(field(&short), &theme))
+    };
+    let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
+    let through = tinted(&kept.shot(field(&short), &theme));
+
+    let mut fresh = Window::new();
+    fresh.send(field(&short), &click(IN_FIELD));
+    fresh.send(field(&short), &select);
+    fresh.send(field(&short), &click(BELOW));
+    let built = tinted(&fresh.shot(field(&short), &theme));
+
+    assert!(
+        at_fourteen > 400,
+        "a kept selection is drawn: {at_fourteen}"
+    );
+    assert!(built > at_fourteen, "the words are wider at 18");
+    assert_eq!(through, built, "from {at_fourteen} pixels at 14");
+}
+
+/// The search box and the password box are 32 at every interface size:
+/// the toolkit makes them round a 16 px icon with 8 above and below it,
+/// and the kit gives them no height of its own
+#[test]
+fn the_search_and_password_boxes_stay_thirty_two() {
+    let mut window = Window::new();
+    let short: ShortTextBox = ShortTextBox::starting_with("words");
+    let password = PasswordBox::new();
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let search = short_text_box::search(&short, "", Message::Box);
+        assert_eq!(window.size_of(search).height, 32.0, "search at {size:?}");
+        let secure =
+            short_text_box::secure(&password, "", Message::Box, true, Some(Message::Submit));
+        assert_eq!(window.size_of(secure).height, 32.0, "password at {size:?}");
+    }
+}
+
+/// How wide and how tall the selection is with all of `short` selected in
+/// a plain box: the accent inside the box's own border
+fn selection_of_all(short: &ShortTextBox, theme: &Theme) -> (usize, usize) {
+    let accent = rgb8(theme.cosmic().accent_color().into());
+    let mut window = Window::new();
+    window.send(field(short), &click(IN_FIELD));
+    window.send(field(short), &[press("a", Code::KeyA, Modifiers::CTRL)]);
+    let shot = window.shot(field(short), theme);
+    let inside: Vec<(usize, usize)> = (3..crate::spacing::control_height() as usize - 3)
+        .flat_map(|y| (4..WINDOW.width as usize - 4).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let pixel = shot.at(Point::new(x as f32, y as f32));
+            (0..3).all(|i| pixel[i].abs_diff(accent[i]) <= 3)
+        })
+        .collect();
+    let xs = inside.iter().map(|&(x, _)| x);
+    let ys = inside.iter().map(|&(_, y)| y);
+    (
+        xs.clone().max().unwrap_or(0) + 1 - xs.min().unwrap_or(0),
+        ys.clone().max().unwrap_or(0) + 1 - ys.min().unwrap_or(0),
+    )
+}
+
+/// What is typed is in the Interface style at every interface size: all of
+/// it selected, the selection is as wide as the words in that style and as
+/// tall as the style's line. And in the style's font, which is the
+/// interface font of the moment and not the renderer's font of the start:
+/// with the interface font another, the selection is as wide as the words
+/// in that one.
+#[test]
+fn what_is_typed_is_in_the_interface_style() {
+    use crate::text_style::TextStyle;
+    const WORDS: &str = "hello wide world";
+    let theme = theme();
+    let short: ShortTextBox = ShortTextBox::starting_with(WORDS);
+    let holds = |what: &str| {
+        let (wide, tall) = selection_of_all(&short, &theme);
+        let words = TextStyle::Interface.width_of(WORDS);
+        assert!(
+            (wide as f32 - words).abs() <= 1.0,
+            "{what}: the selection is {wide} wide, the words {words}"
+        );
+        assert_eq!(tall as f32, TextStyle::Interface.line(), "{what}");
+        words
+    };
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        holds(&format!("{size:?}"));
+    }
+    let plain = holds("the font of the start");
+    let _font = crate::text_style::tests::WithFont::set(cosmic::iced::Font {
+        weight: cosmic::iced::font::Weight::Bold,
+        ..TextStyle::Interface.font()
+    });
+    let bold = holds("another interface font");
+    assert!(
+        bold > plain + 2.0,
+        "the other font is wider: {bold}, {plain}"
+    );
+}
+
+/// The kinds that are not a plain box are set in the module's type too:
+/// the box in the text it stands in is the Interface line and the
+/// toolkit's own inset, so it grows by the line at each interface size
+#[test]
+fn an_inline_field_follows_the_line() {
+    let mut window = Window::new();
+    let short: ShortTextBox = ShortTextBox::starting_with("words");
+    let inset = 2.0 * crate::spacing::SPACE_XXS;
+    for size in crate::view::InterfaceSize::ALL {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        assert_eq!(
+            window.size_of(shown(&short, "inline")).height,
+            crate::text_style::TextStyle::Interface.line() + inset,
+            "{size:?}"
+        );
+    }
+}
+
+/// A plain box's sides are 12 (the library's Text box card: "12 px side
+/// padding"): what is typed starts where it starts in the toolkit's input
+/// given 12 at its sides, four pixels further in than with the toolkit's
+/// own 8
+#[test]
+fn a_plain_fields_sides_are_twelve() {
+    /// The first column of the box's middle row with ink in it: the first
+    /// that is not the colour just inside the border
+    fn first_ink(shot: &Shot) -> Option<usize> {
+        let fill = shot.at(Point::new(4.0, 16.0));
+        (4..200).find(|&x| {
+            let pixel = shot.at(Point::new(x as f32, 16.0));
+            (0..3).any(|i| pixel[i].abs_diff(fill[i]) > 60)
+        })
+    }
+    let theme = Theme::light();
+    let short: ShortTextBox = ShortTextBox::starting_with("H");
+    let mut password = PasswordBox::new();
+    password.set("H", Caret::End);
+    let toolkit = |side: f32| {
+        widget::text_input("", "H")
+            .padding([crate::spacing::control_line_inset(), side])
+            .size(crate::text_style::TextStyle::Interface.size())
+            .line_height(crate::text_style::TextStyle::Interface.line_height())
+            .font(crate::text_style::TextStyle::Interface.font())
+            .on_input(|_| Message::Submit)
+    };
+    let twelve = first_ink(&Window::new().shot(toolkit(12.0), &theme));
+    let eight = first_ink(&Window::new().shot(toolkit(8.0), &theme));
+    assert_eq!(twelve, eight.map(|x| x + 4), "the picture shows the side");
+    assert_eq!(
+        first_ink(&Window::new().shot(field(&short), &theme)),
+        twelve
+    );
+    assert_eq!(
+        first_ink(&Window::new().shot(shown_password(&password), &theme)),
+        twelve
     );
 }

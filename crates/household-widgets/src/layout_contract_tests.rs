@@ -3,11 +3,8 @@
 // Acceptance tests use the renderer's actual measurements and public contract,
 // rather than the layout engine's internal allocation helpers.
 use super::*;
+use crate::test_renderer::renderer;
 use cosmic::iced::Point;
-
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-}
 
 fn box_at_levels() -> Child<'static, u8> {
     child(|level| {
@@ -525,4 +522,46 @@ fn rejected_named_stage_probe_does_not_steal_focused_state() {
         },
     );
     assert_eq!(messages, vec![7]);
+}
+
+// The fork's store of named widget state is reached one way
+// (`with_named_states`), and that way cannot panic: where something else
+// holds the store, nothing is taken from it, kept in it or changed, and
+// the caller goes on. The fork itself never holds it while it calls a
+// widget, so this test holds it by hand.
+#[test]
+fn the_named_states_are_left_alone_while_something_else_holds_them() {
+    let entry = || (tree::Tag::stateless(), tree::State::None, Vec::new());
+    let kept_len = || with_named_states(|named| named.len());
+    tree::NAMED.with(|store| {
+        let mut held = store.borrow_mut();
+        held.clear();
+        held.insert("kept".into(), entry());
+        // Held: the store is not reached.
+        assert_eq!(kept_len(), None);
+        // Setting the named state aside sets nothing aside and puts
+        // nothing back.
+        drop(isolate_named_state());
+        assert_eq!(held.len(), 1);
+        // A widget kept by a name takes nothing, and has the tree of what
+        // is inside it as its place gives it.
+        let mut keeps = kept::KeepsState::<u8>::new(
+            widget::Space::new().width(10).height(10).into(),
+            "kept".to_owned(),
+        );
+        let mut tree = Tree::new(&keeps as &dyn Widget<u8, Theme, Renderer>);
+        Widget::diff(&mut keeps, &mut tree);
+        assert_eq!((held.len(), tree.children.len()), (1, 1));
+        drop(held);
+
+        // Free: the same three reach it.
+        assert_eq!(kept_len(), Some(1));
+        {
+            let _aside = isolate_named_state();
+            assert_eq!(kept_len(), Some(0));
+        }
+        assert_eq!(kept_len(), Some(1));
+        Widget::diff(&mut keeps, &mut tree);
+        assert_eq!(kept_len(), Some(0));
+    });
 }

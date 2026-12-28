@@ -3,6 +3,7 @@
 //! A text box's history and keys: "This obviously includes the usual
 //! functionality of such a box which includes ctrl + z" (Juliet, 6 Nov).
 
+use crate::test_renderer::renderer;
 use std::sync::Arc;
 
 use cosmic::Element;
@@ -11,10 +12,14 @@ use cosmic::iced::keyboard::key::{Code, Named, NativeCode, Physical};
 use cosmic::iced::keyboard::{self, Key, Modifiers};
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
 use cosmic::iced::{Event, Point, Size, mouse};
-use cosmic::widget::text_editor::{self, Binding, Edit, KeyPress, Motion, Position, Status};
+use cosmic::widget::text_editor::{
+    self, Binding, Cursor, Edit, KeyPress, Motion, Position, Status,
+};
 
 use crate::Undoable;
-use crate::text_box::{Action, Caret, STEPS, TextBox, Turn, history_key, key_binding, shift_click};
+use crate::text_box::{
+    Action, Caret, LineStarts, STEPS, TextBox, Turn, history_key, key_binding, shift_click,
+};
 
 fn typed<P: Clone>(text_box: &mut TextBox<P>, text: &str) {
     for c in text.chars() {
@@ -428,7 +433,7 @@ impl clipboard::Clipboard for Board {
 /// `events` through a focused-or-not box holding `text_box`, in a window
 /// 300 x 60; what it published
 fn through(text_box: &TextBox, events: &[Event], at: Point) -> Vec<Action> {
-    let mut renderer = crate::test_fonts::renderer().expect("a headless renderer");
+    let mut renderer = renderer();
     let element: Element<'_, Action> = shift_click(
         text_editor::text_editor(text_box)
             .on_action(Action::from)
@@ -558,7 +563,7 @@ fn shift_click_quick_after_a_click_still_extends() {
 #[test]
 fn an_extend_acts_only_on_the_click_just_done() {
     let text_box: TextBox = TextBox::starting_with("hello world", Caret::Start);
-    let mut renderer = crate::test_fonts::renderer().expect("a headless renderer");
+    let mut renderer = renderer();
     let element: Element<'_, Action> =
         shift_click(text_editor::text_editor(&text_box), Action::Extend);
     let mut ui = UserInterface::build(
@@ -786,4 +791,62 @@ fn losing_the_focus_keeps_the_selection() {
     text_box.perform(text_editor::Action::SelectAll);
     text_box.perform(text_editor::Action::ClearSelection);
     assert_eq!(text_box.selection().as_deref(), Some("hello world"));
+}
+
+/// Bytes and places in a text name each other, at the ends of its lines and
+/// in an empty text; a line past the last is the last
+#[test]
+fn a_place_in_a_text_and_its_byte_name_each_other() {
+    let starts = LineStarts::of("ab\n\ncde");
+    let places = [(0, 0), (0, 2), (1, 0), (2, 0), (2, 3)];
+    for ((line, column), offset) in places.into_iter().zip([0, 2, 3, 4, 7]) {
+        assert_eq!(starts.offset(at(line, column)), offset);
+        assert_eq!(starts.position(offset), at(line, column));
+    }
+    assert_eq!(starts.offset(at(9, 1)), 5);
+    let empty = LineStarts::of("");
+    assert_eq!((empty.offset(at(0, 0)), empty.position(0)), (0, at(0, 0)));
+    assert_eq!(empty.offset(at(3, 0)), 0);
+}
+
+/// The editor ends a line at a carriage return too, alone or beside a
+/// newline, and keeps it in the text; what it gives as selected has a
+/// newline there. A selection is put back, and extended, as in a text of
+/// newlines
+#[test]
+fn a_selection_is_kept_whatever_ends_the_lines() {
+    for end in ["\n", "\r\n", "\r", "\n\r"] {
+        let text = format!("one{end}two{end}three four");
+        let mut text_box: TextBox = TextBox::new();
+        paste(&mut text_box, &text);
+        assert_eq!(text_box.text(), text, "pasted, {end:?}");
+        assert_eq!(text_box.line_count(), 3, "pasted, {end:?}");
+
+        // A plain selection over the lines' ends, deleted and undone
+        let ends = Cursor {
+            position: at(2, 5),
+            selection: Some(at(0, 1)),
+        };
+        let mut text_box: TextBox = TextBox::starting_with(&text, Caret::At(ends));
+        let selected = text_box.selection();
+        assert_eq!(selected.as_deref(), Some("ne\ntwo\nthree"), "{end:?}");
+        edit(&mut text_box, Edit::Backspace);
+        text_box.perform(Action::Undo);
+        assert_eq!(text_box.text(), text, "undone, {end:?}");
+        assert_eq!(text_box.selection(), selected, "undone, {end:?}");
+
+        // A word selected on the last line, then a Shift+click elsewhere:
+        // extended from where the word begins
+        let inside = Cursor {
+            position: at(2, 8),
+            selection: None,
+        };
+        let mut text_box: TextBox = TextBox::starting_with(&text, Caret::At(inside));
+        text_box.perform(text_editor::Action::SelectWord);
+        assert_eq!(text_box.selection().as_deref(), Some("four"), "{end:?}");
+        text_box.perform(text_editor::Action::Click(Point::ORIGIN));
+        text_box.perform(Action::Extend);
+        let from = text_box.cursor().selection;
+        assert_eq!(from, Some(at(2, 6)), "extended, {end:?}");
+    }
 }

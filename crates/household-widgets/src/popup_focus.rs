@@ -4,10 +4,11 @@
 //! focusable operation. Already-focusable controls such as text inputs retain
 //! their own native contract and do not need this adapter.
 
+use crate::forward::InChild;
 use cosmic::iced::advanced::renderer::Renderer as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Border, Color, Event, Length, Rectangle, Size, Vector, keyboard};
+use cosmic::iced::{Border, Color, Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
 use std::rc::Rc;
 
@@ -113,7 +114,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
     fn state(&self) -> tree::State {
         tree::State::new(State::default())
     }
-    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, mouse_interaction, overlay, drag_destinations);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn operate(
         &mut self,
         tree: &mut Tree,
@@ -134,7 +135,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
         operation.traverse(&mut |operation| {
             self.content
                 .as_widget_mut()
-                .operate(&mut tree.children[0], layout, renderer, operation)
+                .operate_in(&mut tree.children, layout, renderer, operation)
         });
     }
     fn update(
@@ -148,8 +149,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -179,14 +180,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
         if shell.is_event_captured() || !state.focused {
             return;
         }
-        let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
-            return;
-        };
-        if !modifiers.is_empty() {
-            return;
-        }
-        if (matches!(key, keyboard::Key::Named(keyboard::key::Named::Enter))
-            || matches!(key, keyboard::Key::Character(value) if value.as_str() == " "))
+        // A key that is held activates it again at every repeat
+        if crate::keyboard_target::activation(event).is_some()
             && let Some(message) = &self.activate
         {
             shell.publish(message.clone());
@@ -203,8 +198,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
+        self.content.as_widget().draw_in(
+            &tree.children,
             renderer,
             theme,
             style,
@@ -227,17 +222,6 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
                 )
             });
         }
-    }
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
     }
 }
 impl<'a, Message: Clone + 'a> From<Focusable<'a, Message>> for Element<'a, Message> {
@@ -279,16 +263,5 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for StateScope<'a, Messag
     fn state(&self) -> tree::State {
         tree::State::new(ScopeState)
     }
-    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, draw, update, operate, mouse_interaction, overlay, drag_destinations);
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
-    }
+    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, draw, update, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 }

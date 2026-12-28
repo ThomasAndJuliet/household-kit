@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The Settings components: a setting's row and a section of settings, as
+//! parts of a view (`view`).
+//!
+//! A Settings page is sections, each a heading over a card, and a card is
+//! items one under another with a line between them. Most items are a
+//! setting's row: the setting's title, a description under it, and the
+//! control that changes it. An application writes what its settings are
+//! and nothing of how they are laid out:
+//!
+//! ```
+//! use household_widgets::settings::{SettingRow, SettingsSection};
+//! use household_widgets::view::{Label, Part};
+//!
+//! fn appearance<'a, Message: 'a>(theme: Part<'a, Message>, thicken: Part<'a, Message>) -> Part<'a, Message> {
+//!     SettingsSection::new("appearance", "Appearance")
+//!         .rows([
+//!             (
+//!                 "theme",
+//!                 SettingRow::new("Theme", theme).description("Light or dark, or as the system is."),
+//!             ),
+//!             ("thicken-text", SettingRow::new("Thicken text", thicken)),
+//!         ])
+//!         .part("about", Label::new("Version 1.0"))
+//!         .into()
+//! }
+//! ```
+//!
+//! **What the kit decides.** The spaces are the kinds' (`spacing`'s
+//! table): a section is `SettingsSection`, its card `SettingsCard`, and
+//! every item of the card has the card's row kind, `SettingRow`, whose
+//! inset is the same edge for every item, a row or not. The card's tone,
+//! its corners and the lines between its items are the card kind's
+//! surface (`surface`), so no item is a divider and no application styles
+//! a container. A row arranges its label and its control by the room it
+//! is given ([`SettingRow`]).
+//!
+//! **Names.** A section is named by its id, its card is `card`, and each
+//! item is named by its setting, with the name the application gives with
+//! it: `appearance/card/theme`. A name is what a link goes to and what a
+//! specification calls the part. An item's name is also what keeps its
+//! state: a card's items come and go (a filter hides a row, a provider is
+//! added), and an item keeps what is in it, the text being typed or an
+//! open dropdown, because it is matched by its name among the card's
+//! items and not by its place. That is true of every item, a row or not.
+//!
+//! **Not here yet.** The row's other parts (the mark of a changed setting,
+//! the link to the household's shared value, the row's menu),
+//! what a filter reads of an item, a section's icon for the navigation,
+//! and the page with its header, its filter and its navigation.
+
+use crate::spacing::Kind;
+use crate::view::{
+    IntoPart, Label, Leaf, Level, Name, Part, TextStyle, Value, Width, column, frame, line,
+    own_root, row, sideways,
+};
+use cosmic::Element;
+use std::borrow::Cow;
+
+/// Where a setting's row is: what holds it. The specification draws the
+/// row in each place and tells them apart by the property of this name
+/// (`Place=Card`, `Place=Panel`), and each has a row kind of its own in
+/// the table of spaces, which differ by their room at the sides.
+///
+/// A row's holder gives the place: a section gives the card
+/// ([`SettingsSection::rows`]). No application says one, and nothing of
+/// the kit takes one from an application. It is a type of two values, and
+/// not a kind, because a row is in one of these two places and in no
+/// other: a row in a page's kind or a card's would be no row of the
+/// specification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// An item of a section's card.
+    Card,
+    /// A row of a panel, which stands beside the content and has less
+    /// room at its sides.
+    Panel,
+}
+
+impl Place {
+    /// The row kind of this place (`spacing`'s table).
+    pub(crate) fn kind(self) -> Kind {
+        match self {
+            Self::Card => Kind::SettingRow,
+            Self::Panel => Kind::PanelSettingRow,
+        }
+    }
+
+    /// The place the specification calls `name` in its `Place` property;
+    /// none for a name that is no place of a row.
+    #[cfg(test)]
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        match name {
+            "Card" => Some(Self::Card),
+            "Panel" => Some(Self::Panel),
+            _ => None,
+        }
+    }
+}
+
+/// One setting: its title, a description under it where there is one, and
+/// the control that changes it. The control is any part of a view: a
+/// switch, a dropdown, a group of them. A setting whose effect is better
+/// seen than read has a preview too ([`preview`](Self::preview)): a
+/// sample of what it changes.
+///
+/// **It arranges itself by the room it is given**, in the first of these
+/// stages that fits. They are one list. The second is in it only for a row
+/// with a preview, so a row without one has the other three and no more:
+///
+/// 1. beside one another: the label, then the preview, then the control.
+///    The control is at the right edge, with a preview or without, so the
+///    controls of a card stand under one another. The label takes the
+///    room the others leave, and where there is less its text wraps, down
+///    to the label floor
+///    ([`measures::LABEL`](crate::view::measures::LABEL));
+/// 2. the preview under the row: the label and the control beside one
+///    another as before, and the preview under them at the left, whole;
+/// 3. one under another, each whole: the label, the control, the preview;
+/// 4. the same, with the control in a strip that scrolls sideways, and
+///    the preview in another: where the row is narrower than one of them.
+///
+/// In each it has the row kind of the place it is in ([`Place`]), which
+/// its holder gives: the kind's inset round the label and the control,
+/// the kind's gap between them, and the kind's least height, so a row of
+/// one line with a switch is as high as a row with a dropdown. No
+/// application says a place, and none chooses a row's inset.
+///
+/// **Where the control stands beside a label of several lines** is not
+/// decided. Here it is in the middle of the row's height, as the first
+/// stage's row puts every part and as the row is drawn. The applications
+/// today put it level with the label's first lines by a widget of their
+/// own (`level`), and a plan has no word for that: a row puts its parts
+/// in the middle of its height, or all of them at its top.
+///
+/// A row is not a part by itself: a section makes it one
+/// ([`SettingsSection::rows`]), in the card's row kind and under the
+/// setting's name.
+pub struct SettingRow<'a, Message> {
+    label: Label<'a>,
+    control: Part<'a, Message>,
+    preview: Option<Part<'a, Message>>,
+}
+
+impl<'a, Message: 'a> SettingRow<'a, Message> {
+    /// The row of a setting called `title`, changed by `control`.
+    pub fn new(title: impl Into<Cow<'a, str>>, control: impl Into<Part<'a, Message>>) -> Self {
+        Self {
+            label: Label::new(title),
+            control: control.into(),
+            preview: None,
+        }
+    }
+
+    /// With `description` under the title, in the Caption style. An empty
+    /// description is none.
+    pub fn description(mut self, description: impl Into<Cow<'a, str>>) -> Self {
+        self.label = self.label.description(description);
+        self
+    }
+
+    /// With `preview` beside or under the row: a sample of what the
+    /// setting changes (a line of text in the chosen face, a swatch of the
+    /// chosen colours). It is any part of a view, and it keeps its own
+    /// width: the row moves it under the label where there is no room
+    /// beside, and scrolls it sideways where the row is narrower than it
+    /// (the type's documentation).
+    pub fn preview(mut self, preview: impl Into<Part<'a, Message>>) -> Self {
+        self.preview = Some(preview.into());
+        self
+    }
+
+    /// The row as a part, in `place`, where its holder is: its stages,
+    /// each a container of the place's row kind ([`Place::kind`]).
+    ///
+    /// **The names are one rule.** The row's parts are `label`, `preview`
+    /// and `control`, each directly under the row in every stage, so a
+    /// link, a specification and a test find each at one path whatever
+    /// the room. A line of the row that holds one part has that part's
+    /// name: in the last stage `control` and `preview` are the strips the
+    /// two scroll in, each of which has its part's place in the row. A
+    /// line that holds several parts is `strip`; no row has one yet. The
+    /// line of the label and the control over a preview is no part of its
+    /// own: it has no name, and the two are named as they are in every
+    /// other stage.
+    ///
+    /// **The stages are said here once**, as one list in which the
+    /// preview is put where there is one: the type's documentation numbers
+    /// them.
+    ///
+    /// A section gives the card. Nothing of the kit holds rows in a panel
+    /// yet, so the panel is given by the kit's own tests alone, which hold
+    /// the row against its drawing in a panel.
+    pub(crate) fn in_place(self, place: Place) -> Part<'a, Message> {
+        let kind = place.kind();
+        // The label says how it shares width itself, as every text that
+        // wraps does (`Width::wrapping_text`): the row adds no word.
+        let label = self.label.named("label");
+        // The preview keeps its own width, whatever part it is: a text
+        // that wraps would else be widened and squeezed with the label.
+        let (control, preview) = (self.control, self.preview.map(IntoPart::fixed));
+        let whole = || control.clone().named("control");
+        let sample = || preview.clone().map(|preview| preview.named("preview"));
+        // What a stage holds, in order, without what the row has not.
+        let of = |parts: [Option<Part<'a, Message>>; 3]| parts.into_iter().flatten();
+        // 1. Beside one another, the control last.
+        let beside = row(kind, of([Some(label.clone()), sample(), Some(whole())]));
+        // 2. The preview under the row. The label and the control are a
+        // line of the kind, its gap apart; the column has the inset.
+        let under =
+            sample().map(|sample| column(kind, [line(kind, [label.clone(), whole()]), sample]));
+        // 3. One under another.
+        let stacked = column(kind, of([Some(label.clone()), Some(whole()), sample()]));
+        // 4. And each line that may be wider than the row in a strip that
+        // scrolls sideways, under its part's name.
+        let last = column(
+            kind,
+            of([
+                Some(label),
+                Some(sideways(control).named("control")),
+                preview.map(|preview| sideways(preview).named("preview")),
+            ]),
+        );
+        own_root(of([Some(beside), under, Some(stacked)]), last)
+    }
+}
+
+/// A section of a Settings page: a heading, and under it a card of items.
+/// An item is a setting's row ([`rows`](Self::rows)) or any other part
+/// ([`part`](Self::part)), in the order they are given.
+///
+/// The section is a part named by its id (`.into()`), and holds its card,
+/// named `card`, which holds each item under the item's own name. Every
+/// item has the card's row kind: a row lays its stages out in it, and any
+/// other part is framed in it, so every item has the same edge from the
+/// card. A section with no items is its heading alone.
+///
+/// **An item's box is the card's width**, whatever the item holds: every
+/// item is told to grow, and is made in the card's row kind, whose inset
+/// makes it as wide as it is given
+/// ([`IntoPart::grows`](crate::view::IntoPart::grows)). A row's label takes
+/// the room its control leaves. A part that is not a row is as wide as it
+/// would be anywhere, where the inset ends or in the middle of what the
+/// inset leaves if it is centred; the frame round it is the item, and is
+/// the card's width however narrow the part. So what is said of an item's
+/// box, the place a link scrolls to or a mark at its edge, is the same for
+/// every item.
+///
+/// **An item keeps its state by its name**, whatever it holds: when the
+/// items before it come and go, it is given back what was in it (the
+/// module's documentation, "Names").
+pub struct SettingsSection<'a, Message> {
+    id: Name,
+    heading: Cow<'a, str>,
+    items: Vec<Part<'a, Message>>,
+}
+
+impl<'a, Message: 'a> SettingsSection<'a, Message> {
+    /// A section named `id`, headed `heading`, with no items yet. The id
+    /// is the section's name in the view: what a link goes to, and the
+    /// first step of its items' name paths.
+    pub fn new(id: impl Into<Name>, heading: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            id: id.into(),
+            heading: heading.into(),
+            items: Vec::new(),
+        }
+    }
+
+    /// With each of `rows` as the next item, each named by its setting:
+    /// the name given with it.
+    pub fn rows<N: Into<Name>>(
+        mut self,
+        rows: impl IntoIterator<Item = (N, SettingRow<'a, Message>)>,
+    ) -> Self {
+        for (name, row) in rows {
+            self = self.item(name, row.in_place(Place::Card));
+        }
+        self
+    }
+
+    /// With `part` as the next item, named `name`: a part that is not a
+    /// setting's row, framed in the card's row kind.
+    pub fn part(self, name: impl Into<Name>, part: impl Into<Part<'a, Message>>) -> Self {
+        self.item(name, frame(Kind::SettingRow, part))
+    }
+
+    /// With `part`, which is in the card's row kind, as the next item,
+    /// named `name`. The two things that are true of every item are said
+    /// here and nowhere else: it grows, so its box is the card's width,
+    /// and it is an item of the view (`view::item`), so it keeps its
+    /// state by its name (the type's documentation).
+    fn item(mut self, name: impl Into<Name>, part: Part<'a, Message>) -> Self {
+        self.items.push(crate::view::item(part.grows(), name));
+        self
+    }
+}
+
+impl<'a, Message: 'a> From<SettingsSection<'a, Message>> for Part<'a, Message> {
+    fn from(section: SettingsSection<'a, Message>) -> Self {
+        let heading = Heading {
+            text: section.heading,
+        }
+        .into_part();
+        let parts = if section.items.is_empty() {
+            vec![heading]
+        } else {
+            vec![
+                heading,
+                column(Kind::SettingsCard, section.items).named("card"),
+            ]
+        };
+        column(Kind::SettingsSection, parts).named(section.id)
+    }
+}
+
+/// A section's heading: its words in the Section heading style. It is a
+/// text that wraps, and shares width as a label does, by the one
+/// statement of that ([`Width::wrapping_text`]).
+#[derive(Clone, Debug, Value)]
+struct Heading<'a> {
+    text: Cow<'a, str>,
+}
+
+impl<'a, Message: 'a> Leaf<'a, Message> for Heading<'a> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        TextStyle::SectionHeading.text(self.text.clone()).into()
+    }
+
+    fn width(&self) -> Width {
+        Width::wrapping_text()
+    }
+}
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod tests;

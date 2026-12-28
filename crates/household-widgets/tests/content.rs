@@ -5,8 +5,14 @@
 //! wrapping, the bounds of what is drawn, and formulas on whole pixels.
 #![cfg(feature = "content")]
 
+// The process has one pin of the test fonts. With the feature `spec` the
+// library has it, and pins where a style is asked for a font; without the
+// feature the library has none, and this file's copy is the one.
+#[cfg(not(feature = "spec"))]
 #[path = "../src/test_fonts.rs"]
 mod test_fonts;
+#[cfg(feature = "spec")]
+use household_widgets::spec as test_fonts;
 
 use cosmic::iced::advanced::renderer;
 use cosmic::iced::advanced::widget::{Id, Operation};
@@ -15,9 +21,11 @@ use cosmic::iced::{Length, Rectangle, Size, mouse};
 use cosmic::{Element, Renderer, widget};
 use household_widgets::content::testing::{DrawnFormula, record};
 use household_widgets::content::{
-    self, InlineContent, Lines, TextRole, display_formula, formula, inline_text,
+    self, InlineContent, Lines, display_formula, formula, inline_text,
 };
 use household_widgets::layout::{self, InformationLoss, LossKind, SourceId, SourceReports};
+use household_widgets::view::TextStyle;
+use std::num::NonZeroU16;
 
 struct Window {
     renderer: Renderer,
@@ -78,14 +86,15 @@ const TITLE: &str = r"Diameter of $\mathrm{SL}_n(F)$";
 /// line, it is made a little smaller to fit about the baseline)
 const TALL: &str = r"Bounds for $\dfrac{n+1}{2}$";
 const LONG: &str = r"Bounds for $\frac{n+1}{2}$ and the rest of a title that goes on";
-const BODY_LINE: f32 = 21.0;
+/// The line of the `Interface` style at the default interface size of 14
+const BODY_LINE: f32 = 20.0;
 
 #[test]
 fn a_title_with_maths_draws_its_formula() {
     let mut window = Window::new();
     let title = InlineContent::parse(TITLE);
     let drawn = window.show(
-        inline_text(&title, TextRole::Body).into(),
+        inline_text(&title, TextStyle::Interface).into(),
         Size::new(600.0, 100.0),
         None,
         1.0,
@@ -96,7 +105,7 @@ fn a_title_with_maths_draws_its_formula() {
     // Literal content interprets nothing: no formula
     let literal = InlineContent::literal(TITLE);
     let drawn = window.show(
-        inline_text(&literal, TextRole::Body).into(),
+        inline_text(&literal, TextStyle::Interface).into(),
         Size::new(600.0, 100.0),
         None,
         1.0,
@@ -106,7 +115,7 @@ fn a_title_with_maths_draws_its_formula() {
     let heading = InlineContent::parse(r"## Bound for $\mathrm{SL}_n$");
     let mut texts = Drawn::default();
     let drawn = window.show(
-        inline_text(&heading, TextRole::Body).into(),
+        inline_text(&heading, TextStyle::Interface).into(),
         Size::new(600.0, 100.0),
         Some(&mut texts),
         1.0,
@@ -121,7 +130,11 @@ fn a_title_with_maths_draws_its_formula() {
 fn an_inline_formula_sits_on_the_texts_baseline() {
     let mut window = Window::new();
     let text = InlineContent::parse(r"where $x^2 + y_k$ grows");
-    for role in [TextRole::Body, TextRole::Caption, TextRole::Title(2)] {
+    for role in [
+        TextStyle::Interface,
+        TextStyle::Caption,
+        TextStyle::PageTitle,
+    ] {
         let element = inline_text(&text, role);
         let metrics = element.metrics(None);
         let top = 10.0;
@@ -169,7 +182,7 @@ fn one_line_shortening_never_cuts_a_formula_and_reports_the_loss() {
         .expect("a formula")
         .src
         .clone();
-    let text = inline_text(&title, TextRole::Body);
+    let text = inline_text(&title, TextStyle::Interface);
     let natural = text.metrics(None);
     assert!(natural.lost.is_none());
     let floor = text.minimum_width();
@@ -222,7 +235,7 @@ fn one_line_shortening_never_cuts_a_formula_and_reports_the_loss() {
         (before_width, true),
     ] {
         let mut reports = SourceReports::default();
-        let child = inline_text(&title, TextRole::Body)
+        let child = inline_text(&title, TextStyle::Interface)
             .report(SourceId(7), 3)
             .child::<()>();
         let drawn = window.show(
@@ -255,13 +268,13 @@ fn one_line_shortening_never_cuts_a_formula_and_reports_the_loss() {
 fn a_tall_formula_is_scaled_to_the_line() {
     let mut window = Window::new();
     let title = InlineContent::parse(TALL);
-    let natural = formula(r"\dfrac{n+1}{2}", TextRole::Body).metrics(None);
+    let natural = formula(r"\dfrac{n+1}{2}", TextStyle::Interface).metrics(None);
     assert!(
         natural.size.height > BODY_LINE,
         "the test needs a tall formula"
     );
 
-    let one = inline_text(&title, TextRole::Body);
+    let one = inline_text(&title, TextStyle::Interface);
     let metrics = one.metrics(None);
     assert_eq!(metrics.size.height, BODY_LINE, "the title keeps its line");
     let drawn = window.show(one.into(), Size::new(600.0, 100.0), None, 1.0);
@@ -274,7 +287,7 @@ fn a_tall_formula_is_scaled_to_the_line() {
     let baseline = f.requested.y + f.baseline;
     assert!((baseline - metrics.first_line.baseline).abs() < 0.01);
 
-    let wrapping = inline_text(&title, TextRole::Body).lines(Lines::Unlimited);
+    let wrapping = inline_text(&title, TextStyle::Interface).lines(Lines::Unlimited);
     let grown = wrapping.metrics(None);
     assert!(grown.size.height > BODY_LINE, "{grown:?}");
     let drawn = window.show(wrapping.into(), Size::new(600.0, 100.0), None, 1.0);
@@ -288,7 +301,7 @@ fn the_wrapping_form_takes_lines_and_at_most_shortens() {
     let mut window = Window::new();
     let title = InlineContent::parse(LONG);
     let width = 150.0;
-    let wrapped = inline_text(&title, TextRole::Body).lines(Lines::Unlimited);
+    let wrapped = inline_text(&title, TextStyle::Interface).lines(Lines::Unlimited);
     let metrics = wrapped.metrics(Some(width));
     assert!(metrics.lines > 2, "{metrics:?}");
     assert!(metrics.size.width <= width);
@@ -304,7 +317,15 @@ fn the_wrapping_form_takes_lines_and_at_most_shortens() {
     assert_eq!(drawn.len(), 1);
     assert!(drawn[0].requested.x + drawn[0].requested.width <= width);
 
-    let two = inline_text(&title, TextRole::Body).lines(Lines::AtMost(2));
+    // The least count there is, one line, is shortened as any other is
+    let one = inline_text(&title, TextStyle::Interface).lines(Lines::AtMost(NonZeroU16::MIN));
+    let metrics = one.metrics(Some(width));
+    assert_eq!(metrics.lines, 1, "{metrics:?}");
+    assert!(metrics.size.width <= width);
+    assert!(metrics.lost.is_some());
+
+    const TWO: NonZeroU16 = NonZeroU16::new(2).unwrap();
+    let two = inline_text(&title, TextStyle::Interface).lines(Lines::AtMost(TWO));
     let metrics = two.metrics(Some(width));
     assert_eq!(metrics.lines, 2, "{metrics:?}");
     assert!(metrics.size.width <= width);
@@ -326,9 +347,9 @@ fn the_wrapping_form_takes_lines_and_at_most_shortens() {
 fn drawn_bounds_are_narrower_than_a_fill_box() {
     let mut window = Window::new();
     let title = InlineContent::parse(TITLE);
-    let text = inline_text(&title, TextRole::Body).width(Length::Fill);
+    let text = inline_text(&title, TextStyle::Interface).width(Length::Fill);
     let width = text.metrics(Some(400.0)).size.width;
-    let display = display_formula(r"x^2 + y^2 = z^2", TextRole::Body);
+    let display = display_formula(r"x^2 + y^2 = z^2", TextStyle::Interface);
     let formula_width = display.metrics(Some(400.0)).drawn.width;
     let mut texts = Drawn::default();
     window.show(
@@ -360,14 +381,14 @@ fn drawn_bounds_are_narrower_than_a_fill_box() {
 fn a_display_formula_fits_its_width() {
     let display = display_formula(
         r"\sum_{k=1}^{n} \frac{1}{k^2} = \frac{\pi^2}{6} - \epsilon_n",
-        TextRole::Body,
+        TextStyle::Interface,
     );
     let natural = display.metrics(None);
     let narrow = display.metrics(Some(natural.drawn.width / 2.0));
     assert!(narrow.scale < 0.55, "{narrow:?}");
     assert!(narrow.drawn.width <= natural.drawn.width / 2.0 + 0.01);
     assert!(!narrow.source_shown);
-    let broken = display_formula(r"\frac{1}{", TextRole::Body).metrics(Some(300.0));
+    let broken = display_formula(r"\frac{1}{", TextStyle::Interface).metrics(Some(300.0));
     assert!(broken.source_shown);
 }
 
@@ -392,11 +413,11 @@ fn formulas_lose_no_row_of_pixels_wherever_they_fall() {
         let mut column = Vec::new();
         for paragraph in &paragraphs {
             column.push(
-                inline_text(paragraph, TextRole::Body)
+                inline_text(paragraph, TextStyle::Interface)
                     .lines(Lines::Unlimited)
                     .into(),
             );
-            column.push(display_formula(r"x^2 + y^2 = z^2", TextRole::Body).into());
+            column.push(display_formula(r"x^2 + y^2 = z^2", TextStyle::Interface).into());
         }
         let drawn = window.show(
             widget::Column::from_vec(column)

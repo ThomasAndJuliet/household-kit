@@ -6,8 +6,9 @@
 //! opened on.
 
 use super::*;
-use crate::menu::{Menu, MenuItem, MenuStyle};
+use crate::menu::{Menu, MenuItem};
 use crate::popup::{FocusProbe, Panel};
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
@@ -40,23 +41,37 @@ type Ev = UiEvent<Root, Message>;
 struct RowMenu {
     row: &'static str,
     label: String,
+    asked: Rc<std::cell::Cell<usize>>,
+    closes: Rc<std::cell::Cell<bool>>,
+}
+
+impl RowMenu {
+    /// An app's declaration may come back to the window when it is asked
+    /// something, which it can only while nothing of the window's is borrowed
+    fn come_back(&self) {
+        if let Some(context) = current() {
+            let open = context.declared.take();
+            if !self.closes.get() {
+                context.declared.replace(open);
+            }
+        }
+        self.asked.set(self.asked.get() + 1);
+    }
 }
 
 impl Declaration for RowMenu {
     fn target(&self) -> u64 {
+        self.come_back();
         let mut hash = std::hash::DefaultHasher::new();
         self.row.hash(&mut hash);
         hash.finish()
     }
     fn revision(&self) -> u64 {
+        self.come_back();
         let mut hash = std::hash::DefaultHasher::new();
         (self.row, &self.label).hash(&mut hash);
         hash.finish()
     }
-}
-
-fn body(text: String) -> Element<'static, Ev> {
-    native::text(text).size(14).into()
 }
 
 fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
@@ -85,6 +100,10 @@ struct Rows {
     placed: bool,
     /// What row A's Copy says now
     label: Option<String>,
+    /// How many times a row's declaration was asked what it is
+    asked: Rc<std::cell::Cell<usize>>,
+    /// The open declaration is let go when a row's is asked what it is
+    closes: Rc<std::cell::Cell<bool>>,
 }
 
 fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
@@ -99,7 +118,7 @@ fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
             let content = Menu::new()
                 .item(item(menu.label.clone(), menu.row))
                 .item(item("Rename".into(), menu.row));
-            crate::window::menu_surface(content, MenuStyle { icon, body }, "row-menu".into())
+            crate::window::menu_surface(content, icon, "row-menu".into())
                 .root_region(declared.invocation().region)
                 .panels(
                     declared.source().clone(),
@@ -110,7 +129,7 @@ fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
         }
         Root::Other => crate::window::menu_surface(
             Menu::new().item(item("Elsewhere".into(), "other")),
-            MenuStyle { icon, body },
+            icon,
             "other".into(),
         )
         .panels(
@@ -128,7 +147,10 @@ fn row<'a>(rows: &Rows, name: &'static str) -> Element<'a, Message> {
         _ => "Copy".into(),
     };
     let content = native::row(vec![
-        native::text(name).size(14).width(Length::Fill).into(),
+        crate::text_style::TextStyle::Interface
+            .text(name)
+            .width(Length::Fill)
+            .into(),
         Element::new(Claimer {
             content: native::space().width(40).height(20).into(),
         }),
@@ -143,7 +165,12 @@ fn row<'a>(rows: &Rows, name: &'static str) -> Element<'a, Message> {
     let source = (!rows.placed).then(|| Id::new(format!("row-{name}")));
     crate::window::context_menu::<Message, Root, RowMenu>(
         source,
-        RowMenu { row: name, label },
+        RowMenu {
+            row: name,
+            label,
+            asked: rows.asked.clone(),
+            closes: rows.closes.clone(),
+        },
         content,
     )
 }
@@ -223,7 +250,7 @@ const SIZE: Size = Size::new(600.0, 500.0);
 
 impl App {
     fn new(rows: Rows) -> Self {
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         let mut app = Self {
             window: WindowUi::new(),
             rows,
@@ -346,6 +373,16 @@ impl App {
     }
 }
 
+/// Where the first row is, found by what stands above it: a row that keeps
+/// its place has no name to be found by
+fn first_row(app: &App) -> Rectangle {
+    let above = app.visible(&Id::new("other")).unwrap();
+    Rectangle::new(
+        Point::new(above.x, above.y + above.height),
+        Size::new(300.0, 40.0),
+    )
+}
+
 fn row_bounds(app: &App, name: &str) -> Rectangle {
     app.visible(&Id::new(format!("row-{name}")))
         .unwrap_or_else(|| panic!("row {name} is shown"))
@@ -421,12 +458,7 @@ fn a_menu_whose_place_another_target_takes_closes_rather_than_act_on_it() {
         placed: true,
         ..Rows::default()
     });
-    let first = app.visible(&Id::new("other")).unwrap();
-    let a = Rectangle::new(
-        Point::new(first.x, first.y + first.height),
-        Size::new(300.0, 40.0),
-    );
-    app.press(a.center(), mouse::Button::Right);
+    app.press(first_row(&app).center(), mouse::Button::Right);
     assert!(
         app.declared().is_some(),
         "a row without a key has a menu too"
@@ -518,4 +550,124 @@ fn a_provided_context_root_opens_what_the_app_says_at_the_pointer() {
         app.window.chain().map(|chain| chain.entry()),
         Some(Entry::Pointer)
     );
+}
+
+/// The window asks a declaration its target and its revision with nothing of
+/// its own borrowed, for a source that has a key and for one that keeps its
+/// place ([`RowMenu`] comes back to the window at each question, which
+/// panics if anything is); and it asks only the open menu's source
+#[test]
+fn a_declaration_is_asked_with_nothing_borrowed() {
+    for (placed, questions) in [(false, 1), (true, 2)] {
+        let mut app = App::new(Rows {
+            placed,
+            ..Rows::default()
+        });
+        assert_eq!(app.rows.asked.take(), 0, "no menu is open");
+        app.press(first_row(&app).center(), mouse::Button::Right);
+        assert!(app.declared().is_some());
+        app.rows.asked.set(0);
+        app.send(&[]);
+        assert_eq!(app.rows.asked.get(), questions, "placed: {placed}");
+        assert!(app.declared().is_some(), "and the menu stays open");
+
+        app.rows.closes.set(true);
+        app.send(&[]);
+        let slot = app.window.context.declared.borrow();
+        assert!(
+            slot.payload.is_none() && slot.revision.is_none(),
+            "what was let go while it was asked is not declared again"
+        );
+    }
+}
+
+/// A declaration whose end comes back to the window's
+struct ComesBack(Context, Rc<std::cell::Cell<usize>>);
+
+impl Drop for ComesBack {
+    fn drop(&mut self) {
+        drop(self.0.declared.borrow_mut());
+        self.1.set(self.1.get() + 1);
+    }
+}
+
+/// The declaration of the open menu is an app's value, and it is dropped
+/// with nothing borrowed: when its source declares it again, when another
+/// menu opens in its place, and when the menu has closed
+#[test]
+fn a_declaration_that_is_replaced_is_dropped_with_nothing_borrowed() {
+    let mut app = App::new(Rows::default());
+    let ended = Rc::new(std::cell::Cell::new(0));
+    let keep_one = |app: &App| {
+        let context = app.window.context.clone();
+        let payload = Rc::new(ComesBack(context.clone(), ended.clone()));
+        let before = context.declared.borrow_mut().payload.replace(payload);
+        drop(before);
+    };
+    app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
+    assert!(app.declared().is_some());
+    keep_one(&app);
+    app.frame();
+    assert_eq!(ended.get(), 1, "its source declared it again");
+
+    keep_one(&app);
+    let other: Rc<dyn Any> = Rc::new(());
+    super::declared::declare(&app.window.context, &Id::new("row-B"), other, 0, 0);
+    assert_eq!(ended.get(), 2, "another menu opened");
+
+    keep_one(&app);
+    app.window.close();
+    drop(view(&app.window, &app.rows));
+    assert_eq!(ended.get(), 3, "the menu had closed");
+}
+
+/// A menu bar's root, an app's value: that it is copied, and that it is
+/// dropped, both come back to the window
+struct BarRoot(Context, Rc<std::cell::Cell<usize>>);
+
+impl BarRoot {
+    fn come_back(&self) {
+        drop(self.0.queue.borrow_mut());
+        drop(self.0.first_menu.borrow_mut());
+        self.1.set(self.1.get() + 1);
+    }
+}
+
+impl Clone for BarRoot {
+    fn clone(&self) -> Self {
+        self.come_back();
+        Self(self.0.clone(), self.1.clone())
+    }
+}
+
+impl Drop for BarRoot {
+    fn drop(&mut self) {
+        self.come_back();
+    }
+}
+
+/// What F10 opens holds the app's root: the root is copied when F10 opens
+/// it, and dropped when the next traversal begins, with nothing borrowed
+#[test]
+fn the_first_menus_root_is_copied_and_dropped_with_nothing_borrowed() {
+    let context = Context::default();
+    let came = Rc::new(std::cell::Cell::new(0));
+    let binding: Binding<'_, ()> = Binding {
+        context: context.clone(),
+        publish: Rc::new(|_| None),
+        activation: None,
+        refresh: (),
+        missing_chain: None,
+        keyboard_open: false,
+    };
+    let root = BarRoot(context.clone(), came.clone());
+    let opener: FirstMenu = Rc::new(move || Box::new(root.clone()));
+    context.first_menu.replace(Some(opener));
+    assert!(binding.open_first_menu());
+    assert_eq!(came.get(), 1, "copied");
+    binding.begin();
+    assert_eq!(came.get(), 2, "dropped");
+    // The copy queued holds the window's queue, as no app's root does
+    let queued = context.queue.take();
+    drop(queued);
 }

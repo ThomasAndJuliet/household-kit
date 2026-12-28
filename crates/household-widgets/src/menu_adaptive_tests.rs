@@ -2,6 +2,7 @@
 //! Native behavioral checks for logical submenus sharing or separating cards.
 use super::*;
 use crate::menu::MenuItem;
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::{
     mouse,
     widget::{Operation, operation},
@@ -17,9 +18,6 @@ enum Message {
     Dismiss,
     NoFit(usize),
 }
-fn renderer() -> cosmic::Renderer {
-    crate::test_fonts::renderer().expect("native renderer")
-}
 fn item(label: &str) -> MenuItem<Message> {
     MenuItem {
         label: label.into(),
@@ -34,9 +32,6 @@ fn item(label: &str) -> MenuItem<Message> {
 }
 fn icon(name: &'static str) -> widget::icon::Handle {
     widget::icon::from_name(name).handle()
-}
-fn body(text: String) -> Element<'static, Message> {
-    widget::text(text).size(14).into()
 }
 fn path() -> Vec<usize> {
     vec![row_key("Options", true, 0), row_key("Advanced", true, 0)]
@@ -62,19 +57,14 @@ fn view(
     let trigger = anchors.trigger("adaptive-source", widget::space().width(40).height(20));
     let base = widget::column(vec![widget::space().height(Length::Fill).into(), trigger])
         .height(Length::Fill);
-    let panels = MenuSurface::new(
-        menu,
-        MenuStyle { icon, body },
-        anchors.clone(),
-        "adaptive".into(),
-    )
-    .root_candidates(vec![AnchorCandidate::new(
-        Side::Above,
-        Alignment::StartBounded,
-    )])
-    .panels(Id::new("adaptive-source"), path, Message::Path, |message| {
-        message
-    });
+    let panels = MenuSurface::new(menu, icon, anchors.clone(), "adaptive".into())
+        .root_candidates(vec![AnchorCandidate::new(
+            Side::Above,
+            Alignment::StartBounded,
+        )])
+        .panels(Id::new("adaptive-source"), path, Message::Path, |message| {
+            message
+        });
     crate::popup::host(base)
         .anchors(anchors.clone())
         .chain(panels)
@@ -491,7 +481,9 @@ fn removed_folder_path_is_explicit_no_fit_instead_of_an_embedded_stale_menu() {
 fn widening_a_scrolled_inline_menu_keeps_the_valid_offscreen_branch_open() {
     let mut renderer = renderer();
     let anchors = Anchors::default();
-    let narrow = Size::new(233.0, 220.0);
+    // Too narrow for the folder's card beside the root's, which is as
+    // wide as its rows need
+    let narrow = Size::new(170.0, 220.0);
     let wide = Size::new(1200.0, 220.0);
     let mut choices = Menu::new();
     for at in 0..20 {
@@ -591,7 +583,7 @@ fn permission_folder_uses_its_measured_preferred_label_width() {
         .item(item("Root action"));
     let panels = MenuSurface::new(
         menu.clone(),
-        MenuStyle { icon, body },
+        icon,
         anchors.clone(),
         "preferred-check".into(),
     )

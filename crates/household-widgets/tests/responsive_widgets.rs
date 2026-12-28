@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+// The process has one pin of the test fonts. With the feature `spec` the
+// library has it, and pins where a style is asked for a font; without the
+// feature the library has none, and this file's copy is the one.
+#[cfg(not(feature = "spec"))]
 #[path = "../src/test_fonts.rs"]
 mod test_fonts;
+#[cfg(feature = "spec")]
+use household_widgets::spec as test_fonts;
 
 use cosmic::iced::advanced::renderer::{Headless as _, Style};
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{Layout, Renderer as _, Widget, layout as native_layout, mouse};
-use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Length, Rectangle, Size};
 use cosmic::{Theme, widget};
 use household_widgets::{form, layout, segmented_control};
@@ -40,7 +45,6 @@ fn a_form_can_present_the_same_choices_and_editable_path_at_wide_and_narrow_widt
             Some(0),
             None,
             false,
-            14.0,
         )
     })
     .minimum_width(|level, preferred| match level {
@@ -56,18 +60,15 @@ fn a_form_can_present_the_same_choices_and_editable_path_at_wide_and_narrow_widt
     .minimum_width(|_, _| 150.0)
     .preferred_width(300.0);
     let help = layout::child(|_| {
-        widget::text("The branch will be checked out in this folder.")
-            .size(12)
-            .wrapping(Wrapping::WordOrGlyph)
+        household_widgets::view::TextStyle::Caption
+            .text("The branch will be checked out in this folder.")
             .into()
     })
     .minimum_width(|_, _| 40.0);
     let mut form = form::fields(
         vec![
-            form::Field::new("Where", machines).label_size(14.0),
-            form::Field::new("Worktree folder", path)
-                .label_size(14.0)
-                .supporting(help),
+            form::Field::new("Where", machines),
+            form::Field::new("Worktree folder", path).supporting(help),
         ],
         110.0,
     );

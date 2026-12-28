@@ -17,6 +17,22 @@
 //! (`[f32; 3]` and `[f32; 4]` convert both ways), and keeps walking its own
 //! libcosmic theme itself.
 
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 pub mod apca;
 pub mod borders;
 pub mod color;
@@ -30,5 +46,5 @@ pub use borders::*;
 pub use color::{Oklab, Oklch, Srgb, Srgba};
 pub use fill::*;
 pub use fonts::{Level, TextUse, level, max_lc, passes, passes_for, required_lc, required_lc_for};
-pub use roles::{Arrangement, Mode, Role, Surface};
+pub use roles::{Arrangement, FixedRole, Mode, Role, Surface};
 pub use tones::*;

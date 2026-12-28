@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The switch as a part of a view: the kit's own switch (`crate::switch`)
+//! with no label of its own. One leaf to the engine.
+
+use super::{Leaf, On, Value};
+use crate::layout::Level;
+use cosmic::Element;
+
+/// A switch: something is on or off, and a press asks for the other. It
+/// is the kit's own switch (`crate::switch`), which says how it looks and
+/// what it does, written as a part of a view.
+///
+/// **It is its track and nothing else**: a toggle high and twice as wide
+/// (52 by 26 at an interface size of 14), fixed, so it is never squeezed
+/// and never widened. It has no label of its own. What names it stands
+/// beside it in the view: in a setting's row, the row's label.
+///
+/// **It does not turn itself.** A press sends the message it was given,
+/// the application takes it, and the next view says `on` with the other
+/// value. The message is the one for the press, so it says the value the
+/// switch is to have. A switch made with [`Switch::disabled`] sends
+/// nothing: it shows its value, faded, and nothing acts on it.
+///
+/// Its value is whether it is on and whether it sends anything. It has
+/// one form.
+///
+/// ```
+/// use household_widgets::view::{Part, Switch};
+///
+/// #[derive(Clone)]
+/// enum Message {
+///     ThickenText(bool),
+/// }
+///
+/// fn thicken<'a>(on: bool) -> Part<'a, Message> {
+///     Switch::new(on, Message::ThickenText(!on)).into()
+/// }
+/// ```
+#[derive(Clone, Debug, Value)]
+pub struct Switch<Message> {
+    on: bool,
+    press: On<Message>,
+}
+
+impl<Message> Switch<Message> {
+    /// A switch that shows `on` and sends `message` when it is pressed.
+    pub fn new(on: bool, message: Message) -> Self {
+        Self {
+            on,
+            press: On::message(message),
+        }
+    }
+
+    /// A switch that shows `on` and cannot be turned.
+    pub fn disabled(on: bool) -> Self {
+        Self {
+            on,
+            press: On::nothing(),
+        }
+    }
+}
+
+impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        // The kit's switch publishes the message for the value it is to
+        // have; a view's switch was given that one message already.
+        let press = self
+            .press
+            .get()
+            .map(|message| move |_: bool| message.clone());
+        crate::switch::toggler(self.on)
+            .on_toggle_maybe(press)
+            .into()
+    }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "household-derive"
+description = "The derives of the household's kit: `Value`, which makes a component's struct the value its layout answers are kept under"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+# The three crates every derive is written with; all were in the workspace's
+# lock already (libcosmic's own derives use them)
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = "2"

@@ -3,8 +3,14 @@
 //! what a virtualised list builds, the reading position it keeps, reveal
 //! of items not built, and measurement that commits nothing.
 
+// The process has one pin of the test fonts. With the feature `spec` the
+// library has it, and pins where a style is asked for a font; without the
+// feature the library has none, and this file's copy is the one.
+#[cfg(not(feature = "spec"))]
 #[path = "../src/test_fonts.rs"]
 mod test_fonts;
+#[cfg(feature = "spec")]
+use household_widgets::spec as test_fonts;
 
 use cosmic::iced::advanced::clipboard;
 use cosmic::iced::advanced::widget::operation::Scrollable;
@@ -370,6 +376,92 @@ fn reveal_brings_an_item_not_built_into_view() {
     assert!(
         (y - (top - 16.0)).abs() < 1.0,
         "its top 16 px below the view's: {y} for {top}"
+    );
+}
+
+/// What the caller estimates a line of [`lines`] to be high, before one is
+/// laid out: 30, which a line of interface text is at no interface size
+const LINE_ESTIMATE: f32 = 30.0;
+
+/// A thousand lines of text in the Interface style, virtualised
+fn lines(state: &ListState<u64>) -> Element<'_, Message> {
+    use household_widgets::view::TextStyle;
+    let spec = |i: usize| ItemSpec {
+        key: i as u64,
+        revision: 1,
+        class: EstimateClass(0),
+        gap: 0.0,
+        shown: true,
+        navigable: true,
+    };
+    scroll_list(state)
+        .virtualised(true)
+        .items(
+            1,
+            1000,
+            spec,
+            |_| Estimate::Fixed {
+                ems: LINE_ESTIMATE / 15.0,
+            },
+            |i| ListChild::new(TextStyle::Interface.text(format!("Line {i}"))),
+        )
+        .on_action(Message::List)
+        .into()
+}
+
+// An item's extent is kept from the layout that measured it, for as long
+// as the item would be laid out the same again. A line of interface text
+// is as high as the interface size makes it, so after a change of that
+// size nothing measured before it is kept: an item in view is laid out
+// again, and an item out of view is what the caller estimates it to be, as
+// in a list never laid out, and not the height it or its like had at the
+// old size.
+#[test]
+fn an_extent_does_not_outlast_the_interface_size() {
+    use household_widgets::view::{InterfaceSize, TextStyle, interface_size, set_interface_size};
+    // The interface size is put back when the test ends, when it fails too:
+    // the runner may give this thread to another test.
+    struct PutBack(InterfaceSize);
+    impl Drop for PutBack {
+        fn drop(&mut self) {
+            set_interface_size(self.0);
+        }
+    }
+    let _put_back = PutBack(interface_size());
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let high = |state: &ListState<u64>, key: u64| {
+        state.start_of(key + 1).unwrap() - state.start_of(key).unwrap()
+    };
+    window.show(&mut state, lines, None);
+    assert!(state.measured_keys().contains(&0));
+    assert_eq!(high(&state, 0), TextStyle::Interface.line());
+    // Item 700 is brought into view; item 0, now out of view, keeps the
+    // extent it was laid out with
+    drop(
+        state
+            .reveal::<()>(700, Reveal::Start { margin: 0.0 })
+            .expect("item 700 is in the list"),
+    );
+    window.show(&mut state, lines, None);
+    window.show(&mut state, lines, None);
+    let measured = state.measured_keys();
+    assert!(measured.contains(&0) && measured.contains(&700));
+    assert_eq!(high(&state, 700), 20.0);
+
+    set_interface_size(InterfaceSize::Eighteen);
+    window.show(&mut state, lines, None);
+    let measured = state.measured_keys();
+    assert!(measured.contains(&700), "in view, it is laid out again");
+    assert_eq!(high(&state, 700), 24.0);
+    assert!(
+        !measured.contains(&0),
+        "out of view, its extent at the old size is forgotten"
+    );
+    assert_eq!(
+        high(&state, 0),
+        LINE_ESTIMATE,
+        "and it is the caller's estimate, not the old height"
     );
 }
 

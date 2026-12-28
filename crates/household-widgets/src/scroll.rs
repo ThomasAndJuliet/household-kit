@@ -2,6 +2,7 @@
 
 //! Scrolling controls reserve their own lane instead of covering content.
 
+use crate::forward::InChild;
 use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
@@ -32,7 +33,7 @@ struct HorizontalScroll<'a, Message> {
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for HorizontalScroll<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, draw, update, operate, mouse_interaction, overlay, drag_destinations);
+    forward_widget!(Message, Theme, Renderer; children, diff, draw, update, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Shrink)
@@ -48,8 +49,8 @@ impl<Message> Widget<Message, Theme, Renderer> for HorizontalScroll<'_, Message>
         // Keep the non-scrolling axis shrink-compressed. Otherwise native
         // fixed-height content can make the scrollable enclose only the
         // control's height, omitting its embedded lane from the outer box.
-        let node = self.content.as_widget_mut().layout(
-            &mut tree.children[0],
+        let node = self.content.as_widget_mut().layout_in(
+            &mut tree.children,
             renderer,
             &layout::Limits::with_compression(
                 Size::ZERO,
@@ -73,29 +74,18 @@ impl<Message> Widget<Message, Theme, Renderer> for HorizontalScroll<'_, Message>
             node.children().to_vec(),
         )
     }
-
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        tree: &Tree,
-        cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        self.content
-            .as_widget()
-            .a11y_nodes(layout, &tree.children[0], cursor)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_renderer::renderer;
     use cosmic::iced::Size;
     use cosmic::iced::advanced::{layout, widget::Tree};
 
     #[test]
     fn horizontal_scroll_keeps_the_bar_below_native_controls_at_any_content_height() {
-        let renderer = crate::test_fonts::renderer().expect("headless renderer");
+        let renderer = renderer();
         for height in [32.0, 48.0] {
             for width in [100.0, 600.0] {
                 let mut view: Element<'_, ()> =

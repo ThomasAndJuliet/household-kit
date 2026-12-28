@@ -2,6 +2,7 @@
 //! Exercise information ownership through native UserInterface dispatch.
 use super::*;
 use crate::layout::{Alignment, AnchorCandidate, Level, Side, child};
+use crate::test_renderer::renderer;
 use cosmic::iced::event::Status;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::{Point, window};
@@ -11,9 +12,6 @@ use std::time::Instant;
 enum Message {
     Activate,
     Dismiss,
-}
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().unwrap()
 }
 fn key(key: keyboard::Key, modifiers: keyboard::Modifiers) -> Event {
     Event::Keyboard(keyboard::Event::KeyPressed {

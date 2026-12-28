@@ -18,37 +18,93 @@ What goes where (household-ui `RULES.md`, memory `shared-ui-code`):
 
 ## What is here
 
-The muted switch, rule 6: a switch that is on uses the muted accent ("yes use the muted accent for them all", Juliet, 30 Oct). It is libcosmic's toggler with the toggler class `theme::Toggler::accent`, so only the "on" fill is ours; hover and disabled follow from it as they do from the accent.
+The muted switch, rule 6: a switch that is on uses the muted accent ("yes use the muted accent for them all", Juliet, 30 Oct). It is the kit's own widget on iced (`src/switch.rs`, whose documentation says what every press and key does); its other colours are the rules libcosmic's toggler has. It takes the keyboard's focus and shows the household outline on its track.
 
 | Call | Is |
 | --- | --- |
-| `switch(on, message)` | a switch, 52 by 26 px (`spacing::TOGGLE_HEIGHT`); `message` gets the new state |
+| `switch(on, message)` | a switch, a toggle high and twice as wide (`spacing::toggle_height()`: 52 by 26 px at the default interface size); `message` gets the new state |
 | `switch_maybe(on, Some(message))` | the same, disabled with `None` |
-| `toggler(on)` | libcosmic's `widget::toggler` in the muted accent, for a switch with options, e.g. `toggler(on).label(label).spacing(8).on_toggle(message)` |
+| `toggler(on)` | the same with options: a label before the switch, a width; e.g. `toggler(on).label(label).on_toggle(message)` |
 | `item.switch(on, message)`, `item.switch_maybe(on, message)` | libcosmic's `settings::item::builder(title).toggler(..)` and `.toggler_maybe(..)`, the whole row clickable; import `household_widgets::SwitchItem` |
 | `muted_colours(&theme)` | the muted accent and the colour of text and icons on it |
 
+### Views
+
+A view is what an app writes for a window or a pane: a tree of parts, and a
+list of stages. A part is a component (a label, a switch, a component of the
+app's own) or a container of parts (`row`, `column`, `wrap`, `frame`, a
+scroller). A container is given its `Kind`, and the kind decides its inset and
+the gap between its parts, so a view writes no spaces. A stage is one
+arrangement of the whole view, and the window shows the first that fits the
+room it has.
+
+```rust
+use cosmic::Element;
+use household_widgets::settings::{SettingRow, SettingsSection};
+use household_widgets::view::{IntoPart, Kind, Label, Level, Part, Switch, column, scroller, stages};
+
+#[derive(Clone)]
+enum Message {
+    Thicken(bool),
+}
+
+fn view(thicken: bool) -> Element<'static, Message> {
+    let text = SettingsSection::new("text", "Text").rows([(
+        "thicken",
+        SettingRow::new("Thicken text", Switch::new(thicken, Message::Thicken(!thicken)))
+            .description("Draws text a little heavier."),
+    )]);
+    let page: Part<Message> = column(
+        Kind::Page,
+        [Label::new("Settings").tooltip("How this app looks"), text.into()],
+    );
+    stages(
+        [page.clone().at(Level::Preferred)],
+        scroller(page).into_part().at(Level::AllPermitted),
+    )
+    .into()
+}
+```
+
+- A component of the app's own is a value that derives `Value` and one function
+  that draws it (`view::Leaf`). `view::check` tests that its size depends on
+  its value alone.
+- `settings` has the Settings components. A `SettingRow` puts its title, its
+  description, its control and a preview beside or under one another by the
+  room it has. A `SettingsSection` is a heading over a card of rows.
+- `.tooltip("...")` gives any part a tip, shown on the window's one information
+  card. For that the app mounts the window's view through
+  `window::WindowUi::mount`, as it does for menus. A one-line label that is
+  cut shows its whole text there without being asked.
+- `View::shown` gives the box of every named part and `View::problems` the
+  mistakes in a view, both for tests.
+
+`layout` is the module underneath: parts as closures over iced elements, with
+their measurements. The kit's own components are made with it, and so are the
+callers that take a `layout::Child` (`form`, `panel_layout`, `popup`) and
+applications written before `view`. A new view is written with `view`.
+
 ### Form controls
 
-- `dropdown` uses the window's shared menu. The caller supplies choices, the selected index, and the selection message. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height` (`space_l`) tall, with `space_xxs` at its sides and its caret `space_xxxs` from the edge. It is deliberately not a `Button`. Apps can supply their interface text size and use the resulting preferred width for aligned fields.
-- `segmented_control` uses libcosmic's native single-selection control with the household muted accent and a semibold label on the selected part. It is a toggle, `spacing::TOGGLE_HEIGHT` (26 px) tall, and draws its outline inside its own edge round the parts. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
+- `dropdown` uses the window's shared menu. The caller supplies choices, the selected index, and the selection message. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
+- `segmented_control` uses libcosmic's native single-selection control with the household muted accent and a semibold label on the selected part. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
-The shared tooltip functions own the 320 px wrap limit, theme spacing, bounded
+The shared tooltip functions own the 320 px wrap limit, the bubble's padding, bounded
 bubble, cursor-following link bubble, and stable widget shape when a bubble is
 hidden. An app supplies its body-text element to `tooltip_with`, and can use
 `tooltip_unless` when a menu or list covers the bubble.
 
 `Button<M>` (module `button`) is the one button for every action look:
 `ButtonLook::{Primary, Secondary, Tertiary, Destructive, TertiaryDestructive,
-Icon, Plain}`. Every labelled look has the same box, `space_l` tall with
-`space_s` at each side, and a whole-pixel width measured in its largest state
+Icon, Plain}`. Every labelled look has the same box, a control tall (`spacing::control_height()`) with
+`SPACE_S` at each side, and a whole-pixel width measured in its largest state
 (`other_labels` for a label that changes with state); only the paint differs.
 A disabled button (no message) is faded. `button::label_width` measures a
 button without a renderer, in the label's own font and shaping, so a parent
 can size a row before drawing it; it equals `Button::natural_width`. A label given less room than it needs ends in an ellipsis
 and shows its full text in a tooltip, only while it is cut. `.compact(true)`
-and the Icon look are the `space_l` square; `.fill_colours(..)` gives a filled
+and the Icon look are the control-high square; `.fill_colours(..)` gives a filled
 look an app's own colours (a window behind others). Borders, and the
 household keyboard-target outline for focus, are drawn inside the button's
 edge and take no layout room.
@@ -58,26 +114,39 @@ the same look, with a divider between the parts. The menu part is a trigger of
 the window's menu chain, so its menu opens below it; pointer on it lights the
 whole pill.
 
-`spacing` holds the padding system: a container picks a `spacing::Kind`, whose
-`inset` and `gap` are COSMIC's density-following spacing steps; children set
-no space. A toolbar's buttons touch (`Kind::Toolbar` gap 0) and its groups are
-`space_m` apart. `control_height` is `space_l`; `TOGGLE_HEIGHT` is 26 px.
+`spacing` holds the padding system and the one scale of space it is made of:
+six steps in pixels, `SPACE_XXXS` 4, `SPACE_XXS` 8, `SPACE_XS` 12, `SPACE_S` 16,
+`SPACE_M` 24 and `SPACE_L` 32, named as the design library names them. A
+container picks a `spacing::Kind`, whose `inset()` and `gap()` are steps of
+that scale; children set no space. There is no density mode (Juliet, 27 Nov
+2026): a tighter place or a roomier one is another kind, and the desktop's
+Density setting changes nothing the kit lays out itself. Nothing in the kit
+takes a space from the theme, and Clippy refuses it (`clippy.toml`); a widget of
+the toolkit's that the kit still holds takes the desktop's steps inside itself
+until the kit has its own, so the sizes kept between layouts are kept under
+those steps and measured again when the setting changes. A toolbar's buttons touch (`Kind::Toolbar` gap 0) and its groups are
+`SPACE_M` apart. Heights follow the line of the interface's text: `control_height()` is that line and 12, `toggle_height()` that line and 6 (32 and 26 at the default interface size, 34 and 28 at 16, 36 and 30 at 18).
 
 `Level<M>`
-aligns a settings-row control with the first two text lines; its body-line
-callback is read during layout, so a changed interface size takes effect.
+aligns the control of a native settings row with the row's first two text
+lines: a label's line is the `Interface` style's and a description's the
+`Caption` style's, read during layout, so a changed interface size takes
+effect. It is for a native row given to it directly; a part of a layout is
+levelled by its plan (`Child::map_view`, below).
 
 `menu::Menu<M>` holds resolved menu rows, with app messages, icon handles,
 shortcuts, marks, disabled reasons and an optional `detail` line under a row's
 label (`MenuItem::new(label, message).detail(text)`). `Menu::more(label, rest)`
 adds a "show the rest" row, drawn as a Tertiary action, that reveals `rest` in
 its place without closing or widening the menu (the surface needs
-`MenuSurface::disclosures`). The app supplies bundled mark icons and
-its body-text constructor in `MenuStyle` when converting the menu into native
-trees. `width()` includes submenus; `map()` adapts messages without rebuilding
-menu metadata. `MenuRow` also supplies the row contents and measured width
-for native menu-bar adapters; `measured_width` shares its bounded shaping cache
-with other interface text at any size and font.
+`MenuSurface::disclosures`). The app supplies the function that finds its
+bundled mark icons (`menu::FindIcon`); a menu's words are in the styles of the type scale (`TextStyle`:
+a label and a shortcut in Interface, a chosen row, an open branch and "show
+the rest" in Interface emphasised, a `detail` line in Caption) and follow the
+interface size, so an app gives no text constructor. `width()` includes
+submenus and measures in those styles; `map()` adapts messages without
+rebuilding menu metadata. `MenuRow` also supplies the row contents and
+measured width for native menu-bar adapters.
 
 ### Responsive labelled forms
 
@@ -117,7 +186,6 @@ let machines = layout::child(move |_| {
         Some(selected_index),
         None,
         false,
-        interface_size,
     )
 })
 .minimum_width(|level, preferred| match level {
@@ -137,8 +205,8 @@ let path = layout::child(move |_| {
 
 let fields = form::fields(
     vec![
-        form::Field::new(machine_field_label, machines).label_size(interface_size),
-        form::Field::new(path_field_label, path).label_size(interface_size),
+        form::Field::new(machine_field_label, machines),
+        form::Field::new(path_field_label, path),
     ],
     112.0,
 );
@@ -189,9 +257,9 @@ region/group navigation after restoring its trigger.
 
 `menu_parts::row_style`, `row_target` and `inline_group` share the selected wash,
 muted expansion frame and separate dark-grey keyboard target. The adjoining
-bottom contour derives from the frame's actual inset. Supply the app's semibold
-text constructor through `MenuSurface::emphasized_body`; style helpers do not
-change font weight. Inline branches expand only on explicit activation.
+bottom contour derives from the frame's actual inset. Style helpers do not
+change font weight: a menu draws its chosen and open labels in the Interface
+emphasised style itself. Inline branches expand only on explicit activation.
 
 `popup::Anchors` records live sources during native overlay traversal. Wrap a
 popup trigger with `anchors.trigger(id, content)` and attach its panel using
@@ -219,6 +287,9 @@ menu branch on the next press. Window deactivation cancels the transient chain,
 information and pending timers. Native input children receive editing keys first.
 
 `menu_surface::MenuSurface` adapts resolved menu metadata into these components.
+A dropdown's list is `dropdown_rows(width)`, given its trigger's width
+(`DropdownMenu::width()`): the card is as wide as the trigger or as its own rows
+need, whichever is more, and sets no `preferred_width`.
 Its optional `preferred_width` sets a shared family's visible-card preference,
 with an instance override made by supplying another value. The enclosing app
 composition chooses the family; the adapter contains no domain-specific family
@@ -236,8 +307,8 @@ accessibility and coordination with legacy popup producers remain migration work
 The native component fixture's optional `HOUSEHOLD_MENU_FIXTURE_OUT` output
 contains raw RGBA frames with dimensions in the filename.
 
-`text_menu(target, &words, style)` wraps a native text input, editor or
-selectable text. Supply localized `TextMenuWords` and a `MenuStyle` for the
+`text_menu(target, &words, find_icon)` wraps a native text input, editor or
+selectable text. Supply localized `TextMenuWords` and a `menu::FindIcon` for the
 native command rows; `.actions(menu)` adds resolved application actions, and
 `.history(TextMenuHistory::of(&text_box, on_action))` a text box's Undo · Redo
 after Select all, publishing the box's own messages. With text selected the
@@ -318,13 +389,17 @@ shrink. `spacer(minimum)` supplies an elastic horizontal gap, and optional
 `.round_width_up()` rounds a child's width offers without changing native
 measurement or the continuous allocator.
 
-`Child::map_view(|element| ...)` adds geometry-preserving styling or alignment
-at a component boundary, retaining structured queries and useful ranges.
+`Child::map_view(|element| ...)` adds geometry-preserving styling at a
+component boundary, retaining structured queries and useful ranges.
 Decorators must not add padding, change dimensions or overflow their box;
 native commit checks the decorated component as well as its leaves. Queries
 do not invoke decorators, and undecorated controls keep their original native
-state shape. The shared `Level` alignment finds label/caption lines through
-vertically transparent allocation wrappers and forwards accessibility.
+state shape. A decorator is given one widget, the component at its plan's
+size, and does not re-place the parts of the component it decorates: it
+cannot reach them. So `Level` is for a native row given to it directly, where
+it finds the label and caption lines and forwards accessibility; given to
+`map_view` it finds nothing to level and does nothing, without a fault. A
+part of a layout is levelled by its plan.
 
 `framed_child(content, padding, decorate)` adds explicit chrome instead. It
 subtracts the declared insets before negotiating the immediate child, retains
@@ -446,9 +521,13 @@ Each `tabs::Tab` supplies its label and icon. Keep the model's selection derived
 from the app's canonical section by calling `select(index)` whenever it changes.
 `tabs::strip(&model, policy, on_select_index)` returns one queryable child; its
 parent knows no tab labels or icons. The default height is 44; use
-`.button_height(32)` for a native header slot, or `.font_size(..)` for other live
-typography. Measurements, rendering, hover names and selection reveal use the
-same native tab builder and actual renderer.
+`.button_height(32)` for a native header slot. Every label is the
+`InterfaceEmphasised` style and every icon letter-sized beside it; a caller gives
+no size. Measurements, rendering, hover names and selection reveal use the
+same native tab builder and actual renderer. They do not use the same shaped
+labels: after a change of the interface size under tabs on screen the labels
+drawn stay at the old size, and hover names and selection reveal are worked out
+at the new one. Do not offer that change while tabs are shown (`tabs.rs`).
 
 `tabs::Overflow::Dropdown` uses labels at levels 0/1, the active label and icons
 at 2, and a named dropdown at 3. Inactive compact tabs keep native hover tooltips;
@@ -525,12 +604,12 @@ Whether a window is behind others is the app's to say, per box, as it builds tha
 | `short_text_box::secure(&password, placeholder, on_action, hidden, on_toggle)` | as `secure_input`, over a `PasswordBox`, with its show-or-hide button when `on_toggle` is given; the other kinds take only a `ShortTextBox`, so a password cannot be shown plain nor a plain box keep a password's history |
 | `short_text_box::shown(&password, placeholder, on_action)` | a `PasswordBox` shown as a plain one-line field, drawn as `text` draws one and the same size: a secret the person must see as it is typed (a password generated for them, a page's prompt answered), kept as a password is: no history, nothing of it written out, zeroized as it goes |
 | `short_text_box::inline(..)`, `short_text_box::editable(.., editing, on_toggle_edit)` | as `inline_input` and `editable_input` |
-| `.on_submit(m)`, `.on_clear(m)`, `.on_focus(m)`, `.on_unfocus(m)`, `.on_tab(m)`, `.on_paste(f)`, `.id`, `.width`, `.padding`, `.size`, `.font`, `.label`, `.helper_text`, `.error`, `.select_on_focus`, `.leading_icon`, `.trailing_icon` | on the field, passed on to libcosmic's input with the app's own messages; `.on_paste` is told after the box's own edit |
+| `.on_submit(m)`, `.on_clear(m)`, `.on_focus(m)`, `.on_unfocus(m)`, `.on_tab(m)`, `.on_paste(f)`, `.id`, `.width`, `.label`, `.helper_text`, `.error`, `.select_on_focus`, `.leading_icon`, `.trailing_icon` | on the field, passed on to libcosmic's input with the app's own messages; `.on_paste` is told after the box's own edit |
 | `.behind(window_behind)` | the field's window is behind others: its focused border is the rest colour |
 | `.invalid(at_fault)` | something is wrong with what it holds (a form's field at fault): libcosmic's single error border in every state, keeping the normal light fill (rule 25a and Juliet's 13 Nov correction); the app says what is wrong where it says it |
 | `.accepts(fn(char) -> bool)` | only those characters are typed: a key or an input method's text with another is not given to the input (a host takes no space, a number no letter), whatever the keys' timing; what is pasted is the app's to filter |
 
-The field is `text_menu(field, &words, style).history(TextMenuHistory::of(&short, on_action))` for its menu with Undo · Redo, as a text box's editor is; a password's has no history to offer.
+The field is `text_menu(field, &words, find_icon).history(TextMenuHistory::of(&short, on_action))` for its menu with Undo · Redo, as a text box's editor is; a password's has no history to offer.
 
 **Shared with the text box, one copy each:** the history and its bounds, the rules that make its steps (a run of typing ended by moving the caret, by a space after a word, by changing between typing and deleting; a paste, a cut, a word deleted and the app's change a step each; typing over a selection one step with the typing after it), the app's part of a step (rule 19b), everything `Undoable` offers, `standard_keys()` and its key matching, the text menu's Undo · Redo (`TextMenuHistory::of` takes either box), and the kept selection's look and drawing.
 
@@ -550,7 +629,7 @@ The field is `text_menu(field, &words, style).history(TextMenuHistory::of(&short
 
 | Call | Is |
 | --- | --- |
-| `busy::spinner()` | libcosmic's `indeterminate_circular`, 16 px (an icon's size); `.size`, `.bar_height`, `.track_color` are libcosmic's |
+| `busy::spinner(style)` | libcosmic's `indeterminate_circular`, letter-sized beside a text of `style` (16 px beside `Interface` at an interface size of 14, stroke 2.5); `.line_sized()` makes it the text's line (20 px, stroke 3); the stroke is an eighth of the size and a half; `.mark()` is that geometry, which `busy::raster::frames(mark, scale, ink)` (feature `spinner-gpu`) draws on a surface of its own, the same mark; `.track_color` is libcosmic's |
 | `busy::bar(None)` | libcosmic's `indeterminate_linear`, stepped; `.width`, `.girth` are libcosmic's |
 | `busy::bar(Some(fraction))` | libcosmic's `determinate_linear` as it is: its chase to a new value is a short run of frames that settles |
 

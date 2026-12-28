@@ -8,11 +8,13 @@
 //!
 //! # What every button shares
 //!
-//! - **Height:** the theme's `space_l` (32 px at standard density), as
-//!   libcosmic's own text button is `space_l` tall. The content is centred
-//!   in it, so nothing below sets a vertical padding. Toggles are not
-//!   buttons: they are [`TOGGLE_HEIGHT`](crate::spacing::TOGGLE_HEIGHT)
-//!   (26 px) tall ([`crate::segmented_control`], the switch).
+//! - **Height:** a control's ([`control_height`]: the line of the
+//!   interface's text and 12, so 32 at the default interface size). The
+//!   content is centred in it, so nothing below sets a vertical padding. A
+//!   row that lines buttons up with something else asks that function
+//!   rather than counting pixels. Toggles are not buttons: they are
+//!   [`toggle_height`](crate::spacing::toggle_height) tall
+//!   ([`crate::segmented_control`], the switch).
 //! - **Width:** its content plus its look's side inset on each side
 //!   ([`ButtonLook::inset`]), *measured in its largest state*. A button's
 //!   size never depends on its state ("the hovered size should be the same
@@ -25,7 +27,7 @@
 //!   [`Button::width`] gives a fixed or filling width instead, the content
 //!   centred in it.
 //! - **The compact form** ([`Button::compact`]; rule 48, a responsive
-//!   component owns its compact form): a `space_l` square showing only the
+//!   component owns its compact form): a control-high square showing only the
 //!   leading icon or element, centred, with no side inset, so a mark up to
 //!   the square's size (rule 10's 20 px identity marks) is drawn whole. The
 //!   label stays its accessible name. The Icon look is always this square.
@@ -43,13 +45,19 @@
 //!
 //! | look | paint | side inset |
 //! |---|---|---|
-//! | Primary | accent fill, on-accent semibold label | `space_s` |
-//! | Secondary | 2 px accent border drawn inside, accent semibold label | `space_s` |
-//! | Tertiary | accent bold underlined label, a wash on hover and press | `space_s` |
-//! | Destructive | Primary's, in the theme's destructive colours | `space_s` |
-//! | TertiaryDestructive | Tertiary's, in the destructive text colour | `space_s` |
+//! | Primary | accent fill, on-accent semibold label | `SPACE_S` |
+//! | Secondary | 2 px accent border drawn inside, accent semibold label | `SPACE_S` |
+//! | Tertiary | accent semibold underlined label, a wash on hover and press | `SPACE_S` |
+//! | Destructive | Primary's, in the theme's destructive colours | `SPACE_S` |
+//! | TertiaryDestructive | Tertiary's, in the destructive text colour | `SPACE_S` |
 //! | Icon | libcosmic's icon button; the muted accent while selected (on) | none: always the square |
-//! | Plain | the Icon look's paint, a regular body-text-colour label (not accent, not underlined) | `space_s` |
+//! | Plain | the Icon look's paint, a regular body-text-colour label (not accent, not underlined) | `SPACE_S` |
+//!
+//! A label's type is a style of the type scale
+//! ([`TextStyle`](crate::view::TextStyle)): `InterfaceEmphasised` for every
+//! look but Plain, whose label is a readable part of a line and is
+//! `Interface`. A look adds colour, and Tertiary its underline, to the
+//! style; it changes neither the size nor the weight.
 //!
 //! Every labelled look can be chosen ([`Button::selected`]): the muted
 //! accent fill and its on colours, the size unchanged.
@@ -63,11 +71,12 @@
 //! ends in an ellipsis and, for a button with no tooltip of its own, is given
 //! whole in a tooltip, while it is cut and only then (rules 14-16).
 //!
-//! Every size above is a theme spacing step (`theme.cosmic().spacing`,
-//! which follows COSMIC's Density setting), never a pixel count. The fixed
-//! sizes left are not layout: the 16 px action icon is an icon's role
-//! (rule 10), as is a caller's 20 px identity mark, and the label's 14 px
-//! type on a 20 px line is the button's typography.
+//! Every size above is a step of the kit's one scale ([`crate::spacing`]),
+//! never a pixel count written here. The fixed
+//! sizes left are not layout: a caller's 20 px identity mark is an icon's
+//! role (rule 10), and the label's size and line are its style's, which
+//! follow the interface size, as the action icon beside it does
+//! (letter-sized: 16 at 14).
 //!
 //! # Borders
 //!
@@ -93,14 +102,12 @@
 //!
 //! ```
 //! use household_widgets::button::{Button, ButtonLook};
-//! use cosmic::cosmic_theme::Spacing;
 //!
-//! // Every size is a spacing step, and every labelled look has the same
-//! // box: at standard density the side inset is space_s (16 px) for each
-//! let standard = Spacing::default();
-//! assert_eq!(ButtonLook::Primary.inset(&standard), 16.0);
-//! assert_eq!(ButtonLook::Tertiary.inset(&standard), 16.0);
-//! assert_eq!(ButtonLook::Icon.inset(&standard), 0.0);
+//! // Every size is a step of the scale, and every labelled look has the
+//! // same box: the side inset is `SPACE_S` (16 px) for each
+//! assert_eq!(ButtonLook::Primary.inset(), 16.0);
+//! assert_eq!(ButtonLook::Tertiary.inset(), 16.0);
+//! assert_eq!(ButtonLook::Icon.inset(), 0.0);
 //!
 //! // A Copy button that says Copied for a moment is as wide as "Copied"
 //! // in both states; an app picks the look and nothing else
@@ -115,7 +122,6 @@
 
 use cosmic::iced::advanced::layout;
 use cosmic::iced::advanced::renderer;
-use cosmic::iced::advanced::text::LineHeight;
 use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, mouse, overlay};
 use cosmic::iced::widget::text::Wrapping;
@@ -125,23 +131,22 @@ use cosmic::widget::{self, button};
 use cosmic::{Element, Renderer, Theme, theme};
 use household_tones::Srgb;
 
+use crate::forward::InChild;
+use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
+use crate::text_style::TextStyle;
 use crate::tooltip::{Tip, tooltip_when_cut, tooltip_with};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The label's type: 14 px on a 20 px line, as libcosmic's buttons set it
-pub(crate) const LABEL_SIZE: f32 = 14.0;
-const LABEL_LINE: f32 = 20.0;
-/// An action icon's size (rule 10): the 16 px canvas
-pub const ACTION_ICON: u16 = 16;
+/// An action icon's size (rule 10): letter-sized beside the label of its
+/// button, in the style a label of `look` is in, so 16 at an interface
+/// size of 14 and 2 more than the text at every size. An icon button's is
+/// the same, as its icon is an action's with the label left out.
+fn action_icon(look: ButtonLook) -> u16 {
+    label_style(look).letter_sized()
+}
 /// Secondary's border, drawn inside its box (Juliet, 15 Oct: 2 px)
 pub(crate) const SECONDARY_BORDER: f32 = 2.0;
-
-/// The height of every button: the theme's `space_l`. A row that lines
-/// buttons up with something else asks this rather than counting pixels
-pub fn button_height() -> f32 {
-    f32::from(theme::active().cosmic().spacing.space_l)
-}
 
 /// The corner radii of part `n` of `count` buttons joined in a row (top
 /// left, top right, bottom right, bottom left): `radius` where the part is
@@ -186,22 +191,22 @@ pub enum ButtonLook {
 }
 
 impl ButtonLook {
-    /// The space at each side of a labelled button's content: `space_s`
+    /// The space at each side of a labelled button's content: `SPACE_S`
     /// for every labelled look, so the same content makes the same box
     /// whatever the look, and only the paint differs (Juliet, 21 Nov 2026:
     /// "all button types have exactly the same box size and the only
     /// difference is the styling"; "Make all the buttons the same").
     /// None for Icon, which is always the square
-    pub fn inset(self, spacing: &cosmic::cosmic_theme::Spacing) -> f32 {
-        f32::from(match self {
-            Self::Icon => 0,
+    pub fn inset(self) -> f32 {
+        match self {
+            Self::Icon => 0.0,
             Self::Primary
             | Self::Secondary
             | Self::Destructive
             | Self::Plain
             | Self::Tertiary
-            | Self::TertiaryDestructive => spacing.space_s,
-        })
+            | Self::TertiaryDestructive => SPACE_S,
+        }
     }
 
     /// The thickest border this look ever draws, in any state: Secondary's
@@ -403,10 +408,7 @@ fn icon_style(state: State, theme: &Theme) -> button::Style {
         State::Hovered => theme.hovered(false, false, &class),
         State::Pressed => theme.pressed(false, false, &class),
         State::Disabled => {
-            let colour = fade(
-                theme.cosmic().on_bg_color().into(),
-                crate::look::page(theme),
-            );
+            let colour = crate::look::disabled_text(theme);
             button::Style {
                 icon_color: Some(colour),
                 text_color: Some(colour),
@@ -651,7 +653,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     /// A button of `look` whose content is `content`, an element of the
     /// caller's (a chip's name over its caption, a row's cells), in place of
     /// a label; `name` is its accessible name. It is the same box as every
-    /// button: `space_l` tall, its look's side inset, the content centred,
+    /// button: a control high, its look's side inset, the content centred,
     /// as wide as the content is, whole pixels. It is never cut with an
     /// ellipsis (the caller's content is the caller's to fit; give a
     /// [`Button::width`] and a content that fits it). A content that changes
@@ -695,12 +697,12 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         Self::new(ButtonLook::TertiaryDestructive, label)
     }
 
-    /// An icon button (rule 4): `icon` at the action icon's 16 px in the
-    /// `space_l` square, named `name` for assistive technology, and the
+    /// An icon button (rule 4): `icon` at the action icon's size in the
+    /// control-high square, named `name` for assistive technology, and the
     /// tooltip it cannot be built without, below it unless moved
     /// ([`Button::tooltip`])
     pub fn icon(icon: widget::icon::Icon, name: impl Into<String>, tip: Tip<'a, M>) -> Self {
-        Self::icon_with(icon.size(ACTION_ICON).into(), name, tip)
+        Self::icon_with(icon.size(action_icon(ButtonLook::Icon)).into(), name, tip)
     }
 
     /// [`Button::icon`] showing an element of the caller's, centred in the
@@ -729,9 +731,10 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// A 16 px icon before the label
+    /// An action icon before the label
     pub fn leading_icon(self, icon: impl Into<widget::icon::Handle>) -> Self {
-        self.leading(widget::icon::icon(icon.into()).size(ACTION_ICON).into())
+        let size = action_icon(self.look);
+        self.leading(widget::icon::icon(icon.into()).size(size).into())
     }
 
     /// An element of the caller's before the label (a mark), shown alone
@@ -741,7 +744,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// A 16 px icon after the label; the compact form leaves it out
+    /// An action icon after the label; the compact form leaves it out
     pub fn trailing_icon(mut self, icon: impl Into<widget::icon::Handle>) -> Self {
         self.trailing = Some(icon.into());
         self
@@ -755,7 +758,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// The compact form: the `space_l` square with the leading icon or
+    /// The compact form: the control-high square with the leading icon or
     /// element centred in it and no side inset, the label kept as the
     /// accessible name. A mark up to the square's size is drawn whole; one
     /// larger is a design error, which layout limits to the square and
@@ -844,7 +847,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     }
 
     /// The width this button is laid out at with room to spare: its content
-    /// (every label in every weight it draws, [`Button::other_labels`], the
+    /// (the label and its [`Button::other_labels`], in its look's style, the
     /// leading element and the trailing icon, with the row's spacing) plus its
     /// look's side inset on each side, in whole pixels. A parent that wants to
     /// know how much room the button needs asks this before layout and does
@@ -863,8 +866,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     /// # }
     /// ```
     pub fn natural_width(&mut self, renderer: &Renderer) -> f32 {
-        let space = theme::active().cosmic().spacing;
-        let square = f32::from(space.space_l);
+        let square = control_height();
         if self.is_compact() {
             return square;
         }
@@ -878,7 +880,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         });
         let mut forms = self.forms(false);
         let widest = natural(&mut forms, renderer).width;
-        row_width(leading, widest, self.trailing.is_some(), &space) + 2.0 * self.look.inset(&space)
+        row_width(self.look, leading, widest, self.trailing.is_some()) + 2.0 * self.look.inset()
     }
 
     /// Whether the button is the compact square
@@ -887,7 +889,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     }
 
     /// Every form of the content the button must have room for: the label
-    /// (in every weight it draws) and its other labels, or the caller's
+    /// (in its look's style) and its other labels, or the caller's
     /// content and its other contents. `cut` makes labels the ellipsizing
     /// kind a parent's narrow room cuts
     fn forms(&mut self, cut: bool) -> Vec<Element<'a, M>> {
@@ -911,17 +913,17 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     }
 
     /// The button, its given tooltip, and, for a label that a narrow room may
-    /// cut, the flag layout sets when it did cut it with the full label
+    /// cut, the flag layout sets when it did cut it, with the tip that then
+    /// says the label whole
     #[allow(clippy::type_complexity)]
     fn assemble(
         mut self,
     ) -> (
         Element<'a, M>,
         Option<(Tip<'a, M>, Position)>,
-        Option<(Rc<Cell<bool>>, String)>,
+        Option<(Rc<Cell<bool>>, Tip<'a, M>)>,
     ) {
-        let space = theme::active().cosmic().spacing;
-        let square = f32::from(space.space_l);
+        let square = control_height();
         let compact = self.is_compact();
         #[cfg(feature = "a11y")]
         let name = self.label.clone();
@@ -945,12 +947,12 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             };
             let flag = Rc::new(Cell::new(false));
             if labelled {
-                cut_flag = Some((flag.clone(), self.label.clone()));
+                cut_flag = Some((flag.clone(), Tip::text(self.label.clone())));
             }
             // The row has already set aside the gap before the icon, so only
             // the icon's own width is kept
             let reserve = if self.trailing.is_some() {
-                f32::from(ACTION_ICON)
+                f32::from(action_icon(look))
             } else {
                 0.0
             };
@@ -966,11 +968,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             parts.extend(
                 self.trailing
                     .take()
-                    .map(|icon| widget::icon::icon(icon).size(ACTION_ICON).into()),
+                    .map(|icon| widget::icon::icon(icon).size(action_icon(look)).into()),
             );
             Element::new(Whole {
                 content: widget::row::with_children(parts)
-                    .spacing(space.space_xxs)
+                    .spacing(SPACE_XXS)
                     .align_y(Alignment::Center)
                     .into(),
             })
@@ -978,7 +980,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         let (width, padding) = if compact {
             (Length::Fixed(square), Padding::ZERO)
         } else {
-            let inset = look.inset(&space);
+            let inset = look.inset();
             (self.width, Padding::from([0.0, inset]))
         };
         let enabled = self.on_press.is_some();
@@ -1031,12 +1033,7 @@ impl<'a, M: Clone + 'a> From<Button<'a, M>> for Element<'a, M> {
         let (button, tip, cut) = button.assemble();
         match (tip, cut) {
             (Some((tip, position)), _) => tooltip_with(button, tip, position),
-            (None, Some((flag, full))) => {
-                let tip = Tip::new(("cut label", full.clone()), move || {
-                    widget::text(full.clone()).into()
-                });
-                tooltip_when_cut(button, tip, Position::Bottom, flag)
-            }
+            (None, Some((flag, whole))) => tooltip_when_cut(button, whole, Position::Bottom, flag),
             (None, None) => button,
         }
     }
@@ -1054,73 +1051,53 @@ pub fn width_of(
     leading: Option<f32>,
     trailing_icon: bool,
 ) -> f32 {
-    let space = theme::active().cosmic().spacing;
     if look == ButtonLook::Icon && leading.is_some() {
-        return f32::from(space.space_l);
+        return control_height();
     }
     let (first, others) = labels.split_first().map_or(("", &[][..]), |(f, o)| (*f, o));
     let others: Vec<String> = others.iter().map(|s| (*s).to_string()).collect();
     let mut forms: Vec<Element<'_, ()>> = label_forms(look, false, first, &others);
     let widest = natural(&mut forms, renderer).width;
-    row_width(leading, widest, trailing_icon, &space) + 2.0 * look.inset(&space)
+    row_width(look, leading, widest, trailing_icon) + 2.0 * look.inset()
 }
 
 /// [`width_of`] for a view, which decides layout without a `Renderer`: the
-/// text is measured by shaping it with the settings [`label`] draws it with
-/// (the same [`label_font`], [`LABEL_SIZE`] and [`label_shaping`], no
-/// wrapping), the widest of `labels` (the label and its
+/// text is measured in the style [`label`] draws it in
+/// ([`label_style`]), the widest of `labels` (the label and its
 /// [`Button::other_labels`]) kept. The
 /// answer is whole pixels and equals [`Button::natural_width`] (`button_tests`
-/// checks every look, in the apps' text environment). `leading` is the width
-/// of a leading element, if any
+/// checks every look). `leading` is the width of a leading element, if any
 pub fn label_width(
     look: ButtonLook,
     labels: &[&str],
     leading: Option<f32>,
     trailing_icon: bool,
 ) -> f32 {
-    let space = theme::active().cosmic().spacing;
     if look == ButtonLook::Icon && leading.is_some() {
-        return f32::from(space.space_l);
+        return control_height();
     }
-    row_width(leading, text_width(look, labels), trailing_icon, &space) + 2.0 * look.inset(&space)
+    row_width(look, leading, text_width(look, labels), trailing_icon) + 2.0 * look.inset()
 }
 
 /// The widest of `labels` as `look` draws them, unrounded
 pub(crate) fn text_width(look: ButtonLook, labels: &[&str]) -> f32 {
+    let style = label_style(look);
     labels
         .iter()
-        .map(|text| {
-            crate::menu::measured_width_shaped(
-                text,
-                LABEL_SIZE,
-                label_font(look),
-                label_shaping(look),
-            )
-        })
+        .map(|text| style.width_of(text))
         .fold(0.0, f32::max)
 }
 
-/// The font a label of `look` is drawn in: semibold for the boxed looks; bold
-/// for Tertiary; Plain's regular
-fn label_font(look: ButtonLook) -> cosmic::iced::Font {
-    if look.tertiary() {
-        cosmic::font::bold()
-    } else if look == ButtonLook::Plain {
-        cosmic::font::default()
+/// The style a label of `look` is in: `InterfaceEmphasised`, which the
+/// design gives to buttons, for every look but Plain; Plain's label is a
+/// readable part of a line and not an action's name in a box, and is
+/// `Interface`
+fn label_style(look: ButtonLook) -> TextStyle {
+    if look == ButtonLook::Plain {
+        TextStyle::Interface
     } else {
-        cosmic::font::semibold()
+        TextStyle::InterfaceEmphasised
     }
-}
-
-/// How every label is shaped: in full, as the apps' libcosmic shapes text by
-/// default (they build it with `advanced-shaping`) and as Tertiary's rich
-/// text always is. Said here rather than left to the text widget's default,
-/// which depends on a feature the build chooses, so that a label drawn and a
-/// label measured ([`label_width`]) cannot be shaped differently, in an app or
-/// in this crate's tests
-fn label_shaping(_look: ButtonLook) -> cosmic::iced::advanced::text::Shaping {
-    cosmic::iced::advanced::text::Shaping::Advanced
 }
 
 /// A headless renderer, for a doctest or an app's test to measure with;
@@ -1138,12 +1115,7 @@ pub fn headless_renderer() -> Option<Renderer> {
 
 /// The content row's width in whole pixels: its parts and the spacing
 /// between them, as the row lays them out, then rounded up
-fn row_width(
-    leading: Option<f32>,
-    widest: f32,
-    trailing: bool,
-    space: &cosmic::cosmic_theme::Spacing,
-) -> f32 {
+fn row_width(look: ButtonLook, leading: Option<f32>, widest: f32, trailing: bool) -> f32 {
     // No label: an icon alone has no gap for one
     let mut parts: Vec<f32> = if widest > 0.0 || leading.is_none() {
         vec![widest.ceil()]
@@ -1152,10 +1124,10 @@ fn row_width(
     };
     parts.extend(leading);
     if trailing {
-        parts.push(f32::from(ACTION_ICON));
+        parts.push(f32::from(action_icon(look)));
     }
     let gaps = parts.len().saturating_sub(1) as f32;
-    (parts.iter().sum::<f32>() + gaps * f32::from(space.space_xxs)).ceil()
+    (parts.iter().sum::<f32>() + gaps * SPACE_XXS).ceil()
 }
 
 fn unbounded() -> layout::Limits {
@@ -1175,7 +1147,7 @@ fn natural<M>(forms: &mut [Element<'_, M>], renderer: &Renderer) -> Size {
 }
 
 /// The forms of a label to measure: the label and `others`, each in the
-/// weight `look` draws it
+/// style `look` draws it in
 fn label_forms<'a, M: 'a>(
     look: ButtonLook,
     cut: bool,
@@ -1188,33 +1160,22 @@ fn label_forms<'a, M: 'a>(
         .collect()
 }
 
-/// A label in `look`'s type: semibold for the boxed looks; bold and
-/// underlined for Tertiary; Plain's regular. `cut` makes it fill the room it
-/// is given and end in an ellipsis if that is too little
+/// A label of `look`, in its style ([`label_style`]), on one line. Tertiary's
+/// is underlined ([`TextStyle::underlined`]). `cut` makes the label fill the
+/// room it is given and end in an ellipsis if that is too little
 fn label<'a, M: 'a>(look: ButtonLook, cut: bool, text: String) -> Element<'a, M> {
     use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
     let ellipsis = Ellipsize::End(EllipsizeHeightLimit::Lines(1));
+    let style = label_style(look);
     if look.tertiary() {
-        let span: cosmic::iced::widget::text::Span<'a, (), cosmic::iced::Font> =
-            cosmic::iced::widget::text::Span::new(text)
-                .underline(true)
-                .font(label_font(look));
-        let rich = cosmic::iced::widget::rich_text([span])
-            .size(LABEL_SIZE)
-            .line_height(LineHeight::Absolute(LABEL_LINE.into()))
-            .wrapping(Wrapping::None);
+        let rich = style.underlined(text).wrapping(Wrapping::None);
         return if cut {
             rich.ellipsize(ellipsis).width(Length::Fill).into()
         } else {
             rich.into()
         };
     }
-    let text = widget::text(text)
-        .size(LABEL_SIZE)
-        .line_height(LineHeight::Absolute(LABEL_LINE.into()))
-        .font(label_font(look))
-        .shaping(label_shaping(look))
-        .wrapping(Wrapping::None);
+    let text = style.text(text).wrapping(Wrapping::None);
     if cut {
         text.ellipsize(ellipsis).width(Length::Fill).into()
     } else {
@@ -1240,7 +1201,7 @@ impl<M> Widget<M, Theme, Renderer> for Whole<'_, M> {
         let node = self
             .content
             .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits);
+            .layout_in(&mut tree.children, renderer, limits);
         let size = node.size();
         layout::Node::with_children(
             Size::new(size.width.ceil(), size.height),
@@ -1282,14 +1243,13 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        let n = self.labels.len();
+        // This leaves a tree for each label and none after them, so the cut
+        // form's, which sits there, is made anew
         tree.diff_children(self.labels.as_mut_slice());
-        // The cut form's tree sits after the labels'; keep it in step
         if let Some(cut) = self.cut.as_mut() {
-            if tree.children.len() <= n {
-                tree.children.push(Tree::new(&*cut));
-            }
-            tree.children[n].diff(cut);
+            let mut cut_tree = Tree::new(&*cut);
+            cut_tree.diff(cut);
+            tree.children.push(cut_tree);
         }
     }
 

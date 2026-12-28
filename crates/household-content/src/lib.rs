@@ -26,14 +26,61 @@
 //! No module depends on libcosmic or iced (household-kit's rule): the
 //! boxes that shape and draw content are household-widgets' `content`.
 
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 pub mod anchor;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        reason = "the content crate's types: what a range or a leaf is of"
+    )
+)]
 pub mod blocks;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        reason = "the content crate's types: what a range or a leaf is of"
+    )
+)]
 pub mod display;
 pub mod document;
 pub mod highlight;
 pub mod inline;
 pub mod math;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::string_slice,
+        reason = "the content crate's types: what a range or a leaf is of"
+    )
+)]
 pub mod maths;
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        reason = "the content crate's types: what a range or a leaf is of"
+    )
+)]
 pub mod syntax;
 
 #[cfg(test)]

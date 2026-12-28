@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
-}
+use crate::test_renderer::renderer;
 
 fn all_presentations() -> PresentationFamily {
     PresentationFamily::new(

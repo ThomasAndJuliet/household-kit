@@ -21,7 +21,7 @@
 
 use cosmic::Theme;
 use cosmic::iced::{Background, Border, Color};
-use household_tones::{Mode, Role, Srgb, faded_accent, hovered_border, rest_border};
+use household_tones::{FixedRole, Mode, Srgb, faded_accent, hovered_border, rest_border};
 
 /// Which of the two kinds of text box, and whether its window is behind
 /// others. Only the app knows the second, per window, so it says so per
@@ -101,18 +101,21 @@ impl Look {
                     true => opaque(faded_accent(rgba(accent), rgba(rest), srgb(page))),
                     false => accent,
                 };
-                (prominent_width(theme), colour)
+                (PROMINENT_WIDTH, colour)
             }
-            (true, _) => (prominent_width(theme), rest),
-            (false, State::Rest) => (1.0, rest),
+            (true, _) => (PROMINENT_WIDTH, rest),
+            (false, State::Rest) => (NORMAL_WIDTH, rest),
             (false, State::Hovered) => {
                 let text: Color = cosmic.on_bg_color().into();
                 let on_page = flat(rest, page);
-                (1.0, opaque(hovered_border(srgb(on_page), srgb(text))))
+                (
+                    NORMAL_WIDTH,
+                    opaque(hovered_border(srgb(on_page), srgb(text))),
+                )
             }
             (false, State::Focused) => match self.behind {
-                true => (2.0, rest),
-                false => (2.0, crate::muted_colours(theme).0),
+                true => (NORMAL_FOCUSED_WIDTH, rest),
+                false => (NORMAL_FOCUSED_WIDTH, crate::muted_colours(theme).0),
             },
         };
         Border {
@@ -123,11 +126,19 @@ impl Look {
     }
 }
 
-/// The prominent box's border width: libcosmic's smallest space, 4 px by
-/// default
-fn prominent_width(theme: &Theme) -> f32 {
-    f32::from(theme.cosmic().space_xxxs())
-}
+// The widths of a text box's border, in pixels: the table at the head of
+// this module. A border's width is not a space. It is part of its box,
+// drawn inside the box's edge, and takes no room from what is inside, so
+// these are numbers of their own and no steps of the spacing scale
+// (`crate::spacing`), though the prominent box's is as much as the scale's
+// smallest step.
+
+/// The prominent box's border, in every state
+const PROMINENT_WIDTH: f32 = 4.0;
+/// A normal box's border at rest and hovered
+const NORMAL_WIDTH: f32 = 1.0;
+/// A normal box's border while it is focused, in front or behind others
+const NORMAL_FOCUSED_WIDTH: f32 = 2.0;
 
 /// What a text box's field is filled with: the page's colour (rule 25d's
 /// light tone), or a translucent theme's own background
@@ -136,11 +147,30 @@ pub(crate) fn page(theme: &Theme) -> Color {
     if theme.transparent {
         return cosmic.background(true).base.into();
     }
-    let mode = match cosmic.is_dark {
+    opaque(FixedRole::Light.tone(mode(theme)))
+}
+
+/// The mode the theme is in, for the household's tones
+fn mode(theme: &Theme) -> Mode {
+    match theme.cosmic().is_dark {
         true => Mode::Dark,
         false => Mode::Light,
-    };
-    opaque(Role::Light.tone(mode).expect("the light tone"))
+    }
+}
+
+/// The colour of words and symbols on the page that cannot act now: the
+/// page's text colour, faded ([`fade`](crate::button::fade)). A disabled
+/// Icon button's icon has it, a disabled switch's label, and the divider of
+/// a split button whose look has no fill
+pub(crate) fn disabled_text(theme: &Theme) -> Color {
+    crate::button::fade(theme.cosmic().on_bg_color().into(), page(theme))
+}
+
+/// The household's dark grey ([`FixedRole::Dark`], the design's
+/// `grey/text-body`) for the mode the theme is in: a menu row's shortcut
+/// and the outline of a keyboard target
+pub(crate) fn dark_grey(theme: &Theme) -> Color {
+    opaque(FixedRole::Dark.tone(mode(theme)))
 }
 
 /// The page's colour as a box's background

@@ -18,7 +18,8 @@ use cosmic::widget::text_context_menu::{
 };
 use cosmic::{Element, Renderer, Theme};
 
-use crate::menu::{Menu, MenuItem, MenuStyle};
+use crate::forward::{InChild, diff_in};
+use crate::menu::{FindIcon, Menu, MenuItem};
 
 /// Localized labels and disabled explanations, supplied by the application.
 #[derive(Clone, Debug)]
@@ -79,18 +80,14 @@ pub struct TextMenu<W, M> {
     content: W,
     words: TextMenuWords,
     actions: Menu<M>,
-    style: MenuStyle<TextMenuCommand>,
+    find_icon: FindIcon,
     window: window::Id,
     read_only: bool,
     history: Option<TextMenuHistory<M>>,
 }
 
 /// Configure a native target before converting it into an element.
-pub fn text_menu<W, M>(
-    mut target: W,
-    words: &TextMenuWords,
-    style: MenuStyle<TextMenuCommand>,
-) -> TextMenu<W, M>
+pub fn text_menu<W, M>(mut target: W, words: &TextMenuWords, find_icon: FindIcon) -> TextMenu<W, M>
 where
     W: TextMenuTarget<M>,
 {
@@ -99,7 +96,7 @@ where
         content: target,
         words: words.clone(),
         actions: Menu::new(),
-        style,
+        find_icon,
         window: cosmic::widget::text_context_menu::current_window_id(),
         read_only: false,
         history: None,
@@ -292,12 +289,14 @@ where
         vec![Tree::new(&self.content as &dyn Widget<M, Theme, Renderer>)]
     }
     fn diff(&mut self, tree: &mut Tree) {
-        if tree.children[0].tag != self.content.tag() {
+        // Another content than the menu was opened for, or one made anew
+        let tag = self.content.tag();
+        if tree.children.first().is_none_or(|child| child.tag != tag) {
             let state = tree.state.downcast_mut::<State<M>>();
             state.session.dismiss();
             state.snapshot = None;
         }
-        tree.children[0].diff(&mut self.content as &mut dyn Widget<M, Theme, Renderer>);
+        diff_in::<M, Theme, Renderer>(&mut tree.children, &mut self.content);
     }
     fn size(&self) -> Size<Length> {
         self.content.size()
@@ -320,7 +319,7 @@ where
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        self.content.a11y_nodes(layout, &tree.children[0], cursor)
+        self.content.a11y_nodes_in(layout, &tree.children, cursor)
     }
     fn layout(
         &mut self,
@@ -328,7 +327,7 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        self.content.layout(&mut tree.children[0], renderer, limits)
+        self.content.layout_in(&mut tree.children, renderer, limits)
     }
     fn operate(
         &mut self,
@@ -338,7 +337,7 @@ where
         operation: &mut dyn Operation,
     ) {
         self.content
-            .operate(&mut tree.children[0], layout, renderer, operation);
+            .operate_in(&mut tree.children, layout, renderer, operation);
     }
     fn update(
         &mut self,
@@ -358,14 +357,12 @@ where
             if choice.generation == generation {
                 match choice.command {
                     TextMenuCommand::Edit(action) => {
-                        if !self.read_only || !matches!(action, TextAction::Cut | TextAction::Paste)
+                        if (!self.read_only
+                            || !matches!(action, TextAction::Cut | TextAction::Paste))
+                            && let Some(child) = tree.children.first_mut()
                         {
-                            self.content.execute_text_menu_action(
-                                &mut tree.children[0],
-                                action,
-                                clipboard,
-                                shell,
-                            );
+                            self.content
+                                .execute_text_menu_action(child, action, clipboard, shell);
                         }
                     }
                     TextMenuCommand::Custom(index) => {
@@ -388,8 +385,8 @@ where
                 return;
             }
         }
-        self.content.update(
-            &mut tree.children[0],
+        self.content.update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,
@@ -401,8 +398,10 @@ where
         if !state.session.is_open() {
             state.snapshot = None;
         }
-        if let Some(at) = self.content.take_text_menu_request(&mut tree.children[0]) {
-            let mut context = self.content.text_menu_context(&tree.children[0]);
+        if let Some(child) = tree.children.first_mut()
+            && let Some(at) = self.content.take_text_menu_request(child)
+        {
+            let mut context = self.content.text_menu_context(child);
             if self.read_only && context.kind == TextKind::Editable {
                 context.kind = TextKind::ReadOnlyInput;
             }
@@ -411,12 +410,12 @@ where
                 &self.words,
                 self.actions.clone(),
                 self.history.clone(),
-                self.style.icon,
+                self.find_icon,
             );
             let width = menu.width();
             let roots = vec![cosmic::widget::menu::Tree::with_children(
                 Element::from(cosmic::widget::Row::new()),
-                menu.trees(self.style),
+                menu.trees(self.find_icon),
             )];
             let generation = state.session.open(
                 TextMenuView {
@@ -442,8 +441,8 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.draw(
-            &tree.children[0],
+        self.content.draw_in(
+            &tree.children,
             renderer,
             theme,
             style,
@@ -461,7 +460,7 @@ where
         renderer: &Renderer,
     ) -> mouse::Interaction {
         self.content
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+            .mouse_interaction_in(&tree.children, layout, cursor, viewport, renderer)
     }
     fn overlay<'b>(
         &'b mut self,
@@ -473,13 +472,9 @@ where
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
         let state = tree.state.downcast_mut::<State<M>>();
         let menu = state.session.overlay(translation);
-        let child = self.content.overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        );
+        let child =
+            self.content
+                .overlay_in(&mut tree.children, layout, renderer, viewport, translation);
         match (child, menu) {
             (Some(child), Some(menu)) => {
                 Some(overlay::Group::with_children(vec![child, menu]).overlay())
@@ -497,7 +492,7 @@ where
         destinations: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
     ) {
         self.content
-            .drag_destinations(&tree.children[0], layout, renderer, destinations);
+            .drag_destinations_in(&tree.children, layout, renderer, destinations);
     }
 }
 

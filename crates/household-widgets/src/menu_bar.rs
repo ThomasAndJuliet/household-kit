@@ -22,9 +22,11 @@
 //! - F10 opens the first menu, its first row the keyboard's target, and
 //!   closes it again; there are no Alt+letter mnemonics.
 
+use crate::forward::InChild;
 use crate::layout::{self as engine, Child, Level, Stage};
 use crate::menu_parts::RowContour;
-use crate::spacing::control_height;
+use crate::spacing::{SPACE_XS, SPACE_XXXS, control_height};
+use crate::text_style::TextStyle;
 use crate::window::{Entry, Toggle, UiEvent};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -32,12 +34,12 @@ use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
 
 /// A title's padding: a title is a control, so none above and below (it is
-/// [`control_height`] tall, its label centred) and `space_xs` at the sides.
-/// The shared button's looks give `space_s` or `space_xxs` and none of them
+/// [`control_height`] tall, its label centred) and `SPACE_XS` at the sides.
+/// The shared button's looks give `SPACE_S` or none and none of them
 /// draws a menu title (libcosmic's `MenuRoot` paint), so the title keeps the
-/// `space_xs` it has always had
-fn title_padding(spacing: &cosmic::cosmic_theme::Spacing) -> cosmic::iced::Padding {
-    cosmic::iced::Padding::from([0.0, f32::from(spacing.space_xs)])
+/// `SPACE_XS` it has always had
+fn title_padding() -> cosmic::iced::Padding {
+    cosmic::iced::Padding::from([0.0, SPACE_XS])
 }
 
 /// A window's menu bar: its menus' titles and the roots they open, in order.
@@ -45,23 +47,18 @@ pub struct MenuBar<R> {
     namespace: String,
     menus: Vec<(String, R)>,
     open: Option<R>,
-    body: fn(String) -> Element<'static, Toggle>,
 }
 
 impl<R: Clone + PartialEq + 'static> MenuBar<R> {
     /// `menus` are the titles and the roots of the window's chain they
-    /// open; `body` sets a title in the app's typography. Ids are made under
+    /// open. A title is in the `Interface` style of the type scale
+    /// ([`TextStyle`]), as a menu's rows are. Ids are made under
     /// `namespace`, which tells apart two bars of one window.
-    pub fn new(
-        namespace: impl Into<String>,
-        menus: Vec<(String, R)>,
-        body: fn(String) -> Element<'static, Toggle>,
-    ) -> Self {
+    pub fn new(namespace: impl Into<String>, menus: Vec<(String, R)>) -> Self {
         Self {
             namespace: namespace.into(),
             menus,
             open: None,
-            body,
         }
     }
 
@@ -84,10 +81,9 @@ impl<R: Clone + PartialEq + 'static> MenuBar<R> {
     pub fn neighbours(menus: &[R], root: &R) -> Option<(R, R)> {
         let at = menus.iter().position(|menu| menu == root)?;
         let count = menus.len();
-        Some((
-            menus[(at + count - 1) % count].clone(),
-            menus[(at + 1) % count].clone(),
-        ))
+        let previous = menus.get((at + count - 1) % count)?;
+        let next = menus.get((at + 1) % count)?;
+        Some((previous.clone(), next.clone()))
     }
 
     /// [`Self::neighbours`] as the messages a root panel's Left and Right
@@ -114,7 +110,7 @@ impl<R: Clone + PartialEq + 'static> MenuBar<R> {
             .map(|(index, (label, root))| {
                 let id = Self::title_id(&self.namespace, index);
                 let open = self.open.as_ref() == Some(root);
-                let (label, root, body) = (label.clone(), root.clone(), self.body);
+                let (label, root) = (label.clone(), root.clone());
                 engine::child(move |_| {
                     let title = title(
                         id.clone(),
@@ -122,7 +118,6 @@ impl<R: Clone + PartialEq + 'static> MenuBar<R> {
                         label.clone(),
                         open,
                         switching && !open,
-                        body,
                     );
                     // F10 opens the first menu
                     if index == 0 {
@@ -133,10 +128,7 @@ impl<R: Clone + PartialEq + 'static> MenuBar<R> {
                 })
             })
             .collect();
-        engine::row_child(
-            children,
-            f32::from(cosmic::theme::active().cosmic().spacing.space_xxxs),
-        )
+        engine::row_child(children, SPACE_XXXS)
     }
 
     /// The bar in the window: its titles where they fit, else `collapsed`,
@@ -167,18 +159,16 @@ fn title<'a, M: 'a, R: Clone + PartialEq + 'static>(
     label: String,
     open: bool,
     switch: bool,
-    body: fn(String) -> Element<'static, Toggle>,
 ) -> Element<'a, M> {
     // libcosmic's menu-title button: its label in the colour of the
     // header's controls (the accent, faded when the window is behind
     // others), as the libcosmic bar drew it
-    let spacing = cosmic::theme::spacing();
-    let centred = cosmic::widget::container(body(label))
+    let centred = cosmic::widget::container(TextStyle::Interface.text(label))
         .height(Length::Fill)
         .align_y(cosmic::iced::alignment::Vertical::Center);
     let button = cosmic::widget::button::custom(header_coloured(centred.into()))
-        .padding(title_padding(&spacing))
-        .height(Length::Fixed(control_height(&spacing)))
+        .padding(title_padding())
+        .height(Length::Fixed(control_height()))
         .class(crate::button::unringed(cosmic::theme::Button::MenuRoot))
         .on_press(Toggle);
     let target = crate::popup::focus_target(id.clone(), button)
@@ -225,8 +215,8 @@ impl<M> Widget<M, Theme, Renderer> for HeaderColoured<'_, M> {
             text_color: style.icon_color,
             ..*style
         };
-        self.content.as_widget().draw(
-            &tree.children[0],
+        self.content.as_widget().draw_in(
+            &tree.children,
             renderer,
             theme,
             &style,
@@ -274,8 +264,8 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Title<'_, M, R> {
                 cosmic::iced::Color::from(theme.cosmic().icon_button.hover),
             );
         }
-        self.content.as_widget().draw(
-            &tree.children[0],
+        self.content.as_widget().draw_in(
+            &tree.children,
             renderer,
             theme,
             style,
@@ -302,8 +292,8 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Title<'_, M, R> {
             // The wash follows the pointer
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
             event,
             layout,
             cursor,

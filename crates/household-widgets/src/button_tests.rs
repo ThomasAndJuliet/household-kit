@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::test_renderer::renderer;
 use cosmic::iced::advanced::layout;
 use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::{Point, Size};
-
-fn renderer() -> cosmic::Renderer {
-    crate::test_fonts::renderer().expect("native renderer")
-}
 
 fn layout_of(mut element: Element<'_, ()>, renderer: &cosmic::Renderer) -> layout::Node {
     let mut tree = Tree::new(element.as_widget());
@@ -44,13 +41,8 @@ fn sides(node: &layout::Node) -> (f32, f32) {
 }
 
 #[test]
-fn each_look_at_standard_density_is_as_tall_and_inset_as_before() {
+fn each_look_is_as_tall_and_inset_as_before() {
     let renderer = renderer();
-    let standard = cosmic::cosmic_theme::Spacing::default();
-    assert_eq!(
-        standard.space_l, 32,
-        "the sizes below are standard density's"
-    );
     for (look, inset) in [
         (ButtonLook::Primary, 16.0),
         (ButtonLook::Secondary, 16.0),
@@ -72,18 +64,46 @@ fn each_look_at_standard_density_is_as_tall_and_inset_as_before() {
     }
 }
 
+/// An icon button is the control-high square with its icon centred in it,
+/// and the icon is letter-sized beside the Interface text of an action: 16,
+/// 18 and 20 at the three interface sizes, in squares of 32, 34 and 36. An
+/// icon before a label is the same size.
 #[test]
-fn the_icon_look_is_the_square_with_a_sixteen_pixel_icon() {
+fn the_icon_look_is_the_square_with_a_letter_sized_icon() {
     let renderer = renderer();
-    let icon = widget::icon::from_name("edit-copy-symbolic").icon();
-    let (button, tip) = Button::icon(icon, "Copy", tip()).on_press(()).into_native();
-    assert!(tip.is_some(), "an icon button carries its tooltip");
-    let node = layout_of(button, &renderer);
-    assert_eq!(node.size(), Size::new(32.0, 32.0));
-    let icon = &node.children()[0];
-    assert_eq!(icon.size(), Size::new(16.0, 16.0));
-    assert_eq!(icon.bounds().x, 8.0, "centred");
-    assert_eq!(icon.bounds().y, 8.0, "centred");
+    for (size, letter, square) in [
+        (crate::view::InterfaceSize::Fourteen, 16.0, 32.0),
+        (crate::view::InterfaceSize::Sixteen, 18.0, 34.0),
+        (crate::view::InterfaceSize::Eighteen, 20.0, 36.0),
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let icon = widget::icon::from_name("edit-copy-symbolic").icon();
+        let (button, tip) = Button::icon(icon, "Copy", tip()).on_press(()).into_native();
+        assert!(tip.is_some(), "an icon button carries its tooltip");
+        let node = layout_of(button, &renderer);
+        assert_eq!(node.size(), Size::new(square, square), "{size:?}");
+        let icon = &node.children()[0];
+        assert_eq!(icon.size(), Size::new(letter, letter), "{size:?}");
+        assert_eq!(icon.bounds().x, 8.0, "centred");
+        assert_eq!(icon.bounds().y, 8.0, "centred");
+        // Beside a label, and after one: the width is the label's and an
+        // icon and a gap more for each
+        let gap = crate::spacing::SPACE_XXS;
+        let plain = label_width(ButtonLook::Secondary, &["Copy"], None, false);
+        assert_eq!(
+            label_width(ButtonLook::Secondary, &["Copy"], None, true),
+            plain + letter + gap,
+            "{size:?}"
+        );
+        let mut leading = Button::secondary("Copy")
+            .leading_icon(widget::icon::from_name("edit-copy-symbolic").handle())
+            .on_press(());
+        assert_eq!(
+            leading.natural_width(&renderer),
+            plain + letter + gap,
+            "{size:?}"
+        );
+    }
 }
 
 #[test]
@@ -97,7 +117,11 @@ fn the_compact_form_draws_a_twenty_pixel_mark_whole_and_centred() {
             .into()
     };
     let node = layout_of(build(20.0), &renderer);
-    assert_eq!(node.size(), Size::new(32.0, 32.0), "the space_l square");
+    assert_eq!(
+        node.size(),
+        Size::new(32.0, 32.0),
+        "a square of a control's height"
+    );
     let mark = &node.children()[0];
     assert_eq!(mark.size(), Size::new(20.0, 20.0), "not narrowed");
     let left = mark.bounds().x;
@@ -428,7 +452,6 @@ fn a_labelled_tertiary_responds_to_a_click_on_its_label() {
 #[test]
 fn every_looks_borders_are_inside_and_within_its_inset() {
     let theme = cosmic::Theme::default();
-    let spacing = theme.cosmic().spacing;
     for look in [
         ButtonLook::Primary,
         ButtonLook::Secondary,
@@ -438,9 +461,9 @@ fn every_looks_borders_are_inside_and_within_its_inset() {
         ButtonLook::Icon,
     ] {
         let room = if look == ButtonLook::Icon {
-            f32::from(spacing.space_l) / 2.0
+            crate::spacing::SPACE_L / 2.0
         } else {
-            look.inset(&spacing)
+            look.inset()
         };
         assert!(
             look.thickest_border() <= room,
@@ -720,8 +743,23 @@ fn a_label_wider_than_its_room_is_cut_and_says_so_only_then() {
         let natural = Button::<()>::new(look, long).natural_width(&renderer);
         let laid = |room: f32| {
             let (element, _, cut) = Button::<()>::new(look, long).assemble();
-            let (flag, full) = cut.expect("a label may be cut");
-            assert_eq!(full, long);
+            let (flag, whole) = cut.expect("a label may be cut");
+            // The tip for the cut label is the whole label, in the
+            // Interface style
+            let said = crate::layout::measure_element_in(
+                || whole.content(),
+                &renderer,
+                Size::INFINITE,
+                true,
+            );
+            assert_eq!(
+                said,
+                Size::new(
+                    TextStyle::Interface.width_of(long),
+                    TextStyle::Interface.line()
+                ),
+                "{look:?}"
+            );
             let mut element = element;
             let mut tree = Tree::new(element.as_widget());
             let node = element.as_widget_mut().layout(
@@ -840,7 +878,9 @@ fn the_caller_s_content_makes_the_same_box_in_a_chosen_state() {
             ButtonLook::Secondary,
             widget::column::with_children(vec![
                 widget::text("Use the shell").into(),
-                widget::text("Recommended").size(11).into(),
+                crate::text_style::TextStyle::Caption
+                    .text("Recommended")
+                    .into(),
             ])
             .into(),
             "Use the shell",
@@ -884,7 +924,7 @@ fn plain_is_the_icon_looks_paint_with_a_body_text_label_in_the_same_box() {
     );
     // Not the accent
     assert_ne!(rest.text, Some(theme.cosmic().accent_text_color().into()));
-    // The same box: `space_l` tall, `space_s` at each side of the content
+    // The same box: a control high, `SPACE_S` at each side of the content
     let node = layout_of(
         Button::<()>::new(ButtonLook::Plain, "\u{00d7}4")
             .leading_icon(widget::icon::from_name("go-next-symbolic"))
@@ -906,4 +946,75 @@ fn plain_is_the_icon_looks_paint_with_a_body_text_label_in_the_same_box() {
         plain <= primary,
         "regular is never wider: {plain} <= {primary}"
     );
+}
+
+// A label is in its look's style, at every interface size: the style's line
+// high and the style's width wide, and the measurement that needs no
+// renderer is the laid-out width. The button itself is a control high: the
+// Interface line and 12.
+#[test]
+fn a_label_is_in_its_looks_style_at_every_interface_size() {
+    use crate::text_style::tests::WithInterfaceSize;
+    use crate::view::InterfaceSize;
+    const WORDS: &str = "Toward a Wave";
+    let renderer = renderer();
+    let mut widths = Vec::new();
+    // A control's height at each size: the Interface line and 12
+    for (size, control) in [
+        (InterfaceSize::Fourteen, 32.0),
+        (InterfaceSize::Sixteen, 34.0),
+        (InterfaceSize::Eighteen, 36.0),
+    ] {
+        let _size = WithInterfaceSize::set(size);
+        for look in LABELLED {
+            let style = if look == ButtonLook::Plain {
+                TextStyle::Interface
+            } else {
+                TextStyle::InterfaceEmphasised
+            };
+            assert_eq!(label_style(look), style, "{look:?}");
+            let node = layout_of(Button::new(look, WORDS).on_press(()).into(), &renderer);
+            let label = &node.children()[0].children()[0];
+            assert_eq!(label.size().height, style.line(), "{look:?} at {size:?}");
+            assert_eq!(
+                node.size().width,
+                style.width_of(WORDS).ceil() + 2.0 * look.inset(),
+                "{look:?} at {size:?}"
+            );
+            assert_eq!(
+                label_width(look, &[WORDS], None, false),
+                node.size().width,
+                "{look:?} at {size:?}: measured without a renderer"
+            );
+            assert_eq!(
+                Button::<()>::new(look, WORDS).natural_width(&renderer),
+                node.size().width,
+                "{look:?} at {size:?}"
+            );
+            assert_eq!(node.size().height, control, "{look:?} at {size:?}");
+            assert_eq!(control, style.line() + 12.0, "{size:?}");
+        }
+        widths.push(label_width(ButtonLook::Primary, &[WORDS], None, false));
+    }
+    assert!(
+        widths.windows(2).all(|pair| pair[0] < pair[1]),
+        "a button is wider at a larger interface size: {widths:?}"
+    );
+}
+
+// Tertiary's label is semibold as Primary's is, so the same words make the
+// same box in both (Juliet, 21 Nov 2026: "all button types have exactly the
+// same box size and the only difference is the styling"). Its underline is
+// not type and changes no size.
+#[test]
+fn a_tertiary_is_as_wide_as_a_primary_of_the_same_words() {
+    let renderer = renderer();
+    for words in ["Learn more", "Reset to default", "AVATAR Toward Wave"] {
+        let wide = |look| layout_of(Button::new(look, words).on_press(()).into(), &renderer).size();
+        assert_eq!(wide(ButtonLook::Tertiary), wide(ButtonLook::Primary));
+        assert_eq!(
+            wide(ButtonLook::TertiaryDestructive),
+            wide(ButtonLook::Secondary)
+        );
+    }
 }

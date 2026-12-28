@@ -35,9 +35,34 @@ stable_id!(
     "Stable app-supplied detached presentation host."
 );
 
+/// A count of changes, kept to tell one state from another: equal counts are
+/// the same state, and a different one is another. It is never ordered or
+/// subtracted.
+///
+/// After the last number comes the first again. A count is then equal to an
+/// earlier one only 2^64 changes later: at a million changes a second that
+/// is more than half a million years, and whoever still holds the earlier
+/// one compares it with the state now.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Count(u64);
+
+impl Count {
+    fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+}
+
 /// Revision of intended state. Accepted geometry does not change this revision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PanelRevision(u64);
+pub struct PanelRevision(Count);
+
+impl PanelRevision {
+    const FIRST: Self = Self(Count(0));
+
+    fn next(self) -> Self {
+        Self(self.0.next())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PanelCapabilities {
@@ -79,7 +104,7 @@ impl PaneState {
             snapshot: PaneSnapshot {
                 panel,
                 pane,
-                revision: PanelRevision(0),
+                revision: PanelRevision::FIRST,
                 user_collapsed: false,
             },
             accepted_form: None,
@@ -94,12 +119,7 @@ impl PaneState {
     pub fn set_user_collapsed(&mut self, collapsed: bool) {
         // Repeated explicit commands still supersede queued reveals.
         self.snapshot.user_collapsed = collapsed;
-        self.snapshot.revision.0 = self
-            .snapshot
-            .revision
-            .0
-            .checked_add(1)
-            .expect("pane revision exhausted");
+        self.snapshot.revision = self.snapshot.revision.next();
         self.accepted_form = None;
     }
     /// Only the existing engine's accepted form is reported here. An expanded
@@ -148,8 +168,8 @@ pub enum TransitionError {
 #[derive(Debug)]
 pub struct PanelState {
     snapshot: PanelSnapshot,
-    next_transition: u64,
-    pending_unlink: Option<u64>,
+    last_transition: Count,
+    pending_unlink: Option<Count>,
 }
 impl PanelState {
     pub fn new(
@@ -163,13 +183,13 @@ impl PanelState {
                 panel,
                 content,
                 owner,
-                revision: PanelRevision(0),
+                revision: PanelRevision::FIRST,
                 host: PresentationHost::Embedded,
                 displayed: false,
                 owner_alive: true,
                 capabilities,
             },
-            next_transition: 0,
+            last_transition: Count::default(),
             pending_unlink: None,
         }
     }
@@ -184,12 +204,7 @@ impl PanelState {
         }
     }
     fn changed(&mut self) {
-        self.snapshot.revision.0 = self
-            .snapshot
-            .revision
-            .0
-            .checked_add(1)
-            .expect("panel revision exhausted");
+        self.snapshot.revision = self.snapshot.revision.next();
         self.pending_unlink = None;
     }
     /// Both the persistent opener and any local closer use this state. A hidden
@@ -299,14 +314,11 @@ impl PanelState {
         if self.pending_unlink.is_some() {
             return Err(TransitionError::Busy);
         }
-        self.next_transition = self
-            .next_transition
-            .checked_add(1)
-            .expect("transition sequence exhausted");
-        self.pending_unlink = Some(self.next_transition);
+        self.last_transition = self.last_transition.next();
+        self.pending_unlink = Some(self.last_transition);
         Ok(UnlinkTicket {
             panel: self.snapshot,
-            sequence: self.next_transition,
+            sequence: self.last_transition,
         })
     }
     pub fn unlink_is_current(&self, ticket: &UnlinkTicket) -> bool {
@@ -406,7 +418,7 @@ impl RevealEffect {
 #[derive(Debug)]
 pub struct UnlinkTicket {
     panel: PanelSnapshot,
-    sequence: u64,
+    sequence: Count,
 }
 
 #[derive(Debug)]
@@ -458,6 +470,38 @@ pub struct RejectedPromotion<D, R> {
 mod tests {
     use super::*;
     use crate::layout::NavigationState;
+
+    const LAST: Count = Count(u64::MAX);
+
+    /// After its last number a count goes on from the first, and the state
+    /// before the change is still another state than the one after it
+    #[test]
+    fn a_count_goes_on_after_its_last_number() {
+        let mut panel = panel();
+        panel.snapshot.revision = PanelRevision(LAST);
+        let before = panel.snapshot();
+        panel.set_displayed(false).unwrap();
+        assert_eq!(panel.snapshot().revision, PanelRevision::FIRST);
+        assert_eq!(
+            panel.pop_out(before, PresentationHostId(1)),
+            Err(TransitionError::Stale)
+        );
+
+        let mut pane = PaneState::new(PanelId(1), PaneId(1));
+        pane.snapshot.revision = PanelRevision(LAST);
+        let before = pane.snapshot();
+        pane.set_user_collapsed(false);
+        assert_eq!(
+            pane.accept_form(before, PaneForm::Expanded),
+            Err(TransitionError::Stale)
+        );
+
+        let mut panel = self::panel();
+        panel.last_transition = LAST;
+        let ticket = panel.begin_unlink().unwrap();
+        assert!(panel.unlink_is_current(&ticket));
+        panel.cancel_unlink(ticket).unwrap();
+    }
 
     fn panel() -> PanelState {
         PanelState::new(

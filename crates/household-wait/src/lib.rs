@@ -29,12 +29,28 @@
 //! Juliet agreed on 16 Oct. Needs a tokio runtime (libcosmic's executor is
 //! one).
 
+// No panic path in what an app runs: the README's "No panic paths" says the
+// rule, and how a module that does not keep it yet says so
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::pin::Pin;
 use std::process::{Child, ExitStatus};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::{Stream, StreamExt, stream};
@@ -134,12 +150,37 @@ pub enum Tier {
     Person,
 }
 
+/// When a wait is stopped: so long after its start, or never. A deadline
+/// too far away for the clock to tell is never, so that `Duration::MAX` is
+/// a way to say "no limit"
+#[derive(Clone, Copy, Debug)]
+struct Deadline(Option<Duration>);
+
+impl Deadline {
+    /// The time it falls at for a wait that begins at `start`; None is never
+    fn after(self, start: TokioInstant) -> Option<TokioInstant> {
+        start
+            .checked_add(self.0?)
+            // tokio's timer rounds a time up to the end of its millisecond,
+            // and panics if there is no such time
+            .filter(|at| at.checked_add(Duration::from_millis(1)).is_some())
+    }
+
+    /// What is said of work this stopped, `label` being what it was
+    fn missed_by(self, label: &str) -> String {
+        match self.0 {
+            Some(deadline) => format!("{label} did not finish within {deadline:?}"),
+            None => format!("{label} did not finish"),
+        }
+    }
+}
+
 /// A wait as it is started
 #[derive(Clone, Debug)]
 pub struct Spec {
     kind: Kind,
     label: String,
-    deadline: Option<Duration>,
+    deadline: Deadline,
     key: Option<Key>,
     join: bool,
     cancellable: bool,
@@ -153,7 +194,7 @@ impl Spec {
         Self {
             kind,
             label: label.into(),
-            deadline: kind.default_deadline(),
+            deadline: Deadline(kind.default_deadline()),
             key: None,
             join: false,
             cancellable: matches!(kind, Kind::Person | Kind::Long),
@@ -162,9 +203,10 @@ impl Spec {
     }
 
     /// Stop after `deadline` instead of the kind's default (a total
-    /// deadline for long work too)
+    /// deadline for long work too). One too far away for the clock to tell,
+    /// as `Duration::MAX` is, is no deadline
     pub fn deadline(mut self, deadline: Duration) -> Self {
-        self.deadline = Some(deadline);
+        self.deadline = Deadline(Some(deadline));
         self
     }
 
@@ -270,6 +312,18 @@ pub enum Outcome<T> {
     TimedOut(Problem),
 }
 
+/// What `mutex` guards, whether or not a thread panicked while it held it.
+/// Everything this crate locks is whole at every moment a panic can come:
+/// the list of children (a push or a drain leaves a list), a child process
+/// (std changes it only by whole calls, and what an app's closure in
+/// [`OwnedChild::with`] was in the middle of, its pipes, is nothing that
+/// killing or reaping it reads) and a fake clock's time (added up, then
+/// stored). So a poisoned lock says nothing here, and a child is still
+/// killed after a panic
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What the work of a wait is handed: its cancellation token, a way to
 /// report progress, and a register of child processes to kill if it stops
 #[derive(Clone)]
@@ -318,7 +372,7 @@ impl Ctx {
     /// needs only `kill_on_drop(true)`.)
     pub fn own(&self, child: Child) -> OwnedChild {
         let child = Arc::new(Mutex::new(child));
-        self.children.lock().unwrap().push(child.clone());
+        held(&self.children).push(child.clone());
         OwnedChild {
             child,
             cancel: self.cancel.clone(),
@@ -326,13 +380,13 @@ impl Ctx {
     }
 
     fn kill_children(&self) {
-        for child in self.children.lock().unwrap().drain(..) {
-            let mut c = child.lock().unwrap();
+        for child in held(&self.children).drain(..) {
+            let mut c = held(&child);
             let _ = c.kill();
             if !matches!(c.try_wait(), Ok(Some(_))) {
                 drop(c);
                 // Reaped on a blocking thread, never on the UI thread
-                tokio::task::spawn_blocking(move || child.lock().unwrap().wait());
+                tokio::task::spawn_blocking(move || held(&child).wait());
             }
         }
     }
@@ -349,7 +403,7 @@ impl OwnedChild {
     /// cancelled or overran (by then the process has been killed)
     pub fn wait(&self) -> std::io::Result<ExitStatus> {
         loop {
-            if let Some(status) = self.child.lock().unwrap().try_wait()? {
+            if let Some(status) = held(&self.child).try_wait()? {
                 return Ok(status);
             }
             if self.cancel.is_cancelled() {
@@ -364,7 +418,7 @@ impl OwnedChild {
 
     /// The process itself, for its pipes and id
     pub fn with<R>(&self, f: impl FnOnce(&mut Child) -> R) -> R {
-        f(&mut self.child.lock().unwrap())
+        f(&mut held(&self.child))
     }
 }
 
@@ -384,14 +438,19 @@ impl Clock {
     pub fn now(&self) -> Instant {
         match self {
             Clock::Real => Instant::now(),
-            Clock::Fake(now) => *now.lock().unwrap(),
+            Clock::Fake(now) => *held(now),
         }
     }
 
-    /// Move a fake clock on; a real one is left alone
+    /// Move a fake clock on; a real one is left alone. A fake clock does not
+    /// go to a time that cannot be told, one too far on for an [`Instant`]:
+    /// it stays where it is
     pub fn advance(&self, by: Duration) {
         if let Clock::Fake(now) = self {
-            *now.lock().unwrap() += by;
+            let mut now = held(now);
+            if let Some(later) = now.checked_add(by) {
+                *now = later;
+            }
         }
     }
 }
@@ -608,11 +667,7 @@ impl Waits {
                 return Some(Outcome::Failed(problem));
             }
             Event::TimedOut(_) => {
-                let detail = format!(
-                    "{} did not finish within {:?}",
-                    live.spec.label,
-                    live.spec.deadline.unwrap_or_default()
-                );
+                let detail = live.spec.deadline.missed_by(&live.spec.label);
                 let problem = Problem::new(live.spec.too_long.clone(), detail);
                 self.end(id, End::TimedOut);
                 return Some(Outcome::TimedOut(problem));
@@ -706,7 +761,7 @@ async fn until(at: Option<TokioInstant>) {
 fn drive<T: Send + 'static>(
     id: WaitId,
     kind: Kind,
-    deadline: Option<Duration>,
+    deadline: Deadline,
     ctx: Ctx,
     mut rx: watch::Receiver<Option<Progress>>,
     work: impl Future<Output = Result<T, Problem>> + Send + 'static,
@@ -714,7 +769,7 @@ fn drive<T: Send + 'static>(
     let (out, mut events) = mpsc::channel::<Event<T>>(4);
     let runner = async move {
         let start = TokioInstant::now();
-        let end_at = deadline.map(|d| start + d);
+        let end_at = deadline.after(start);
         let mut work = std::pin::pin!(work);
         let mut shown = if kind == Kind::Person {
             Tier::Person
@@ -1068,6 +1123,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_missed_deadline_says_how_long_it_was_if_it_was_any_length() {
+        assert_eq!(
+            Deadline(Some(Duration::from_millis(1500))).missed_by("Reading"),
+            "Reading did not finish within 1.5s"
+        );
+        assert_eq!(
+            Deadline(None).missed_by("Reading"),
+            "Reading did not finish"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_deadline_of_its_own_and_a_sentence_of_its_own() {
         let mut waits = Waits::default();
@@ -1082,6 +1149,40 @@ mod tests {
             panic!()
         };
         assert_eq!(problem.what, "Could not load the messages. Try again.");
+    }
+
+    /// Longer than the clock can tell is no deadline; so is the longest it
+    /// can, whose millisecond has no end for the timer to round up to
+    #[tokio::test(start_paused = true)]
+    async fn a_deadline_too_far_away_is_none() {
+        let now = TokioInstant::now();
+        let fits = |d: Duration| now.checked_add(d).is_some();
+        let mut longest = Duration::ZERO;
+        let mut step = Duration::MAX / 2;
+        while step > Duration::ZERO {
+            if let Some(more) = longest.checked_add(step)
+                && fits(more)
+            {
+                longest = more;
+            }
+            step /= 2;
+        }
+        assert!(fits(longest) && !fits(longest + Duration::from_millis(1)));
+        // The longest first: it is the longest from `now`, and a wait moves
+        // the paused clock on
+        for deadline in [longest, Duration::MAX] {
+            let mut waits = Waits::default();
+            let (_, events) = waits.start(
+                Spec::new(Kind::Remote, "Copying").deadline(deadline),
+                sleeper(Duration::from_secs(3600), 5),
+            );
+            let events = run(events).await;
+            assert_eq!(
+                outcome(&mut waits, events),
+                Some(Outcome::Done(5)),
+                "{deadline:?}"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1278,6 +1379,25 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn cancel_kills_an_owned_child() {
+        killed_on_cancel(|_| {}).await;
+    }
+
+    /// A panic of the app's while it has the process: the lock it held is
+    /// poisoned, and the process is waited for and killed all the same
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancel_kills_a_child_an_app_panicked_with() {
+        killed_on_cancel(|child| {
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                child.with(|_| panic!("the app's own"))
+            }));
+            assert!(panicked.is_err());
+        })
+        .await;
+    }
+
+    /// A child process handed to a wait, and then to `app`, is killed and
+    /// reaped when the wait is cancelled
+    async fn killed_on_cancel(app: fn(&OwnedChild)) {
         let mut waits = Waits::default();
         let (pid_tx, pid_rx) = std::sync::mpsc::channel();
         let spec = Spec::new(Kind::Long, "Stopping the invitation");
@@ -1288,7 +1408,9 @@ mod tests {
                     .spawn()
                     .map_err(|e| Problem::new("Could not start", e))?,
             );
-            pid_tx.send(child.with(|c| c.id())).unwrap();
+            let pid = child.with(|c| c.id());
+            app(&child);
+            pid_tx.send(pid).unwrap();
             child.wait().map_err(|e| Problem::new("Stopped", e))?;
             Ok(0u32)
         });
@@ -1448,5 +1570,15 @@ mod tests {
         timings.time("slow", || std::thread::sleep(Duration::from_millis(10)));
         let over = timings.over(Duration::from_millis(4));
         assert_eq!(over.iter().map(|(l, _)| *l).collect::<Vec<_>>(), ["slow"]);
+    }
+
+    #[test]
+    fn a_fake_clock_does_not_go_to_a_time_it_cannot_tell() {
+        let clock = Clock::fake();
+        let start = clock.now();
+        clock.advance(Duration::MAX);
+        assert_eq!(clock.now(), start);
+        clock.advance(Duration::from_secs(2));
+        assert_eq!(clock.now(), start + Duration::from_secs(2));
     }
 }

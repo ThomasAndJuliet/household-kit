@@ -4,6 +4,7 @@
 //! counts them.
 
 use super::*;
+use crate::test_renderer::renderer;
 use crate::window::WindowUi;
 use cosmic::iced::Point;
 use cosmic::iced::advanced::renderer::Headless as _;
@@ -14,16 +15,13 @@ use std::rc::Rc;
 
 type Message = ();
 
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().unwrap()
-}
-
 /// A stand-in for libcosmic's animation: counts the frames it is handed,
 /// and asks for the next frame on each, as libcosmic's does
 struct Probe(Rc<Cell<usize>>);
 
-// A stand-in for a widget of libcosmic's, which asks iced directly
-#[allow(clippy::disallowed_methods)]
+// A stand-in for a widget of libcosmic's, which asks iced directly: its
+// `update` is excepted from the rule of frames, which is for the kit's own
+// widgets.
 impl Widget<Message, Theme, Renderer> for Probe {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fixed(16.0), Length::Fixed(16.0))
@@ -42,6 +40,10 @@ impl Widget<Message, Theme, Renderer> for Probe {
         _: &Rectangle,
     ) {
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of frames: a stand-in for a widget of libcosmic's, which asks iced's shell directly, as the widget it stands for does"
+    )]
     fn update(
         &mut self,
         _: &mut Tree,
@@ -71,8 +73,9 @@ enum Other {
     Delay,
 }
 
-// A stand-in for a widget of libcosmic's, which asks iced directly
-#[allow(clippy::disallowed_methods)]
+// A stand-in for a widget of libcosmic's, which asks iced directly: its
+// `update` is excepted from the rule of frames, which is for the kit's own
+// widgets.
 impl Widget<Message, Theme, Renderer> for Other {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fixed(1.0), Length::Fixed(1.0))
@@ -91,6 +94,10 @@ impl Widget<Message, Theme, Renderer> for Other {
         _: &Rectangle,
     ) {
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of frames: a stand-in for a widget of libcosmic's, which asks iced's shell directly, as the widget it stands for does"
+    )]
     fn update(
         &mut self,
         _: &mut Tree,
@@ -191,6 +198,9 @@ struct Scene {
     field: bool,
     /// A spinner 64 px across, first in the row, whose pose a test reads
     large: bool,
+    /// A line-sized spinner beside Interface text, first in the row, whose
+    /// stroke a test reads
+    line: bool,
     /// A widget whose popup takes every event it is handed
     grab: bool,
 }
@@ -203,6 +213,7 @@ impl Scene {
             others: Vec::new(),
             field: false,
             large: false,
+            line: false,
             grab: false,
         }
     }
@@ -216,7 +227,10 @@ impl Scene {
     fn view(&self) -> Element<'static, Message> {
         let mut row = cosmic::iced::widget::Row::new();
         if self.large {
-            row = row.push(spinner().size(64.0));
+            row = row.push(spinner(TextStyle::Interface).sized(64.0));
+        }
+        if self.line {
+            row = row.push(spinner(TextStyle::Interface).line_sized());
         }
         for probe in &self.probes {
             row = row.push(Element::new(Stepped {
@@ -225,7 +239,7 @@ impl Scene {
         }
         for _ in 0..self.spinners {
             row = row
-                .push(spinner())
+                .push(spinner(TextStyle::Interface))
                 .push(bar(None).width(Length::Fixed(80.0)));
         }
         for other in &self.others {
@@ -894,4 +908,94 @@ fn an_idle_focused_field_blinks_as_it_asks() {
         "{frames} frames behind others: its blink"
     );
     assert_eq!(focused_field(&mut window), Some(Id::new("field")));
+}
+
+/// The busy mark's size is an icon's relation to the text it stands beside,
+/// letter-sized unless it is said to be line-sized: 16 and 20 at an
+/// interface size of 14, 18 and 22 at 16, 20 and 24 at 18, and smaller by 2
+/// beside a caption. Its box is that size.
+#[test]
+fn the_spinner_is_letter_sized_or_line_sized_beside_its_text() {
+    use cosmic::iced::advanced::widget::Tree;
+    let renderer = renderer();
+    let size_of = |spinner: Spinner| {
+        let mut element: Element<'static, Message> = spinner.into();
+        let mut tree = Tree::new(element.as_widget());
+        element
+            .as_widget_mut()
+            .layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(400.0, 400.0)),
+            )
+            .size()
+    };
+    for (size, letter, line) in [
+        (crate::view::InterfaceSize::Fourteen, 16.0, 20.0),
+        (crate::view::InterfaceSize::Sixteen, 18.0, 22.0),
+        (crate::view::InterfaceSize::Eighteen, 20.0, 24.0),
+    ] {
+        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+        let beside = TextStyle::Interface;
+        assert_eq!(
+            size_of(spinner(beside)),
+            Size::new(letter, letter),
+            "{size:?}"
+        );
+        assert_eq!(
+            size_of(spinner(beside).line_sized()),
+            Size::new(line, line),
+            "{size:?}"
+        );
+        assert_eq!(
+            size_of(spinner(TextStyle::Caption)),
+            Size::new(letter - 2.0, letter - 2.0),
+            "a caption's at {size:?}"
+        );
+    }
+}
+
+/// The stroke follows the size by one rule, an eighth of it and a half:
+/// the design's 2.5 at 16 and 3 at 20, where the toolkit's own would be 2
+/// at both; and a mark 20 across has a stroke of 3 whether it is
+/// line-sized at 14 or letter-sized at 18. What is then looked at is the
+/// ring as drawn, line-sized at an interface size of 18: 24 across, its
+/// stroke 3.5, so its ink starts 8.5 from the centre (the toolkit's 2
+/// would start at 10).
+#[test]
+fn the_spinners_stroke_is_one_rule_of_its_size() {
+    assert_eq!(
+        [16.0, 18.0, 20.0, 22.0, 24.0].map(|size| Mark { size }.stroke()),
+        [2.5, 2.75, 3.0, 3.25, 3.5]
+    );
+    let _size =
+        crate::text_style::tests::WithInterfaceSize::set(crate::view::InterfaceSize::Eighteen);
+    let mut scene = Scene::probes(0);
+    scene.line = true;
+    let mut window = Harness::new(scene);
+    let start = Instant::now();
+    window.run(start, Duration::from_millis(820));
+    let pixels = window.draw();
+    // The ink of the mark's box: what is far from the white ground
+    let mut nearest = f32::INFINITY;
+    let mut inked = 0;
+    for y in 0..24 {
+        for x in 0..24 {
+            let i = (y * 400 + x) * 4;
+            let dark = pixels[i..i + 3]
+                .iter()
+                .map(|&c| 255 - u32::from(c))
+                .sum::<u32>();
+            if dark > 150 {
+                inked += 1;
+                let (dx, dy) = (x as f32 + 0.5 - 12.0, y as f32 + 0.5 - 12.0);
+                nearest = nearest.min((dx * dx + dy * dy).sqrt());
+            }
+        }
+    }
+    assert!(inked > 20, "the mark is drawn: {inked} pixels of ink");
+    assert!(
+        (8.0..9.3).contains(&nearest),
+        "the ring's ink starts {nearest} from the centre"
+    );
 }

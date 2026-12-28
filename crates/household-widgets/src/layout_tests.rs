@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::test_renderer::renderer;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -129,10 +130,6 @@ fn capacity_sharing_uses_original_rates_clamps_and_protects_zero_weight() {
         allocate_width(10.0, &[capacity(1.0, 2.0, 1.0)]),
         Err(AllocationError::InvalidInput)
     );
-}
-
-fn renderer() -> Renderer {
-    crate::test_fonts::renderer().expect("headless tiny-skia renderer")
 }
 
 // Rebuild exactly at the native seam: extract named states before diff/layout,
@@ -429,7 +426,9 @@ fn elastic_gap_is_measured_at_its_minimum_and_keeps_actions_at_the_right() {
             &renderer,
             &layout::Limits::new(Size::ZERO, Size::new(width, 32.0)),
         );
-        let row = &node.children()[0];
+        // The list's one child is the box the rendering stands in, and
+        // the row is that box's one child.
+        let row = &node.children()[0].children()[0];
         assert_eq!(row.children()[0].size().width, 40.0);
         assert_eq!(row.children()[2].size().width, 32.0);
         assert_eq!(row.children()[2].bounds().x, width - 32.0);
@@ -453,8 +452,11 @@ fn surplus_shares_follow_grow_weights_without_changing_intrinsic_queries() {
         &renderer,
         &layout::Limits::new(Size::ZERO, Size::new(52.0, 32.0)),
     );
-    assert_eq!(node.children()[0].children()[0].size().width, 14.0);
-    assert_eq!(node.children()[0].children()[1].size().width, 38.0);
+    // The list's one child is the box the rendering stands in, and the
+    // row is that box's one child.
+    let row = &node.children()[0].children()[0];
+    assert_eq!(row.children()[0].size().width, 14.0);
+    assert_eq!(row.children()[1].size().width, 38.0);
 }
 
 #[test]
@@ -479,7 +481,9 @@ fn optional_whole_pixel_offers_keep_fractional_content_from_shifting_neighbors()
         &renderer,
         &layout::Limits::new(Size::ZERO, Size::new(100.0, 32.0)),
     );
-    let boxes = node.children()[0].children();
+    // The list's one child is the box the rendering stands in, and the
+    // row is that box's one child.
+    let boxes = node.children()[0].children()[0].children();
     assert_eq!(boxes[1].bounds().x, 70.0);
     assert_eq!(boxes[2].bounds().x, 89.0);
 }

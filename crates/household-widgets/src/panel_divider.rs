@@ -259,6 +259,7 @@ impl<'a, Message: 'a> From<PanelDivider<'a, Message>> for Element<'a, Message> {
 mod tests {
     use super::*;
     use crate::panel_resize::Dimension;
+    use crate::test_renderer::renderer;
 
     fn boundary() -> Boundary {
         Boundary {
@@ -267,9 +268,6 @@ mod tests {
             before_min: 80.0,
             after_min: 100.0,
         }
-    }
-    fn renderer() -> Renderer {
-        crate::test_fonts::renderer().unwrap()
     }
     fn dispatch(
         widget: &mut PanelDivider<'_, Change>,
