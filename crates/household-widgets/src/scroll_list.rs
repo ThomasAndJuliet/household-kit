@@ -410,7 +410,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         // Laid out before: the list goes there itself at its next layout
         // and keeps this place from then on, rather than what was at its
         // start
-        if geometry.keep((key, 0.0, start - offset)) {
+        if geometry.keep(key, offset) {
             return Some(Task::none());
         }
         drop(geometry);
@@ -1537,13 +1537,12 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
             (_, Some(end)) if end > view + page => Some((end - page).max(0.0)),
             _ => None,
         };
-        let item_start = geometry.start_of(key);
         drop(geometry);
         let mut geometry = self.geometry.borrow_mut();
         geometry.target = Some(key);
-        if let (Some(offset), Some(item_start)) = (offset, item_start) {
+        if let Some(offset) = offset {
             // The list goes there at its next layout, and keeps the place
-            geometry.keep((key, 0.0, item_start - offset));
+            geometry.keep(key, offset);
         }
         let built = self.child_of(to).is_some();
         geometry.focus_pending = !built;
@@ -1741,7 +1740,10 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
             (Some(last), Some(before)) => before + main(last.bounds) >= main(last.content) - 0.5,
             (Some(_), None) => false,
         };
-        self.geometry.borrow_mut().begin_layout(before);
+        // A list that follows its end keeps no place
+        self.geometry
+            .borrow_mut()
+            .begin_layout(before.filter(|_| !self.follow));
         let node = self
             .content
             .as_widget_mut()
@@ -1760,9 +1762,7 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
             axis.of(translation)
         };
         let target = self.geometry.borrow().target();
-        if !self.follow
-            && let Some(target) = target
-        {
+        if let Some(target) = target {
             let most = (axis.main(content.size()) - axis.main(bounds.size())).max(0.0);
             let target = target.clamp(0.0, most);
             if (target - offset).abs() > 0.5 {

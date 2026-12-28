@@ -11,12 +11,12 @@
 //! running sums, so one item's extent changes in O(log n), and the item at
 //! an offset and the offset of an item are found in O(log n).
 //!
-//! The reader's place is an item, how far into it the view's start is, and
-//! the room before it ([`Place`]). The list keeps it where it was across
-//! layouts: when an item before the view turns out larger or smaller than
-//! estimated, or the text rewraps, or items arrive before it, the scroll
-//! offset moves by the difference, so what is in view stays put. A place
-//! is the same along either axis, so it also survives the list turning.
+//! The reader's place is an item and how far into it the view's start is
+//! ([`Place`]). The list keeps it where it was across layouts: when an item
+//! before the view turns out larger or smaller than estimated, or the text
+//! rewraps, or items arrive before it, the scroll offset moves by the
+//! difference, so what is in view stays put. A place is the same along
+//! either axis, so it also survives the list turning.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,10 +44,38 @@ pub struct ItemSpec<K> {
     pub navigable: bool,
 }
 
-/// The reader's place: an item, how far into it (past its gap) the view's
-/// top is, as a fraction of its extent, and the room before it still in
-/// view
-pub type Place<K> = (K, f32, f32);
+/// The reader's place: what stands at the view's start.
+///
+/// It says what was seen, and [`Geometry::offset_of_place`] decides by it
+/// where the view stands when the item has another extent
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place<K> {
+    key: K,
+    /// From the item's start, past its gap, to the view's, in pixels:
+    /// negative while the view starts in the room before the item
+    pub into: f32,
+    /// The item's extent then, its gap aside
+    extent: f32,
+    /// What that extent was laid out under; `None` if it was an estimate
+    under: Option<Under>,
+}
+
+impl<K: Copy> Place<K> {
+    /// The item's key
+    pub fn key(&self) -> K {
+        self.key
+    }
+}
+
+/// Everything an item's extent depends on but the item itself: the cross
+/// size and the text metrics it is laid out at, and the rest as one number
+/// ([`Geometry::set_cross`])
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Under {
+    cross: f32,
+    metrics: TextMetrics,
+    surroundings: u64,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Item<K> {
@@ -72,6 +100,13 @@ pub(crate) struct Item<K> {
     /// Its content's extent, as laid out elsewhere at the current cross size, if
     /// told: an estimate then needs only the room around it
     content: Option<f32>,
+}
+
+impl<K> Item<K> {
+    /// Its extent without the gap before it
+    fn content_extent(&self) -> f32 {
+        (self.extent - self.gap).max(0.0)
+    }
 }
 
 /// Running sums of the items' heights (a Fenwick tree): a extent changed,
@@ -236,7 +271,8 @@ pub(crate) struct Geometry<K> {
     /// What the classes have learned from the items laid out
     learned: Learned,
     pub last: Option<Last<K>>,
-    /// The place to keep through the layout under way
+    /// The place to keep through the layout under way; none while the
+    /// list follows its end
     pending: Option<Place<K>>,
     /// How much extents before the place last shown changed since it was
     /// laid out, outside a layout: a scroll since moves from where that
@@ -555,7 +591,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     pub fn navigable_at(&self, offset: f32, forward: bool) -> Option<usize> {
         let at = self
             .place_at(offset)
-            .and_then(|(key, ..)| self.index_of(key))?;
+            .and_then(|place| self.index_of(place.key))?;
         if self.navigable(at) {
             return Some(at);
         }
@@ -779,8 +815,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         let delta = estimate - item.extent;
         self.items[index].extent = estimate;
         self.positions.set(index, estimate);
-        if let Some((key, ..)) = self.last.and_then(|last| last.place)
-            && self.index_of(key).is_some_and(|at| index < at)
+        if let Some(place) = self.last.and_then(|last| last.place)
+            && self.index_of(place.key).is_some_and(|at| index < at)
         {
             self.moved += delta;
         }
@@ -818,26 +854,59 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         while index < self.items.len() {
             let item = &self.items[index];
             let start = self.lead + self.positions.prefix(index) + item.gap;
-            let extent = (item.extent - item.gap).max(0.0);
-            if item.shown && item.extent > 0.0 && start + extent > y {
-                let fraction = ((y - start) / extent.max(1.0)).clamp(0.0, 1.0);
-                return Some((item.key, fraction, (start - y).max(0.0)));
+            if item.shown && item.extent > 0.0 && start + item.content_extent() > y {
+                return self.place_in(item.key, y);
             }
             index += 1;
         }
         None
     }
 
-    /// Where a place is in the content now: where the view's start must be to
-    /// show it as it was
-    pub fn offset_of_place(&self, (key, fraction, above): Place<K>) -> Option<f32> {
-        let index = self.index_of(key)?;
-        let item = &self.items[index];
+    /// The place of a view that starts at `offset`, in or before item `key`
+    fn place_in(&self, key: K, offset: f32) -> Option<Place<K>> {
+        let item = self.item(self.index_of(key)?);
+        Some(Place {
+            key,
+            into: offset - self.start_of(key)?,
+            extent: item.content_extent(),
+            under: item.exact.then_some(self.under()),
+        })
+    }
+
+    /// What items are laid out under now
+    fn under(&self) -> Under {
+        Under {
+            cross: self.cross,
+            metrics: self.metrics,
+            surroundings: self.surroundings,
+        }
+    }
+
+    /// Where a place is in the content now: where the view's start must be
+    /// to show it as it was.
+    ///
+    /// An item that was laid out, under what holds now, keeps the reader as
+    /// many pixels into it as they were, or at its end if it is shorter
+    /// now: whatever grew in it is taken to have grown after what is being
+    /// read, as text that arrives does. The list cannot tell when it grew
+    /// before that, and the view then shows what stood that much earlier.
+    ///
+    /// Pixels say nothing of an item that rewrapped, or was set in another
+    /// size, nor of one that was only estimated: there the reader is kept
+    /// as great a part of its extent into it. The room before an item is
+    /// the same however it is laid out
+    pub fn offset_of_place(&self, place: Place<K>) -> Option<f32> {
+        let item = self.item(self.index_of(place.key)?);
         if !item.shown {
             return None;
         }
-        let start = self.lead + self.positions.prefix(index) + item.gap;
-        Some(start + fraction * (item.extent - item.gap).max(0.0) - above)
+        let extent = item.content_extent();
+        let into = if place.into <= 0.0 || place.under == Some(self.under()) {
+            place.into
+        } else {
+            place.into / place.extent.max(1.0) * extent
+        };
+        Some(self.start_of(place.key)? + into.min(extent))
     }
 
     /// Where item `key`'s top (past its gap) is in the content
@@ -891,11 +960,21 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
 
     /// The layout is done, with the view's start at `offset`
     pub fn end_layout(&mut self, offset: f32, bounds: (f32, f32), content: (f32, f32)) {
-        self.pending = None;
         self.moved = 0.0;
+        // A place kept in an item that is only estimated now, as while a
+        // stand-in shows for its new content, goes on being kept as it was:
+        // taken again, it would be a place in the estimate
+        let kept = self.pending.take().filter(|place| {
+            self.index_of(place.key)
+                .is_some_and(|index| self.item(index).shown && !self.item(index).exact)
+        });
         // A place revealed is kept one layout more, while the items around
         // it that the first built are measured
-        let place = self.revealing.take().or_else(|| self.place_at(offset));
+        let place = self
+            .revealing
+            .take()
+            .or(kept)
+            .or_else(|| self.place_at(offset));
         self.last = Some(Last {
             offset,
             place,
@@ -904,13 +983,14 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         });
     }
 
-    /// Keep `place` from the next layout on, rather than what is at the
-    /// view's start now. False if nothing was laid out yet to keep it in
-    pub fn keep(&mut self, place: Place<K>) -> bool {
-        self.revealing = Some(place);
+    /// From the next layout on, keep item `key` where it is in a view that
+    /// starts at `offset`, rather than what is at the view's start now.
+    /// False if nothing was laid out yet to keep it in
+    pub fn keep(&mut self, key: K, offset: f32) -> bool {
+        self.revealing = self.place_in(key, offset);
         match &mut self.last {
             Some(last) => {
-                last.place = Some(place);
+                last.place = self.revealing;
                 true
             }
             None => false,
@@ -1051,21 +1131,70 @@ mod tests {
             geometry.measured(i, 60.0);
         }
         let place = geometry.place_at(24.0 + 60.0 * 40.0 + 10.0 + 25.0).unwrap();
-        assert_eq!(place.0, 40);
-        assert!((place.1 - 0.5).abs() < 0.01);
+        assert_eq!(place.key(), 40);
+        assert!((place.into - 25.0).abs() < 0.01);
         let y = geometry.offset_of_place(place).unwrap();
         geometry.measured(3, 160.0);
         assert!(
             (geometry.offset_of_place(place).unwrap() - y - 100.0).abs() < 0.01,
             "an item before grows: the place moves down by as much"
         );
-        let (key, fraction, above) = geometry.place_at(24.0 + 60.0 * 41.0 + 100.0 + 4.0).unwrap();
+        let place = geometry.place_at(24.0 + 60.0 * 41.0 + 100.0 + 4.0).unwrap();
+        assert_eq!(place.key(), 41, "in the gap above an item: the item");
+        assert!((place.into + 6.0).abs() < 0.01, "and the room before it");
+    }
+
+    #[test]
+    fn a_place_is_pixels_only_where_pixels_still_hold() {
+        // Two items, their gap 10; the first laid out 600 long
+        let laid_out = || {
+            let mut geometry = Geometry::default();
+            geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+            sync(&mut geometry, 1, 2, true, spec, |_| prose(200));
+            geometry.measured(0, 10.0 + 600.0);
+            geometry
+        };
+        let mut geometry = laid_out();
+        let place = geometry.place_at(10.0 + 300.0).unwrap();
+        geometry.measured(0, 10.0 + 800.0);
+        assert_eq!(geometry.offset_of_place(place), Some(310.0), "it grew");
+        geometry.measured(0, 10.0 + 200.0);
         assert_eq!(
-            (key, fraction),
-            (41, 0.0),
-            "in the gap above an item: the item"
+            geometry.offset_of_place(place),
+            Some(210.0),
+            "shorter than that now: its end"
         );
-        assert!((above - 6.0).abs() < 0.01, "and the room before it");
+        // Under another cross size, another text size and another font
+        let larger = TextMetrics {
+            size: 18.0,
+            ..TextMetrics::default()
+        };
+        for (cross, metrics, under) in [
+            (300.0, TextMetrics::default(), UNDER),
+            (600.0, larger, UNDER),
+            (600.0, TextMetrics::default(), UNDER + 1),
+        ] {
+            let mut geometry = laid_out();
+            geometry.set_cross(cross, metrics, under);
+            geometry.measured(0, 10.0 + 900.0);
+            assert_eq!(
+                geometry.offset_of_place(place),
+                Some(10.0 + 450.0),
+                "half way into it, as before"
+            );
+        }
+        // Taken where the item was only estimated
+        let mut geometry = laid_out();
+        let start = geometry.start_of(1).unwrap();
+        let extent = geometry.item(1).content_extent();
+        let place = geometry.place_at(start + extent / 2.0).unwrap();
+        geometry.measured(1, 10.0 + 900.0);
+        assert!((geometry.offset_of_place(place).unwrap() - start - 450.0).abs() < 0.01);
+        // In the room before an item, which is the same under anything
+        let place = geometry.place_at(start - 6.0).unwrap();
+        geometry.set_cross(300.0, TextMetrics::default(), UNDER);
+        let start = geometry.start_of(1).unwrap();
+        assert_eq!(geometry.offset_of_place(place), Some(start - 6.0));
     }
 
     #[test]
@@ -1233,7 +1362,7 @@ mod tests {
             geometry.measured(i, 40.0);
         }
         assert_eq!(geometry.total(), 200.0);
-        assert_eq!(geometry.place_at(45.0).unwrap().0, 2);
+        assert_eq!(geometry.place_at(45.0).unwrap().key(), 2);
         assert_eq!(geometry.window(0.0, 100.0), 0..10);
     }
 
