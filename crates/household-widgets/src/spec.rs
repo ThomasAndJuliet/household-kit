@@ -341,8 +341,8 @@ impl Page {
                             path: path.clone(),
                             bounds: Rectangle::new(cosmic::iced::Point::ORIGIN, room),
                             kind: given(kind).map(str::to_owned),
-                            layout: pairs(layout).map_err(&wrong)?,
-                            text: texts(text).map_err(&wrong)?,
+                            layout: pairs(layout).map_err(wrong)?,
+                            text: texts(text).map_err(wrong)?,
                         }),
                     };
                     let frame = Frame {
@@ -350,8 +350,8 @@ impl Page {
                         stage,
                         level: given(level).map(str::to_owned),
                         room,
-                        variant: pairs(variant).map_err(&wrong)?,
-                        facts: pairs(facts).map_err(&wrong)?,
+                        variant: pairs(variant).map_err(wrong)?,
+                        facts: pairs(facts).map_err(wrong)?,
                         parts: root.into_iter().collect(),
                     };
                     // No two frames of a page are alike: a test finds its
@@ -391,8 +391,8 @@ impl Page {
                             height,
                         },
                         kind: given(kind).map(str::to_owned),
-                        layout: pairs(layout).map_err(&wrong)?,
-                        text: texts(text).map_err(&wrong)?,
+                        layout: pairs(layout).map_err(wrong)?,
+                        text: texts(text).map_err(wrong)?,
                     });
                 }
                 ["frame", ..] => {
