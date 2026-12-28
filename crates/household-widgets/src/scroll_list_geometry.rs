@@ -29,7 +29,9 @@ use super::estimate::{Estimate, EstimateClass, TextMetrics};
 /// What the list is told of each item when it is brought up to date
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemSpec<K> {
-    /// Unique within the list and stable while the item exists
+    /// Unique within the list and stable while the item exists. Of items
+    /// given one key, it means the first
+    /// ([`ListState::keys_given_twice`](super::ListState::keys_given_twice))
     pub key: K,
     /// Changes whenever what the item shows changes; the item's estimate
     /// is asked for again only then
@@ -44,13 +46,40 @@ pub struct ItemSpec<K> {
     pub navigable: bool,
 }
 
+/// An item the application told otherwise than the list has it, at one sync
+#[derive(Debug)]
+struct Told<K> {
+    /// Where it is among the items now
+    index: usize,
+    which: Which<K>,
+    spec: ItemSpec<K>,
+    estimate: Rc<Estimate>,
+}
+
+/// Which item one is, inside the list: its key, and how many items before it
+/// have the same key. That is none, unless the application gave a key
+/// twice; each item is then still one of its own, with its own extent and
+/// widget state
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Which<K> {
+    pub key: K,
+    nth: usize,
+}
+
+impl<K> Which<K> {
+    /// The item an application means by `key`
+    pub fn first(key: K) -> Self {
+        Self { key, nth: 0 }
+    }
+}
+
 /// The reader's place: what stands at the view's start.
 ///
 /// It says what was seen, and [`Geometry::offset_of_place`] decides by it
 /// where the view stands when the item has another extent
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place<K> {
-    key: K,
+    which: Which<K>,
     /// From the item's start, past its gap, to the view's, in pixels:
     /// negative while the view starts in the room before the item
     pub into: f32,
@@ -63,7 +92,7 @@ pub struct Place<K> {
 impl<K: Copy> Place<K> {
     /// The item's key
     pub fn key(&self) -> K {
-        self.key
+        self.which.key
     }
 }
 
@@ -79,7 +108,7 @@ struct Under {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Item<K> {
-    pub key: K,
+    pub which: Which<K>,
     /// Its extent, the gap before it included: 0 while hidden
     pub extent: f32,
     /// Whether `extent` was laid out, rather than estimated
@@ -103,6 +132,24 @@ pub(crate) struct Item<K> {
 }
 
 impl<K> Item<K> {
+    /// Whether all that `spec` tells is as it was
+    fn is_as(&self, spec: &ItemSpec<K>) -> bool
+    where
+        K: PartialEq,
+    {
+        self.which.key == spec.key
+            && self.shows_what(spec)
+            && self.shown == spec.shown
+            && self.navigable == spec.navigable
+            && self.gap == spec.gap
+    }
+
+    /// Whether its content is what `spec` tells, so that its estimate and
+    /// its extents hold
+    fn shows_what(&self, spec: &ItemSpec<K>) -> bool {
+        self.revision == spec.revision && self.class == spec.class
+    }
+
     /// Its extent without the gap before it
     fn content_extent(&self) -> f32 {
         (self.extent - self.gap).max(0.0)
@@ -253,7 +300,10 @@ struct InPixels {
 #[derive(Debug)]
 pub(crate) struct Geometry<K> {
     items: Vec<Item<K>>,
-    by_key: HashMap<K, usize>,
+    /// Each item's index
+    indices: HashMap<Which<K>, usize>,
+    /// The keys more than one item has, in the items' order
+    pub given_twice: Vec<K>,
     positions: Positions,
     /// What the items were last synced from
     synced: Option<Synced>,
@@ -281,10 +331,10 @@ pub(crate) struct Geometry<K> {
     pub counts: Counts,
     /// The keyboard's target: the item arrow keys move from, which keeps
     /// its child built while it is out of view
-    pub target: Option<K>,
+    pub target: Option<Which<K>>,
     /// The item that has the keyboard's focus somewhere inside it, target or
     /// not, as the list last heard: its child stays built too
-    pub focused: Option<K>,
+    pub focused: Option<Which<K>>,
     /// Whether the target's child is to take the keyboard's focus once it
     /// is built
     pub focus_pending: bool,
@@ -301,7 +351,8 @@ impl<K> Default for Geometry<K> {
     fn default() -> Self {
         Self {
             items: Vec::new(),
-            by_key: HashMap::new(),
+            indices: HashMap::new(),
+            given_twice: Vec::new(),
             positions: Positions::default(),
             synced: None,
             cross: 0.0,
@@ -359,8 +410,13 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         &self.items[index]
     }
 
+    /// The index of the item an application means by `key`
     pub fn index_of(&self, key: K) -> Option<usize> {
-        self.by_key.get(&key).copied()
+        self.index(Which::first(key))
+    }
+
+    pub fn index(&self, which: Which<K>) -> Option<usize> {
+        self.indices.get(&which).copied()
     }
 
     /// The items' total extent
@@ -394,7 +450,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     ///
     /// Both are the application's code, which may read the list's state:
     /// they are asked first, with nothing borrowed, and the items are
-    /// changed once every answer is in
+    /// changed once every answer is in. Only the answers that change
+    /// something are kept until then: most often, in a long list, one
     pub fn sync(
         geometry: &RefCell<Self>,
         revision: u64,
@@ -411,70 +468,117 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         if geometry.borrow().synced == Some(synced) {
             return;
         }
-        let mut told = Vec::with_capacity(len);
+        let mut told = Vec::new();
         let mut first = !leading;
+        let mut before = None;
         for i in 0..len {
             let mut spec = spec(i);
             if spec.shown && std::mem::take(&mut first) {
                 spec.gap = 0.0;
             }
-            let kept = geometry.borrow().estimate_for(i, &spec);
-            told.push((spec, kept.unwrap_or_else(|| Rc::new(estimate(i)))));
+            let (which, kept) = {
+                let geometry = geometry.borrow();
+                let here = geometry.items.get(i).filter(|_| before.is_none());
+                if here.is_some_and(|item| item.is_as(&spec)) {
+                    continue;
+                }
+                let which = geometry.which(i, spec.key, &mut before);
+                (which, geometry.estimate_for(which, &spec))
+            };
+            told.push(Told {
+                index: i,
+                which,
+                spec,
+                estimate: kept.unwrap_or_else(|| Rc::new(estimate(i))),
+            });
         }
         geometry.borrow_mut().update(synced, told);
     }
 
-    /// The estimate of item `spec`, now the list's `i`th, if it is one of
-    /// the items already and its content is the same
-    fn estimate_for(&self, i: usize, spec: &ItemSpec<K>) -> Option<Rc<Estimate>> {
-        let here = self.items.get(i).filter(|item| item.key == spec.key);
-        let item = here.or_else(|| self.items.get(self.index_of(spec.key)?))?;
-        let same = item.revision == spec.revision && item.class == spec.class;
-        same.then(|| item.estimate.clone())
+    /// Which item the `i`th of the items told now is, whose key is `key`:
+    /// the one place where that is decided. The items are asked for in
+    /// their order.
+    ///
+    /// As long as each has had the key of the item that is there already,
+    /// it is that item, and `before` is none. From the first that has not,
+    /// `before` counts how many items had each key before this one
+    fn which(&self, i: usize, key: K, before: &mut Option<HashMap<K, usize>>) -> Which<K> {
+        if before.is_none()
+            && let Some(item) = self.items.get(i)
+            && item.which.key == key
+        {
+            return item.which;
+        }
+        let before = before.get_or_insert_with(|| {
+            let mut before = HashMap::new();
+            for item in self.items.iter().take(i) {
+                *before.entry(item.which.key).or_insert(0) += 1;
+            }
+            before
+        });
+        let count = before.entry(key).or_insert(0);
+        let nth = *count;
+        *count += 1;
+        Which { key, nth }
     }
 
-    /// The items are now those `told`, each with its estimate: a pass over
-    /// them when only content changed, rebuilt when items came, went or
-    /// moved
-    fn update(&mut self, synced: Synced, told: Vec<(ItemSpec<K>, Rc<Estimate>)>) {
+    /// The estimate of item `which`, now told as `spec`, if it is one of the
+    /// items already and its content is the same
+    fn estimate_for(&self, which: Which<K>, spec: &ItemSpec<K>) -> Option<Rc<Estimate>> {
+        let item = self.items.get(self.index(which)?)?;
+        item.shows_what(spec).then(|| item.estimate.clone())
+    }
+
+    /// The items are now what they were, but for those `told`: in place as
+    /// long as each is the item that is there already, and rebuilt from the
+    /// first that is not, from which on every item is told
+    fn update(&mut self, synced: Synced, mut told: Vec<Told<K>>) {
         self.synced = Some(synced);
-        let target_was = self.target.and_then(|key| self.index_of(key));
-        let same_order = told.len() == self.items.len()
-            && told
-                .iter()
-                .zip(&self.items)
-                .all(|((s, _), item)| s.key == item.key);
-        if same_order {
-            let mut changed = false;
-            for (i, (s, estimate)) in told.into_iter().enumerate() {
-                let item = &self.items[i];
-                if item.revision == s.revision
-                    && item.class == s.class
-                    && item.shown == s.shown
-                    && item.navigable == s.navigable
-                    && item.gap == s.gap
-                {
-                    continue;
-                }
-                changed = true;
-                let content = item.revision != s.revision || item.class != s.class;
-                self.update_item(i, s, content.then_some(estimate));
-            }
-            if changed {
-                self.counts.passes += 1;
-            }
-            self.repair_target(target_was);
-            return;
+        let target_was = self.target.and_then(|target| self.index(target));
+        let in_place = told
+            .iter()
+            .take_while(|told| {
+                let here = self.items.get(told.index);
+                here.is_some_and(|item| item.which == told.which)
+            })
+            .count();
+        let moved = told.split_off(in_place);
+        let from = moved.first().map_or(synced.len, |told| told.index);
+        let rebuilt = from < self.items.len() || !moved.is_empty();
+        if rebuilt || !told.is_empty() {
+            self.counts.passes += 1;
         }
-        self.counts.passes += 1;
-        let mut old: HashMap<K, Item<K>> = std::mem::take(&mut self.items)
-            .into_iter()
-            .map(|item| (item.key, item))
+        for told in told {
+            self.update_item(told);
+        }
+        if rebuilt {
+            self.rebuild(from, moved);
+        }
+        self.repair_target(target_was);
+    }
+
+    /// The items from index `from` on are now those `told`, every one of
+    /// them: each that was among them already keeps what is known of it
+    fn rebuild(&mut self, from: usize, told: Vec<Told<K>>) {
+        let from = from.min(self.items.len());
+        let mut old: HashMap<Which<K>, Item<K>> = self
+            .items
+            .drain(from..)
+            .map(|item| (item.which, item))
             .collect();
-        let mut items = Vec::with_capacity(told.len());
-        for (s, estimate) in told {
-            let item = match old.remove(&s.key) {
-                Some(mut item) if item.revision == s.revision && item.class == s.class => {
+        for which in old.keys() {
+            self.indices.remove(which);
+        }
+        for told in told {
+            let Told {
+                index: _,
+                which,
+                spec: s,
+                estimate,
+            } = told;
+            self.indices.insert(which, self.items.len());
+            let item = match old.remove(&which) {
+                Some(mut item) if item.shows_what(&s) => {
                     item.navigable = s.navigable;
                     if item.gap != s.gap {
                         if item.shown {
@@ -487,6 +591,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                         item.exact = false;
                         item.previous = None;
                         item.extent = if s.shown {
+                            self.counts.estimated += 1;
                             self.estimate_of(&item)
                         } else {
                             0.0
@@ -496,7 +601,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                 }
                 _ => {
                     let mut item = Item {
-                        key: s.key,
+                        which,
                         extent: 0.0,
                         exact: false,
                         cross: self.cross,
@@ -510,27 +615,17 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
                         content: None,
                     };
                     if item.shown {
+                        self.counts.estimated += 1;
                         item.extent = self.estimate_of(&item);
                     }
                     item
                 }
             };
-            items.push(item);
+            self.items.push(item);
         }
-        self.items = items;
-        self.by_key = self
-            .items
-            .iter()
-            .enumerate()
-            .map(|(i, item)| (item.key, i))
-            .collect();
-        debug_assert_eq!(
-            self.by_key.len(),
-            self.items.len(),
-            "every key in a list is unique"
-        );
+        let second = self.items.iter().filter(|item| item.which.nth == 1);
+        self.given_twice = second.map(|item| item.which.key).collect();
         self.positions = Positions::new(self.items.iter().map(|item| item.extent).collect());
-        self.repair_target(target_was);
     }
 
     /// Whether item `index` can be the keyboard's target
@@ -544,9 +639,11 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// row archived, deleted or filtered out), the next item takes its
     /// place: the one now where it was, or after it, else the one before
     fn repair_target(&mut self, was: Option<usize>) {
-        let Some(key) = self.target else { return };
+        let Some(target) = self.target else {
+            return;
+        };
         if self
-            .index_of(key)
+            .index(target)
             .is_some_and(|index| self.navigable(index))
         {
             return;
@@ -555,15 +652,15 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         let next = (from..self.items.len())
             .find(|&i| self.navigable(i))
             .or_else(|| (0..from).rev().find(|&i| self.navigable(i)));
-        self.target = next.map(|i| self.items[i].key);
+        self.target = next.map(|i| self.items[i].which);
     }
 
     /// The items built out of view: the one that has the focus, so that it
     /// and what is being typed into it outlive a scroll away, and the
     /// keyboard's target, which the arrow keys go on from
     pub fn kept_built(&self) -> impl Iterator<Item = usize> {
-        let focused = self.focused.and_then(|key| self.index_of(key));
-        let target = self.target.and_then(|key| self.index_of(key));
+        let focused = self.focused.and_then(|focused| self.index(focused));
+        let target = self.target.and_then(|target| self.index(target));
         let target = target.filter(|_| target != focused);
         focused.into_iter().chain(target)
     }
@@ -591,7 +688,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     pub fn navigable_at(&self, offset: f32, forward: bool) -> Option<usize> {
         let at = self
             .place_at(offset)
-            .and_then(|place| self.index_of(place.key))?;
+            .and_then(|place| self.index(place.which))?;
         if self.navigable(at) {
             return Some(at);
         }
@@ -607,16 +704,17 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             first -= 1;
         }
         // Not the leading children: only items of the list itself
-        let key = self.items.get(first)?.key;
-        self.start_of(key)
+        self.start_at(first)
     }
 
-    fn update_item(&mut self, i: usize, s: ItemSpec<K>, estimate: Option<Rc<Estimate>>) {
+    /// The item at `told`'s index is now as told
+    fn update_item(&mut self, told: Told<K>) {
+        let (i, s) = (told.index, told.spec);
         let item = &mut self.items[i];
         item.navigable = s.navigable;
         let old_gap = item.gap;
-        if let Some(estimate) = estimate {
-            item.estimate = estimate;
+        if !item.shows_what(&s) {
+            item.estimate = told.estimate;
             item.content = None;
             item.revision = s.revision;
             item.class = s.class;
@@ -816,7 +914,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         self.items[index].extent = estimate;
         self.positions.set(index, estimate);
         if let Some(place) = self.last.and_then(|last| last.place)
-            && self.index_of(place.key).is_some_and(|at| index < at)
+            && self.index(place.which).is_some_and(|at| index < at)
         {
             self.moved += delta;
         }
@@ -855,19 +953,20 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             let item = &self.items[index];
             let start = self.lead + self.positions.prefix(index) + item.gap;
             if item.shown && item.extent > 0.0 && start + item.content_extent() > y {
-                return self.place_in(item.key, y);
+                return self.place_in(index, y);
             }
             index += 1;
         }
         None
     }
 
-    /// The place of a view that starts at `offset`, in or before item `key`
-    fn place_in(&self, key: K, offset: f32) -> Option<Place<K>> {
-        let item = self.item(self.index_of(key)?);
+    /// The place of a view that starts at `offset`, in or before item
+    /// `index`
+    fn place_in(&self, index: usize, offset: f32) -> Option<Place<K>> {
+        let item = self.items.get(index)?;
         Some(Place {
-            key,
-            into: offset - self.start_of(key)?,
+            which: item.which,
+            into: offset - self.start_at(index)?,
             extent: item.content_extent(),
             under: item.exact.then_some(self.under()),
         })
@@ -896,7 +995,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// as great a part of its extent into it. The room before an item is
     /// the same however it is laid out
     pub fn offset_of_place(&self, place: Place<K>) -> Option<f32> {
-        let item = self.item(self.index_of(place.key)?);
+        let index = self.index(place.which)?;
+        let item = self.item(index);
         if !item.shown {
             return None;
         }
@@ -906,19 +1006,23 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         } else {
             place.into / place.extent.max(1.0) * extent
         };
-        Some(self.start_of(place.key)? + into.min(extent))
+        Some(self.start_at(index)? + into.min(extent))
     }
 
     /// Where item `key`'s top (past its gap) is in the content
     pub fn start_of(&self, key: K) -> Option<f32> {
-        let index = self.index_of(key)?;
-        Some(self.lead + self.positions.prefix(index) + self.items[index].gap)
+        self.start_at(self.index_of(key)?)
     }
 
-    /// Where item `key`'s content ends in the content
-    pub fn end_of(&self, key: K) -> Option<f32> {
-        let index = self.index_of(key)?;
-        Some(self.lead + self.positions.prefix(index + 1))
+    /// Where item `index`'s top (past its gap) is in the content
+    pub fn start_at(&self, index: usize) -> Option<f32> {
+        let gap = self.items.get(index)?.gap;
+        Some(self.lead + self.positions.prefix(index) + gap)
+    }
+
+    /// Where item `index` ends in the content
+    pub fn end_at(&self, index: usize) -> f32 {
+        self.lead + self.positions.prefix(index + 1)
     }
 
     /// The view was scrolled to `offset`, and nothing laid out since. The
@@ -965,7 +1069,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         // stand-in shows for its new content, goes on being kept as it was:
         // taken again, it would be a place in the estimate
         let kept = self.pending.take().filter(|place| {
-            self.index_of(place.key)
+            self.index(place.which)
                 .is_some_and(|index| self.item(index).shown && !self.item(index).exact)
         });
         // A place revealed is kept one layout more, while the items around
@@ -983,11 +1087,11 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         });
     }
 
-    /// From the next layout on, keep item `key` where it is in a view that
+    /// From the next layout on, keep item `index` where it is in a view that
     /// starts at `offset`, rather than what is at the view's start now.
     /// False if nothing was laid out yet to keep it in
-    pub fn keep(&mut self, key: K, offset: f32) -> bool {
-        self.revealing = self.place_in(key, offset);
+    pub fn keep(&mut self, index: usize, offset: f32) -> bool {
+        self.revealing = self.place_in(index, offset);
         match &mut self.last {
             Some(last) => {
                 last.place = self.revealing;
@@ -1085,6 +1189,7 @@ mod tests {
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         sync(&mut geometry, 1, 5000, true, spec, |_| prose(400));
         let passes = geometry.counts.passes;
+        assert_eq!(geometry.counts.estimated, 5000, "each new item, once");
         let before = geometry.offset_of(4000);
         let old = geometry.item(10).extent;
         geometry.measured(10, 123.0);
@@ -1366,6 +1471,64 @@ mod tests {
         assert_eq!(geometry.window(0.0, 100.0), 0..10);
     }
 
+    // However the items change from one sync to the next, in place, at the
+    // end, in their order or under keys given twice, the list has them as
+    // one told them all at once has
+    #[test]
+    fn items_changed_step_by_step_are_as_items_told_at_once() {
+        let mut seed = 0;
+        let mut below = |n: u64| {
+            seed = mix(seed, n);
+            seed % n
+        };
+        let mut geometry = Geometry::default();
+        let mut specs: Vec<ItemSpec<u64>> = Vec::new();
+        for revision in 1..3000 {
+            for _ in 0..below(3) {
+                let new = ItemSpec {
+                    key: below(9),
+                    revision: below(3),
+                    gap: below(2) as f32 * 10.0,
+                    shown: below(4) > 0,
+                    navigable: below(2) > 0,
+                    class: EstimateClass(below(2) as u8),
+                };
+                let at = below(specs.len() as u64 + 1) as usize;
+                match below(4) {
+                    0 if at < specs.len() => drop(specs.remove(at)),
+                    1 if at < specs.len() => specs[at] = new,
+                    2 => specs.truncate(10),
+                    _ => specs.insert(at, new),
+                }
+            }
+            let estimate = |i: usize| Estimate::Fixed {
+                ems: (1 + specs[i].key * 7 + specs[i].revision) as f32,
+            };
+            let mut fresh = Geometry::default();
+            for geometry in [&mut geometry, &mut fresh] {
+                sync(
+                    geometry,
+                    revision,
+                    specs.len(),
+                    true,
+                    |i| specs[i],
+                    estimate,
+                );
+            }
+            let known = |geometry: &Geometry<u64>| {
+                let items = geometry.items.iter().enumerate();
+                let items = items.map(|(i, item)| {
+                    assert!(item.is_as(&specs[i]), "item {i} at {revision}");
+                    assert_eq!(geometry.index(item.which), Some(i), "at {revision}");
+                    (item.which, item.extent, geometry.offset_of(i))
+                });
+                (items.collect::<Vec<_>>(), geometry.given_twice.clone())
+            };
+            assert_eq!(known(&geometry), known(&fresh), "at {revision}");
+            assert_eq!(geometry.indices.len(), specs.len(), "at {revision}");
+        }
+    }
+
     #[test]
     fn fixed_estimates_learn_their_class_height() {
         let mut geometry = Geometry::default();
@@ -1449,7 +1612,7 @@ mod tests {
     fn a_dropped_target_moves_to_the_next_item() {
         let mut geometry = Geometry::default();
         sync(&mut geometry, 1, 5, true, spec, |_| prose(10));
-        geometry.target = Some(2);
+        geometry.target = Some(Which::first(2));
         // Item 2 goes: the one now where it was, item 3, takes its place
         let without = |gone: &'static [usize]| {
             move |i: usize| {
@@ -1458,13 +1621,13 @@ mod tests {
             }
         };
         sync(&mut geometry, 2, 4, true, without(&[2]), |_| prose(10));
-        assert_eq!(geometry.target, Some(3));
+        assert_eq!(geometry.target, Some(Which::first(3)));
         // The last goes: the one before it
-        geometry.target = Some(4);
+        geometry.target = Some(Which::first(4));
         sync(&mut geometry, 3, 3, true, without(&[2, 4]), |_| prose(10));
-        assert_eq!(geometry.target, Some(3));
+        assert_eq!(geometry.target, Some(Which::first(3)));
         // No longer a target (a row turned into a heading): the next
-        geometry.target = Some(1);
+        geometry.target = Some(Which::first(1));
         sync(
             &mut geometry,
             4,
@@ -1476,7 +1639,7 @@ mod tests {
             },
             |_| prose(10),
         );
-        assert_eq!(geometry.target, Some(3));
+        assert_eq!(geometry.target, Some(Which::first(3)));
     }
 
     #[test]
@@ -1499,10 +1662,10 @@ mod tests {
         }
         assert_eq!(
             geometry.start_with_heading(3),
-            geometry.start_of(2),
+            geometry.start_at(2),
             "item 2 heads item 3"
         );
-        assert_eq!(geometry.start_with_heading(1), geometry.start_of(1));
+        assert_eq!(geometry.start_with_heading(1), geometry.start_at(1));
         assert_eq!(
             geometry.step(1, true),
             Some(3),
