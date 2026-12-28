@@ -29,7 +29,8 @@ use cosmic::iced::{Length, Point, Rectangle, Size, Task, Vector, mouse};
 use cosmic::{Element, Renderer, widget};
 use household_widgets::layout;
 use household_widgets::scroll_list::{
-    Axis, Estimate, EstimateClass, ItemSpec, ListAction, ListChild, ListState, Reveal, scroll_list,
+    Axis, ContentSummary, Estimate, EstimateClass, ItemSpec, ListAction, ListChild, ListState,
+    Reveal, Segment, scroll_list,
 };
 
 #[derive(Clone, Debug)]
@@ -301,7 +302,7 @@ fn the_reading_position_holds_when_items_above_grow() {
         |state| list(state, 200, 1, true, |_| 50.0),
         None,
     );
-    let (place, ..) = state.place().expect("a place once scrolled");
+    let place = state.place().expect("a place once scrolled").key();
     let before = state.start_of(place).unwrap();
     // Items 42 to 46, above the view and built, turn out 100 px taller
     let mut look = Offset {
@@ -1765,5 +1766,119 @@ fn a_scroll_and_a_change_before_one_layout_keep_the_place() {
     view_of(&mut window, &mut state, 1, &rows, Some(1310.0));
     rows[10].1 = 800.0;
     let y = view_of(&mut window, &mut state, 2, &rows, None);
-    assert!((1000.0..1800.0).contains(&y), "still in the item: {y}");
+    assert_eq!(y, 1310.0, "it grew below what is being read");
+}
+
+/// The reader is 300 pixels into an item of 600 when it grows by 200. An
+/// item laid out keeps them as many pixels into it as they were, so what
+/// grows after what they read moves nothing
+#[test]
+fn an_item_growing_below_the_views_start_moves_nothing() {
+    let mut before = hundreds(0..60);
+    before[10].1 = 600.0;
+    let mut after = before.clone();
+    after[10].1 = 800.0;
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    view_of(&mut window, &mut state, 1, &before, Some(1300.0));
+    view_of(&mut window, &mut state, 1, &before, None);
+    // The known limit: the list is told how long an item is, and not where
+    // in it something changed. Had the 200 gone before what is being read,
+    // the view would stand here too, 200 from it. That ends when rows are
+    // items of their own
+    let y = view_of(&mut window, &mut state, 2, &after, None);
+    assert_eq!(y, 1300.0);
+
+    // Text streaming in at the end, by 20 a line, the reader scrolled up
+    // to 300 into that reply
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let mut rows = hundreds(0..11);
+    rows[10].1 = 1000.0;
+    view_of(&mut window, &mut state, 1, &rows, Some(1300.0));
+    for line in 1..=50 {
+        rows[10].1 += 20.0;
+        let y = view_of(&mut window, &mut state, 1 + line, &rows, None);
+        assert_eq!(y, 1300.0, "at line {line}");
+    }
+    // The same, reading an earlier item
+    view_of(&mut window, &mut state, 51, &rows, Some(450.0));
+    for line in 51..=60 {
+        rows[10].1 += 20.0;
+        let y = view_of(&mut window, &mut state, 1 + line, &rows, None);
+        assert_eq!(y, 450.0, "at line {line}");
+    }
+}
+
+/// While an item's new content is still being prepared, a stand-in is
+/// built and the item is as long as it is estimated to be. The reader is
+/// not placed by that: once the content is there they are where they were
+#[test]
+fn a_stand_in_does_not_lose_the_place() {
+    // Item 1 of 3 rows, as long as `reply`, or prepared still
+    fn rows(state: &ListState<u64>, revision: u64, reply: Option<f32>) -> Element<'_, Message> {
+        let spec = move |i: usize| ItemSpec {
+            key: i as u64,
+            revision: if i == 1 { revision } else { 0 },
+            class: EstimateClass(i as u8),
+            gap: 0.0,
+            shown: true,
+            navigable: false,
+        };
+        let row = |height: f32| widget::Space::new().width(Length::Fill).height(height);
+        scroll_list(state)
+            .virtualised(true)
+            .items(
+                revision,
+                3,
+                spec,
+                // Shorter than it is
+                |_| Estimate::Content {
+                    summary: ContentSummary {
+                        segments: vec![Segment::Fixed(10.0)],
+                        indent: 0.0,
+                    },
+                    around: 0.0,
+                },
+                move |i| match (i, reply) {
+                    (1, Some(height)) => ListChild::new(row(height)),
+                    (1, None) => ListChild::provisional(row(30.0)),
+                    _ => ListChild::new(row(800.0)),
+                },
+            )
+            .on_action(Message::List)
+            .into()
+    }
+    // Before and after the end of its estimate
+    for into in [100.0, 1900.0] {
+        let mut window = Window::new();
+        let mut state = ListState::new();
+        // Where the view stands, and where item 1 ends
+        let mut at = |revision, reply, scroll_to| {
+            let mut look = Offset {
+                id: state.id().clone(),
+                y: None,
+                scroll_to,
+            };
+            window.show(
+                &mut state,
+                |state| rows(state, revision, reply),
+                Some(&mut look),
+            );
+            let end = state.start_of(2).expect("the item after it");
+            (look.y.expect("the scrollable"), end)
+        };
+        at(1, Some(2000.0), Some(800.0 + into));
+        assert_eq!(at(1, Some(2000.0), None), (800.0 + into, 2800.0));
+        // Meanwhile the item is as long as estimated, some 200. A reader
+        // further into it than that does see the view move: to the item's
+        // end, the next one coming up from below, and back afterwards
+        for _ in 0..2 {
+            let (y, end) = at(2, None, None);
+            assert!(end > 900.0 && end < 2700.0, "between the two: {end}");
+            let stands = if into == 100.0 { 900.0 } else { end };
+            assert_eq!(y, stands);
+        }
+        assert_eq!(at(3, Some(2020.0), None), (800.0 + into, 2820.0));
+    }
 }
