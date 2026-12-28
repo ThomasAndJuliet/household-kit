@@ -585,7 +585,7 @@ fn a_rows_icon_and_mark_are_drawn_in_its_labels_colour_in_a_text_boxs_menu() {
     let plain: cosmic::iced::Color = theme.cosmic().on_bg_color().into();
     let destructive: cosmic::iced::Color = theme.cosmic().destructive_text_color().into();
     let drawn = |enabled: bool| {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         crate::evidence_tests::drawn_built(
             &mut || {
                 window
@@ -648,7 +648,7 @@ fn a_destructive_row_leaves_a_full_colour_icon_its_colours() {
         )
     };
     let in_a_text_boxs_menu = {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         crate::evidence_tests::drawn_built(
             &mut || {
                 window
@@ -716,7 +716,7 @@ fn a_rows_shortcut_is_drawn_muted_in_both_menus() {
         )
     };
     let in_a_text_box = |shortcut: bool| {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         crate::evidence_tests::drawn_built(
             &mut || {
                 window
@@ -801,7 +801,7 @@ fn a_chosen_row_that_cannot_be_chosen_is_drawn_chosen_in_both_menus() {
     // column: those that are not the colour most of the row has
     const PICTURE: Size<u32> = Size::new(300, 40);
     let marked = |chosen: bool| {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         let pixels = crate::evidence_tests::drawn_built(
             &mut || {
                 window

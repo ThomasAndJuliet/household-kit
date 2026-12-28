@@ -268,7 +268,7 @@ impl App {
     fn new(tabs: u64, width: f32) -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             model: TabStripModel::new(ids(tabs), Some(TabId(0))),
             size: Size::new(width, 600.0),
             renderer,

@@ -289,7 +289,7 @@ impl Harness {
         Self {
             pointer: Point::new(1.0, 1.0),
             published: 0,
-            owner: WindowUi::new(),
+            owner: WindowUi::new(crate::window::fixture::icon),
             scene,
             renderer: renderer(),
             cache: None,
@@ -801,7 +801,8 @@ fn a_window_behind_does_not_take_the_keyboard_from_another() {
     for leaves_first in [true, false] {
         let mut one = Scene::probes(1);
         one.field = true;
-        let owner: &'static WindowUi<()> = Box::leak(Box::new(WindowUi::new()));
+        let owner: &'static WindowUi<()> =
+            Box::leak(Box::new(WindowUi::new(crate::window::fixture::icon)));
         owner.set_focused_for_tests(true);
         let mut renderer_one = renderer();
         let root: Element<'static, crate::window::UiEvent<(), Message>> =

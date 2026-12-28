@@ -213,7 +213,7 @@ impl App {
     fn new() -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             selected: 0,
             picker: Picker::default(),
             renderer,

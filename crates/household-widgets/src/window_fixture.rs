@@ -26,6 +26,12 @@ use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::window as native_window;
 use std::time::Instant;
 
+/// The icons of a menu's marks, which an application gives its window's
+/// owner: the desktop theme's.
+pub(crate) fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
+    cosmic::widget::icon::from_name(name).handle()
+}
+
 /// The menus of a window that has none: a type with no value, so no chain
 /// can be open in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +56,7 @@ impl Mounted {
     /// A window `room` large, with the pointer outside it.
     pub(crate) fn new(room: Size) -> Self {
         Self {
-            window: WindowUi::new(),
+            window: WindowUi::new(icon),
             renderer: crate::test_renderer::renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,

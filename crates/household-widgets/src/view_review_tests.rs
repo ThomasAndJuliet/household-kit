@@ -3994,7 +3994,7 @@ mod kit_menu {
     impl App {
         pub(super) fn new(room: Size) -> Self {
             let mut app = Self {
-                window: WindowUi::new(),
+                window: WindowUi::new(crate::window::fixture::icon),
                 room,
                 renderer: renderer(),
                 cache: None,

@@ -21,6 +21,8 @@
 //! [`UiEvent::Internal`] for the app to give back to [`WindowUi::apply`].
 
 use crate::forward::InChild;
+use crate::layout::{Alignment, AnchorCandidate, Side};
+use crate::menu::{FindIcon, Menu};
 use crate::popup::{Anchors, Panel};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -127,21 +129,22 @@ pub struct WindowUi<R> {
     context: Context,
     chain: Option<Session<R>>,
     next_session: u64,
+    /// Finds the icons of its menus' marks
+    find_icon: FindIcon,
 }
 
-impl<R> Default for WindowUi<R> {
-    fn default() -> Self {
+impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
+    /// The owner of a window that has just opened. `find_icon` finds one of
+    /// the app's bundled icons by its name: the check, the two radio glyphs
+    /// and the arrow of a branch, which every menu of the window is drawn
+    /// with.
+    pub fn new(find_icon: FindIcon) -> Self {
         Self {
             context: Context::default(),
             chain: None,
             next_session: 1,
+            find_icon,
         }
-    }
-}
-
-impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
-    pub fn new() -> Self {
-        Self::default()
     }
 
     /// How the window's own events say it was hidden or shown, in its
@@ -297,12 +300,8 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     pub fn chain(&self) -> Option<ChainRequest<'_, R>> {
         self.chain.as_ref().map(|chain| ChainRequest {
             root: &chain.root,
-            session: chain.session,
-            path: &chain.path,
-            expanded: &chain.expanded,
-            entry: chain.entry,
-            declared: chain.declared.as_ref(),
-            hover: chain.hover,
+            chain,
+            find_icon: self.find_icon,
             slot: &self.context.declared,
         })
     }
@@ -395,43 +394,136 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     }
 }
 
+/// Where a menu's root card opens from its source, and with that what its
+/// rows are and how wide it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MenuPlace {
+    /// On this side of the whole source, from its start: a menu bar's menu,
+    /// a control's menu that the app provides. Its exclusive choices are
+    /// shown by their whole row. It is `width` wide where the app gives a
+    /// width (a menu of a family that has one), and as wide as its rows need
+    /// where it does not.
+    Beside { side: Side, width: Option<f32> },
+    /// Where it was asked for: at the pointer, at the focused control, or
+    /// below the whole source (a button's menu), above it where there is no
+    /// room below. Its exclusive choices keep their radio marks. It is as
+    /// wide as [`Menu::width`] says.
+    Invocation(Invocation),
+    /// A dropdown's list: below its trigger, or above it, and no narrower
+    /// than `width`, the trigger's. The keyboard's target starts on the
+    /// `selected` row.
+    Choices { width: f32, selected: Option<usize> },
+}
+
+impl<R: 'static> Session<R> {
+    /// What a row sends to change the open submenus' path; `hover` where the
+    /// pointer's resting on it does
+    fn on_path<X>(&self, hover: bool) -> impl Fn(Vec<usize>) -> UiEvent<R, X> + Clone + 'static {
+        let session = self.session;
+        move |path| {
+            UiEvent::Internal(WindowAction(Internal::Path {
+                session,
+                path,
+                hover,
+            }))
+        }
+    }
+    /// What a disclosure row sends to expand or collapse itself
+    fn on_expand<X>(&self) -> impl Fn(usize, bool) -> UiEvent<R, X> + Clone + 'static {
+        let session = self.session;
+        move |row, open| UiEvent::Internal(WindowAction(Internal::Expand { session, row, open }))
+    }
+}
+
+impl<R: Clone + 'static> Session<R> {
+    /// The cards of `menu`, opened from `source` at `place`, with the
+    /// submenus and disclosures open in this session. A menu that a source
+    /// declares and one that the app provides are both built here.
+    fn menu_panels<'a, X: Clone + 'static>(
+        &self,
+        find_icon: FindIcon,
+        menu: Menu<UiEvent<R, X>>,
+        namespace: String,
+        source: Id,
+        place: MenuPlace,
+    ) -> Vec<Panel<'a, UiEvent<R, X>>> {
+        let own_width = f32::from(menu.width());
+        let surface = menu_surface(menu, find_icon, namespace)
+            .hover(self.on_path(true), self.hover)
+            .disclosures(self.expanded.clone(), self.on_expand());
+        let surface = match place {
+            MenuPlace::Beside { side, width } => {
+                let beside = vec![AnchorCandidate::new(side, Alignment::StartBounded)];
+                let surface = surface.choice_rows().root_candidates(beside);
+                match width {
+                    Some(width) => surface.preferred_width(width),
+                    None => surface,
+                }
+            }
+            MenuPlace::Invocation(invocation) => surface
+                .root_region(invocation.region)
+                .preferred_width(own_width),
+            MenuPlace::Choices { width, selected } => {
+                surface.dropdown_rows(width).initial_target(selected)
+            }
+        };
+        surface.panels(source, self.path.clone(), self.on_path(false), |message| {
+            message
+        })
+    }
+}
+
 /// The open chain, as the app's panel provider sees it.
 pub struct ChainRequest<'w, R> {
     root: &'w R,
-    session: u64,
-    path: &'w [usize],
-    expanded: &'w BTreeSet<usize>,
-    entry: Entry,
-    declared: Option<&'w Declared>,
-    hover: Option<usize>,
+    chain: &'w Session<R>,
+    find_icon: FindIcon,
     slot: &'w Rc<RefCell<Slot>>,
 }
 
-impl<'w, R: 'static> ChainRequest<'w, R> {
+impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
     pub fn root(&self) -> &'w R {
         self.root
     }
+    /// The panels of `menu`, for a root whose menu the app makes from its
+    /// own state: the same cards as those of a menu that a source declares.
+    /// `source` is what it opens from ([`trigger`], [`context_root`]), and
+    /// `place` where on it. `namespace` begins the identities of its rows
+    /// ([`row_id`](crate::menu_surface::row_id)). The menu is in the window's
+    /// events ([`Menu::map`]), so that a row can also send one of this
+    /// request's own.
+    pub fn menu_panels<'a, X: Clone + 'static>(
+        &self,
+        menu: Menu<UiEvent<R, X>>,
+        namespace: impl Into<String>,
+        source: impl Into<Id>,
+        place: MenuPlace,
+    ) -> Vec<Panel<'a, UiEvent<R, X>>> {
+        let (namespace, source) = (namespace.into(), source.into());
+        self.chain
+            .menu_panels(self.find_icon, menu, namespace, source, place)
+    }
     /// The open submenus' row keys, as [`MenuSurface`](crate::menu_surface::MenuSurface) uses them.
     pub fn path(&self) -> &'w [usize] {
-        self.path
+        &self.chain.path
     }
     /// Whether the session's disclosure `row` is expanded.
     pub fn is_expanded(&self, row: usize) -> bool {
-        self.expanded.contains(&row)
+        self.chain.expanded.contains(&row)
     }
     /// The session's expanded disclosures, as expansion keys
     /// ([`expansion_key`](crate::menu_surface::expansion_key)), for
     /// [`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures).
     pub fn expanded(&self) -> BTreeSet<usize> {
-        self.expanded.clone()
+        self.chain.expanded.clone()
     }
     pub fn entry(&self) -> Entry {
-        self.entry
+        self.chain.entry
     }
     /// The declaration of a declared root ([`context_menu`], [`menu_button`]):
     /// its source and where it was asked for.
     pub fn declared(&self) -> Option<&'w Declared> {
-        self.declared
+        self.chain.declared.as_ref()
     }
     /// What the open declared root's source declares now, as the app gave
     /// it: refreshed by the source on every traversal while it is open, so
@@ -446,31 +538,17 @@ impl<'w, R: 'static> ChainRequest<'w, R> {
     /// The message a row sends to change the open submenus' path, for
     /// `MenuSurface::panels`.
     pub fn on_path<M>(&self) -> impl Fn(Vec<usize>) -> UiEvent<R, M> + Clone + 'static {
-        let session = self.session;
-        move |path| {
-            UiEvent::Internal(WindowAction(Internal::Path {
-                session,
-                path,
-                hover: false,
-            }))
-        }
+        self.chain.on_path(false)
     }
     /// The message the pointer resting on a submenu's row sends to open it
     /// beside its parent ([`MenuSurface::hover`](crate::menu_surface::MenuSurface::hover)).
     pub fn on_hover_path<M>(&self) -> impl Fn(Vec<usize>) -> UiEvent<R, M> + Clone + 'static {
-        let session = self.session;
-        move |path| {
-            UiEvent::Internal(WindowAction(Internal::Path {
-                session,
-                path,
-                hover: true,
-            }))
-        }
+        self.chain.on_path(true)
     }
     /// The panel index of the open level the pointer's resting opened, if
     /// the last level is one.
     pub fn hover_level(&self) -> Option<usize> {
-        self.hover
+        self.chain.hover
     }
     /// The message that opens `root`'s chain in place of this one, as a
     /// menu bar's Left and Right open its neighbours ([`Panel::lateral`]).
@@ -485,17 +563,12 @@ impl<'w, R: 'static> ChainRequest<'w, R> {
     /// for `MenuSurface::disclosures`: like [`Self::expand`], but owning the
     /// session, so a surface can hold it.
     pub fn on_expand<M>(&self) -> impl Fn(usize, bool) -> UiEvent<R, M> + Clone + 'static {
-        let session = self.session;
-        move |row, open| UiEvent::Internal(WindowAction(Internal::Expand { session, row, open }))
+        self.chain.on_expand()
     }
     /// The message that expands or collapses the disclosure `row`; it is
     /// session state, gone when the chain closes.
     pub fn expand<M>(&self, row: usize, open: bool) -> UiEvent<R, M> {
-        UiEvent::Internal(WindowAction(Internal::Expand {
-            session: self.session,
-            row,
-            open,
-        }))
+        self.chain.on_expand()(row, open)
     }
 }
 

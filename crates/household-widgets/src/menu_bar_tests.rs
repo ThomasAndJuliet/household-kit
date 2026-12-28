@@ -168,7 +168,7 @@ impl App {
     fn new(width: f32) -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             size: Size::new(width, 400.0),
             renderer,
             cache: None,

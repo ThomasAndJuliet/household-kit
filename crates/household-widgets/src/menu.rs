@@ -397,11 +397,12 @@ impl<M> Menu<M> {
     }
     /// An estimate of the width this menu and all its submenus need, made
     /// from the words alone, before anything is laid out: no narrower than
-    /// [`MENU_MIN_WIDTH`]. It is for what must have a width before the
-    /// rows exist: the text box's menu, which is still the toolkit's
-    /// pop-up ([`crate::text_menu`]), and an application that wants several
-    /// menus one width. A window's menu does not use it: its card is as
-    /// wide as its rows are measured to need
+    /// [`MENU_MIN_WIDTH`]. It is the width of a right-click menu and of a
+    /// button's ([`MenuPlace::Invocation`](crate::window::MenuPlace)), and it
+    /// is for what must have a width before the rows exist: the text box's
+    /// menu, which is still the toolkit's pop-up ([`crate::text_menu`]), and
+    /// an application that wants several menus one width. The card of any
+    /// other menu is as wide as its rows are measured to need
     /// ([`crate::menu_surface`], `measured`).
     pub fn width(&self) -> u16 {
         width(&self.rows).ceil() as u16

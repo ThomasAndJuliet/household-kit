@@ -252,7 +252,7 @@ impl App {
     fn new(rows: Rows) -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             rows,
             renderer,
             cache: None,

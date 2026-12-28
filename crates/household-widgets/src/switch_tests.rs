@@ -612,7 +612,7 @@ type Mounted<'a> = UserInterface<'a, crate::window::UiEvent<(), Flip>, Theme, co
 impl Window {
     /// A window in front
     pub(crate) fn new(view: impl Fn() -> Element<'static, Flip> + 'static) -> Self {
-        let owner = crate::window::WindowUi::new();
+        let owner = crate::window::WindowUi::new(crate::window::fixture::icon);
         owner.set_focused_for_tests(true);
         let [(theme, ..), _] = themes();
         let mut window = Self {

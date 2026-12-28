@@ -271,7 +271,7 @@ impl App {
     fn new() -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             scene: Scene::new(),
             renderer,
             cache: None,
@@ -735,7 +735,7 @@ fn two_windows_have_independent_owners() {
 
 #[test]
 fn an_earlier_sessions_actions_are_ignored() {
-    let mut window: WindowUi<Root> = WindowUi::new();
+    let mut window: WindowUi<Root> = WindowUi::new(crate::window::fixture::icon);
     window.open(Root::A, Entry::Pointer);
     let stale = window.chain().unwrap().on_path::<()>()(vec![7]);
     let UiEvent::Internal(stale) = stale else {
@@ -761,7 +761,7 @@ fn an_earlier_sessions_actions_are_ignored() {
 
 #[test]
 fn a_menus_disclosure_state_flows_through_the_chain() {
-    let mut window: WindowUi<Root> = WindowUi::new();
+    let mut window: WindowUi<Root> = WindowUi::new(crate::window::fixture::icon);
     window.open(Root::A, Entry::Pointer);
     let key =
         crate::menu_surface::expansion_key(&[], crate::menu_surface::more_key(None, "Rest", 0));

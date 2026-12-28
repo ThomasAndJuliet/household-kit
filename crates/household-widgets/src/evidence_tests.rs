@@ -37,7 +37,7 @@ fn shoot(
     focus: bool,
     events: &[Event],
 ) {
-    let window = WindowUi::<u8>::new();
+    let window = WindowUi::<u8>::new(crate::window::fixture::icon);
     let mut build =
         || -> Element<'_, UiEvent<u8, u8>> { window.mount(element(), Vec::new()).into() };
     shoot_built(dir, name, &mut build, size, cursor, focus, events);
@@ -446,7 +446,7 @@ fn render_the_type_of_the_controls() {
         shoot(dir, &name("button"), type_buttons, wide, None, false, &[]);
         shoot(dir, &name("switch"), type_switches, wide, None, false, &[]);
         shoot(dir, &name("segmented"), segmented, wide, None, false, &[]);
-        let window = WindowUi::<DropdownRoot>::new();
+        let window = WindowUi::<DropdownRoot>::new(crate::window::fixture::icon);
         shoot_built(
             dir,
             &name("dropdown"),
@@ -458,7 +458,7 @@ fn render_the_type_of_the_controls() {
             false,
             &[],
         );
-        let window = WindowUi::<DropdownRoot>::new();
+        let window = WindowUi::<DropdownRoot>::new(crate::window::fixture::icon);
         shoot_built(
             dir,
             &name("icons"),
@@ -591,7 +591,7 @@ fn render_the_type_of_the_menus() {
             false,
             &[],
         );
-        let window = WindowUi::<BarRoot>::new();
+        let window = WindowUi::<BarRoot>::new(crate::window::fixture::icon);
         shoot_built(
             dir,
             &name("bar"),

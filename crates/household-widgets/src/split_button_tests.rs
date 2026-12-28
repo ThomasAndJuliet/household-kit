@@ -99,7 +99,7 @@ fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color)
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
     // In a window, as the menu part needs: its root is the window's
-    let window = WindowUi::<u8>::new();
+    let window = WindowUi::<u8>::new(crate::window::fixture::icon);
     let element: Element<'_, UiEvent<u8, u8>> = window.mount(element, Vec::new()).into();
     let mut ui = UserInterface::build(
         element,
@@ -171,7 +171,7 @@ fn drawn_focused(element: Element<'static, u8>, part: usize) -> Vec<[u8; 4]> {
     use cosmic::iced::mouse;
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
-    let window = WindowUi::<u8>::new();
+    let window = WindowUi::<u8>::new(crate::window::fixture::icon);
     let element: Element<'_, UiEvent<u8, u8>> = window.mount(element, Vec::new()).into();
     let mut ui = UserInterface::build(
         element,
@@ -694,7 +694,7 @@ mod chain {
     impl App {
         fn new() -> Self {
             let mut app = Self {
-                window: WindowUi::new(),
+                window: WindowUi::new(crate::window::fixture::icon),
                 renderer: renderer(),
                 cache: None,
                 cursor: mouse::Cursor::Unavailable,
