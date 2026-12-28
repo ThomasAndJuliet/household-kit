@@ -378,7 +378,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         };
         let host = crate::popup::host(content.into().map(UiEvent::Application))
             .anchors(self.context.anchors.clone())
-            .chain(panels)
+            .chain_from(move || panels)
             .on_dismiss(event(Internal::Dismiss { session }))
             .on_close(move |keep| {
                 UiEvent::Internal(WindowAction(if keep == 0 {

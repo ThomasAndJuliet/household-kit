@@ -228,6 +228,8 @@ pub fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'
     Host {
         content: content.into(),
         panels: Vec::new(),
+        provide: None,
+        unmet: true,
         dismiss: None,
         close: None,
         no_fit: None,
@@ -238,9 +240,16 @@ pub fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'
     }
 }
 
+type Provide<'a, Message> = Box<dyn FnOnce() -> Vec<Panel<'a, Message>> + 'a>;
+
 pub struct Host<'a, Message> {
     content: Element<'a, Message>,
     panels: Vec<Panel<'a, Message>>,
+    /// Makes the panels, once the content is laid out
+    /// ([`Self::meet_panels`])
+    provide: Option<Provide<'a, Message>>,
+    /// The panels have not been met since the view was built
+    unmet: bool,
     dismiss: Option<Message>,
     close: Option<Box<dyn Fn(usize) -> Message + 'a>>,
     no_fit: Option<Box<dyn Fn(usize) -> Message + 'a>>,
@@ -253,6 +262,15 @@ impl<'a, Message: 'a> Host<'a, Message> {
     /// Exactly one chain per host. Opening a different root replaces this Vec.
     pub fn chain(mut self, panels: Vec<Panel<'a, Message>>) -> Self {
         self.panels = panels;
+        self
+    }
+    /// [`Self::chain`], its panels made once the content has been laid out:
+    /// for panels made from what a source in the content declares.
+    pub(crate) fn chain_from(
+        mut self,
+        provide: impl FnOnce() -> Vec<Panel<'a, Message>> + 'a,
+    ) -> Self {
+        self.provide = Some(Box::new(provide));
         self
     }
     pub fn anchors(mut self, anchors: Anchors) -> Self {
@@ -290,6 +308,85 @@ impl<'a, Message: 'a> Host<'a, Message> {
     pub(crate) fn protected_keys(mut self, protected: bool) -> Self {
         self.protected_keys = protected;
         self
+    }
+    /// Meet the chain's panels, once for each time the view is built: ask for
+    /// them, and bring what is kept of each (`State::panels`) in line with
+    /// them. It is done when the content has been laid out, and not before,
+    /// since a source inside it says what its menu is no earlier than that:
+    /// a view makes the widgets of its parts while it is laid out. So a
+    /// panel is always made from what its source declares now.
+    fn meet_panels(&mut self, tree: &mut Tree) {
+        if !std::mem::take(&mut self.unmet) {
+            return;
+        }
+        if let Some(provide) = self.provide.take() {
+            self.panels = provide();
+        }
+        tree.children
+            .resize_with(1 + self.panels.len(), Tree::empty);
+        let state = tree.state.downcast_mut::<State>();
+        let was_open = state.panels.iter().any(|held| held.key.is_some());
+        let will_open = !self.panels.is_empty();
+        if !was_open && will_open {
+            state.capture_return_focus = true;
+        }
+        if was_open && !will_open {
+            state.restore_pending = !state.chain.skip_restore;
+            state.chain.skip_restore = false;
+        }
+        if let Some(root) = self.panels.first() {
+            state.active_source = root.source.clone();
+            // The first panel that closed gives the focus back to the row
+            // it was opened from
+            if let Some(closed) = state.panels.get(self.panels.len()) {
+                state.chain.pending_focus = closed.source.clone();
+            }
+        }
+        state.hold(self.panels.len());
+        let active_depth = state.panels.iter().rposition(|held| held.focused.is_some());
+        // A window's chain opened from the keyboard enters as a focused
+        // trigger's keyboard opening does
+        let keyboard_entry = state.chain.keyboard_entry.take().or_else(|| {
+            self.window
+                .as_ref()
+                .is_some_and(|window| window.keyboard_open)
+                .then_some(0)
+        });
+        let levels = self
+            .panels
+            .iter_mut()
+            .zip(&mut state.panels)
+            .zip(tree.children.iter_mut().skip(1));
+        for (depth, ((panel, held), content)) in levels.enumerate() {
+            // A view rebuild may change callbacks or app-owned values without
+            // changing geometry. Retention applies only between such builds.
+            panel.retained.clear();
+            panel.reset_native = held.key != Some(panel.key);
+            held.source = panel.source.clone();
+            if panel.reset_native {
+                *content = Tree::empty();
+                let entered = keyboard_entry == Some(depth);
+                held.key = Some(panel.key);
+                held.navigation.clear();
+                held.focused = None;
+                held.keyboard_target = entered;
+                held.entry_information = entered;
+                held.initial_focus = panel.focus_first;
+                held.plan = None;
+                state.chain.reported_no_fit = None;
+            }
+            let previous = held.navigation.current().cloned();
+            held.navigation.reconcile(&panel.entries());
+            let current = held.navigation.current().cloned();
+            if active_depth == Some(depth) && previous.is_some() && previous != current {
+                state.chain.pending_focus = current.clone();
+            }
+            held.focused =
+                current.and_then(|id| panel.targets.iter().position(|target| target.id == id));
+        }
+        if self.panels.is_empty() {
+            state.chain.reported_no_fit = None;
+        }
     }
     fn enter(&self) -> Option<crate::window::Scope> {
         self.window.as_ref().map(crate::window::Binding::enter)
@@ -509,13 +606,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         tree::State::new(State::default())
     }
     fn children(&self) -> Vec<Tree> {
-        std::iter::once(Tree::new(self.content.as_widget()))
-            .chain(
-                self.panels
-                    .iter()
-                    .map(|panel| Tree::new(panel.content.as_widget())),
-            )
-            .collect()
+        // The panels' trees come with the panels (`Host::meet_panels`)
+        vec![Tree::new(self.content.as_widget())]
     }
     fn diff(&mut self, tree: &mut Tree) {
         let _window = self.enter();
@@ -525,71 +617,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         if let Some(base) = tree.children.first_mut() {
             base.diff(self.content.as_widget_mut());
         }
-        tree.children
-            .resize_with(1 + self.panels.len(), Tree::empty);
-        let state = tree.state.downcast_mut::<State>();
-        let was_open = state.panels.iter().any(|held| held.key.is_some());
-        let will_open = !self.panels.is_empty();
-        if !was_open && will_open {
-            state.capture_return_focus = true;
-        }
-        if was_open && !will_open {
-            state.restore_pending = !state.chain.skip_restore;
-            state.chain.skip_restore = false;
-        }
-        if let Some(root) = self.panels.first() {
-            state.active_source = root.source.clone();
-            // The first panel that closed gives the focus back to the row
-            // it was opened from
-            if let Some(closed) = state.panels.get(self.panels.len()) {
-                state.chain.pending_focus = closed.source.clone();
-            }
-        }
-        state.hold(self.panels.len());
-        let active_depth = state.panels.iter().rposition(|held| held.focused.is_some());
-        // A window's chain opened from the keyboard enters as a focused
-        // trigger's keyboard opening does
-        let keyboard_entry = state.chain.keyboard_entry.take().or_else(|| {
-            self.window
-                .as_ref()
-                .is_some_and(|window| window.keyboard_open)
-                .then_some(0)
-        });
-        let levels = self
-            .panels
-            .iter_mut()
-            .zip(&mut state.panels)
-            .zip(tree.children.iter_mut().skip(1));
-        for (depth, ((panel, held), content)) in levels.enumerate() {
-            // A view rebuild may change callbacks or app-owned values without
-            // changing geometry. Retention applies only between such diffs.
-            panel.retained.clear();
-            panel.reset_native = held.key != Some(panel.key);
-            held.source = panel.source.clone();
-            if panel.reset_native {
-                *content = Tree::empty();
-                let entered = keyboard_entry == Some(depth);
-                held.key = Some(panel.key);
-                held.navigation.clear();
-                held.focused = None;
-                held.keyboard_target = entered;
-                held.entry_information = entered;
-                held.initial_focus = panel.focus_first;
-                held.plan = None;
-                state.chain.reported_no_fit = None;
-            }
-            let previous = held.navigation.current().cloned();
-            held.navigation.reconcile(&panel.entries());
-            let current = held.navigation.current().cloned();
-            if active_depth == Some(depth) && previous.is_some() && previous != current {
-                state.chain.pending_focus = current.clone();
-            }
-            held.focused =
-                current.and_then(|id| panel.targets.iter().position(|target| target.id == id));
-        }
-        if self.panels.is_empty() {
-            state.chain.reported_no_fit = None;
-        }
+        self.unmet = true;
     }
     forward_widget!(Message, Theme, Renderer; size, drag_destinations, a11y_nodes);
     fn draw(
@@ -681,8 +709,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             .content
             .as_widget_mut()
             .layout_in(&mut tree.children, renderer, limits);
+        self.meet_panels(tree);
         let state = tree.state.downcast_mut::<State>();
-        state.hold(self.panels.len());
         if state.capture_return_focus {
             state.capture_return_focus = false;
             let mut probe = FocusProbe::default();
@@ -763,8 +791,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let _window = self.enter();
         // A host's tree holds its content's tree first and then one for
-        // each panel (`children`). Given a tree without the first, which
-        // was not made for a host, there is no content and no panel to
+        // each panel (`Host::meet_panels`). Given a tree without the first,
+        // which was not made for a host, there is no content and no panel to
         // show anything over: no overlay.
         let (base, panel_trees) = tree.children.split_first_mut()?;
         if let Some(window) = &self.window {
