@@ -194,8 +194,6 @@ pub struct ListState<K> {
     reported: Option<f32>,
     page: f32,
     content: f32,
-    /// The reader's place while not following the end, as last scrolled
-    place: Option<Place<K>>,
 }
 
 impl<K: Copy + Eq + Hash> Default for ListState<K> {
@@ -215,7 +213,6 @@ impl<K: Copy + Eq + Hash> ListState<K> {
             reported: None,
             page: 0.0,
             content: 0.0,
-            place: None,
         }
     }
 
@@ -305,11 +302,6 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         geometry.start = Some(offset);
         geometry.scrolling_up = false;
         geometry.scrolled(offset);
-        if !geometry.follow
-            && let Some(place) = geometry.place_at(offset)
-        {
-            self.place = Some(place);
-        }
         Task::none()
     }
 
@@ -454,9 +446,12 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         at + geometry.item(index).extent >= view && at <= view + self.page_extent()
     }
 
-    /// The reader's place, as last scrolled while not following the end
+    /// The reader's place, as last laid out or scrolled: what the list keeps
+    /// where it is in the view. None while it follows its end, when it
+    /// keeps none, and before its first layout
     pub fn place(&self) -> Option<Place<K>> {
-        self.place
+        let geometry = self.geometry.borrow();
+        geometry.last.filter(|_| !geometry.follow)?.place
     }
 
     /// The place at `offset` in the content
@@ -536,7 +531,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         let geometry = self.geometry.borrow();
         (0..geometry.len())
             .map(|i| geometry.item(i))
-            .filter(|item| item.shown && item.exact)
+            .filter(|item| item.shown && item.is_laid_out())
             .map(|item| item.which.key)
             .collect()
     }
