@@ -147,9 +147,9 @@ impl Positions {
     }
 }
 
-/// What was last laid out: where the view's start was, the place there, and
-/// the scrollable's and its content's sizes, to tell later where its
-/// offset stands
+/// What was last laid out: the scrollable's and its content's sizes, to
+/// tell later where its offset stands, and where the view's start was and
+/// the place there, or where the reader has scrolled it since
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Last<K> {
     pub offset: f32,
@@ -852,19 +852,36 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         Some(self.lead + self.positions.prefix(index + 1))
     }
 
+    /// The view was scrolled to `offset`, and nothing laid out since. The
+    /// place there is taken now, while the items stand as they were when
+    /// the reader scrolled: by the next layout the application may have
+    /// changed them, and the offset would be read among the items as they
+    /// are then
+    pub fn scrolled(&mut self, offset: f32) {
+        // The scrollable rounds its offset
+        if let Some(last) = self.last
+            && (offset - last.offset).abs() >= 0.5
+        {
+            self.last = Some(Last {
+                offset,
+                // By as much from where the place shown last is now, as
+                // extents before it may have changed since
+                place: self.place_at(offset + self.moved),
+                ..last
+            });
+        }
+    }
+
     /// A layout begins, with the view's start at `offset` as the scrollable
-    /// stands, if known: the place to keep through it. Unscrolled since the
-    /// last layout, it is the place the view showed then, wherever that
-    /// item has gone since; scrolled, the place at the new offset
+    /// stands, if known: the place to keep through it. That is the place
+    /// the view showed when last laid out or scrolled, wherever its item has
+    /// gone since. A scroll the list has not been told of is taken account
+    /// of first
     pub fn begin_layout(&mut self, offset: Option<f32>) {
-        self.pending = match (offset, self.last) {
-            (Some(offset), Some(last)) if (offset - last.offset).abs() < 0.5 => last.place,
-            // Scrolled: by as much from where the place shown last is now,
-            // as extents before it may have changed since
-            (Some(offset), Some(_)) => self.place_at(offset + self.moved),
-            (Some(offset), None) => self.place_at(offset),
-            (None, _) => None,
-        };
+        self.pending = offset.and_then(|offset| {
+            self.scrolled(offset);
+            self.last?.place
+        });
     }
 
     /// Where the view's start must be to keep the place, after the layout
