@@ -140,13 +140,26 @@ The size and line spacing are the shared settings (`paper-size`, `paper-line-spa
 
 ## Checks
 
+Run `scripts/preflight` before pushing (`neo-dev scripts/preflight` on Neo).
+It checks formatting and runs both Clippy jobs with warnings denied.
+Rustup and CI read the Rust version and components from
+[`rust-toolchain.toml`](rust-toolchain.toml). The crates' `rust-version`
+fields describe the minimum version for consumers.
+
+The widgets need libcosmic's system libraries and the COSMIC icon theme for
+pixel tests. See the [CI workflow](.github/workflows/ci.yml) for the setup
+on Ubuntu. To run the test suites from the workspace root, use
+
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --exclude household-widgets --all-targets --locked -- -D warnings
 cargo test --workspace --exclude household-widgets --locked
+cargo test -p household-widgets --locked
+cargo test -p household-widgets --all-features --locked
 ```
 
-CI (`.github/workflows/ci.yml`) runs those in its `check` job, and in a second job, `widgets`, runs Clippy and the tests of `household-widgets` (see its README). It needs no secrets. Pushes and pull requests from this repository run on the household's own runner; pull requests from forks run on GitHub-hosted runners with a read-only token.
+CI runs `scripts/preflight base` and the first test command in the `check`
+job. The `widgets` job runs `scripts/preflight widgets` and the two widget
+test commands. Pull requests from forks run on GitHub-hosted runners with
+a read-only token. Neither job needs secrets.
 
 ## No panic paths
 

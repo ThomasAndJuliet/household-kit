@@ -1052,9 +1052,9 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                 ) {
                     Ok((plan, node)) => {
                         self.state.plans[card.index] = Some(plan.clone());
-                        for depth in card.index..card.index + card.span {
-                            self.panels[depth].selection = Ok(plan.clone());
-                            self.panels[depth].reset_native = false;
+                        for panel in self.panels.iter_mut().skip(card.index).take(card.span) {
+                            panel.selection = Ok(plan.clone());
+                            panel.reset_native = false;
                         }
                         accepted_cards.push(ChainCard {
                             index: card.index,
