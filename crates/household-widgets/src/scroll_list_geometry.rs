@@ -158,6 +158,19 @@ pub struct Last<K> {
     pub content: (f32, f32),
 }
 
+/// What tells one state of the list's items from the next: what the
+/// application gave when the items were last brought up to date. The values
+/// are kept as they are and not mixed into one number, which two different
+/// states could share: the list would then keep items that are gone and ask
+/// the application for them
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Synced {
+    revision: u64,
+    len: usize,
+    /// Whether anything leads the items, so that the first has a gap
+    leading: bool,
+}
+
 /// Counts of what the list did, for tests and benchmarks
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -208,7 +221,7 @@ pub(crate) struct Geometry<K> {
     by_key: HashMap<K, usize>,
     positions: Positions,
     /// What the items were last synced from
-    synced: Option<u64>,
+    synced: Option<Synced>,
     cross: f32,
     metrics: TextMetrics,
     /// What the items were last laid out under, beside the cross size and
@@ -274,12 +287,28 @@ impl<K> Default for Geometry<K> {
     }
 }
 
-/// A fast mixing of what a revision is made of
+/// A fast mixing of what a revision is made of: `hash`, what was mixed
+/// before, or the first part, with `value`, the next. Both count, and so does
+/// their order: `mix(2, 61)`, `mix(3, 60)` and `mix(61, 2)` all differ.
+///
+/// It is a number of 64 bits and not the parts themselves, so two revisions
+/// made of different parts could still be equal; that is as unlikely as
+/// for any hash of that size, for parts nobody chose to make it so. It is
+/// for telling a change within one run of a program: another version may
+/// mix otherwise, so what it answers is not to be stored
 pub fn mix(hash: u64, value: u64) -> u64 {
-    (hash ^ value)
-        .wrapping_mul(0x0100_0000_01b3)
-        .rotate_left(23)
-        ^ (value >> 7)
+    // `hash` is spread over every bit before `value` is brought to it, so
+    // that a small difference in one cannot undo one in the other
+    let hash = spread(hash.wrapping_add(0x9e37_79b9_7f4a_7c15));
+    spread(hash ^ value)
+}
+
+/// Each bit of `bits` brought to bear on every bit of the answer, two
+/// numbers never becoming one (the last step of splitmix64)
+fn spread(bits: u64) -> u64 {
+    let bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    bits ^ (bits >> 31)
 }
 
 /// The cross size estimates are made for before any layout
@@ -322,8 +351,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         };
     }
 
-    /// Bring the items of `geometry` up to date, unless `revision` says
-    /// nothing changed since last time. `spec` describes item `i`;
+    /// Bring the items of `geometry` up to date, unless `revision`, `len`
+    /// and `leading` are all what they were last time. `spec` describes item `i`;
     /// `estimate` is asked only for items whose revision changed. Without
     /// `leading` children before them, the first shown item has no gap.
     ///
@@ -338,7 +367,12 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         spec: impl Fn(usize) -> ItemSpec<K>,
         estimate: impl Fn(usize) -> Estimate,
     ) {
-        if geometry.borrow().synced == Some(revision) {
+        let synced = Synced {
+            revision,
+            len,
+            leading,
+        };
+        if geometry.borrow().synced == Some(synced) {
             return;
         }
         let mut told = Vec::with_capacity(len);
@@ -351,7 +385,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             let kept = geometry.borrow().estimate_for(i, &spec);
             told.push((spec, kept.unwrap_or_else(|| Rc::new(estimate(i)))));
         }
-        geometry.borrow_mut().update(revision, told);
+        geometry.borrow_mut().update(synced, told);
     }
 
     /// The estimate of item `spec`, now the list's `i`th, if it is one of
@@ -366,8 +400,8 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// The items are now those `told`, each with its estimate: a pass over
     /// them when only content changed, rebuilt when items came, went or
     /// moved
-    fn update(&mut self, revision: u64, told: Vec<(ItemSpec<K>, Rc<Estimate>)>) {
-        self.synced = Some(revision);
+    fn update(&mut self, synced: Synced, told: Vec<(ItemSpec<K>, Rc<Estimate>)>) {
+        self.synced = Some(synced);
         let target_was = self.target.and_then(|key| self.index_of(key));
         let same_order = told.len() == self.items.len()
             && told
@@ -930,6 +964,22 @@ mod tests {
             positions.find(positions.prefix(11) + 0.1),
             if values[11] > 0.0 { 11 } else { 12 }
         );
+    }
+
+    // Revisions counted up by one, numbers of items and flags are small
+    // numbers that differ in few bits
+    #[test]
+    fn mixes_of_small_numbers_differ() {
+        use std::collections::HashSet;
+        let pairs: HashSet<u64> = (0..400)
+            .flat_map(|a| (0..200).map(move |b| mix(a, b)))
+            .collect();
+        assert_eq!(pairs.len(), 400 * 200, "every pair, in its order");
+        let triples: HashSet<u64> = (0..60)
+            .flat_map(|a| (0..60).map(move |b| mix(a, b)))
+            .flat_map(|ab| (0..60).map(move |c| mix(ab, c)))
+            .collect();
+        assert_eq!(triples.len(), 60 * 60 * 60, "and every three");
     }
 
     #[test]
