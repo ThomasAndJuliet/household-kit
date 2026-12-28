@@ -747,7 +747,9 @@ fn end_reaches_a_row_not_built_and_focuses_it_once_built() {
         Some(row_id(999)),
         "focused once built"
     );
-    let end = state.start_of(999).unwrap() + 40.0;
+    // A row is a button round 40 pixels, with 5 at each side: longer than
+    // its estimate, and all of it is shown
+    let end = state.start_of(999).unwrap() + 50.0;
     assert!(
         (state.view_start() + PAGE - end).abs() < 1.0,
         "the view ends with it: {} + {PAGE} for {end}; content {}, stands {:?}, measured {}",
@@ -1626,6 +1628,321 @@ fn a_focused_text_box_keeps_its_text_out_of_the_window() {
         state.window().len() as u64 + 1,
         "one item more is built"
     );
+}
+
+/// Where the view of `state` stands, after a layout of [`list`]
+fn stands_in(window: &mut Window, state: &mut ListState<u64>, count: usize) -> f32 {
+    let mut look = Offset {
+        id: state.id().clone(),
+        y: None,
+        scroll_to: None,
+    };
+    window.show(
+        state,
+        |state| list(state, count, count as u64, true, |_| 50.0),
+        Some(&mut look),
+    );
+    look.y.expect("the scrollable")
+}
+
+/// An application may ask for an item before the list was built: the first
+/// build decides, and its layout goes there
+#[test]
+fn a_reveal_asked_before_the_first_build_is_kept() {
+    // At a place of its own, in the very first layout
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let asked = state.reveal::<()>(700, Reveal::Start { margin: 16.0 });
+    drop(asked.expect("kept: the list cannot tell yet whether it has the item"));
+    let y = stands_in(&mut window, &mut state, 1000);
+    assert!(state.measured_keys().contains(&700), "built at once");
+    let start = state.start_of(700).unwrap();
+    assert!((y - (start - 16.0)).abs() < 1.0, "{y} for {start}");
+    let y = stands_in(&mut window, &mut state, 1000);
+    let start = state.start_of(700).unwrap();
+    assert!(
+        (y - (start - 16.0)).abs() < 1.0,
+        "and it stays: {y} for {start}"
+    );
+
+    // Just into view: by the view's own extent, known at that layout
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    drop(state.reveal::<()>(11, Reveal::Nearest).expect("kept"));
+    let y = stands_in(&mut window, &mut state, 1000);
+    let end = state.start_of(11).unwrap() + 50.0;
+    assert!(end > PAGE, "below the first page: {end}");
+    assert!((y + PAGE - end).abs() < 1.0, "the view ends with it: {y}");
+
+    // Once built, the list can tell
+    assert!(state.reveal::<()>(5000, Reveal::Nearest).is_none());
+    assert!(state.target_key::<()>(5000).is_none());
+}
+
+/// A jump is decided by the build that follows it. Where that has not got
+/// the item the jump is over, and is not made when the item comes
+#[test]
+fn a_jump_is_over_when_the_next_build_has_not_its_item() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    drop(state.reveal::<()>(700, Reveal::Nearest).expect("taken"));
+    assert_eq!(stands_in(&mut window, &mut state, 0), 0.0);
+    assert_eq!(stands_in(&mut window, &mut state, 1000), 0.0, "never built");
+
+    // Nor on a list laid out, where the item goes before the build
+    drop(
+        state
+            .reveal::<()>(700, Reveal::Nearest)
+            .expect("it is there"),
+    );
+    assert_eq!(stands_in(&mut window, &mut state, 20), 0.0);
+    assert_eq!(stands_in(&mut window, &mut state, 1000), 0.0, "laid out");
+}
+
+/// Any other move asked for, or made by the reader, before the build takes
+/// the place of a jump
+#[test]
+fn a_jump_is_ended_by_any_other_move() {
+    type Move = (&'static str, fn(&mut ListState<u64>));
+    let moves: [Move; 6] = [
+        ("the end followed", |state| drop(state.follow_end::<()>())),
+        ("its start shown", |state| state.show_start()),
+        ("scrolled", |state| drop(state.scroll_to::<()>(0.0))),
+        ("scrolled a part of the way", |state| {
+            drop(state.scroll_to_fraction::<()>(0.0))
+        }),
+        ("a page back", |state| drop(state.scroll_pages::<()>(-1.0))),
+        ("its items forgotten", |state| state.clear()),
+    ];
+    for (why, move_away) in moves {
+        let mut window = Window::new();
+        let mut state = ListState::new();
+        stands_in(&mut window, &mut state, 1000);
+        drop(state.reveal::<()>(700, Reveal::Nearest).expect("there"));
+        move_away(&mut state);
+        assert_eq!(stands_in(&mut window, &mut state, 1000), 0.0, "{why}");
+        assert_eq!(stands_in(&mut window, &mut state, 1000), 0.0, "{why}");
+    }
+
+    // The reader's scroll, which the application hears of after it asked
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    stands_in(&mut window, &mut state, 1000);
+    let wheel = [cosmic::iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -30.0 },
+    })];
+    let messages = window.messages(
+        &state,
+        |state| list(state, 1000, 1000, true, |_| 50.0),
+        None,
+        &wheel,
+    );
+    drop(state.reveal::<()>(700, Reveal::Nearest).expect("there"));
+    for message in messages {
+        if let Message::List(action) = message {
+            drop(state.apply::<()>(action));
+        }
+    }
+    let y = stands_in(&mut window, &mut state, 1000);
+    assert!((1.0..200.0).contains(&y), "the reader's: {y}");
+}
+
+/// Of two jumps asked for before one layout the second is made
+#[test]
+fn a_jump_takes_the_place_of_one_that_waits() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    stands_in(&mut window, &mut state, 1000);
+    let start = Reveal::Start { margin: 0.0 };
+    drop(state.reveal::<()>(700, start).expect("there"));
+    drop(state.reveal::<()>(300, start).expect("there"));
+    for _ in 0..2 {
+        let y = stands_in(&mut window, &mut state, 1000);
+        assert_eq!(Some(y), state.start_of(300));
+    }
+}
+
+/// A jump asked of a list on no screen, as in a tab that is not shown, is
+/// made when it is shown again, whatever is laid out meanwhile
+#[test]
+fn a_jump_waits_for_a_hidden_list_to_be_shown() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    stands_in(&mut window, &mut state, 1000);
+    let mut other = ListState::new();
+    stands_in(&mut window, &mut other, 50);
+    let start = Reveal::Start { margin: 0.0 };
+    drop(state.reveal::<()>(700, start).expect("there"));
+    assert_eq!(stands_in(&mut window, &mut other, 50), 0.0, "the other's");
+    for _ in 0..2 {
+        let y = stands_in(&mut window, &mut state, 1000);
+        assert_eq!(Some(y), state.start_of(700));
+    }
+}
+
+/// A list that follows its end does so until a jump is made, not until one
+/// is asked for
+#[test]
+fn a_list_follows_its_end_until_a_jump_is_made() {
+    let mut window = Window::new();
+    let mut state = ListState::following_end();
+    drop(state.reveal::<()>(5000, Reveal::Nearest).expect("taken"));
+    assert!(state.follows_end(), "asked for");
+    stands_in(&mut window, &mut state, 100);
+    assert!(state.follows_end(), "and not made");
+    let y = stands_in(&mut window, &mut state, 110);
+    assert!(
+        (y + PAGE - state.content_extent()).abs() < 1.0,
+        "at the end"
+    );
+
+    drop(
+        state
+            .reveal::<()>(40, Reveal::Start { margin: 0.0 })
+            .unwrap(),
+    );
+    assert!(state.follows_end(), "asked for");
+    let y = stands_in(&mut window, &mut state, 110);
+    assert_eq!(y, state.start_of(40).unwrap());
+    assert!(!state.follows_end(), "and made");
+    assert_eq!(stands_in(&mut window, &mut state, 120), y, "it stays there");
+}
+
+/// A jump that finds the view as far along as it can go does not move it:
+/// it is over, and the list follows its end as before, however much comes
+/// next
+#[test]
+fn a_jump_that_cannot_move_the_view_leaves_the_list_following() {
+    for reveal in [Reveal::Start { margin: 0.0 }, Reveal::Nearest] {
+        for growth in [&[111, 150][..], &[150]] {
+            let mut window = Window::new();
+            let mut state = ListState::following_end();
+            stands_in(&mut window, &mut state, 110);
+            drop(state.reveal::<()>(108, reveal).expect("there"));
+            // The jump's own layout, and those after it
+            for count in std::iter::once(&110).chain(growth) {
+                let y = stands_in(&mut window, &mut state, *count);
+                let end = state.content_extent() - PAGE;
+                let why = format!("{reveal:?}, {count} of {growth:?}");
+                assert!((y - end).abs() < 1.0, "{why}: at {y}, its end {end}");
+                assert!(state.follows_end(), "{why}");
+            }
+        }
+    }
+}
+
+/// An item longer than it was estimated to be is shown to its end: the jump
+/// is made when it has been laid out. Until then the list says where the
+/// jump is expected to lead
+#[test]
+fn a_reveal_shows_the_end_of_an_item_longer_than_its_estimate() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    let mut rows = hundreds(0..60);
+    rows[40].1 = 300.0;
+    view_of(&mut window, &mut state, 1, &rows, None);
+    drop(state.reveal::<()>(40, Reveal::Nearest).expect("there"));
+    assert_eq!(state.view_start(), 4100.0 - PAGE, "by its estimate of 100");
+    assert_eq!(
+        view_of(&mut window, &mut state, 1, &rows, None),
+        4300.0 - PAGE
+    );
+    assert_eq!(state.view_start(), 4300.0 - PAGE);
+    // In view already: nothing moves
+    drop(state.reveal::<()>(39, Reveal::Nearest).expect("there"));
+    assert_eq!(
+        view_of(&mut window, &mut state, 1, &rows, None),
+        4300.0 - PAGE
+    );
+}
+
+/// The keyboard can be given to a list that was built and not laid out yet,
+/// or to one of its items
+#[test]
+fn the_keyboard_given_before_the_first_layout_is_kept() {
+    for enter in [true, false] {
+        let mut window = Window::new();
+        let mut state = ListState::new();
+        drop(rows(&state, 1000, true));
+        let asked: Option<Task<()>> = if enter {
+            state.enter(false)
+        } else {
+            state.target_key(999)
+        };
+        drop(asked.expect("taken"));
+        window.show(&mut state, |state| rows(state, 1000, true), None);
+        assert_eq!(state.target(), Some(999));
+        assert_eq!(
+            focused(&mut window, &mut state, 1000, true),
+            Some(row_id(999)),
+            "focused once built"
+        );
+        // A row is a button round 40 pixels, with 5 at each side
+        let end = state.start_of(999).unwrap() + 50.0;
+        let start = state.view_start();
+        assert!(
+            (start + PAGE - end).abs() < 1.0,
+            "the view ends with it: {start} for {end}"
+        );
+    }
+}
+
+/// The keyboard sent to a row that is gone before it is built goes nowhere:
+/// not to the row that is the target in its place, which nobody asked for
+/// and which may be out of view
+#[test]
+fn the_keyboard_sent_to_a_row_that_goes_is_given_to_no_other() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    window.show(&mut state, |state| rows(state, 1000, true), None);
+    drop(state.target_key::<()>(900).expect("there"));
+    window.show(&mut state, |state| rows(state, 20, true), None);
+    assert_eq!(state.target(), Some(19), "the target is another's");
+    assert_eq!(focused(&mut window, &mut state, 20, true), None);
+    assert_eq!(state.view_start(), 0.0);
+}
+
+/// The same by a key: the row that had the focus keeps it
+#[test]
+fn a_key_to_a_row_that_goes_leaves_the_focus_where_it_was() {
+    use keyboard::key::Named;
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    window.show(&mut state, |state| rows(state, 1000, true), None);
+    focus_row(&mut window, &mut state, 1000, true, 0);
+    let end = [named(Named::End, keyboard::Modifiers::default())];
+    drop(window.send(&mut state, |state| rows(state, 1000, true), None, &end));
+    assert_eq!(state.target(), Some(999));
+    window.show(&mut state, |state| rows(state, 20, true), None);
+    let holder = focused(&mut window, &mut state, 20, true);
+    assert_eq!(holder, Some(row_id(0)));
+}
+
+/// Another move asked for before the keyboard arrives takes the place of
+/// all of that jump, the focus it was to give too
+#[test]
+fn a_move_asked_for_after_the_keyboard_was_sent_ends_that() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    window.show(&mut state, |state| rows(state, 1000, true), None);
+    drop(state.enter::<()>(false).expect("there"));
+    drop(state.scroll_to::<()>(0.0));
+    window.show(&mut state, |state| rows(state, 1000, true), None);
+    assert_eq!(focused(&mut window, &mut state, 1000, true), None);
+    assert_eq!(state.view_start(), 0.0);
+}
+
+/// A list never built is on no screen, as a search's results before there is
+/// a query: it does not take the keyboard, nor when its items come
+#[test]
+fn a_list_never_built_does_not_take_the_keyboard() {
+    let mut window = Window::new();
+    let mut state = ListState::new();
+    assert!(state.enter::<()>(true).is_none());
+    assert!(state.target_key::<()>(3).is_none());
+    window.show(&mut state, |state| rows(state, 20, true), None);
+    assert_eq!(state.target(), None);
+    assert_eq!(focused(&mut window, &mut state, 20, true), None);
 }
 
 /// What a screen reader is told of a list: the items it builds
