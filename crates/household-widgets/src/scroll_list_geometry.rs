@@ -160,6 +160,19 @@ impl<K> Item<K> {
         self.revision == spec.revision && self.class == spec.class
     }
 
+    /// The room before it is `gap` now: its extents, which include it, are
+    /// longer or shorter by as much
+    fn set_gap(&mut self, gap: f32) {
+        let by = gap - self.gap;
+        self.gap = gap;
+        if self.shown {
+            self.extent += by;
+        }
+        if let Some((_, extent)) = &mut self.previous {
+            *extent += by;
+        }
+    }
+
     /// Its extent without the gap before it
     fn content_extent(&self) -> f32 {
         (self.extent - self.gap).max(0.0)
@@ -642,12 +655,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             let item = match old.remove(&which) {
                 Some(mut item) if item.shows_what(&s) => {
                     item.navigable = s.navigable;
-                    if item.gap != s.gap {
-                        if item.shown {
-                            item.extent += s.gap - item.gap;
-                        }
-                        item.gap = s.gap;
-                    }
+                    item.set_gap(s.gap);
                     if item.shown != s.shown {
                         item.shown = s.shown;
                         item.under = None;
@@ -773,7 +781,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         let (i, s) = (told.index, told.spec);
         let item = &mut self.items[i];
         item.navigable = s.navigable;
-        let old_gap = item.gap;
+        item.set_gap(s.gap);
         if !item.shows_what(&s) {
             item.estimate = told.estimate;
             item.content = None;
@@ -786,14 +794,6 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             item.shown = s.shown;
             item.under = None;
             item.previous = None;
-        }
-        item.gap = s.gap;
-        if item.under.is_some() {
-            // Only its gap changed
-            item.extent += s.gap - old_gap;
-            if let Some((_, extent)) = &mut item.previous {
-                *extent += s.gap - old_gap;
-            }
         }
         let item = &self.items[i];
         let extent = if !item.shown {
@@ -1511,6 +1511,29 @@ mod tests {
         geometry.set_cross(600.0, TextMetrics::default(), UNDER);
         assert!(geometry.item(0).is_laid_out(), "the text size is back too");
         assert_eq!(geometry.item(0).extent, 200.0);
+    }
+
+    // An extent has the room before the item in it, the one kept for
+    // going back too, whether the items stay in their order or move
+    #[test]
+    fn an_extent_kept_for_going_back_follows_the_gap() {
+        for moves in [false, true] {
+            let mut geometry = Geometry::default();
+            geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+            sync(&mut geometry, 1, 3, true, spec, |_| prose(2000));
+            geometry.measured(2, 210.0);
+            geometry.set_cross(300.0, TextMetrics::default(), UNDER);
+            geometry.measured(2, 410.0);
+            // Item 2 has a gap of 30 for 10, and items 0 and 1 change places
+            let changed = |i: usize| ItemSpec {
+                gap: if i == 2 { 30.0 } else { 10.0 },
+                ..spec(if moves && i < 2 { 1 - i } else { i })
+            };
+            sync(&mut geometry, 2, 3, true, changed, |_| prose(2000));
+            assert_eq!(geometry.item(2).extent, 430.0, "moves: {moves}");
+            geometry.set_cross(600.0, TextMetrics::default(), UNDER);
+            assert_eq!(geometry.item(2).extent, 230.0, "moves: {moves}");
+        }
     }
 
     #[test]
