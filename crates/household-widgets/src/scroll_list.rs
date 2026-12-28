@@ -190,8 +190,8 @@ pub struct ListState<K> {
     /// Restored when the list's widget tree position is reused by another
     /// list, as tabs reuse theirs
     position: scrollable::Position,
-    follow: bool,
-    offset: Option<f32>,
+    /// Where the scrollable last reported that the view starts
+    reported: Option<f32>,
     page: f32,
     content: f32,
     /// The reader's place while not following the end, as last scrolled
@@ -212,8 +212,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
             id: Id::unique(),
             axis: Axis::Vertical,
             position: AbsoluteOffset::default().into(),
-            follow: false,
-            offset: None,
+            reported: None,
             page: 0.0,
             content: 0.0,
             place: None,
@@ -232,7 +231,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// conversation does
     pub fn following_end() -> Self {
         let mut state = Self::new();
-        state.follow = true;
+        state.geometry.borrow_mut().follow = true;
         state.position = state.axis.end();
         state
     }
@@ -273,34 +272,40 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         // Only a vertical scrollable keeps a pin to its end as content grows
         let pinned = match axis {
             Axis::Vertical => viewport.is_pinned_to_end(),
-            Axis::Horizontal => self.follow && at_end,
+            Axis::Horizontal => self.follows_end() && at_end,
         };
+        let mut geometry = self.geometry.borrow_mut();
+        if viewport.is_user_scroll() {
+            geometry.jump = None;
+        }
         // Only the user, or a move away from the end, decides whether the
         // list follows it: a layout that changed the content or the view
         // under an unchanged offset does not, as the next layout pins a
         // list that follows to its new end
-        let unmoved = self.offset.is_some_and(|last| (last - offset).abs() < 0.5);
-        self.follow = if pinned {
+        let unmoved = self
+            .reported
+            .is_some_and(|last| (last - offset).abs() < 0.5);
+        geometry.follow = if pinned {
             true
         } else if viewport.is_user_scroll() {
             at_end
         } else if at_end || unmoved {
-            self.follow
+            geometry.follow
         } else {
             false
         };
-        self.position = if self.follow {
+        self.position = if geometry.follow {
             axis.end()
         } else {
             viewport.position()
         };
         self.page = bounds;
         self.content = content;
-        self.offset = Some(offset);
-        let mut geometry = self.geometry.borrow_mut();
+        self.reported = Some(offset);
+        geometry.start = Some(offset);
         geometry.scrolling_up = false;
         geometry.scrolled(offset);
-        if !self.follow
+        if !geometry.follow
             && let Some(place) = geometry.place_at(offset)
         {
             self.place = Some(place);
@@ -311,9 +316,8 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// Show the list from its start, not following its end, as a fresh view
     /// of earlier items does
     pub fn show_start(&mut self) {
-        self.follow = false;
+        self.move_to(Some(0.0));
         self.position = AbsoluteOffset::default().into();
-        self.offset = Some(0.0);
     }
 
     /// The scroll position restored when the list's widget is rebuilt
@@ -323,20 +327,19 @@ impl<K: Copy + Eq + Hash> ListState<K> {
 
     /// Whether the list follows its end as items arrive
     pub fn follows_end(&self) -> bool {
-        self.follow
+        self.geometry.borrow().follow
     }
 
     /// Stop following the end, as a deliberate move elsewhere does, keeping
     /// the view where it is
     pub fn stop_following(&mut self) {
-        self.follow = false;
+        self.geometry.borrow_mut().follow = false;
     }
 
     /// Scroll so that the content's `offset` is at the view's start, as
     /// dragging a stand-in for the scrollbar does. Stops following the end
     pub fn scroll_to<T: Send + 'static>(&mut self, offset: f32) -> Task<T> {
-        self.follow = false;
-        self.offset = Some(offset.max(0.0));
+        self.move_to(Some(offset.max(0.0)));
         scrollable::scroll_to(self.id.clone(), self.axis.to(offset.max(0.0)))
     }
 
@@ -344,7 +347,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// cannot place by key (an item not loaded yet) does. Stops following
     /// the end
     pub fn scroll_to_fraction<T: Send + 'static>(&mut self, fraction: f32) -> Task<T> {
-        self.follow = false;
+        self.move_to(None);
         scrollable::snap_to(
             self.id.clone(),
             self.axis.fraction(fraction.clamp(0.0, 1.0)),
@@ -353,7 +356,10 @@ impl<K: Copy + Eq + Hash> ListState<K> {
 
     /// Follow the end again and go there
     pub fn follow_end<T: Send + 'static>(&mut self) -> Task<T> {
-        self.follow = true;
+        let mut geometry = self.geometry.borrow_mut();
+        geometry.jump = None;
+        geometry.follow = true;
+        drop(geometry);
         self.position = self.axis.end();
         scrollable::snap_to(self.id.clone(), self.axis.fraction(1.0))
     }
@@ -361,14 +367,17 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// Scroll by `pages` of the view, keeping a little of the last page in
     /// sight to read on from; forward to the end follows it again
     pub fn scroll_pages<T: Send + 'static>(&mut self, pages: f32) -> Task<T> {
+        let mut geometry = self.geometry.borrow_mut();
+        geometry.jump = None;
+        if pages < 0.0 {
+            geometry.follow = false;
+        }
+        drop(geometry);
         let page = if self.page > 0.0 {
             self.page * 0.9
         } else {
             400.0
         };
-        if pages < 0.0 {
-            self.follow = false;
-        }
         let by = pages * page;
         let (start, content, view) = self.stands();
         if pages > 0.0 {
@@ -385,57 +394,40 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         scrollable::scroll_by(self.id.clone(), self.axis.by(by))
     }
 
+    /// The application moves the view, to `start` if it knows where that is:
+    /// a jump that waits is not made any more, nor the end followed
+    fn move_to(&mut self, start: Option<f32>) {
+        let mut geometry = self.geometry.borrow_mut();
+        geometry.jump = None;
+        geometry.follow = false;
+        geometry.start = start.or(geometry.start);
+    }
+
     /// Bring item `key` into view, built or not, and keep it there as the
-    /// items around it are laid out and their extents corrected. Stops
-    /// following the end. None if the list has no such item shown
+    /// items around it are laid out and their extents corrected. A list
+    /// that follows its end stops when that moves its view.
+    ///
+    /// `None` if the list was built and has no such item. `Some` says that
+    /// the jump was taken, and promises this: if the list's next build has
+    /// the item, that build's layout shows it, unless the view is moved some
+    /// other way first. If that build has not got it, which a list not
+    /// built yet cannot tell when asked, nothing moves and the jump is over.
+    /// A list that is on no screen has its next build when it is shown again,
+    /// and the jump waits for that. The task has nothing to do
     pub fn reveal<T: Send + 'static>(&mut self, key: K, reveal: Reveal) -> Option<Task<T>> {
         let mut geometry = self.geometry.borrow_mut();
-        let index = geometry.index_of(key)?;
-        let start = geometry.start_at(index)?;
-        let offset = match reveal {
-            Reveal::Start { margin } => (start - margin).max(0.0),
-            Reveal::Nearest => {
-                let end = geometry.end_at(index);
-                let view = self.view_start_in(&geometry);
-                if start < view {
-                    start
-                } else if end > view + self.page_extent() {
-                    (end - self.page_extent()).max(0.0)
-                } else {
-                    return Some(Task::none());
-                }
-            }
-        };
-        self.follow = false;
-        self.offset = Some(offset);
-        // Laid out before: the list goes there itself at its next layout
-        // and keeps this place from then on, rather than what was at its
-        // start
-        if geometry.keep(index, offset) {
-            return Some(Task::none());
+        if geometry.built() {
+            geometry.index_of(key)?;
         }
-        drop(geometry);
-        Some(scrollable::scroll_to(self.id.clone(), self.axis.to(offset)))
+        geometry.reveal(Which::first(key), reveal);
+        Some(Task::none())
     }
 
-    /// Where the view's start stands, as last scrolled or at the end
+    /// Where the view's start stands, as last laid out or scrolled, or at
+    /// the end; with a jump waiting to be made ([`Self::reveal`]), where
+    /// that is expected to bring it
     pub fn view_start(&self) -> f32 {
-        self.view_start_in(&self.geometry.borrow())
-    }
-
-    fn view_start_in(&self, geometry: &Geometry<K>) -> f32 {
-        if let Some(offset) = geometry
-            .revealing
-            .and_then(|place| geometry.offset_of_place(place))
-        {
-            return offset.max(0.0);
-        }
-        match (self.follow, self.offset) {
-            (false, Some(start)) => start,
-            // Not scrolled yet: where it starts
-            (false, None) => 0.0,
-            (true, _) => (geometry.content_extent() - self.page_extent()).max(0.0),
-        }
+        self.geometry.borrow().view_start(self.page_extent())
     }
 
     /// The view's extent, as last scrolled, or a likely one before then
@@ -447,7 +439,8 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// screen either side of it
     pub fn window(&self) -> Range<usize> {
         let geometry = self.geometry.borrow();
-        geometry.window(self.view_start_in(&geometry), self.page_extent())
+        let page = self.page_extent();
+        geometry.window(geometry.view_start(page), page)
     }
 
     /// Whether item `index` meets the view, rather than only being near it
@@ -456,7 +449,7 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         if index >= geometry.len() || !geometry.item(index).shown {
             return false;
         }
-        let view = self.view_start_in(&geometry);
+        let view = geometry.view_start(self.page_extent());
         let at = geometry.lead + geometry.offset_of(index);
         at + geometry.item(index).extent >= view && at <= view + self.page_extent()
     }
@@ -507,12 +500,13 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// The view as last laid out or scrolled: its start, its content's
     /// extent and its own
     pub fn stands(&self) -> (f32, f32, f32) {
-        match self.geometry.borrow().last {
+        let geometry = self.geometry.borrow();
+        match geometry.last {
             Some(last) => {
                 let main = |(width, height): (f32, f32)| self.axis.main(Size::new(width, height));
                 (last.offset, main(last.content), main(last.bounds))
             }
-            None => (self.offset.unwrap_or_default(), self.content, self.page),
+            None => (geometry.start.unwrap_or_default(), self.content, self.page),
         }
     }
 
@@ -523,7 +517,11 @@ impl<K: Copy + Eq + Hash> ListState<K> {
         self.geometry.borrow_mut().content_extent_known(key, extent);
     }
 
-    /// Forget every item, as when what the list shows is unloaded
+    /// Forget every item, as when what the list shows is unloaded: what was
+    /// laid out and learned of them, the place among them, the keyboard's
+    /// target and the item with the focus, and a jump that waits. The list
+    /// is then as one never built, until its next build. How far it is
+    /// scrolled and whether it follows its end stay
     pub fn clear(&mut self) {
         self.geometry.borrow_mut().clear();
     }
@@ -551,35 +549,34 @@ impl<K: Copy + Eq + Hash> ListState<K> {
     /// The keyboard's target: the item arrow keys move from. It is not a
     /// selection and activates nothing
     pub fn target(&self) -> Option<K> {
-        self.geometry.borrow().target.map(|target| target.key)
+        self.geometry
+            .borrow()
+            .keyboard_target
+            .map(|target| target.key)
     }
 
     /// Give the keyboard to the list's first (`first`) or last target, as
     /// moving down from a filter field above the list does: it is
-    /// revealed, and takes the focus once it is built. None if the list
-    /// has no item that can be a target
+    /// revealed, and takes the focus once it is built. `None` if the list
+    /// has no item that can be a target, as one not built yet has not
     pub fn enter<T: Send + 'static>(&mut self, first: bool) -> Option<Task<T>> {
-        let key = {
-            let geometry = self.geometry.borrow();
-            let index = geometry.end(first)?;
-            geometry.item(index).which.key
-        };
-        self.target_key(key)
+        let mut geometry = self.geometry.borrow_mut();
+        let index = geometry.end(first)?;
+        geometry.send_keyboard_to(index, false, false)?;
+        Some(Task::none())
     }
 
     /// Make item `key` the keyboard's target and give it the focus, as a
-    /// command that goes to an item does. None if it cannot be a target
+    /// command that goes to an item does. `None` if the item is not there,
+    /// as nothing is in a list not built yet, or cannot be a target
     pub fn target_key<T: Send + 'static>(&mut self, key: K) -> Option<Task<T>> {
-        {
-            let mut geometry = self.geometry.borrow_mut();
-            let index = geometry.index_of(key)?;
-            if !geometry.navigable(index) {
-                return None;
-            }
-            geometry.target = Some(geometry.item(index).which);
-            geometry.focus_pending = true;
+        let mut geometry = self.geometry.borrow_mut();
+        let index = geometry.index_of(key)?;
+        if !geometry.navigable(index) {
+            return None;
         }
-        self.reveal(key, Reveal::Nearest)
+        geometry.send_keyboard_to(index, false, false)?;
+        Some(Task::none())
     }
 }
 
@@ -848,6 +845,7 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> ScrollList<'a, K, Message> 
         debug_assert!(!self.items_added, "a list has one run of items");
         let leading = !self.children.is_empty();
         Geometry::sync(&self.state.geometry, revision, len, leading, spec, estimate);
+        self.state.geometry.borrow_mut().decide_jump();
         let window = if self.virtualised {
             self.state.window()
         } else {
@@ -942,7 +940,6 @@ impl<'a, K: Copy + Eq + Hash + 'static, Message: 'a> From<ScrollList<'a, K, Mess
             id: state.id.clone(),
             axis,
             geometry: state.geometry.clone(),
-            follow: state.follow,
         })
     }
 }
@@ -1448,22 +1445,17 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
             geometry.focused = focused.map(|(_, _, which)| which);
             // Not while the focus is on its way to a target not yet built
             if focused.is_some_and(|(_, index, _)| geometry.navigable(index))
-                && !geometry.focus_pending
+                && !geometry.jump.is_some_and(|jump| jump.focus)
             {
-                geometry.target = geometry.focused;
+                geometry.keyboard_target = geometry.focused;
             }
         }
         let focused = focused.map(|(_, index, _)| index);
-        // A target moved to out of view takes the focus once it is built
-        let pending = {
-            let geometry = self.geometry.borrow();
-            geometry
-                .focus_pending
-                .then(|| geometry.target.and_then(|target| geometry.index(target)))
-                .flatten()
-        };
-        if let Some(index) = pending.filter(|&index| self.child_of(index).is_some()) {
-            self.geometry.borrow_mut().focus_pending = false;
+        // A target moved to out of view takes the focus once it is built,
+        // which ends the jump to it
+        let due = self.geometry.borrow().focus_due();
+        if let Some(index) = due {
+            self.geometry.borrow_mut().jump = None;
             self.focus_item(tree, layout, renderer, index, shell);
             return;
         }
@@ -1502,14 +1494,12 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
         if modifiers.shift() {
             return;
         }
-        // The view's start and extent, in the list's content
-        let view = axis.main(Size::new(
-            viewport.x - layout.bounds().x,
-            viewport.y - layout.bounds().y,
-        ));
         let page = axis.main(viewport.size());
         let geometry = self.geometry.borrow();
-        let Some(from) = geometry.target.and_then(|target| geometry.index(target)) else {
+        let Some(from) = geometry
+            .keyboard_target
+            .and_then(|target| geometry.index(target))
+        else {
             return;
         };
         let start = geometry.lead + geometry.offset_of(from);
@@ -1537,35 +1527,22 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
                 return;
             }
         };
-        // Just into view, its heading with it when going back
-        let begin = if to < from {
-            geometry.start_with_heading(to)
-        } else {
-            geometry.start_at(to)
-        };
-        let end = geometry.end_at(to);
-        let offset = match begin {
-            Some(begin) if begin < view => Some(begin),
-            _ if end > view + page => Some((end - page).max(0.0)),
-            _ => None,
-        };
-        drop(geometry);
-        let mut geometry = self.geometry.borrow_mut();
-        geometry.target = Some(geometry.item(to).which);
-        if let Some(offset) = offset {
-            // The list goes there at its next layout, and keeps the place
-            geometry.keep(to, offset);
-        }
         let built = self.child_of(to).is_some();
-        geometry.focus_pending = !built;
         drop(geometry);
+        // Its heading with it when going back
+        let sent = self
+            .geometry
+            .borrow_mut()
+            .send_keyboard_to(to, to < from, built);
+        if sent.is_none() {
+            return;
+        }
         if built {
             self.focus_item(tree, layout, renderer, to, shell);
         }
-        if offset.is_some() || !built {
-            shell.invalidate_layout();
-            crate::frames::redraw(shell, crate::frames::Kind::Change);
-        }
+        // The jump is made there
+        shell.invalidate_layout();
+        crate::frames::redraw(shell, crate::frames::Kind::Change);
         shell.capture_event();
     }
 }
@@ -1650,7 +1627,6 @@ struct Anchored<'a, K, Message> {
     id: Id,
     axis: Axis,
     geometry: Rc<RefCell<Geometry<K>>>,
-    follow: bool,
 }
 
 impl<K: Copy + Eq + Hash, Message> Anchored<'_, K, Message> {
@@ -1752,36 +1728,39 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
             (Some(last), Some(before)) => before + main(last.bounds) >= main(last.content) - 0.5,
             (Some(_), None) => false,
         };
+        let mut geometry = self.geometry.borrow_mut();
+        let follow = geometry.follow;
         // A list that follows its end keeps no place
-        self.geometry
-            .borrow_mut()
-            .begin_layout(before.filter(|_| !self.follow));
+        geometry.begin_layout(before.filter(|_| !follow));
+        drop(geometry);
         let node = self
             .content
             .as_widget_mut()
             .layout_in(&mut tree.children, renderer, limits);
         // A list that follows its end is pinned to its new end in this same
         // layout, rather than by a task that may find it moved by then
-        let snap_end = self.follow && was_at_end && !self.geometry.borrow().scrolling_up;
+        let snap_end = follow && was_at_end && !self.geometry.borrow().scrolling_up;
         let Some((bounds, content, translation)) =
             self.probe(&mut tree.children, renderer, &node, None, snap_end)
         else {
             return node;
         };
-        let mut offset = if snap_end {
-            (axis.main(content.size()) - axis.main(bounds.size())).max(0.0)
+        let page = axis.main(bounds.size());
+        let most = (axis.main(content.size()) - page).max(0.0);
+        let stands = if snap_end { most } else { axis.of(translation) };
+        // Where it must stand to keep the place, and then for a jump
+        let mut geometry = self.geometry.borrow_mut();
+        let mut offset = geometry
+            .kept_offset()
+            .map_or(stands, |target| target.clamp(0.0, most));
+        offset = geometry.make_jump(offset, page, most).unwrap_or(offset);
+        let moves = (offset - stands).abs() > 0.5;
+        geometry.counts.kept += u64::from(moves);
+        drop(geometry);
+        if moves {
+            self.probe(&mut tree.children, renderer, &node, Some(offset), false);
         } else {
-            axis.of(translation)
-        };
-        let target = self.geometry.borrow().target();
-        if let Some(target) = target {
-            let most = (axis.main(content.size()) - axis.main(bounds.size())).max(0.0);
-            let target = target.clamp(0.0, most);
-            if (target - offset).abs() > 0.5 {
-                self.probe(&mut tree.children, renderer, &node, Some(target), false);
-                self.geometry.borrow_mut().counts.kept += 1;
-                offset = target;
-            }
+            offset = stands;
         }
         self.geometry.borrow_mut().end_layout(
             offset,

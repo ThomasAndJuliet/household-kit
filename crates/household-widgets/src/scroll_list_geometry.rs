@@ -24,6 +24,7 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::Reveal;
 use super::estimate::{Estimate, EstimateClass, TextMetrics};
 
 /// What the list is told of each item when it is brought up to date
@@ -253,6 +254,38 @@ struct Synced {
     leading: bool,
 }
 
+/// A move to an item, asked for and not made yet.
+///
+/// It is made in a layout and nowhere else, since only a layout knows how
+/// long the view and the items in it are ([`Geometry::make_jump`]). It waits
+/// for the next build and that build's layout, which decide it: where the
+/// build lacks the item, the jump is over
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Jump<K> {
+    to: Which<K>,
+    reveal: Reveal,
+    /// Whether the items that head this one are to be shown with it
+    with_heading: bool,
+    /// Whether a build has decided this jump: it has the item, so the layout
+    /// after it makes the jump for good. One to an item whose child is built
+    /// already is decided from the start.
+    ///
+    /// A layout comes before that build when an arrow key goes to an item
+    /// not built: the key asks for a layout at once, which goes where the
+    /// item is estimated to be, and the jump waits on.
+    ///
+    /// It does not say that the item's extent is known. A hidden item has no
+    /// child, and one shown by a stand-in keeps its estimate
+    /// ([`ListChild::provisional`](super::ListChild::provisional)): the jump
+    /// is then made by the estimate, and is over all the same
+    decided: bool,
+    /// Whether the item's child is to take the keyboard's focus: at the
+    /// first event after the layout of the build that has it, since a layout
+    /// gives no focus. The jump lasts until then, and whatever ends it
+    /// before ends this with it
+    pub focus: bool,
+}
+
 /// Counts of what the list did, for tests and benchmarks
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -297,6 +330,22 @@ struct InPixels {
     around: HashMap<EstimateClass, f32>,
 }
 
+/// A list's items, and where the view and the keyboard are among them.
+///
+/// A layout of the list changes it in steps, taken by the two widgets a list
+/// is made of, in this order:
+///
+/// 1. [`Self::begin_layout`], by the widget round the scrollable, with where
+///    that stands: the place to keep is set aside;
+/// 2. [`Self::set_cross`], then [`Self::measured`] for each item laid out,
+///    then `lead` and `trail`, by the column inside the scrollable;
+/// 3. [`Self::kept_offset`], then [`Self::make_jump`], then
+///    [`Self::end_layout`] with where the view starts after both, by the
+///    first widget again.
+///
+/// `pending` and `jumped` are what one step leaves for a later one of the
+/// same layout. A layout that only measures (`layout::is_speculative`) takes
+/// none of the steps
 #[derive(Debug)]
 pub(crate) struct Geometry<K> {
     items: Vec<Item<K>>,
@@ -331,16 +380,22 @@ pub(crate) struct Geometry<K> {
     pub counts: Counts,
     /// The keyboard's target: the item arrow keys move from, which keeps
     /// its child built while it is out of view
-    pub target: Option<Which<K>>,
+    pub keyboard_target: Option<Which<K>>,
     /// The item that has the keyboard's focus somewhere inside it, target or
     /// not, as the list last heard: its child stays built too
     pub focused: Option<Which<K>>,
-    /// Whether the target's child is to take the keyboard's focus once it
-    /// is built
-    pub focus_pending: bool,
-    /// A place being revealed, until a layout has shown it: the list builds
-    /// the items around it, not around where the view last stood
-    pub revealing: Option<Place<K>>,
+    /// The place a jump went to in the layout under way
+    jumped: Option<Place<K>>,
+    /// The jump waiting to be made; any other move asked for since, or made
+    /// by the reader, takes its place
+    pub jump: Option<Jump<K>>,
+    /// Whether the list follows its end as items arrive: until a move away
+    /// from it, by the reader, by the application, or by a jump when it is
+    /// made
+    pub follow: bool,
+    /// Where the view's start stands, as last laid out or scrolled, or as
+    /// asked of the scrollable since; none before any of these
+    pub start: Option<f32>,
     /// The wheel moved the view toward its start since the list last
     /// heard where it stands: until then a layout does not pin it to its
     /// end, though the view it was built from still followed it
@@ -365,10 +420,12 @@ impl<K> Default for Geometry<K> {
             pending: None,
             moved: 0.0,
             counts: Counts::default(),
-            target: None,
+            keyboard_target: None,
             focused: None,
-            focus_pending: false,
-            revealing: None,
+            jumped: None,
+            jump: None,
+            follow: false,
+            start: None,
             scrolling_up: false,
         }
     }
@@ -434,11 +491,13 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         self.lead + self.total() + self.trail
     }
 
-    /// Forget every item, keeping the counts
+    /// Forget the items and everything known by them, keeping the counts and
+    /// how the view stands: its start, and whether it follows its end
     pub fn clear(&mut self) {
-        let counts = self.counts;
         *self = Self {
-            counts,
+            counts: self.counts,
+            follow: self.follow,
+            start: self.start,
             ..Self::default()
         };
     }
@@ -534,7 +593,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// first that is not, from which on every item is told
     fn update(&mut self, synced: Synced, mut told: Vec<Told<K>>) {
         self.synced = Some(synced);
-        let target_was = self.target.and_then(|target| self.index(target));
+        let target_was = self.keyboard_target.and_then(|target| self.index(target));
         let in_place = told
             .iter()
             .take_while(|told| {
@@ -639,7 +698,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// row archived, deleted or filtered out), the next item takes its
     /// place: the one now where it was, or after it, else the one before
     fn repair_target(&mut self, was: Option<usize>) {
-        let Some(target) = self.target else {
+        let Some(target) = self.keyboard_target else {
             return;
         };
         if self
@@ -652,7 +711,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         let next = (from..self.items.len())
             .find(|&i| self.navigable(i))
             .or_else(|| (0..from).rev().find(|&i| self.navigable(i)));
-        self.target = next.map(|i| self.items[i].which);
+        self.keyboard_target = next.map(|i| self.items[i].which);
     }
 
     /// The items built out of view: the one that has the focus, so that it
@@ -660,7 +719,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     /// keyboard's target, which the arrow keys go on from
     pub fn kept_built(&self) -> impl Iterator<Item = usize> {
         let focused = self.focused.and_then(|focused| self.index(focused));
-        let target = self.target.and_then(|target| self.index(target));
+        let target = self.keyboard_target.and_then(|target| self.index(target));
         let target = target.filter(|_| target != focused);
         focused.into_iter().chain(target)
     }
@@ -1020,6 +1079,123 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
         Some(self.lead + self.positions.prefix(index) + gap)
     }
 
+    /// Whether the list was ever told its items, so that it can tell which
+    /// it has
+    pub fn built(&self) -> bool {
+        self.synced.is_some()
+    }
+
+    /// Show item `to`, once the next build has decided that
+    pub fn reveal(&mut self, to: Which<K>, reveal: Reveal) {
+        self.jump = Some(Jump {
+            to,
+            reveal,
+            with_heading: false,
+            decided: false,
+            focus: false,
+        });
+    }
+
+    /// Make item `index` the keyboard's target and bring it just into view,
+    /// `with_heading` or alone. Unless it is `built`, when the caller gives
+    /// it the focus at once, its child takes the focus once it is. None if
+    /// there is no such item
+    pub fn send_keyboard_to(
+        &mut self,
+        index: usize,
+        with_heading: bool,
+        built: bool,
+    ) -> Option<()> {
+        let to = self.items.get(index)?.which;
+        self.keyboard_target = Some(to);
+        self.jump = Some(Jump {
+            to,
+            reveal: Reveal::Nearest,
+            with_heading,
+            decided: built,
+            focus: !built,
+        });
+        Some(())
+    }
+
+    /// The items are brought up to date, and are about to be built: a jump
+    /// that waits is to one of them, and to a target still if it is to give
+    /// that the focus, or it is over
+    pub fn decide_jump(&mut self) {
+        if let Some(jump) = self.jump {
+            let to = self.index(jump.to);
+            let to = to.filter(|&index| !jump.focus || self.navigable(index));
+            self.jump = to.map(|_| Jump {
+                decided: true,
+                ..jump
+            });
+        }
+    }
+
+    /// The item whose child is to take the keyboard's focus now: it is
+    /// built, and has been shown
+    pub fn focus_due(&self) -> Option<usize> {
+        let jump = self.jump.filter(|jump| jump.focus && jump.decided)?;
+        self.index(jump.to)
+    }
+
+    /// In a layout, its items laid out and its place kept: where the view
+    /// must start for the jump that waits, from a view that starts at
+    /// `view`, is `page` long and can start at `most` at the furthest. None
+    /// if it is to stay where it is, which the jump then changes nothing of:
+    /// a list that follows its end goes on following it
+    pub fn make_jump(&mut self, view: f32, page: f32, most: f32) -> Option<f32> {
+        let jump = self.jump?;
+        let offset = self.start_after(&jump, view, page, most)?;
+        if jump.decided && !jump.focus {
+            self.jump = None;
+        }
+        if offset == view {
+            return None;
+        }
+        self.follow = false;
+        self.jumped = self.place_in(self.index(jump.to)?, offset);
+        Some(offset)
+    }
+
+    /// Where a view that starts at `view` and is `page` long starts once
+    /// `jump` is made, by the extents known now: at `view` still, if
+    /// [`Reveal::Nearest`] finds the item in it, and never past `most`, the
+    /// furthest it can start. None if the list has not got the item
+    fn start_after(&self, jump: &Jump<K>, view: f32, page: f32, most: f32) -> Option<f32> {
+        let index = self.index(jump.to)?;
+        let start = if jump.with_heading {
+            self.start_with_heading(index)?
+        } else {
+            self.start_at(index)?
+        };
+        let end = self.end_at(index);
+        let wanted = match jump.reveal {
+            Reveal::Start { margin } => start - margin,
+            Reveal::Nearest if start < view => start,
+            Reveal::Nearest if end > view + page => end - page,
+            Reveal::Nearest => view,
+        };
+        Some(wanted.clamp(0.0, most))
+    }
+
+    /// Where the view starts, if it is `page` long: with a jump waiting,
+    /// where that is expected to bring it, so that the items there are
+    /// built and what is asked meanwhile is answered for them
+    pub fn view_start(&self, page: f32) -> f32 {
+        let most = (self.content_extent() - page).max(0.0);
+        let view = if self.follow {
+            most
+        } else {
+            // Not scrolled yet: where it starts
+            self.start.unwrap_or(0.0)
+        };
+        self.jump
+            .as_ref()
+            .and_then(|jump| self.start_after(jump, view, page, most))
+            .unwrap_or(view)
+    }
+
     /// Where item `index` ends in the content
     pub fn end_at(&self, index: usize) -> f32 {
         self.lead + self.positions.prefix(index + 1)
@@ -1058,7 +1234,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
     }
 
     /// Where the view's start must be to keep the place, after the layout
-    pub fn target(&self) -> Option<f32> {
+    pub fn kept_offset(&self) -> Option<f32> {
         self.pending.and_then(|place| self.offset_of_place(place))
     }
 
@@ -1072,33 +1248,20 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             self.index(place.which)
                 .is_some_and(|index| self.item(index).shown && !self.item(index).exact)
         });
-        // A place revealed is kept one layout more, while the items around
+        // Where a jump went is kept one layout more, while the items around
         // it that the first built are measured
         let place = self
-            .revealing
+            .jumped
             .take()
             .or(kept)
             .or_else(|| self.place_at(offset));
+        self.start = Some(offset);
         self.last = Some(Last {
             offset,
             place,
             bounds,
             content,
         });
-    }
-
-    /// From the next layout on, keep item `index` where it is in a view that
-    /// starts at `offset`, rather than what is at the view's start now.
-    /// False if nothing was laid out yet to keep it in
-    pub fn keep(&mut self, index: usize, offset: f32) -> bool {
-        self.revealing = self.place_in(index, offset);
-        match &mut self.last {
-            Some(last) => {
-                last.place = self.revealing;
-                true
-            }
-            None => false,
-        }
     }
 }
 
@@ -1314,14 +1477,14 @@ mod tests {
         geometry.begin_layout(Some(1000.0));
         geometry.measured(2, 100.0);
         assert!(
-            (geometry.target().unwrap() - 1040.0).abs() < 0.01,
+            (geometry.kept_offset().unwrap() - 1040.0).abs() < 0.01,
             "not scrolled: items before grow, the place is kept"
         );
         geometry.end_layout(1040.0, (600.0, 500.0), (600.0, 6040.0));
         geometry.begin_layout(Some(2000.0));
         geometry.measured(50, 70.0);
         assert!(
-            (geometry.target().unwrap() - 2000.0).abs() < 0.01,
+            (geometry.kept_offset().unwrap() - 2000.0).abs() < 0.01,
             "scrolled: an item below the place moves nothing"
         );
     }
@@ -1612,7 +1775,7 @@ mod tests {
     fn a_dropped_target_moves_to_the_next_item() {
         let mut geometry = Geometry::default();
         sync(&mut geometry, 1, 5, true, spec, |_| prose(10));
-        geometry.target = Some(Which::first(2));
+        geometry.keyboard_target = Some(Which::first(2));
         // Item 2 goes: the one now where it was, item 3, takes its place
         let without = |gone: &'static [usize]| {
             move |i: usize| {
@@ -1621,13 +1784,13 @@ mod tests {
             }
         };
         sync(&mut geometry, 2, 4, true, without(&[2]), |_| prose(10));
-        assert_eq!(geometry.target, Some(Which::first(3)));
+        assert_eq!(geometry.keyboard_target, Some(Which::first(3)));
         // The last goes: the one before it
-        geometry.target = Some(Which::first(4));
+        geometry.keyboard_target = Some(Which::first(4));
         sync(&mut geometry, 3, 3, true, without(&[2, 4]), |_| prose(10));
-        assert_eq!(geometry.target, Some(Which::first(3)));
+        assert_eq!(geometry.keyboard_target, Some(Which::first(3)));
         // No longer a target (a row turned into a heading): the next
-        geometry.target = Some(Which::first(1));
+        geometry.keyboard_target = Some(Which::first(1));
         sync(
             &mut geometry,
             4,
@@ -1639,7 +1802,7 @@ mod tests {
             },
             |_| prose(10),
         );
-        assert_eq!(geometry.target, Some(Which::first(3)));
+        assert_eq!(geometry.keyboard_target, Some(Which::first(3)));
     }
 
     #[test]
