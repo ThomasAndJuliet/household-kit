@@ -640,8 +640,10 @@ impl Window {
         let cursor = self
             .pointer
             .map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
-        let root: Element<'_, crate::window::UiEvent<(), Flip>> =
-            self.owner.mount((self.view)(), Vec::new()).into();
+        let root: Element<'_, crate::window::UiEvent<(), Flip>> = self
+            .owner
+            .mount((self.view)(), Vec::new(), |message| message)
+            .into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
         let done = act(&mut ui, &mut self.renderer, cursor);

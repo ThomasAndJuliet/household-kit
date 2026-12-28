@@ -86,7 +86,7 @@ impl Mounted {
     ) -> (T, Vec<M>) {
         let mut published = Vec::new();
         let result = {
-            let root = self.window.mount(view(), Vec::new());
+            let root = self.window.mount(view(), Vec::new(), |message| message);
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
             let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);

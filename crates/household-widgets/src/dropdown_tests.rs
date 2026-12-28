@@ -10,27 +10,18 @@ use crate::menu::Row;
 use crate::menu_surface::{more_key, row_id, row_key};
 use crate::popup::{FocusProbe, Panel};
 use crate::test_renderer::renderer;
-use crate::window::{Entry, UiEvent, WindowAction, WindowUi};
+use crate::window::{Entry, MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::Renderer;
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::window as native_window;
 use cosmic::iced::{Event, Point, Rectangle, Size, keyboard, mouse};
-use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
+/// The menu of another area, which the app provides
 #[derive(Clone, Debug, PartialEq)]
-enum Root {
-    Declared(Declared),
-    Menu,
-}
-
-impl From<Declared> for Root {
-    fn from(declared: Declared) -> Self {
-        Self::Declared(declared)
-    }
-}
+struct Other;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Message {
@@ -38,76 +29,28 @@ enum Message {
     Elsewhere,
 }
 
-type Ev = UiEvent<Root, Message>;
-
-struct Decl(DropdownMenu<Message>);
-
-impl From<DropdownMenu<Message>> for Decl {
-    fn from(menu: DropdownMenu<Message>) -> Self {
-        Self(menu)
-    }
-}
-
-impl crate::window::Declaration for Decl {
-    fn target(&self) -> u64 {
-        let mut hash = std::hash::DefaultHasher::new();
-        format!("{:?}", self.0.menu.rows().len()).hash(&mut hash);
-        hash.finish()
-    }
-    fn revision(&self) -> u64 {
-        let mut hash = std::hash::DefaultHasher::new();
-        self.0.menu.outline().hash(&mut hash);
-        hash.finish()
-    }
-}
+type Ev = UiEvent<Other, Message>;
 
 fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
 }
 
-const NS: &str = "size-list";
-
-fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
+fn panels<'a>(window: &'a WindowUi<Other>) -> Vec<Panel<'a, Ev>> {
     let Some(request) = window.chain() else {
         return Vec::new();
     };
-    match request.root() {
-        Root::Declared(declared) => {
-            let Some(decl) = request.declaration::<Decl>() else {
-                return Vec::new();
-            };
-            crate::window::menu_surface(decl.0.rendered(|message| message), icon, NS.into())
-                .dropdown_rows(decl.0.width())
-                .disclosures(request.expanded(), request.on_expand())
-                .initial_target(decl.0.selected)
-                .panels(
-                    declared.source().clone(),
-                    request.path().to_vec(),
-                    request.on_path(),
-                    |m| m,
-                )
-        }
-        Root::Menu => crate::window::menu_surface(
-            crate::menu::Menu::new().item(crate::menu::MenuItem {
-                label: "Elsewhere".into(),
-                message: UiEvent::Application(Message::Elsewhere),
-                icon: None,
-                shortcut: None,
-                mark: None,
-                disabled_reason: None,
-                destructive: false,
-                detail: None,
-            }),
-            icon,
-            "other".into(),
-        )
-        .panels(
-            Id::new("other"),
-            request.path().to_vec(),
-            request.on_path(),
-            |m| m,
-        ),
-    }
+    request.menu_panels(
+        crate::menu::Menu::new().item(crate::menu::MenuItem::new(
+            "Elsewhere",
+            UiEvent::Application(Message::Elsewhere),
+        )),
+        "other",
+        Id::new("other"),
+        MenuPlace::Beside {
+            side: crate::layout::Side::Below,
+            width: None,
+        },
+    )
 }
 
 #[derive(Default)]
@@ -144,10 +87,10 @@ const LONG: [&str; 3] = [
     "Only when the window is in front",
 ];
 
-fn view<'w>(window: &'w WindowUi<Root>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
+fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
     let menu = crate::window::trigger(
         "other",
-        Root::Menu,
+        Other,
         crate::popup::focus_target(
             "other",
             native::button(native::space().width(60).height(30))
@@ -157,14 +100,22 @@ fn view<'w>(window: &'w WindowUi<Root>, selected: usize, picker: &Picker) -> Ele
         .on_activate(Toggle),
     );
     let mut sizes = if let Some(labels) = picker.labels {
-        dropdown::<Message, Root, Decl>(labels.iter().copied(), Some(selected), Message::Size)
-            .id("sizes")
+        dropdown(
+            "sizes",
+            labels.iter().copied(),
+            Some(selected),
+            Message::Size,
+        )
     } else if picker.long {
-        dropdown::<Message, Root, Decl>(LONG, Some(selected), Message::Size).id("sizes")
+        dropdown("sizes", LONG, Some(selected), Message::Size)
     } else {
-        dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(selected), Message::Size)
-            .id("sizes")
-            .disabled(2, "Not available on this screen")
+        dropdown(
+            "sizes",
+            ["Small", "Medium", "Large"],
+            Some(selected),
+            Message::Size,
+        )
+        .disabled(2, "Not available on this screen")
     }
     .locked(picker.locked);
     if picker.icons {
@@ -192,11 +143,13 @@ fn view<'w>(window: &'w WindowUi<Root>, selected: usize, picker: &Picker) -> Ele
         native::space().height(300).into(),
     ])
     .into();
-    window.mount(content, panels(window)).into()
+    window
+        .mount(content, panels(window), |message| message)
+        .into()
 }
 
 struct App {
-    window: WindowUi<Root>,
+    window: WindowUi<Other>,
     selected: usize,
     picker: Picker,
     renderer: Renderer,
@@ -246,7 +199,7 @@ impl App {
         for event in published {
             match event {
                 UiEvent::Internal(action) => {
-                    let action: WindowAction<Root> = action;
+                    let action: WindowAction<Other> = action;
                     self.window.apply(action);
                 }
                 UiEvent::Application(message) => {
@@ -325,8 +278,25 @@ impl App {
         self.frame();
     }
 
-    fn open_root(&self) -> Option<Root> {
-        self.window.chain().map(|chain| chain.root().clone())
+    fn is_other_open(&self) -> bool {
+        self.window.chain().is_some()
+    }
+
+    /// The identity of the open list's row labelled `label`
+    fn option_id(&self, label: &str) -> Id {
+        self.row(row_key(label, false, 0))
+    }
+
+    fn row(&self, key: usize) -> Id {
+        let declared = self.window.declared().expect("the list is open");
+        row_id(&format!("declared-{:?}", declared.source()), &[], key)
+    }
+
+    /// The list the open dropdown declares now
+    fn declared_list(&self) -> crate::menu::Menu<Message> {
+        self.window
+            .declared_menu_for_tests()
+            .expect("the list is open")
     }
 
     fn option(&self, label: &str) -> Rectangle {
@@ -340,11 +310,11 @@ impl App {
     }
 
     fn visible_more(&self) -> Option<Rectangle> {
-        self.visible(&row_id(NS, &[], more_key(None, "More sizes", 0)))
+        self.visible(&self.row(more_key(None, "More sizes", 0)))
     }
 
     fn visible_option(&self, label: &str) -> Option<Rectangle> {
-        self.visible(&row_id(NS, &[], row_key(label, false, 0)))
+        self.visible(&self.option_id(label))
     }
 
     /// The dropdown's trigger, in the row after the other trigger and a gap
@@ -358,7 +328,7 @@ impl App {
     }
 
     fn is_dropdown_open(&self) -> bool {
-        matches!(self.open_root(), Some(Root::Declared(_)))
+        self.window.declared().is_some()
     }
 }
 
@@ -394,9 +364,10 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
 fn a_dropdown_opened_while_a_top_menu_is_open_replaces_it() {
     let mut app = App::new();
     app.click(app.visible(&Id::new("other")).unwrap().center());
-    assert_eq!(app.open_root(), Some(Root::Menu));
+    assert!(app.is_other_open());
     app.click(app.trigger());
-    assert!(app.is_dropdown_open(), "{:?}", app.open_root());
+    assert!(app.is_dropdown_open());
+    assert!(!app.is_other_open());
     assert_eq!(
         app.window.anchors().surfaces().len(),
         1,
@@ -404,7 +375,7 @@ fn a_dropdown_opened_while_a_top_menu_is_open_replaces_it() {
     );
     // And the other way: the top menu replaces the list
     app.click(app.visible(&Id::new("other")).unwrap().center());
-    assert_eq!(app.open_root(), Some(Root::Menu));
+    assert!(app.is_other_open());
     assert_eq!(app.window.anchors().surfaces().len(), 1);
 }
 
@@ -415,17 +386,10 @@ fn choosing_an_option_sets_the_value_once_and_closes_the_list() {
     app.click(app.option("Medium").center());
     assert_eq!(app.app, [Message::Size(1)]);
     assert_eq!(app.selected, 1);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     // Open again: the chosen option is the selected row, whole and marked
     app.click(app.trigger());
-    let outline = app
-        .window
-        .chain()
-        .and_then(|chain| chain.declaration::<Decl>())
-        .expect("the list is open")
-        .0
-        .menu
-        .outline();
+    let outline = app.declared_list().outline();
     assert_eq!(outline[1], "[x] Medium");
     assert!(outline[0].starts_with("[ ] Small"), "{outline:?}");
     app.frame();
@@ -441,19 +405,21 @@ fn the_keyboard_opens_navigates_and_chooses() {
     app.focus(trigger_id("sizes"));
     app.named(Named::Enter);
     assert!(app.is_dropdown_open(), "Enter opens the list");
-    assert_eq!(app.window.chain().unwrap().entry(), Entry::Keyboard);
-    let option = |label: &str| Some(row_id(NS, &[], row_key(label, false, 0)));
+    assert_eq!(
+        app.window.declared().unwrap().invocation().entry,
+        Entry::Keyboard
+    );
     assert_eq!(
         app.focused(),
-        option("Medium"),
+        Some(app.option_id("Medium")),
         "the keyboard's target starts on the selected option"
     );
     app.named(Named::ArrowUp);
-    assert_eq!(app.focused(), option("Small"));
+    assert_eq!(app.focused(), Some(app.option_id("Small")));
     assert!(app.app.is_empty(), "moving chooses nothing");
     app.named(Named::Enter);
     assert_eq!(app.app, [Message::Size(0)]);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
 }
 
 #[test]
@@ -463,7 +429,7 @@ fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
     app.click(app.trigger());
     app.named(Named::ArrowDown);
     app.named(Named::ArrowDown);
-    let large = row_id(NS, &[], row_key("Large", false, 0));
+    let large = app.option_id("Large");
     assert_eq!(
         app.focused(),
         Some(large.clone()),
@@ -483,7 +449,7 @@ fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
 
 #[test]
 fn preferred_width_includes_hidden_icons_and_ignores_width_overrides() {
-    let sizes = dropdown::<Message, Root, Decl>(["Small", "Extra large"], Some(0), Message::Size);
+    let sizes = dropdown("sizes", ["Small", "Extra large"], Some(0), Message::Size);
     let text_width = sizes.preferred_width();
     let decorated = sizes
         .option_icon(1, icon("view-list-symbolic"))
@@ -511,8 +477,12 @@ fn the_interface_size_controls_the_preferred_width_and_the_trigger_stays_a_contr
         let _size = WithInterfaceSize::set(size);
         let app = App::new();
         let shown = app.visible(&source).unwrap();
-        let sizes =
-            dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size);
+        let sizes = dropdown(
+            "sizes",
+            ["Small", "Medium", "Large"],
+            Some(0),
+            Message::Size,
+        );
         assert_eq!(shown.width, sizes.preferred_width(), "{size:?}");
         let text = TEXT.width_of("Medium");
         // The words, the caret's gap, the caret (letter-sized: the size
@@ -634,7 +604,7 @@ fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
         Some(Toggle),
     );
     let mut ui = UserInterface::build(
-        trigger(face, None),
+        trigger(face, trigger_id("sizes")),
         SIZE,
         Default::default(),
         &mut app.renderer,
@@ -654,6 +624,15 @@ fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
     assert_eq!(messages, [Toggle]);
 }
 
+/// The width of its trigger and the chosen row, as a dropdown declares them
+/// with its list
+fn declared(dropdown: &Dropdown<'_, Message>) -> (f32, Option<usize>) {
+    match dropdown.list().rows {
+        Rows::Choices { width, selected } => (width.now(), selected),
+        Rows::Actions => panic!("a dropdown's rows are choices"),
+    }
+}
+
 #[test]
 fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     let mut app = App::new();
@@ -667,28 +646,34 @@ fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     assert_eq!(with_icon.height, text.height);
 
     app.click(app.trigger());
-    let request = app.window.chain().unwrap();
-    let list = request.declaration::<Decl>().unwrap();
-    assert_eq!(list.0.width(), with_icon.width);
+    let widest = with_icon.width;
     assert!(
-        list.0
-            .menu
+        app.declared_list()
             .rows()
             .iter()
             .all(|row| { matches!(row, Row::Item(item) if item.icon.is_some()) })
     );
+    let sizes = |selected| {
+        (0..3).fold(
+            dropdown(
+                "sizes",
+                ["Small", "Medium", "Large"],
+                Some(selected),
+                Message::Size,
+            ),
+            |sizes, index| sizes.option_icon(index, icon("view-list-symbolic")),
+        )
+    };
+    assert_eq!(declared(&sizes(0)), (widest, Some(0)));
     app.click(app.option("Medium").center());
     assert_eq!(app.app, [Message::Size(1)]);
-    assert_eq!(app.visible(&source).unwrap().width, with_icon.width);
+    assert_eq!(app.visible(&source).unwrap().width, widest);
 
     app.picker.width = Some(128.0);
     app.frame();
     app.click(app.trigger());
-    let request = app.window.chain().unwrap();
-    let list = request.declaration::<Decl>().unwrap();
     assert_eq!(app.visible(&source).unwrap().width, 128.0);
-    assert_eq!(list.0.width(), 128.0);
-    assert_eq!(list.0.selected, Some(1));
+    assert_eq!(declared(&sizes(1).width(128.0)), (128.0, Some(1)));
 }
 
 #[test]
@@ -698,11 +683,10 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.picker.reveal = Some(1);
     app.frame();
     app.click(app.trigger());
-    let root = app.open_root();
+    let open = app.window.declared().cloned();
     assert!(app.visible_option("Medium").is_none());
-    let request = app.window.chain().unwrap();
-    let list = request.declaration::<Decl>().unwrap();
-    let [Row::Item(_), Row::More(label, hidden)] = list.0.menu.rows() else {
+    let list = app.declared_list();
+    let [Row::Item(_), Row::More(label, hidden)] = list.rows() else {
         panic!("the declaration includes the choices behind the disclosure");
     };
     assert_eq!(label, "More sizes");
@@ -720,7 +704,7 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.frame();
     assert!(app.visible_option("Medium").is_none());
     app.click(disclosure);
-    assert_eq!(app.open_root(), root);
+    assert_eq!(app.window.declared().cloned(), open);
     assert_eq!(app.window.anchors().surfaces().len(), 1);
     assert!(app.visible_more().is_none());
     assert!(app.option("Small").y < app.option("Medium").y);
@@ -729,33 +713,32 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     assert!(app.app.is_empty());
 
     app.named(Named::Escape);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     app.focus(trigger_id("sizes"));
     app.key(
         keyboard::Key::Character(" ".into()),
         keyboard::Modifiers::empty(),
     );
-    let target = |label: &str| Some(row_id(NS, &[], row_key(label, false, 0)));
-    assert_eq!(app.focused(), target("Small"));
+    assert_eq!(app.focused(), Some(app.option_id("Small")));
     assert!(app.visible_option("Medium").is_none());
     app.named(Named::End);
     assert_eq!(
         app.focused(),
-        Some(row_id(NS, &[], more_key(None, "More sizes", 0)))
+        Some(app.row(more_key(None, "More sizes", 0)))
     );
     app.named(Named::Enter);
     assert_eq!(app.window.anchors().surfaces().len(), 1);
-    assert_eq!(app.focused(), target("Medium"));
+    assert_eq!(app.focused(), Some(app.option_id("Medium")));
     assert!(app.app.is_empty());
     app.named(Named::End);
-    assert_eq!(app.focused(), target("Large"));
+    assert_eq!(app.focused(), Some(app.option_id("Large")));
     app.named(Named::Enter);
     assert!(app.app.is_empty());
     app.named(Named::ArrowUp);
-    assert_eq!(app.focused(), target("Medium"));
+    assert_eq!(app.focused(), Some(app.option_id("Medium")));
     app.named(Named::Enter);
     assert_eq!(app.app, [Message::Size(1)]);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
 }
 
 #[test]
@@ -767,12 +750,12 @@ fn locking_an_open_dropdown_removes_its_menu_and_activation() {
     assert!(app.is_dropdown_open());
     app.picker.locked = true;
     app.frame();
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     app.click(trigger);
     app.focus(trigger_id("sizes"));
     assert_ne!(app.focused(), Some(trigger_id("sizes")));
     app.named(Named::Enter);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     assert!(app.app.is_empty());
 }
 
@@ -868,47 +851,22 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     use crate::view::InterfaceSize;
     use cosmic::iced::advanced::layout::Limits;
     let renderer = renderer();
-    let sizes =
-        || dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size);
+    let sizes = || {
+        dropdown(
+            "sizes",
+            ["Small", "Medium", "Large"],
+            Some(0),
+            Message::Size,
+        )
+    };
     let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
     let at_fourteen = sizes().preferred_width();
     let mut kept: Element<'_, Message> = sizes().into();
-    // The list that a dropdown declares when it is made, kept from 14 as
-    // the dropdown is
-    thread_local! {
-        static DECLARED: std::cell::RefCell<Option<DropdownMenu<Message>>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    struct Keeping;
-    impl From<DropdownMenu<Message>> for Keeping {
-        fn from(menu: DropdownMenu<Message>) -> Self {
-            DECLARED.with(|declared| *declared.borrow_mut() = Some(menu));
-            Self
-        }
-    }
-    impl crate::window::Declaration for Keeping {
-        fn target(&self) -> u64 {
-            0
-        }
-        fn revision(&self) -> u64 {
-            0
-        }
-    }
-    let _made: Element<'_, Message> =
-        dropdown::<Message, Root, Keeping>(["Small", "Medium", "Large"], Some(0), Message::Size)
-            .into();
-    let declared = DECLARED.with(|declared| declared.borrow_mut().take());
-    // And the list made from the options alone, at 14 too: both are asked
-    // their width at 18
-    let list = dropdown_menu(
-        &["Small", "Medium", "Large"].map(|label| DropdownOption {
-            label: label.into(),
-            disabled_reason: None,
-        }),
-        Some(0),
-        Message::Size,
-    );
-    assert_eq!(list.width(), at_fourteen);
+    // The list it declares, made at 14 too and asked its width at 18
+    let Rows::Choices { width: list, .. } = sizes().list().rows else {
+        panic!("a dropdown's rows are choices");
+    };
+    assert_eq!(list.now(), at_fourteen);
     drop(made);
     let _later = WithInterfaceSize::set(InterfaceSize::Eighteen);
     let wanted = sizes().preferred_width();
@@ -920,12 +878,7 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
         &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
     );
     assert_eq!(node.size().width, wanted);
-    assert_eq!(list.width(), wanted);
-    assert_eq!(
-        declared.expect("the dropdown declared its list").width(),
-        wanted,
-        "the list the dropdown itself declared"
-    );
+    assert_eq!(list.now(), wanted, "the list it declared");
 }
 
 // What the face draws, without pixels: the value's words in the Interface
@@ -1231,7 +1184,11 @@ fn revealing_a_rest_that_has_to_scroll_changes_no_cards_width() {
         );
         // The card itself: the form that fits and the form that scrolls
         // prefer one width
-        let mut stages = panels(&app.window).remove(0).stages;
+        let mut stages = app
+            .window
+            .declared_panels_for_tests::<Message>()
+            .remove(0)
+            .stages;
         let scrolls = stages.remove(1).content;
         let fits = stages.remove(0).content;
         assert_eq!(

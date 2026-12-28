@@ -151,7 +151,9 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
         other,
     ])
     .into();
-    window.mount(content, panels(window)).into()
+    window
+        .mount(content, panels(window), |message| message)
+        .into()
 }
 
 struct App {

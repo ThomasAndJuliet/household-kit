@@ -411,7 +411,10 @@ impl<'a, Message: 'a> Host<'a, Message> {
             window.begin_event();
         }
         if self.panels.is_empty()
-            && let Some(missing) = self.window.as_ref().and_then(|w| w.missing_chain.as_ref())
+            && let Some(missing) = self
+                .window
+                .as_ref()
+                .and_then(|w| w.chain_without_panels.as_ref())
         {
             shell.publish(missing.clone());
         }

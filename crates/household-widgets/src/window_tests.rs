@@ -250,7 +250,7 @@ fn view<'w>(window: &'w WindowUi<Root>, scene: &'w Scene) -> Element<'w, Ev> {
     ]);
     let content = native::column(vec![content.into(), tips.into()]);
     window
-        .mount(content, panels(window))
+        .mount(content, panels(window), |message| message)
         .protected_keys(scene.protected)
         .into()
 }

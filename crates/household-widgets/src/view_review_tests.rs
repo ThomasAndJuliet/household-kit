@@ -4012,7 +4012,9 @@ mod kit_menu {
         ) -> T {
             let root: Element<'_, Ev> = self
                 .window
-                .mount(Element::from(page()), panels(&self.window))
+                .mount(Element::from(page()), panels(&self.window), |message| {
+                    message
+                })
                 .into();
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);

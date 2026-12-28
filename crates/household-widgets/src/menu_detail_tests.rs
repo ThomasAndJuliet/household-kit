@@ -592,6 +592,7 @@ fn a_rows_icon_and_mark_are_drawn_in_its_labels_colour_in_a_text_boxs_menu() {
                     .mount(
                         crate::menu::item_element(stop(enabled), true, square),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },
@@ -655,6 +656,7 @@ fn a_destructive_row_leaves_a_full_colour_icon_its_colours() {
                     .mount(
                         crate::menu::item_element(remove(), false, square),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },
@@ -723,6 +725,7 @@ fn a_rows_shortcut_is_drawn_muted_in_both_menus() {
                     .mount(
                         crate::menu::item_element(row(shortcut), false, square),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },
@@ -812,6 +815,7 @@ fn a_chosen_row_that_cannot_be_chosen_is_drawn_chosen_in_both_menus() {
                             square,
                         ),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },

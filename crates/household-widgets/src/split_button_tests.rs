@@ -100,7 +100,8 @@ fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color)
     let mut renderer = renderer();
     // In a window, as the menu part needs: its root is the window's
     let window = WindowUi::<u8>::new(crate::window::fixture::icon);
-    let element: Element<'_, UiEvent<u8, u8>> = window.mount(element, Vec::new()).into();
+    let element: Element<'_, UiEvent<u8, u8>> =
+        window.mount(element, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
         element,
         Size::new(W as f32, H as f32),
@@ -172,7 +173,8 @@ fn drawn_focused(element: Element<'static, u8>, part: usize) -> Vec<[u8; 4]> {
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
     let window = WindowUi::<u8>::new(crate::window::fixture::icon);
-    let element: Element<'_, UiEvent<u8, u8>> = window.mount(element, Vec::new()).into();
+    let element: Element<'_, UiEvent<u8, u8>> =
+        window.mount(element, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
         element,
         Size::new(W as f32, H as f32),
@@ -688,7 +690,9 @@ mod chain {
 
     fn view(window: &WindowUi<u8>) -> Element<'_, Ev> {
         let content: Element<'_, u8> = split(ButtonLook::Secondary, window.chain().is_some());
-        window.mount(content, panels(window)).into()
+        window
+            .mount(content, panels(window), |message| message)
+            .into()
     }
 
     impl App {

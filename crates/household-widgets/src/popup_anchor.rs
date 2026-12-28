@@ -734,9 +734,6 @@ impl Ident {
     pub(crate) fn get(&self) -> Id {
         self.0.borrow().clone()
     }
-    pub(crate) fn set(&self, id: Id) {
-        *self.0.borrow_mut() = id;
-    }
 }
 
 /// Register `content` as source `id` of the registry `owner` resolves to.
@@ -760,16 +757,15 @@ pub(crate) fn source<'a, Message: 'a>(
     })
 }
 
-/// A source whose identity `id` its declaring widget sets before each
-/// traversal (a declared menu's), a click `trigger` or a `context` menu's.
+/// The source `id` of a menu: a click `trigger`, or a `context` menu's.
 pub(crate) fn declared_source<'a, Message: 'a>(
-    id: Ident,
+    id: Id,
     content: Element<'a, Message>,
     trigger: bool,
     context: bool,
 ) -> Element<'a, Message> {
     Element::new(SourceWidget {
-        id,
+        id: Ident::new(id),
         retained: None,
         at: None,
         content,

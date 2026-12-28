@@ -86,7 +86,7 @@ applications written before `view`. A new view is written with `view`.
 
 ### Form controls
 
-- `dropdown` uses the window's shared menu. The caller supplies choices, the selected index, and the selection message. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
+- `dropdown(name, labels, selected, on)` opens its list in the window's one menu chain (Menus, below). The caller supplies the name of what is being chosen, the choices, the selected index, and the selection message; nothing else in the app has to do with its list. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
 - `segmented_control` uses libcosmic's native single-selection control with the household muted accent and a semibold label on the selected part. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
@@ -212,6 +212,59 @@ let fields = form::fields(
 );
 ```
 
+### Menus
+
+A window has one open menu at a time, and its owner, the app's
+`window::WindowUi<R>`, draws it. A menu is opened in one of two ways.
+
+Most hang from the thing they act on, and are declared where that is drawn, as
+a whole `menu::Menu<M>` in the view's own message type:
+
+```rust
+use cosmic::{Element, iced::advanced::widget::Id, iced::widget::column};
+use household_widgets::dropdown::dropdown;
+use household_widgets::menu::{Menu, MenuItem};
+use household_widgets::window::{UiEvent, WindowUi, context_menu};
+
+#[derive(Clone)]
+enum Message {
+    Delete(u64),
+    Size(usize),
+}
+
+fn row(key: u64) -> Element<'static, Message> {
+    let menu = Menu::new().item(MenuItem::new("Delete", Message::Delete(key)));
+    context_menu(Id::new(format!("row-{key}")), menu, cosmic::widget::text("A row"))
+}
+
+/// A window of an app with no menu roots of its own (`()`)
+fn window(owner: &WindowUi<()>) -> Element<'_, UiEvent<(), Message>> {
+    let size = dropdown("text-size", ["Small", "Large"], Some(0), Message::Size);
+    let view = column![row(7), row(8), Element::from(size)];
+    owner.mount(view, Vec::new(), |message| message).into()
+}
+```
+
+`menu_button` is the same for a button. While a menu is open the window reads
+it again at each view, so it shows and does what its source declares now. An
+empty menu is no menu, and the press is for the menu round it.
+
+The first argument is the identity of the thing the menu acts on, and the open
+menu stays with it: make it from the thing's key, never from its place. When a
+row above leaves, a menu that is known by its place passes to the next row.
+
+A menu whose target only the app can tell (a menu bar, a split button, the tab
+under the pointer) opens a root `R` of the app's own, through `trigger`,
+`context_root` or `MenuBar`. The app makes its cards with
+`ChainRequest::menu_panels`, which are the same cards, and gives them to
+`mount` as its second argument.
+
+The last argument of `mount` says how a declared message becomes one of the
+window's. The views of a window are in one message type. A menu declared in
+another, under an `Element::map`, cannot be opened, and
+`WindowUi::foreign_menus` names it: a test of an app's view asks that the list
+is empty.
+
 ### Compositional menus and hover cards
 
 `menu_parts` and `popup` are an experimental alternative to the native menu
@@ -287,8 +340,7 @@ menu branch on the next press. Window deactivation cancels the transient chain,
 information and pending timers. Native input children receive editing keys first.
 
 `menu_surface::MenuSurface` adapts resolved menu metadata into these components.
-A dropdown's list is `dropdown_rows(width)`, given its trigger's width
-(`DropdownMenu::width()`): the card is as wide as the trigger or as its own rows
+A dropdown's list is `dropdown_rows(width)`, given its trigger's width: the card is as wide as the trigger or as its own rows
 need, whichever is more, and sets no `preferred_width`.
 Its optional `preferred_width` sets a shared family's visible-card preference,
 with an instance override made by supplying another value. The enclosing app

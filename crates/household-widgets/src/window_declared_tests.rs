@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Declared roots under a window root, through the native runtime: a row's
-//! right-click menu and a button's menu are the window's one chain, opened
-//! at the pointer (or, from the keyboard, at the focused control), built
-//! from what their source declares now, and acting on the target they were
-//! opened on.
+//! Menus that sources declare, under a window root, through the native
+//! runtime: a row's right-click menu and a button's menu are the window's
+//! one chain, opened at the pointer (or, from the keyboard, at the focused
+//! control), built from what their source declares now, and acting on the
+//! target they were opened on.
 
 use super::*;
+use crate::layout::Side;
 use crate::menu::{Menu, MenuItem};
 use crate::popup::{FocusProbe, Panel};
 use crate::test_renderer::renderer;
@@ -13,21 +14,15 @@ use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::{Point, keyboard, window as native_window};
-use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
+/// The roots of the app's own
 #[derive(Clone, Debug, PartialEq)]
 enum Root {
-    /// A menu a source declares
-    Declared(Declared),
     /// A click menu of another area
     Other,
-}
-
-impl From<Declared> for Root {
-    fn from(declared: Declared) -> Self {
-        Self::Declared(declared)
-    }
+    /// Row A's right-click menu, where the app provides it
+    RowA(Invocation),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,58 +32,24 @@ enum Message {
 
 type Ev = UiEvent<Root, Message>;
 
-/// A row's menu: its actions name the row; `label` is what Copy says
-struct RowMenu {
-    row: &'static str,
-    label: String,
-    asked: Rc<std::cell::Cell<usize>>,
-    closes: Rc<std::cell::Cell<bool>>,
-}
-
-impl RowMenu {
-    /// An app's declaration may come back to the window when it is asked
-    /// something, which it can only while nothing of the window's is borrowed
-    fn come_back(&self) {
-        if let Some(context) = current() {
-            let open = context.declared.take();
-            if !self.closes.get() {
-                context.declared.replace(open);
-            }
-        }
-        self.asked.set(self.asked.get() + 1);
-    }
-}
-
-impl Declaration for RowMenu {
-    fn target(&self) -> u64 {
-        self.come_back();
-        let mut hash = std::hash::DefaultHasher::new();
-        self.row.hash(&mut hash);
-        hash.finish()
-    }
-    fn revision(&self) -> u64 {
-        self.come_back();
-        let mut hash = std::hash::DefaultHasher::new();
-        (self.row, &self.label).hash(&mut hash);
-        hash.finish()
-    }
-}
-
-fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
-    cosmic::widget::icon::from_name(name).handle()
-}
-
-fn item(label: String, row: &str) -> MenuItem<Ev> {
-    MenuItem {
-        message: UiEvent::Application(Message::Chose(format!("{label} {row}"))),
-        label,
-        icon: None,
-        shortcut: None,
-        mark: None,
-        disabled_reason: None,
-        destructive: false,
-        detail: None,
-    }
+/// The menu of the row `name`, which is the row at `place`: its actions name
+/// the row, or where the app knows its rows by their place, the place
+fn row_menu(rows: &Rows, name: &'static str, place: usize) -> Menu<Message> {
+    let target = if rows.by_place {
+        place.to_string()
+    } else {
+        name.to_string()
+    };
+    let copy = match (name, &rows.label) {
+        ("A", Some(label)) => label.clone(),
+        _ => "Copy".into(),
+    };
+    [copy, "Rename".to_string()]
+        .into_iter()
+        .fold(Menu::new(), |menu, label| {
+            let chosen = Message::Chose(format!("{label} {target}"));
+            menu.item(MenuItem::new(label, chosen))
+        })
 }
 
 /// The window's state as the app has it
@@ -96,57 +57,82 @@ fn item(label: String, row: &str) -> MenuItem<Ev> {
 struct Rows {
     /// The two rows in the other order
     swapped: bool,
-    /// The rows keep their place as their identity, rather than a key
-    placed: bool,
+    /// Row A has left
+    without_a: bool,
+    /// What the rows' messages name is the row's place now, not the row
+    by_place: bool,
     /// What row A's Copy says now
     label: Option<String>,
-    /// How many times a row's declaration was asked what it is
-    asked: Rc<std::cell::Cell<usize>>,
-    /// The open declaration is let go when a row's is asked what it is
-    closes: Rc<std::cell::Cell<bool>>,
+    /// Row A's menu is provided by the app, not declared by the row
+    provided: bool,
+    /// What stands at the start of each row
+    inner: Inner,
 }
 
-fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
+/// A source at the start of a row, inside the row's own menu
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Inner {
+    #[default]
+    None,
+    /// Its right-click menu is empty
+    Empty,
+    /// Its right-click menu's messages are of a type the window does not
+    /// take
+    Foreign,
+    /// The same of a button's menu
+    ForeignButton,
+}
+
+/// The message of a component whose view is mapped into the app's
+#[derive(Clone, Debug, PartialEq)]
+struct Inside;
+
+fn panels<'a>(window: &'a WindowUi<Root>, rows: &Rows) -> Vec<Panel<'a, Ev>> {
     let Some(request) = window.chain() else {
         return Vec::new();
     };
     match request.root() {
-        Root::Declared(declared) => {
-            let Some(menu) = request.declaration::<RowMenu>() else {
-                return Vec::new();
-            };
-            let content = Menu::new()
-                .item(item(menu.label.clone(), menu.row))
-                .item(item("Rename".into(), menu.row));
-            crate::window::menu_surface(content, icon, "row-menu".into())
-                .root_region(declared.invocation().region)
-                .panels(
-                    declared.source().clone(),
-                    request.path().to_vec(),
-                    request.on_path(),
-                    |m| m,
-                )
-        }
-        Root::Other => crate::window::menu_surface(
-            Menu::new().item(item("Elsewhere".into(), "other")),
-            icon,
-            "other".into(),
-        )
-        .panels(
+        Root::Other => request.menu_panels(
+            Menu::new().item(MenuItem::new(
+                "Elsewhere",
+                UiEvent::Application(Message::Chose("Elsewhere".into())),
+            )),
+            "other",
             Id::new("other"),
-            request.path().to_vec(),
-            request.on_path(),
-            |m| m,
+            MenuPlace::Beside {
+                side: Side::Below,
+                width: None,
+            },
+        ),
+        Root::RowA(invocation) => request.menu_panels(
+            row_menu(rows, "A", 0).map(UiEvent::Application),
+            "provided",
+            Id::new("row-A"),
+            MenuPlace::Invocation(*invocation),
         ),
     }
 }
 
-fn row<'a>(rows: &Rows, name: &'static str) -> Element<'a, Message> {
-    let label = match (name, &rows.label) {
-        ("A", Some(label)) => label.clone(),
-        _ => "Copy".into(),
-    };
+fn inner<'a>(inner: Inner, name: &str) -> Element<'a, Message> {
+    let source = Id::new(format!("inner-{name}"));
+    let space = || native::space().width(40).height(20);
+    let menu = || Menu::new().item(MenuItem::new("Inside", Inside));
+    match inner {
+        Inner::None => space().into(),
+        Inner::Empty => crate::window::context_menu(source, Menu::new(), space()),
+        Inner::Foreign => crate::window::context_menu(source, menu(), space())
+            .map(|Inside| Message::Chose("inside".into())),
+        Inner::ForeignButton => {
+            let button = native::button(space()).padding(0).on_press(Toggle);
+            crate::window::menu_button(source, menu(), button)
+                .map(|Inside| Message::Chose("inside".into()))
+        }
+    }
+}
+
+fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message> {
     let content = native::row(vec![
+        inner(rows.inner, name),
         crate::text_style::TextStyle::Interface
             .text(name)
             .width(Length::Fill)
@@ -162,17 +148,15 @@ fn row<'a>(rows: &Rows, name: &'static str) -> Element<'a, Message> {
     ])
     .width(300)
     .height(40);
-    let source = (!rows.placed).then(|| Id::new(format!("row-{name}")));
-    crate::window::context_menu::<Message, Root, RowMenu>(
-        source,
-        RowMenu {
-            row: name,
-            label,
-            asked: rows.asked.clone(),
-            closes: rows.closes.clone(),
-        },
-        content,
-    )
+    let source = Id::new(format!("row-{name}"));
+    if rows.provided && name == "A" {
+        return crate::window::context_root(
+            source,
+            |invocation| Some(Root::RowA(invocation)),
+            content,
+        );
+    }
+    crate::window::context_menu(source, row_menu(rows, name, place), content)
 }
 
 fn view<'w>(window: &'w WindowUi<Root>, rows: &Rows) -> Element<'w, Ev> {
@@ -187,22 +171,32 @@ fn view<'w>(window: &'w WindowUi<Root>, rows: &Rows) -> Element<'w, Ev> {
         )
         .on_activate(Toggle),
     );
-    let (first, second) = if rows.swapped { ("B", "A") } else { ("A", "B") };
+    let mut names = if rows.swapped {
+        vec!["B", "A"]
+    } else {
+        vec!["A", "B"]
+    };
+    names.retain(|name| *name != "A" || !rows.without_a);
     // An area whose menu the app provides, of whatever its state says
     let picked = crate::window::context_root(
         "picked",
         |invocation: Invocation| (invocation.entry == Entry::Pointer).then_some(Root::Other),
         native::space().width(300).height(40),
     );
-    let content: Element<'w, Message> = native::column(vec![
-        other,
-        row(rows, first),
-        row(rows, second),
-        picked,
-        native::space().height(260).into(),
-    ])
-    .into();
-    window.mount(content, panels(window)).into()
+    let mut parts = vec![other];
+    parts.extend(
+        names
+            .into_iter()
+            .enumerate()
+            .map(|(place, name)| row(rows, name, place)),
+    );
+    parts.push(picked);
+    parts.push(native::space().height(260).into());
+    window
+        .mount(native::column(parts), panels(window, rows), |message| {
+            message
+        })
+        .into()
 }
 
 /// A marker that takes a right press for its surface's menu, telling the
@@ -352,10 +346,11 @@ impl App {
     }
 
     fn declared(&self) -> Option<Declared> {
-        match self.window.chain()?.root() {
-            Root::Declared(declared) => Some(declared.clone()),
-            Root::Other => None,
-        }
+        self.window.declared().cloned()
+    }
+
+    fn is_closed(&self) -> bool {
+        self.window.chain().is_none() && self.window.declared().is_none()
     }
 
     fn surfaces(&self) -> Vec<Rectangle> {
@@ -364,23 +359,17 @@ impl App {
 
     /// The open menu's row labelled `label`
     fn menu_row(&self, label: &str) -> Rectangle {
+        let namespace = match self.window.declared() {
+            Some(declared) => format!("declared-{:?}", declared.source()),
+            None => "provided".to_string(),
+        };
         self.visible(&crate::menu_surface::row_id(
-            "row-menu",
+            &namespace,
             &[],
             crate::menu_surface::row_key(label, false, 0),
         ))
         .unwrap_or_else(|| panic!("the menu's {label} is shown"))
     }
-}
-
-/// Where the first row is, found by what stands above it: a row that keeps
-/// its place has no name to be found by
-fn first_row(app: &App) -> Rectangle {
-    let above = app.visible(&Id::new("other")).unwrap();
-    Rectangle::new(
-        Point::new(above.x, above.y + above.height),
-        Size::new(300.0, 40.0),
-    )
 }
 
 fn row_bounds(app: &App, name: &str) -> Rectangle {
@@ -429,7 +418,7 @@ fn a_right_press_opens_the_rows_menu_at_the_pointer_in_place_of_an_open_menu() {
     // Choosing an item acts on the row it was opened on, and closes it
     app.press(app.menu_row("Copy").center(), mouse::Button::Left);
     assert_eq!(app.app, [Message::Chose("Copy A".into())]);
-    assert!(app.window.chain().is_none());
+    assert!(app.is_closed());
 }
 
 #[test]
@@ -452,25 +441,113 @@ fn the_menu_keeps_to_the_row_it_was_opened_on_when_the_rows_move() {
     assert_eq!(app.app, [Message::Chose("Rename A".into())]);
 }
 
+/// A row that leaves takes its menu with it, though its neighbour then
+/// stands in its place
 #[test]
-fn a_menu_whose_place_another_target_takes_closes_rather_than_act_on_it() {
+fn a_menu_whose_row_leaves_closes_rather_than_act_on_the_row_in_its_place() {
+    let mut app = App::new(Rows::default());
+    let place = row_bounds(&app, "A");
+    app.press(place.center(), mouse::Button::Right);
+    assert!(app.declared().is_some());
+    app.rows.without_a = true;
+    app.frame();
+    assert_eq!(row_bounds(&app, "B"), place, "B is in A's place");
+    assert!(app.is_closed(), "A's menu closed rather than act on B");
+    assert!(app.app.is_empty());
+}
+
+/// An app may know its rows by their place, so that when one leaves, the
+/// messages of the rows after it change and nothing they show does. The
+/// open menu of such a row sends what the row's menu sends now.
+#[test]
+fn the_menu_of_a_row_whose_neighbour_leaves_still_acts_on_its_own_row() {
     let mut app = App::new(Rows {
-        placed: true,
+        by_place: true,
         ..Rows::default()
     });
-    app.press(first_row(&app).center(), mouse::Button::Right);
-    assert!(
-        app.declared().is_some(),
-        "a row without a key has a menu too"
-    );
-    app.rows.swapped = true;
+    app.press(row_bounds(&app, "B").center(), mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+    app.rows.without_a = true;
     app.frame();
-    app.frame();
-    assert!(
-        app.window.chain().is_none(),
-        "B in A's place: A's menu closed rather than act on B"
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+    app.press(app.menu_row("Copy").center(), mouse::Button::Left);
+    assert_eq!(
+        app.app,
+        [Message::Chose("Copy 0".into())],
+        "B is the row at 0 now"
     );
-    assert!(app.app.is_empty());
+}
+
+/// The start of row B, where a source inside the row stands
+fn inside_b(app: &App) -> Point {
+    let b = row_bounds(app, "B");
+    Point::new(b.x + 10.0, b.y + 10.0)
+}
+
+/// A source whose menu is empty has none: the press is for the menu round it
+#[test]
+fn an_empty_menu_lets_the_menu_round_it_open() {
+    let mut app = App::new(Rows {
+        inner: Inner::Empty,
+        ..Rows::default()
+    });
+    app.press(inside_b(&app), mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+    assert!(app.window.foreign_menus().is_empty(), "and it is no fault");
+}
+
+/// A menu declared in a message type the window was not told of cannot be
+/// opened. The window says which it is, whether or not it is pressed, and a
+/// press on it does what a press where there is no menu does.
+#[test]
+fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
+    for inner in [Inner::Foreign, Inner::ForeignButton] {
+        let mut app = App::new(Rows::default());
+        assert!(app.window.foreign_menus().is_empty());
+        app.rows.inner = inner;
+        app.frame();
+        let foreign = app.window.foreign_menus();
+        let sources: Vec<_> = foreign.iter().map(|menu| menu.source.clone()).collect();
+        assert_eq!(sources, [Id::new("inner-A"), Id::new("inner-B")]);
+        for menu in &foreign {
+            assert!(menu.declared.ends_with("Inside"), "{menu:?}");
+            assert!(menu.taken.ends_with("Message"), "{menu:?}");
+        }
+        if inner == Inner::Foreign {
+            app.press(inside_b(&app), mouse::Button::Right);
+            assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+        } else {
+            app.press(inside_b(&app), mouse::Button::Left);
+            assert!(app.is_closed());
+        }
+        assert!(app.app.is_empty());
+        app.rows.inner = Inner::None;
+        app.frame();
+        assert!(app.window.foreign_menus().is_empty(), "the view is mended");
+    }
+}
+
+/// There is one builder of a menu's cards: a menu that the app provides has
+/// the cards, the rows and the messages of the same menu declared
+#[test]
+fn a_declared_menu_and_a_provided_one_are_the_same_cards() {
+    let opened = |provided: bool| {
+        let mut app = App::new(Rows {
+            provided,
+            ..Rows::default()
+        });
+        app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
+        assert_eq!(app.declared().is_some(), !provided);
+        assert_eq!(app.window.chain().is_some(), provided);
+        let shown = (app.surfaces(), app.menu_row("Copy"), app.menu_row("Rename"));
+        assert_eq!(shown.0.len(), 1);
+        app.press(shown.2.center(), mouse::Button::Left);
+        assert!(app.is_closed());
+        (shown, app.app)
+    };
+    let (declared, provided) = (opened(false), opened(true));
+    assert_eq!(declared, provided);
+    assert_eq!(declared.1, [Message::Chose("Rename A".into())]);
 }
 
 #[test]
@@ -492,7 +569,7 @@ fn shift_f10_opens_the_menu_of_the_focused_control_at_it() {
         "below the focused control: {surfaces:?} {button:?}"
     );
     app.key(keyboard::key::Named::Escape, keyboard::Modifiers::empty());
-    assert!(app.window.chain().is_none());
+    assert!(app.is_closed());
     // The Menu key too
     app.focus(Id::new("button-A"));
     app.key(
@@ -552,46 +629,17 @@ fn a_provided_context_root_opens_what_the_app_says_at_the_pointer() {
     );
 }
 
-/// The window asks a declaration its target and its revision with nothing of
-/// its own borrowed, for a source that has a key and for one that keeps its
-/// place ([`RowMenu`] comes back to the window at each question, which
-/// panics if anything is); and it asks only the open menu's source
-#[test]
-fn a_declaration_is_asked_with_nothing_borrowed() {
-    for (placed, questions) in [(false, 1), (true, 2)] {
-        let mut app = App::new(Rows {
-            placed,
-            ..Rows::default()
-        });
-        assert_eq!(app.rows.asked.take(), 0, "no menu is open");
-        app.press(first_row(&app).center(), mouse::Button::Right);
-        assert!(app.declared().is_some());
-        app.rows.asked.set(0);
-        app.send(&[]);
-        assert_eq!(app.rows.asked.get(), questions, "placed: {placed}");
-        assert!(app.declared().is_some(), "and the menu stays open");
-
-        app.rows.closes.set(true);
-        app.send(&[]);
-        let slot = app.window.context.declared.borrow();
-        assert!(
-            slot.payload.is_none() && slot.revision.is_none(),
-            "what was let go while it was asked is not declared again"
-        );
-    }
-}
-
-/// A declaration whose end comes back to the window's
+/// What a menu may hold, an app's value: its end comes back to the window
 struct ComesBack(Context, Rc<std::cell::Cell<usize>>);
 
 impl Drop for ComesBack {
     fn drop(&mut self) {
-        drop(self.0.declared.borrow_mut());
+        drop(self.0.open.borrow_mut());
         self.1.set(self.1.get() + 1);
     }
 }
 
-/// The declaration of the open menu is an app's value, and it is dropped
+/// The declaration of the open menu holds an app's values, and is dropped
 /// with nothing borrowed: when its source declares it again, when another
 /// menu opens in its place, and when the menu has closed
 #[test]
@@ -599,10 +647,9 @@ fn a_declaration_that_is_replaced_is_dropped_with_nothing_borrowed() {
     let mut app = App::new(Rows::default());
     let ended = Rc::new(std::cell::Cell::new(0));
     let keep_one = |app: &App| {
-        let context = app.window.context.clone();
-        let payload = Rc::new(ComesBack(context.clone(), ended.clone()));
-        let before = context.declared.borrow_mut().payload.replace(payload);
-        drop(before);
+        let context = &app.window.context;
+        let kept = ComesBack(context.clone(), ended.clone());
+        context.declare(Some(Id::new("row-A")), Some(Rc::new(kept)));
     };
     app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
     assert!(app.declared().is_some());
@@ -611,8 +658,8 @@ fn a_declaration_that_is_replaced_is_dropped_with_nothing_borrowed() {
     assert_eq!(ended.get(), 1, "its source declared it again");
 
     keep_one(&app);
-    let other: Rc<dyn Any> = Rc::new(());
-    super::declared::declare(&app.window.context, &Id::new("row-B"), other, 0, 0);
+    let context = &app.window.context;
+    context.declare(Some(Id::new("row-B")), None);
     assert_eq!(ended.get(), 2, "another menu opened");
 
     keep_one(&app);
@@ -656,8 +703,7 @@ fn the_first_menus_root_is_copied_and_dropped_with_nothing_borrowed() {
         context: context.clone(),
         publish: Rc::new(|_| None),
         activation: None,
-        refresh: (),
-        missing_chain: None,
+        chain_without_panels: None,
         keyboard_open: false,
     };
     let root = BarRoot(context.clone(), came.clone());

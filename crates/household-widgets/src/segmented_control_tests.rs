@@ -675,7 +675,7 @@ fn disabled_choice_keeps_its_own_hover_region_at_narrow_width() {
     let mut renderer = renderer();
     let owner = crate::window::WindowUi::<()>::new(crate::window::fixture::icon);
     let control = view(choices(None), Some(0), Some(70.0), true);
-    let root: Element<'_, _> = owner.mount(control, Vec::new()).into();
+    let root: Element<'_, _> = owner.mount(control, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
         root,
         Size::new(111.0, 300.0),
@@ -718,7 +718,7 @@ fn alt_h_on_the_bar_opens_disabled_reasons_without_an_extra_focus_stop() {
     let mut renderer = renderer();
     let owner = crate::window::WindowUi::<()>::new(crate::window::fixture::icon);
     let control = view(choices(None), Some(0), Some(70.0), false);
-    let root: Element<'_, _> = owner.mount(control, Vec::new()).into();
+    let root: Element<'_, _> = owner.mount(control, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
         root,
         Size::new(250.0, 300.0),

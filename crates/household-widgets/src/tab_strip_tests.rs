@@ -252,7 +252,9 @@ fn view<'w>(window: &'w WindowUi<Root>, model: &'w TabStripModel) -> Element<'w,
     let strip = TabStrip::new(NS, model, tabs, Root::Left, Root::Right)
         .on_reorder(Message::Reorder)
         .view();
-    window.mount(strip, panels(window, model)).into()
+    window
+        .mount(strip, panels(window, model), |message| message)
+        .into()
 }
 
 struct App {

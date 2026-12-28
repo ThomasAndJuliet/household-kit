@@ -320,7 +320,7 @@ impl Harness {
         }
         let view = self.scene.view();
         let root: Element<'_, crate::window::UiEvent<(), Message>> =
-            self.owner.mount(view, Vec::new()).into();
+            self.owner.mount(view, Vec::new(), |message| message).into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, Size::new(400.0, 100.0), cache, &mut self.renderer);
         let mut messages = Vec::new();
@@ -344,7 +344,7 @@ impl Harness {
     fn operate(&mut self, operation: &mut dyn cosmic::iced::advanced::widget::Operation) {
         let view = self.scene.view();
         let root: Element<'_, crate::window::UiEvent<(), Message>> =
-            self.owner.mount(view, Vec::new()).into();
+            self.owner.mount(view, Vec::new(), |message| message).into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, Size::new(400.0, 100.0), cache, &mut self.renderer);
         ui.operate(&self.renderer, operation);
@@ -355,7 +355,7 @@ impl Harness {
     fn draw(&mut self) -> Vec<u8> {
         let view = self.scene.view();
         let root: Element<'_, crate::window::UiEvent<(), Message>> =
-            self.owner.mount(view, Vec::new()).into();
+            self.owner.mount(view, Vec::new(), |message| message).into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, Size::new(400.0, 100.0), cache, &mut self.renderer);
         let theme = Theme::light();
@@ -805,8 +805,9 @@ fn a_window_behind_does_not_take_the_keyboard_from_another() {
             Box::leak(Box::new(WindowUi::new(crate::window::fixture::icon)));
         owner.set_focused_for_tests(true);
         let mut renderer_one = renderer();
-        let root: Element<'static, crate::window::UiEvent<(), Message>> =
-            owner.mount(one.view(), Vec::new()).into();
+        let root: Element<'static, crate::window::UiEvent<(), Message>> = owner
+            .mount(one.view(), Vec::new(), |message| message)
+            .into();
         let mut first = UserInterface::build(
             root,
             Size::new(400.0, 100.0),
