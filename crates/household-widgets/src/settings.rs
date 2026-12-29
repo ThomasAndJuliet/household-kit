@@ -204,13 +204,14 @@ impl Place {
 /// setting's name.
 ///
 /// **The row of a shared setting** ([`shared`](Self::shared)) has a line of
-/// three parts where another has its control: the control, the chain, and the
-/// button "Use shared", `GroupSeparate` apart. Beside the label (stages 1 and 2)
-/// the button is before the control, so that the controls of a card stand under
-/// one another; under the label it is after the chain, so that the control
-/// begins where the label does. In stage 4 the line scrolls as one. While the
-/// setting follows the shared value the button is unseen and keeps its room, so
-/// a turn of the chain moves nothing: not a line of the label, not the stage.
+/// parts where another has its control: the button "Use shared", the control
+/// and the chain, `GroupSeparate` apart. The button is the chain's own act in
+/// words, and the chain, its tip and the row's menu say it too; so it is the
+/// first thing to go where room is short. Each of stages 1 and 2 is then two, the
+/// same with the button and without it, and under the label there is none. In
+/// stage 4 the line scrolls as one. While the setting follows the shared value
+/// the button is unseen and keeps its room, so a turn of the chain moves
+/// nothing: not a line of the label, not the stage.
 ///
 /// **It has one menu**, where it was told [`menu`](Self::menu),
 /// [`changed`](Self::changed) or [`shared`](Self::shared): the application's
@@ -465,7 +466,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     ///
     /// **The names are one rule.** The row's parts are `label`, `preview`,
     /// `control`, `chain` and `use-shared`, each directly under the row in
-    /// every stage, so a link, a specification and a test find each at one
+    /// every stage that has it, so a link, a specification and a test find each at one
     /// path whatever the room. A line of the row that holds one part has that
     /// part's name: in the last stage `control` and `preview` are the strips
     /// the two scroll in, each of which has its part's place in the row. A
@@ -514,32 +515,48 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         // that wraps would else be widened and squeezed with the label.
         let (control, preview) = (self.control, self.preview.map(IntoPart::fixed));
         let whole = || control.clone().named("control");
-        // What stands beside the label, and what stands under it: the control,
-        // and with it the chain and its button (the type's documentation).
-        let beside_it = || match (&shared, &self.keeps_room_for) {
-            (Some((button, chain)), _) => row(
-                Kind::GroupSeparate,
-                [button.clone(), whole(), chain.clone()],
-            ),
-            (None, Some(chain)) => row(Kind::GroupSeparate, [whole(), chain.clone().unseen(true)]),
-            (None, None) => whole(),
+        // What may stand beside the label, the line that needs more room first:
+        // the control, and with it the chain and its button (the type's
+        // documentation).
+        let and_the_chain = |chain: Part<'a, Message>| [whole(), chain];
+        let beside_it = match (&shared, &self.keeps_room_for) {
+            (Some((button, chain)), _) => {
+                let with_the_button = std::iter::once(button.clone());
+                vec![
+                    row(
+                        Kind::GroupSeparate,
+                        with_the_button.chain(and_the_chain(chain.clone())),
+                    ),
+                    row(Kind::GroupSeparate, and_the_chain(chain.clone())),
+                ]
+            }
+            (None, Some(chain)) => {
+                let room = chain.clone().unseen(true);
+                vec![row(Kind::GroupSeparate, and_the_chain(room))]
+            }
+            (None, None) => vec![whole()],
         };
+        // What stands under it
         let under_it = || match &shared {
-            Some((button, chain)) => row(
-                Kind::GroupSeparate,
-                [whole(), chain.clone(), button.clone()],
-            ),
+            Some((_, chain)) => row(Kind::GroupSeparate, and_the_chain(chain.clone())),
             None => whole(),
         };
         let sample = || preview.clone().map(|preview| preview.named("preview"));
         // What a stage holds, in order, without what the row has not.
         let of = |parts: [Option<Part<'a, Message>>; 3]| parts.into_iter().flatten();
         // 1. Beside one another, the control and its line last.
-        let beside = row(kind, of([Some(label.clone()), sample(), Some(beside_it())]));
+        let beside = (beside_it.iter()).map(|held| {
+            row(
+                kind,
+                of([Some(label.clone()), sample(), Some(held.clone())]),
+            )
+        });
         // 2. The preview under the row. The label and the control are a
         // line of the kind, its gap apart; the column has the inset.
-        let under =
-            sample().map(|sample| column(kind, [line(kind, [label.clone(), beside_it()]), sample]));
+        let under = beside_it.iter().filter_map(|held| {
+            let first = line(kind, [label.clone(), held.clone()]);
+            Some(column(kind, [first, sample()?]))
+        });
         // 3. One under another.
         let stacked = column(kind, of([Some(label.clone()), Some(under_it()), sample()]));
         // 4. And each line that may be wider than the row in a strip that
@@ -551,12 +568,12 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         let last = column(
             kind,
             of([
-                Some(label),
+                Some(label.clone()),
                 Some(strip),
-                preview.map(|preview| sideways(preview).named("preview")),
+                (preview.clone()).map(|preview| sideways(preview).named("preview")),
             ]),
         );
-        let row = own_root(of([Some(beside), under, Some(stacked)]), last);
+        let row = own_root(beside.chain(under).chain([stacked]), last);
         match menu {
             Some(menu) => row.menu(menu),
             None => row,

@@ -93,18 +93,34 @@ fn a_turn_of_the_chain_moves_nothing_at_any_width() {
     }
 }
 
-/// The rooms in which the row of [`margin`] has its three stages, and in which
-/// of them its parts are under its label
-const STAGES: [(f32, bool); 3] = [(700.0, false), (420.0, true), (240.0, true)];
+/// What of a shared row's own parts stands where
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    /// The button, the control and the chain, beside the label
+    BesideWithTheButton,
+    /// The control and the chain, beside the label
+    Beside,
+    /// The control and the chain, under the label
+    Under,
+}
+
+/// Rooms in which the row of [`margin`] stands in each way, the last of them
+/// narrower than its label can be
+const STAGES: [(f32, At); 4] = [
+    (700.0, At::BesideWithTheButton),
+    (420.0, At::Beside),
+    (260.0, At::Under),
+    (160.0, At::Under),
+];
 
 // The row's parts have one name each, directly under the row, in every stage
-// and in both states. Beside the label the button is first, and under it last;
-// the three are a separate group's gap apart. A row that has no chain has no
-// part of that name, also where it keeps the room of one.
+// that has them and in both states. The button is there only beside the label,
+// where it is first; the parts are a separate group's gap apart. A row that has
+// no chain has no part of that name, also where it keeps the room of one.
 #[test]
 fn the_three_parts_have_one_name_each_in_every_stage() {
     for follows in [true, false] {
-        for (wide, is_under) in STAGES {
+        for (wide, at) in STAGES {
             let rows = vec![("margin", margin(Some(follows))), ("plain", margin(None))];
             let boxes = boxes(&card(rows), wide);
             let of = |row: &str| -> Vec<String> {
@@ -116,24 +132,70 @@ fn the_three_parts_have_one_name_each_in_every_stage() {
                 names.sort_unstable();
                 names
             };
-            assert_eq!(of("margin"), ["chain", "control", "label", "use-shared"]);
+            let has_the_button = at == At::BesideWithTheButton;
+            let button = has_the_button.then_some("use-shared");
+            let names: Vec<_> = (["chain", "control", "label"].into_iter())
+                .chain(button)
+                .collect();
+            assert_eq!(of("margin"), names, "{wide}");
             assert_eq!(of("plain"), ["control", "label"]);
             let part = |name: &str| named(&boxes, &format!("sheets/card/margin/{name}"));
             let (label, control) = (part("label"), part("control"));
-            let (chain, button) = (part("chain"), part("use-shared"));
+            let chain = part("chain");
+            let is_under = at == At::Under;
             assert_eq!(control.y > label.y + label.height, is_under, "{wide}");
-            let order = if is_under {
+            if is_under {
                 assert_eq!(control.x, label.x, "{wide}");
-                [control, chain, button]
-            } else {
-                [button, control, chain]
-            };
+            }
+            let order: Vec<_> = (button.map(part).into_iter())
+                .chain([control, chain])
+                .collect();
             for beside in order.windows(2) {
                 assert_eq!(beside[1].x - beside[0].x - beside[0].width, 24.0);
                 assert_eq!(beside[1].center_y(), beside[0].center_y());
             }
             assert_eq!(chain.size(), Size::new(26.0, 26.0));
         }
+    }
+}
+
+/// How the shared row stands in a card `wide` wide
+fn stands(row: &dyn Fn() -> SettingRow<'static, Sent>, wide: f32) -> At {
+    let boxes = boxes(&card(vec![("margin", row())]), wide);
+    let is_there = |name: &str| {
+        let path = format!("sheets/card/margin/{name}");
+        boxes.iter().any(|(at, _)| *at == path)
+    };
+    let part = |name: &str| named(&boxes, &format!("sheets/card/margin/{name}"));
+    let (label, control) = (part("label"), part("control"));
+    match (control.y > label.y + label.height, is_there("use-shared")) {
+        (false, true) => At::BesideWithTheButton,
+        (false, false) => At::Beside,
+        (true, false) => At::Under,
+        (true, true) => panic!("the button is under the label at {wide}"),
+    }
+}
+
+// "Use shared" is the first thing to go as the room narrows: while the control
+// and the chain fit beside the label they stay there without it, so its room
+// sends nothing under the label. With a preview under the row it is the same.
+#[test]
+fn the_button_is_the_first_thing_to_go() {
+    let plain = || margin(Some(false));
+    let sampled = || plain().preview(block(180.0, 60.0));
+    let rows: [(_, &dyn Fn() -> _); 2] = [("plain", &plain), ("a preview", &sampled)];
+    for (what, row) in rows {
+        let last = |stand: At| {
+            let mut wides = (200..=900_u16).map(f32::from);
+            wides.find(|wide| stands(row, *wide) == stand)
+        };
+        let (with, without) = (last(At::BesideWithTheButton), last(At::Beside));
+        let (Some(with), Some(without)) = (with, without) else {
+            panic!("{what}: {with:?} {without:?}");
+        };
+        println!("{what}: the button from {with}, the control beside from {without}");
+        assert!(without < with, "{what}: {without} {with}");
+        assert_eq!(stands(row, without - 1.0), At::Under, "{what}");
     }
 }
 

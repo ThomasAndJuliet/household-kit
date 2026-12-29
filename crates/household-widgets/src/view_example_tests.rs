@@ -875,13 +875,16 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
 
 /// The row of a setting that is this application's own against the frame that
 /// draws its `stage` (from 1): "Use shared", the control and the chain. Its
-/// stages are drawn as the kit has them but for two departures, on purpose:
+/// stages are drawn as the kit has them but for three departures, on purpose:
 ///
-/// 1. Under the label the control is first, and "Use shared" last, where the
-///    drawing has it first: the control stands where the label begins, whether
-///    the button is seen or not.
+/// 1. Under the label there is no "Use shared", which the drawing has first
+///    there: it is the first thing to go. The control stands where the label
+///    begins, in a line as high as the control and not as the button.
 /// 2. The line that scrolls in the last stage has no name, where the drawing
 ///    calls it `strip`: the three parts have one path in every stage.
+/// 3. The second stage is drawn 340 wide, where the kit still has the control
+///    and the chain beside the label, as "Use shared" went first. It is held
+///    4 narrower, and is the kit's third, as the kit's second is that one.
 fn the_shared_row_against_its_frame(stage: usize) {
     const ROOMS: [Size; 3] = [
         Size::new(520.0, 76.0),
@@ -902,15 +905,37 @@ fn the_shared_row_against_its_frame(stage: usize) {
     for part in &mut frame.parts {
         part.path = part.path.replace("/strip/", "/");
     }
+    // The third
+    if stage == 2 {
+        frame.stage = Some(3);
+        frame.room.width -= 4.0;
+        for part in &mut frame.parts {
+            if ["setting-row", "setting-row/label"].contains(&&*part.path) {
+                part.bounds.width -= 4.0;
+            }
+        }
+    }
     // The first
     if stage > 1 {
+        frame
+            .parts
+            .retain(|part| part.path != "setting-row/use-shared");
         let mut left = Kind::SettingRow.inset().left;
-        for name in ["control", "chain", "use-shared"] {
+        let mut lower = 0.0;
+        for name in ["control", "chain"] {
             let path = format!("setting-row/{name}");
             let part = frame.parts.iter_mut().find(|part| part.path == path);
             let part = part.expect("it is drawn");
             part.bounds.x = left;
             left += part.bounds.width + Kind::GroupSeparate.gap();
+            lower = crate::spacing::control_height() - part.bounds.height;
+            part.bounds.y -= lower / 2.0;
+        }
+        frame.room.height -= lower;
+        for part in &mut frame.parts {
+            if part.path == "setting-row" {
+                part.bounds.height -= lower;
+            }
         }
     }
     let control = frame.part("setting-row/control").expect("it is drawn");
@@ -1202,7 +1227,7 @@ fn a_searched_settings_row_is_as_its_two_stages_are_drawn() {
 }
 
 #[test]
-fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_two_departures() {
+fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_three_departures() {
     for stage in [1, 2, 3] {
         the_shared_row_against_its_frame(stage);
     }
