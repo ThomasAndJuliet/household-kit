@@ -2686,6 +2686,7 @@ fn the_words_a_part_was_given_are_one_value() {
             cap: None,
             centred: false,
             prefers_its_cap: false,
+            wide: None,
             inside: Inside::default(),
         }
     );
@@ -2724,6 +2725,7 @@ fn the_words_a_part_was_given_are_one_value() {
             cap: Some(measure::LABEL),
             centred: true,
             prefers_its_cap: false,
+            wide: None,
             inside: Inside::default(),
         }
     );
@@ -3394,4 +3396,28 @@ fn a_name_is_its_text() {
     assert_ne!(made, Name::from("tides"));
     let names = std::collections::HashSet::from([written]);
     assert!(names.contains(&made));
+}
+
+// A part that was told its width has it whatever is in it, a scroller too, and
+// whatever room there is beside it.
+#[test]
+fn a_part_told_how_wide_it_is_has_that_width() {
+    let measure = measures::SEARCH;
+    for inside in [10.0, measure.pixels()] {
+        for room in [300.0, 900.0] {
+            let content = || column(Kind::RowList, [block(inside, 20.0).into()]);
+            let view: Part<'_, ()> = row(
+                Kind::RowList,
+                [
+                    scroller(content()).wide(measure).named("scroller"),
+                    frame(Kind::RowList, content()).wide(measure).named("frame"),
+                    block(20.0, 20.0).grows(),
+                ],
+            );
+            let found = boxes_in(&view, 2.0 * room, 100.0);
+            for name in ["scroller", "frame"] {
+                assert_eq!(named(&found, name).width, measure.pixels(), "{name}");
+            }
+        }
+    }
 }

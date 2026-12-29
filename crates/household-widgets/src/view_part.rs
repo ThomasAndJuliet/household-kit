@@ -410,6 +410,9 @@ pub struct Words {
     /// column of a list is ([`ColumnWidth`](super::ColumnWidth)). Any other part prefers
     /// what is in it, no wider than its cap.
     pub prefers_its_cap: bool,
+    /// How wide it is whatever is in it, where that was said
+    /// ([`IntoPart::wide`]).
+    pub wide: Option<Measure>,
     /// What the parts in it do that it follows.
     pub inside: Inside,
 }
@@ -663,6 +666,16 @@ impl<'a, Message: 'a> Part<'a, Message> {
                 child.preferred_width(cap.pixels()).cap_width(cap.pixels())
             }
             Some(cap) => child.cap_width(cap.pixels()),
+        };
+        // The width it was said to have. To the engine it grows, no further
+        // than that: so its box is that wide, and not as wide as what is in it
+        // comes out.
+        let child = match words.wide {
+            None => child,
+            Some(wide) => {
+                let wide = wide.pixels();
+                child.grow(1.0).preferred_width(wide).cap_width(wide)
+            }
         };
         // Where it stands in width that is left over.
         if words.centred {
@@ -947,6 +960,29 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// refused, and the stage it is in is never shown.
     fn caps_at(self, measure: Measure) -> Part<'a, Message> {
         self.into_part().said(|words| words.cap = Some(measure))
+    }
+
+    /// As wide as `measure`, whatever is in it: never squeezed and never
+    /// widened. It is for a part whose width is the design's to say, such as a
+    /// list of sections beside the sections. Its box is that wide where that of
+    /// a part that grows is as wide as it is given ([`grows`](Self::grows)).
+    ///
+    /// A part that needs more than `measure` is a mistake, as one is that needs
+    /// more than its cap ([`caps_at`](Self::caps_at)).
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, column, measures, scroller};
+    ///
+    /// fn sections<'a, Message: 'a>() -> Part<'a, Message> {
+    ///     let entries = ["Tides", "Harbour"].map(|name| Label::new(name).into());
+    ///     scroller(column(Kind::RowList, entries)).wide(measures::SEARCH)
+    /// }
+    /// ```
+    fn wide(self, measure: Measure) -> Part<'a, Message> {
+        self.into_part().said(|words| {
+            words.width = Some(Width::Fixed);
+            words.wide = Some(measure);
+        })
     }
 
     /// In the middle of the width left over round it, and not at the
