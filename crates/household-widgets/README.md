@@ -245,13 +245,25 @@ fn window(owner: &WindowUi<()>) -> Element<'_, UiEvent<(), Message>> {
 }
 ```
 
-`menu_button` is the same for a button. While a menu is open the window reads
-it again at each view, so it shows and does what its source declares now. An
-empty menu is no menu, and the press is for the menu round it.
+`WindowUi::new(find_icon)` wants the function that finds one of the app's
+bundled icons by its name (`menu::FindIcon`): the check, the two radio glyphs
+and a branch's arrow, which every menu of the window is drawn with.
+
+`menu_button(source, menu, button)` is the same for a button. The button
+publishes `window::Toggle` where it would publish its press, and the window
+opens or closes the menu for it. Give the button's focusable control the same
+identity as the source (`popup::focus_target(source, button).on_activate(Toggle)`),
+so that the focus returns to it when the menu closes.
+
+While a menu is open the window reads it again at each view, so it shows and
+does what its source declares now. An empty menu is no menu, and a right press
+is then for the menu round it.
 
 The first argument is the identity of the thing the menu acts on, and the open
 menu stays with it: make it from the thing's key, never from its place. When a
 row above leaves, a menu that is known by its place passes to the next row.
+Identities are one namespace in the window, across rows, buttons and the names
+of dropdowns: a row and the button in it that both have menus need two.
 
 A menu whose target only the app can tell (a menu bar, a split button, the tab
 under the pointer) opens a root `R` of the app's own, through `trigger`,
@@ -343,20 +355,16 @@ information and suppresses reopening for the unchanged target, then closes a
 menu branch on the next press. Window deactivation cancels the transient chain,
 information and pending timers. Native input children receive editing keys first.
 
-`menu_surface::MenuSurface` adapts resolved menu metadata into these components.
-A dropdown's list is `dropdown_rows()`: the card is as wide as its source, the
-trigger, is drawn, or as its own rows need, whichever is more, where the window
-has the room. It sets no `preferred_width`.
-Its optional `preferred_width` sets a shared family's visible-card preference,
-with an instance override made by supplying another value. The enclosing app
-composition chooses the family; the adapter contains no domain-specific family
-names. This uses `layout::Child::preferred_width` independently of the measured
-usable minimum. Shadow space is additional. Detached cards use the preference;
-inline children use their parent's allocated width minus frame insets. Menus
-without an explicit policy retain their content-measured sizing.
-It does not constrain the host's arbitrary contents. The caller supplies root
-placement and application-owned submenu paths; its standard submenus try right
-then left, with an explicit scrolling representation for bounded windows.
+A window makes the cards of its menus from resolved menu metadata and these
+components (`menu_surface`). `window::MenuPlace` says where the root card opens
+and with that how wide it is: a right-click menu and a button's menu are as wide
+as `Menu::width` says; a menu bar's is as wide as its rows need, or as the app
+gives; and a dropdown's list is as wide as its trigger is drawn, or as its own
+rows need, whichever is more, where the window has the room. Shadow space is
+additional. A submenu's own card keeps the width of its family, and one shown
+inside its parent has its parent's width minus the frame's insets.
+A submenu opens to the right of its parent, or to the left where there is no
+room, and a menu with no room for all its rows scrolls.
 
 Structural panel/list policy is currently supplied through explicit candidate
 families, rather than inferred from arbitrary widget ancestry. Full menu

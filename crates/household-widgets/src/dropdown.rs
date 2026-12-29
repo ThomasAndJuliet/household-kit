@@ -40,8 +40,7 @@
 //! the trigger: the chosen option is emphasised in the list, and every row
 //! has the icon's column when any option has an icon. So the list is as
 //! wide as the trigger or as its own rows need, whichever is more, and the
-//! rows say what they need
-//! ([`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)).
+//! rows say what they need (`MenuSurface::dropdown_rows`).
 //! The options a dropdown holds back are behind the menu's own "show the
 //! rest" row, so the list is measured with them shown and hidden, and
 //! revealing them changes its height and never its width, also when the
@@ -128,12 +127,12 @@ pub(crate) fn icon_gap() -> f32 {
 
 /// One option as a row of the list: marked where it is the selected one, and
 /// with its reason where it cannot be chosen
-fn choice_item<M>(choice: &Choice, selected: bool, message: M) -> MenuItem<M> {
+fn choice_item<M>(choice: Choice, selected: bool, message: M) -> MenuItem<M> {
     MenuItem {
-        icon: choice.icon.clone(),
+        icon: choice.icon,
         mark: Some(MenuMark::Radio(selected)),
-        disabled_reason: choice.option.disabled_reason.clone(),
-        ..MenuItem::new(choice.option.label.clone(), message)
+        disabled_reason: choice.option.disabled_reason,
+        ..MenuItem::new(choice.option.label, message)
     }
 }
 
@@ -209,23 +208,22 @@ impl<'a, M> Dropdown<'a, M> {
     /// those held back ([`Self::reveal_after`]) behind the menu's own "show
     /// the rest" row ([`Row::More`](crate::menu::Row::More)), the last of its
     /// rows.
-    pub(crate) fn list(&self) -> Menu<M> {
+    pub(crate) fn list(self) -> Menu<M> {
         let reveal = self
             .reveal
-            .as_ref()
             .filter(|(visible_count, _)| *visible_count < self.choices.len());
         let mut visible = Menu::new();
         let mut hidden = Menu::new();
-        for (index, choice) in self.choices.iter().enumerate() {
+        for (index, choice) in self.choices.into_iter().enumerate() {
             let item = choice_item(choice, self.selected == Some(index), (self.choose)(index));
-            if reveal.is_some_and(|(count, _)| index >= *count) {
+            if reveal.as_ref().is_some_and(|(count, _)| index >= *count) {
                 hidden = hidden.item(item);
             } else {
                 visible = visible.item(item);
             }
         }
         match reveal {
-            Some((_, label)) => visible.more(label.clone(), hidden),
+            Some((_, label)) => visible.more(label, hidden),
             None => visible,
         }
     }
@@ -285,9 +283,12 @@ impl<'a, M: Clone + 'static> From<Dropdown<'a, M>> for Element<'a, M> {
         }
         let face = Face::new(label, leading, width, Some(Toggle));
         let trigger = trigger(face, trigger_id(&dropdown.name));
-        let (list, selected) = (dropdown.list(), dropdown.selected);
-        let opens = Opens::Choosing { trigger, selected };
-        declare(widget::Id::new(dropdown.name), list, opens)
+        let source = widget::Id::new(dropdown.name.clone());
+        let opens = Opens::Choosing {
+            trigger,
+            selected: dropdown.selected,
+        };
+        declare(source, dropdown.list(), opens)
     }
 }
 

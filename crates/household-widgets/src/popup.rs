@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Native compositional popup prototype. The application owns one menu chain;
-//! the host retains ordinary Iced child trees and renders it inside its window.
-//! Anchors come from registered live sources or explicit geometry. Source
-//! clipping, trigger switching and native focus restoration belong to the host;
-//! content and navigation targets remain independent of widget kinds.
-//! A window's root is a host bound to that window (see [`crate::window`]).
+//! A chain of pop-up panels shown over a window's content, inside the window:
+//! a menu with its open submenus. The [`Host`] wraps the content, places each
+//! [`Panel`] by its [`Attachment`], and keeps what lasts from one view to the
+//! next: the focus, the keyboard's target, and the state of each panel's own
+//! controls. What is open is not the host's to say: it is given the panels of
+//! each view, and answers with the messages that close or change the chain.
+//!
+//! A panel hangs from a source registered in [`Anchors`] while the content is
+//! traversed, or from a given rectangle. The host clips by the source's
+//! visible part, lets one press switch from one trigger's chain to
+//! another's, and gives the focus back when the chain closes. It knows
+//! nothing of the kinds of widgets in a panel.
+//!
+//! In an application the host is a window's root ([`crate::window`]), whose
+//! owner says what is open and makes the panels.
 
 use crate::forward::InChild;
 use crate::layout::{
@@ -286,8 +295,6 @@ impl<'a, Message: 'a> Host<'a, Message> {
         self.close = Some(Box::new(close));
         self
     }
-    /// Emitted once on the next event when a panel has no complete fit. No
-    /// implicit clipping or scrolling is introduced; the app chooses fallback.
     /// Actual opening sources of existing native surfaces outside this chain.
     /// They use the same own-source information suppression and timer lifecycle
     /// as in-window panels, without rebuilding or disabling their controls.
@@ -295,6 +302,8 @@ impl<'a, Message: 'a> Host<'a, Message> {
         self.open_sources = sources.into_iter().collect();
         self
     }
+    /// Emitted once on the next event when a panel has no complete fit. No
+    /// implicit clipping or scrolling is introduced; the app chooses fallback.
     pub fn on_no_fit(mut self, no_fit: impl Fn(usize) -> Message + 'a) -> Self {
         self.no_fit = Some(Box::new(no_fit));
         self
@@ -620,7 +629,6 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         if let Some(base) = tree.children.first_mut() {
             base.diff(self.content.as_widget_mut());
         }
-        self.unmet = true;
     }
     forward_widget!(Message, Theme, Renderer; size, drag_destinations, a11y_nodes);
     fn draw(

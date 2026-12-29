@@ -218,40 +218,25 @@ fn native_editor_edits_and_its_focus_survive_popup_resize() {
 fn replacing_a_panel_key_resets_native_focus_but_same_key_retains_it() {
     let renderer = renderer();
     let size = Size::new(500.0, 300.0);
-    let mut host = host(base()).chain(vec![editor(Rc::new(RefCell::new(String::new())))]);
-    let mut tree = Tree::new(&host as &dyn Widget<Message, Theme, Renderer>);
+    // Each view makes its host and its panel anew
+    let view =
+        |key| host(base()).chain(vec![editor(Rc::new(RefCell::new(String::new()))).key(key)]);
+    let mut first = view(1);
+    let mut tree = Tree::new(&first as &dyn Widget<Message, Theme, Renderer>);
     focus(
-        &mut host,
+        &mut first,
         &mut tree,
         &renderer,
         size,
         Id::new("popup-editor"),
     );
-    assert!(
-        !dispatch(
-            &mut host,
-            &mut tree,
-            &renderer,
-            size,
-            &character("a"),
-            mouse::Cursor::Unavailable
-        )
-        .0
-        .is_empty()
-    );
-    host.panels[0].key = 2;
-    assert!(
-        dispatch(
-            &mut host,
-            &mut tree,
-            &renderer,
-            size,
-            &character("b"),
-            mouse::Cursor::Unavailable
-        )
-        .0
-        .is_empty()
-    );
+    let mut typed_in = |key| {
+        let event = character("a");
+        let cursor = mouse::Cursor::Unavailable;
+        dispatch(&mut view(key), &mut tree, &renderer, size, &event, cursor).0
+    };
+    assert_eq!(typed_in(1), [Message::Input("a".into())], "the same panel");
+    assert_eq!(typed_in(2), [], "another panel");
     let kept = &tree.state.downcast_ref::<State>().panels;
     assert_eq!(kept.len(), 1);
     assert!(kept.iter().all(|panel| panel.focused.is_none()));
