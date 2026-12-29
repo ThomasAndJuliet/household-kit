@@ -279,7 +279,11 @@ another, under an `Element::map`, cannot be opened.
 one in a foreign message type, or two sources that declare a menu under one
 identity. A source declares its menu when it is laid out, so a test of an app's
 view builds the view once (`UserInterface::build`) and asks, while it keeps what
-it built, that the list is empty.
+it built, that the list is empty. What a pop-up of the toolkit's shows (a
+dialog) is laid out with the window's first event, so a view that has one is
+given an event before the test asks.
+
+A menu opens in the same way from a source in such a pop-up, and is above it.
 
 ### Compositional menus and hover cards
 

@@ -268,9 +268,6 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
     loop {
         let plan =
             choose_attached_inner(stages, renderer, window, attachment, &rejected, obstacles)?;
-        if !rejected.is_empty() {
-            with_named_states(|named| named.extend(tree.take_all_named()));
-        }
         let result = if retained.plan.as_ref().is_some_and(|previous| {
             previous == &plan
                 && previous
@@ -280,6 +277,10 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
         }) {
             plan.layout_committed(renderer, content, tree, &retained.faults)
         } else {
+            // The widgets are made anew. A control with a name keeps its
+            // state wherever in them it now is, as when the runtime builds
+            // a view.
+            with_named_states(|named| named.extend(tree.take_all_named()));
             plan.commit_recording(stages, renderer, content, tree, &retained.faults)
         };
         match result {

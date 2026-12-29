@@ -15,7 +15,7 @@ use cosmic::iced::advanced::widget::{Id, Operation, operation};
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::window as native_window;
-use cosmic::iced::{Event, Point, Rectangle, Size, keyboard, mouse};
+use cosmic::iced::{Event, Point, Rectangle, Size, event, keyboard, mouse};
 use std::time::Instant;
 
 /// The menu of another area, which the app provides
@@ -69,6 +69,9 @@ struct Picker {
     fills: bool,
     /// The dropdown is in a scroller this wide, which shows part of it
     scroller: Option<f32>,
+    /// All of it is in a modal pop-up of the toolkit's, as an application's
+    /// dialog is, on a red ground
+    dialog: bool,
 }
 
 impl Picker {
@@ -154,6 +157,17 @@ fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> El
         native::space().height(300).into(),
     ])
     .into();
+    let content = if picker.dialog {
+        let red = cosmic::iced::Color::from_rgb(1.0, 0.0, 0.0);
+        let ground = move |_: &Theme| cosmic::iced::widget::container::background(red);
+        let ground = cosmic::theme::Container::custom(ground);
+        cosmic::widget::popover(native::space().width(Length::Fill).height(Length::Fill))
+            .modal(true)
+            .popup(native::container(content).class(ground))
+            .into()
+    } else {
+        content
+    };
     window
         .mount(content, panels(window), |message| message)
         .into()
@@ -169,6 +183,8 @@ struct App {
     app: Vec<Message>,
     /// The window's size
     size: Size,
+    /// Whether anything took the last event sent
+    sent: event::Status,
 }
 
 const SIZE: Size = Size::new(500.0, 500.0);
@@ -185,6 +201,7 @@ impl App {
             cursor: mouse::Cursor::Unavailable,
             app: Vec::new(),
             size: SIZE,
+            sent: event::Status::Ignored,
         };
         app.frame();
         app
@@ -197,13 +214,14 @@ impl App {
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
             for event in events {
-                let _ = ui.update(
+                let (_, statuses) = ui.update(
                     std::slice::from_ref(event),
                     self.cursor,
                     &mut self.renderer,
                     &mut cosmic::iced::advanced::clipboard::Null,
                     &mut published,
                 );
+                self.sent = statuses[0];
             }
             self.cache = Some(ui.into_cache());
         }
@@ -268,6 +286,58 @@ impl App {
 
     fn named(&mut self, key: keyboard::key::Named) {
         self.key(keyboard::Key::Named(key), keyboard::Modifiers::empty());
+    }
+
+    /// Send one key press, and say whether anything in the window took it
+    fn press_key(&mut self, key: keyboard::key::Named) -> event::Status {
+        self.sent = event::Status::Ignored;
+        self.send(&[Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: keyboard::Key::Named(key),
+            key: keyboard::Key::Named(key),
+            modifiers: keyboard::Modifiers::empty(),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            text: None,
+            repeat: false,
+        })]);
+        self.sent
+    }
+
+    /// The colour drawn at `at`
+    fn drawn_at(&mut self, at: Point) -> [u8; 4] {
+        use cosmic::iced::advanced::renderer::Headless as _;
+        let root = view(&self.window, self.selected, &self.picker);
+        let cache = self.cache.take().unwrap_or_default();
+        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
+        let _ = ui.update(
+            &[Event::Window(native_window::Event::RedrawRequested(
+                Instant::now(),
+            ))],
+            mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut Vec::new(),
+        );
+        let style = renderer::Style {
+            icon_color: cosmic::iced::Color::BLACK,
+            text_color: cosmic::iced::Color::BLACK,
+            scale_factor: 1.0,
+        };
+        let theme = Theme::light();
+        ui.draw(
+            &mut self.renderer,
+            &theme,
+            &style,
+            mouse::Cursor::Unavailable,
+        );
+        self.cache = Some(ui.into_cache());
+        let size = Size::new(self.size.width as u32, self.size.height as u32);
+        let ground = cosmic::iced::Color::WHITE;
+        let pixels = self.renderer.screenshot(size, 1.0, ground);
+        let place = at.y as usize * size.width as usize + at.x as usize;
+        pixels.as_chunks::<4>().0[place]
     }
 
     fn operate(&mut self, operation: &mut dyn Operation) {
@@ -415,6 +485,60 @@ fn choosing_an_option_sets_the_value_once_and_closes_the_list() {
     assert!(outline[0].starts_with("[ ] Small"), "{outline:?}");
     app.frame();
     assert_eq!(app.app, [Message::Size(1)], "opening chooses nothing");
+}
+
+/// libcosmic shows an application's dialog in a modal pop-up over the view, in
+/// the window's root. A dropdown in it opens over it, and choosing an option
+/// says so once and leaves the dialog as it was.
+#[test]
+fn a_dropdown_in_a_dialog_opens_over_it_and_chooses_once() {
+    let mut app = App::new();
+    app.picker.dialog = true;
+    app.frame();
+    app.click(app.trigger());
+    assert!(app.is_dropdown_open());
+    let option = app.option("Medium");
+    let red = [255, 0, 0, 255];
+    let corner = Point::new(option.x + 2.0, option.center_y());
+    assert_ne!(app.drawn_at(corner), red, "the list is over the dialog");
+    app.click(option.center());
+    assert_eq!(app.app, [Message::Size(1)]);
+    assert!(!app.is_dropdown_open());
+    assert_eq!(app.drawn_at(corner), red, "the dialog is there still");
+    app.click(app.trigger());
+    assert_eq!(app.declared_list().outline()[1], "[x] Medium");
+    assert_eq!(app.app, [Message::Size(1)], "opening chooses nothing");
+}
+
+/// Escape closes the list and goes no further, so that the application does
+/// not close its dialog; the focus is on the trigger again, and the next
+/// Escape is the application's. A press on the dialog beside the list closes
+/// the list too.
+#[test]
+fn escape_closes_a_dropdown_and_not_the_dialog_it_is_in() {
+    use keyboard::key::Named;
+    let mut app = App::new();
+    app.picker.dialog = true;
+    app.frame();
+    app.focus(trigger_id("sizes"));
+    app.named(Named::Enter);
+    assert!(app.is_dropdown_open());
+    assert_eq!(app.focused(), Some(app.option_id("Small")));
+    assert_eq!(app.press_key(Named::Escape), event::Status::Captured);
+    app.frame();
+    assert!(!app.is_dropdown_open());
+    assert_eq!(app.focused(), Some(trigger_id("sizes")));
+    assert_eq!(app.press_key(Named::Escape), event::Status::Ignored);
+    app.click(app.trigger());
+    assert!(app.is_dropdown_open());
+    app.click(Point::new(20.0, 300.0));
+    assert!(!app.is_dropdown_open());
+    // Tab leaves the list from its trigger, and is the application's
+    app.named(Named::Enter);
+    assert!(app.is_dropdown_open());
+    assert_eq!(app.press_key(Named::Tab), event::Status::Ignored);
+    assert_eq!(app.focused(), Some(trigger_id("sizes")));
+    assert!(app.app.is_empty());
 }
 
 #[test]

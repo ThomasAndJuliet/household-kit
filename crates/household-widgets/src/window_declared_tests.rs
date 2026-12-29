@@ -116,20 +116,30 @@ enum Held {
     View,
     /// The first item of a list that builds only what is near its view
     List,
-    /// A pop-up of the toolkit's, which lays out what it shows once the
-    /// window has an event, and traverses it again at each step of one
+    /// A modal pop-up of the toolkit's, as an application's dialog is, which
+    /// lays out what it shows once the window has an event, and traverses it
+    /// again at each step of one
     PopUp,
+    /// Such a pop-up over another
+    PopUpOverAnother,
 }
 
 impl Held {
-    /// Those whose rows are part of the window's own view
-    const IN_THE_VIEW: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Column,
         Self::Forms,
         Self::Kept,
         Self::View,
         Self::List,
+        Self::PopUp,
+        Self::PopUpOverAnother,
     ];
+
+    /// Whether the rows are laid out with the window's first event, and not
+    /// before it
+    fn is_over_the_view(self) -> bool {
+        matches!(self, Self::PopUp | Self::PopUpOverAnother)
+    }
 }
 
 /// A source at the start of a row, inside the row's own menu
@@ -351,10 +361,19 @@ fn held<'w>(
             );
             native::container(Element::from(list)).height(100).into()
         }
-        Held::PopUp => cosmic::widget::popover(native::space().width(300).height(80))
-            .popup(shown())
-            .into(),
+        Held::PopUp => in_a_pop_up(shown()),
+        Held::PopUpOverAnother => in_a_pop_up(in_a_pop_up(shown())),
     }
+}
+
+/// `shown` in a modal pop-up of the toolkit's, whose place is that of its
+/// own source
+fn in_a_pop_up<'a>(shown: Element<'a, Message>) -> Element<'a, Message> {
+    cosmic::widget::popover(native::space().width(300).height(80))
+        .modal(true)
+        .position(cosmic::widget::popover::Position::Point(Point::ORIGIN))
+        .popup(shown)
+        .into()
 }
 
 /// The rows as a leaf of a view: a value, whose size is kept under it
@@ -717,7 +736,7 @@ fn the_menu_of_a_row_whose_neighbour_leaves_still_acts_on_its_own_row() {
 /// new in its place, sends now
 #[test]
 fn a_press_in_the_first_view_after_a_row_arrives_acts_on_the_menus_own_row() {
-    for held in Held::IN_THE_VIEW {
+    for held in Held::ALL {
         let mut app = App::new(Rows {
             held,
             by_place: true,
@@ -933,23 +952,35 @@ fn a_menu_button_opens_and_closes_its_menu() {
 }
 
 /// The mistakes are there once a view is built, before it has any event: so
-/// a test of an app's view builds it once and asks
+/// a test of an app's view builds it once and asks. What a pop-up of the
+/// toolkit's shows is laid out with the window's first event, so where there
+/// is one, the view is given an event first.
 #[test]
 fn a_view_built_once_says_its_mistakes() {
     let mistakes = |rows: Rows| {
+        let event = rows.held.is_over_the_view().then(redraw);
         let mut app = App::unbuilt(rows);
         let root = view(&app.window, &app.rows, &app.list);
-        let built = UserInterface::build(
+        let mut built = UserInterface::build(
             root,
             SIZE,
             user_interface::Cache::default(),
             &mut app.renderer,
         );
+        if let Some(event) = event {
+            let _ = built.update(
+                &[event],
+                app.cursor,
+                &mut app.renderer,
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut Vec::new(),
+            );
+        }
         let mistakes = app.window.menu_mistakes();
         drop(built);
         mistakes
     };
-    for held in Held::IN_THE_VIEW {
+    for held in Held::ALL {
         let rows = Rows {
             held,
             ..Rows::default()
@@ -1047,7 +1078,7 @@ fn a_form_that_is_only_measured_declares_nothing() {
 /// view in which they come to share it to the view in which they do not
 #[test]
 fn two_sources_that_share_an_identity_are_reported() {
-    for held in Held::IN_THE_VIEW.into_iter().chain([Held::PopUp]) {
+    for held in Held::ALL {
         let mut app = App::new(Rows {
             held,
             twins: true,
@@ -1068,7 +1099,7 @@ fn two_sources_that_share_an_identity_are_reported() {
 /// goes from one form of the view to another, and when it moves in the view
 #[test]
 fn one_source_is_not_reported_however_it_is_shown() {
-    for held in Held::IN_THE_VIEW.into_iter().chain([Held::PopUp]) {
+    for held in Held::ALL {
         let mut app = App::new(Rows {
             held,
             ..Rows::default()
@@ -1076,8 +1107,7 @@ fn one_source_is_not_reported_however_it_is_shown() {
         app.focus(Id::new("button-B"));
         assert_eq!(app.shared(), [], "shown, {held:?}");
         app.press(row_bounds(&app, "B").center(), mouse::Button::Right);
-        // A menu does not open from what a pop-up of the toolkit's holds
-        assert_eq!(app.is_closed(), held == Held::PopUp, "{held:?}");
+        assert!(!app.is_closed(), "{held:?}");
         assert_eq!(app.shared(), [], "its menu open, {held:?}");
         app.size = Size::new(1000.0, 500.0);
         app.frame();
@@ -1091,6 +1121,57 @@ fn one_source_is_not_reported_however_it_is_shown() {
         app.size = SIZE;
         app.frame();
         assert_eq!(app.shared(), [], "in a narrower window, {held:?}");
+    }
+}
+
+/// A menu opened in a pop-up of the toolkit's is a menu like any other: its
+/// submenu opens beside it, at the pointer and from the keyboard, Escape
+/// closes one level at a time, and a row of the submenu acts once
+#[test]
+fn a_menu_in_a_pop_up_opens_its_submenu() {
+    use crate::menu_surface::row_key;
+    use keyboard::key::Named;
+    let (folder, up) = (row_key("Move", true, 0), row_key("Up", false, 0));
+    for held in [Held::PopUp, Held::PopUpOverAnother] {
+        let mut app = App::new(Rows {
+            held,
+            full: true,
+            ..Rows::default()
+        });
+        app.press(row_bounds(&app, "B").center(), mouse::Button::Right);
+        let row = app.menu_row_of(&[], folder).expect("the submenu's row");
+        app.press(row.center(), mouse::Button::Left);
+        assert_eq!(app.surfaces().len(), 2, "{held:?}");
+        app.key(Named::Escape, keyboard::Modifiers::empty());
+        assert_eq!(app.surfaces().len(), 1, "{held:?}");
+        app.key(Named::ArrowRight, keyboard::Modifiers::empty());
+        assert_eq!(app.surfaces().len(), 2, "{held:?}");
+        let up = app.menu_row_of(&[folder], up).expect("the submenu");
+        app.press(up.center(), mouse::Button::Left);
+        assert_eq!(app.app, [Message::Chose("Up B".into())], "{held:?}");
+        assert!(app.is_closed(), "{held:?}");
+        assert!(app.visible(&Id::new("row-B")).is_some(), "{held:?}");
+    }
+}
+
+/// A press on another source of the pop-up, while a menu is open there, opens
+/// that one's: the pop-up has the press after the menu, and the window's view
+/// under it has none
+#[test]
+fn a_right_press_in_a_pop_up_opens_the_menu_of_another_source_there() {
+    for held in [Held::PopUp, Held::PopUpOverAnother] {
+        let mut app = App::new(Rows {
+            held,
+            ..Rows::default()
+        });
+        let (a, b) = (row_bounds(&app, "A"), row_bounds(&app, "B"));
+        app.press(Point::new(a.x + 200.0, a.y + 5.0), mouse::Button::Right);
+        assert_eq!(app.declared().unwrap().source(), &Id::new("row-A"));
+        app.press(Point::new(b.x + 60.0, b.y + 5.0), mouse::Button::Right);
+        assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+        app.press(Point::new(590.0, 490.0), mouse::Button::Left);
+        assert!(app.is_closed(), "a press beside it closes it, {held:?}");
+        assert!(app.app.is_empty());
     }
 }
 

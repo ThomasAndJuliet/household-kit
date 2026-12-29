@@ -332,8 +332,11 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     /// declare, for a test of an app's view: a view without mistakes gives an
     /// empty list. A source declares its menu when it is laid out, whether or
     /// not the menu is opened, so the list is there once the view is built,
-    /// before it has any event. Ask while the built interface is kept (or
-    /// its cache is): two sources share an identity only while both exist.
+    /// before it has any event. What a pop-up of the toolkit's shows (a
+    /// dialog) is laid out with the window's first event: where there is
+    /// one, give the view an event first. Ask while the built interface is
+    /// kept (or its cache is): two sources share an identity only while both
+    /// exist.
     pub fn menu_mistakes(&self) -> Vec<MenuMistake> {
         self.context.menu_mistakes()
     }
@@ -384,19 +387,6 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
             "panels provided for a window with no open chain of the app's"
         );
         self.context.view_begins::<V>();
-        let panels = move || {
-            let Some(chain) = &self.chain else {
-                return Vec::new();
-            };
-            let panels = match &chain.root {
-                Root::Application(_) => provided,
-                Root::Declared(opened) => self.declared_panels(chain, opened, lift),
-            };
-            panels
-                .into_iter()
-                .map(|panel| panel.in_session(chain.session))
-                .collect()
-        };
         let event = |action: Internal<R>| UiEvent::Internal(WindowAction(action));
         let session = self.chain.as_ref().map_or(0, |chain| chain.session);
         let binding = Binding {
@@ -422,9 +412,25 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 .as_ref()
                 .is_some_and(|chain| chain.entry == Entry::Keyboard),
         };
-        let host = crate::popup::host(content.into().map(UiEvent::Application))
+        let mut host = crate::popup::host(content.into().map(UiEvent::Application));
+        if let Some(chain) = &self.chain {
+            let source = match &chain.root {
+                Root::Application(_) => provided.first().and_then(Panel::hangs_from),
+                Root::Declared(opened) => Some(&opened.source),
+            };
+            host = host.chain_from(source.cloned(), move || {
+                let panels = match &chain.root {
+                    Root::Application(_) => provided,
+                    Root::Declared(opened) => self.declared_panels(chain, opened, lift),
+                };
+                let panels = panels.into_iter();
+                panels
+                    .map(|panel| panel.in_session(chain.session))
+                    .collect()
+            });
+        }
+        let host = host
             .anchors(self.context.anchors.clone())
-            .chain_from(panels)
             .on_dismiss(event(Internal::Dismiss { session }))
             .on_close(move |keep| {
                 UiEvent::Internal(WindowAction(if keep == 0 {

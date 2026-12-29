@@ -622,7 +622,20 @@ impl Anchors {
         registry.information.clear();
         registry.help.clear();
         registry.focus_sources.clear();
-        registry.open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
+        drop(registry);
+        self.set_open(open);
+    }
+    /// The sources whose menus are open
+    pub(crate) fn set_open(&self, open: impl IntoIterator<Item = Id>) {
+        let open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
+        self.0.borrow_mut().open = open;
+    }
+    /// The source is in the window no longer, until a traversal meets it
+    pub(crate) fn forget(&self, id: &Id) {
+        let mut registry = self.0.borrow_mut();
+        let key = SourceKey::of(id);
+        registry.present.remove(&key);
+        registry.visible.remove(&key);
     }
     pub(crate) fn set_surfaces(&self, surfaces: Vec<Rectangle>) {
         self.0.borrow_mut().surfaces = surfaces;

@@ -97,10 +97,11 @@ pub(super) fn opens_in<'m, M: 'static>(
 
 /// The menus of one view: what each of its sources has declared.
 ///
-/// A source declares when it is laid out, and nowhere else. Each widget that
-/// a view shows is laid out before the window builds the open menu's cards,
-/// whether the toolkit has made the widget anew, brought it up to date or
-/// kept it as it was. And a layout that only measures
+/// A source declares when it is laid out, and nowhere else. The window builds
+/// the open menu's cards once what holds its source has been laid out, be it
+/// the view or a pop-up over it (`popup::OpenChain`), and whether the toolkit
+/// has made the source's widget anew, brought it up to date or kept it as it
+/// was. And a layout that only measures
 /// ([`crate::layout::is_speculative`]) can be told apart, and declares
 /// nothing. All that the window wants of a declared menu is found here: what
 /// the open one holds ([`Context::open_menu`]), and what is wrong with any
