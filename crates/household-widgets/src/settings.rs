@@ -13,7 +13,7 @@
 //! use household_widgets::settings::{SettingRow, SettingsSection};
 //! use household_widgets::view::{Label, Part};
 //!
-//! fn appearance<'a, Message: 'a>(theme: Part<'a, Message>, thicken: Part<'a, Message>) -> Part<'a, Message> {
+//! fn appearance<'a, Message: 'static>(theme: Part<'a, Message>, thicken: Part<'a, Message>) -> Part<'a, Message> {
 //!     SettingsSection::new("appearance", "Appearance")
 //!         .rows([
 //!             (
@@ -189,17 +189,11 @@ pub struct SettingRow<'a, Message> {
     description: Cow<'a, str>,
     control: Part<'a, Message>,
     preview: Option<Part<'a, Message>>,
-    /// The application's items for the setting
-    menu: Menu<Message>,
+    /// The application's items for the setting. None where the row was not
+    /// told [`menu`](Self::menu).
+    menu: Option<Menu<Message>>,
     reset: Option<Reset<Message>>,
-    /// How the row is given its menu, where it was told that it has one. A
-    /// menu's messages outlive the view and a row's need not, so the words
-    /// that ask it of them say this ([`SettingRow::menu`]).
-    attach: Option<Attach<'a, Message>>,
 }
-
-/// A part, given a menu ([`IntoPart::menu`])
-type Attach<'a, Message> = fn(Part<'a, Message>, Menu<Message>) -> Part<'a, Message>;
 
 /// What a row knows of a setting that can be reset
 struct Reset<Message> {
@@ -221,7 +215,7 @@ impl<Message> Reset<Message> {
     }
 }
 
-impl<'a, Message: 'a> SettingRow<'a, Message> {
+impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// The row of a setting called `title`, changed by `control`.
     pub fn new(title: impl Into<Cow<'a, str>>, control: impl Into<Part<'a, Message>>) -> Self {
         Self {
@@ -229,9 +223,8 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
             description: Cow::default(),
             control: control.into(),
             preview: None,
-            menu: Menu::new(),
+            menu: None,
             reset: None,
-            attach: None,
         }
     }
 
@@ -255,12 +248,8 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
 
     /// With `menu` as the application's items for this setting, in the
     /// row's one menu (the type's documentation).
-    pub fn menu(mut self, menu: Menu<Message>) -> Self
-    where
-        Message: 'static,
-    {
-        self.menu = menu;
-        self.attach = Some(IntoPart::menu);
+    pub fn menu(mut self, menu: Menu<Message>) -> Self {
+        self.menu = Some(menu);
         self
     }
 
@@ -273,11 +262,7 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
     /// dot's room is kept either way, so a change never wraps the title anew:
     /// so a setting with a default is told this word always, whatever its
     /// value is.
-    pub fn changed(mut self, changed: bool, reset: Message, words: &ResetWords) -> Self
-    where
-        Message: 'static,
-    {
-        self.attach = Some(IntoPart::menu);
+    pub fn changed(mut self, changed: bool, reset: Message, words: &ResetWords) -> Self {
         self.reset = Some(Reset {
             changed,
             message: reset,
@@ -348,10 +333,10 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
         let label = Self::label(self.title, self.description, self.reset.as_ref(), kind);
         // The application's items, then the row's own as a group after them
         let own = self.reset.map(|reset| Menu::new().item(reset.item()));
-        let menu = match own {
-            Some(own) if self.menu.is_empty() => own,
-            Some(own) => self.menu.append(own),
-            None => self.menu,
+        let menu = match (self.menu, own) {
+            (Some(items), Some(own)) if !items.is_empty() => Some(items.append(own)),
+            (_, Some(own)) => Some(own),
+            (items, None) => items,
         };
         // The preview keeps its own width, whatever part it is: a text
         // that wraps would else be widened and squeezed with the label.
@@ -379,8 +364,8 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
             ]),
         );
         let row = own_root(of([Some(beside), under, Some(stacked)]), last);
-        match self.attach {
-            Some(attach) => attach(row, menu),
+        match menu {
+            Some(menu) => row.menu(menu),
             None => row,
         }
     }
@@ -461,7 +446,7 @@ pub struct SettingsSection<'a, Message> {
     items: Vec<Part<'a, Message>>,
 }
 
-impl<'a, Message: 'a> SettingsSection<'a, Message> {
+impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// A section named `id`, headed `heading`, with no items yet. The id
     /// is the section's name in the view: what a link goes to, and the
     /// first step of its items' name paths.
@@ -502,7 +487,7 @@ impl<'a, Message: 'a> SettingsSection<'a, Message> {
     }
 }
 
-impl<'a, Message: 'a> From<SettingsSection<'a, Message>> for Part<'a, Message> {
+impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Message> {
     fn from(section: SettingsSection<'a, Message>) -> Self {
         let heading = heading(section.heading);
         let parts = if section.items.is_empty() {
