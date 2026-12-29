@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A Settings page: its header, its search, its navigation and its sections,
+//! in the arrangement its room allows.
+//!
+//! **It is a view, and not a part.** Which of its stages is shown depends on
+//! the height of the room as well as its width: how much of the page can stay
+//! where it is while the settings scroll. A part that chooses its own
+//! arrangement goes by width alone ([`own_root`](crate::view::own_root)), and
+//! the stage list of a view goes by both ([`stages`]). So the page is the view
+//! of a window, or of a pane that stands beside others.
+//!
+//! **The stages**, each for a smaller room than the one before:
+//!
+//! 1. the navigation as a list at the side, and the cards in two columns;
+//! 2. the same, with the cards in one column;
+//! 3. the navigation above the cards, in a row that wraps;
+//! 4. the same, on one line that scrolls sideways;
+//! 5. everything in one scroller, the navigation wrapping again.
+//!
+//! In the first four only the cards scroll. Their widths are said once, here
+//! ([`measures`]), so a page changes its arrangement at one width in every
+//! application.
+//!
+//! **A search moves nothing.** The columns are as wide whatever is in them
+//! ([`ColumnWidth`]), and every section keeps its entry in the navigation: one
+//! that has nothing to show cannot be pressed, and says so in its tip. Where no
+//! section has anything, a line in the list's scroller says that. So the stage
+//! is the same one before and after.
+//!
+//! **Every part has one name in every stage**: the search box is `search/box`
+//! wherever it stands, and so keeps its caret from one stage to the next.
+
+use super::SettingsSection;
+use super::filter::Filter;
+use super::state::{Action, Done, State};
+use crate::spacing::Kind;
+use crate::view::{
+    ColumnWidth, Columns, Extent, Group, High, IntoPart, Label, List, Name, NavigationEntry,
+    PageHeader, Part, SearchBox, Switch, View, column, list, row, scroller, sideways, stages, wrap,
+};
+use std::rc::Rc;
+
+/// How wide the page's parts are.
+pub(crate) mod measures {
+    use crate::view::Measure;
+
+    /// The list of sections at the side.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub(crate) const SECTIONS: Measure = Measure::named("SECTIONS", 220.0);
+    /// The least width of each of two columns of cards.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub(crate) const CARD_COLUMN: Measure = Measure::named("CARD_COLUMN", 480.0);
+    /// The least width of one column of cards beside the list of sections.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub(crate) const CARD_BESIDE: Measure = Measure::named("CARD_BESIDE", 660.0);
+    /// The most a column of cards is given.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub(crate) const CARD: Measure = Measure::named("CARD", 720.0);
+}
+
+/// The least height the cards scroll in: a section's heading and its first row
+/// whole, where the row is one line. In a lower room the page scrolls whole.
+pub(crate) const CARDS_FLOOR: Extent<High> = Extent::lines(4);
+
+/// What the page says of itself, in the application's language.
+#[derive(Clone, Debug)]
+pub struct PageWords {
+    /// What the search box shows while it is empty: "Search settings"
+    pub search: String,
+    /// The words of the switch beside it: "Show changed only"
+    pub changed_only: String,
+    /// Why a section's entry cannot be pressed: "Nothing here matches"
+    pub nothing_here: String,
+    /// What is said where the filter leaves nothing at all: "No setting
+    /// matches"
+    pub nothing: String,
+}
+
+/// A Settings page. The application writes its sections and keeps the page's
+/// [`State`]; the page arranges them, filters them, marks what was searched for
+/// and shows which sections are being read.
+///
+/// It is given **every section, always**, each with at least one item: what a
+/// filter hides is the page's to say. An id is given once in the whole page, a
+/// setting's among the items and a section's among the sections, so a link
+/// needs no more than the setting's ([`State::open_at`]).
+///
+/// ```
+/// use household_widgets::settings::{
+///     Action, PageWords, SettingRow, SettingsPage, SettingsSection, State,
+/// };
+/// use household_widgets::view::{PageHeader, Switch, View};
+///
+/// struct App {
+///     settings: State,
+///     words: PageWords,
+///     bell: bool,
+/// }
+///
+/// #[derive(Clone)]
+/// enum Message {
+///     Settings(Action),
+///     Close,
+///     Bell(bool),
+/// }
+///
+/// impl App {
+///     fn settings(&self) -> View<'_, Message> {
+///         let bell = Switch::new(self.bell, Message::Bell(!self.bell));
+///         SettingsPage::new(&self.settings, Message::Settings, &self.words)
+///             .header(PageHeader::new("Settings").back(Message::Close, "Back"))
+///             .sections([SettingsSection::new("harbour", "Harbour")
+///                 .rows([("bell", SettingRow::new("Ring the bell at high tide", bell))])])
+///             .into()
+///     }
+/// }
+/// ```
+///
+/// The page's parts are `title`, `search` (in it `box`, `changed` and the
+/// application's `action`), and `settings`, which has the navigation,
+/// `sections`, and the cards, `cards`, in which the line that says that nothing
+/// matches is `nothing`. All are under `settings-view`.
+pub struct SettingsPage<'a, Message> {
+    state: &'a State,
+    send: Rc<dyn Fn(Action) -> Message + 'a>,
+    words: &'a PageWords,
+    header: Option<PageHeader<'a, Message>>,
+    action: Option<Part<'a, Message>>,
+    second_column: Option<Name>,
+    sections: Vec<SettingsSection<'a, Message>>,
+}
+
+impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
+    /// The page that `state` is the state of, which sends its [`Action`]s as
+    /// `send` makes them. It has no section yet.
+    pub fn new(
+        state: &'a State,
+        send: impl Fn(Action) -> Message + 'a,
+        words: &'a PageWords,
+    ) -> Self {
+        Self {
+            state,
+            send: Rc::new(send),
+            words,
+            header: None,
+            action: None,
+            second_column: None,
+            sections: Vec::new(),
+        }
+    }
+
+    /// With `header` over the page.
+    pub fn header(mut self, header: PageHeader<'a, Message>) -> Self {
+        self.header = Some(header);
+        self
+    }
+
+    /// With `part` after the search: something the application does with its
+    /// settings as a whole.
+    pub fn action(mut self, part: impl Into<Part<'a, Message>>) -> Self {
+        self.action = Some(part.into());
+        self
+    }
+
+    /// With the sections from the one of this id on in the second column, where
+    /// there is room for two. A page that is not told has one column in every
+    /// room.
+    pub fn second_column_from(mut self, id: impl Into<Name>) -> Self {
+        self.second_column = Some(id.into());
+        self
+    }
+
+    /// With these sections, in this order, after those it has.
+    pub fn sections(
+        mut self,
+        sections: impl IntoIterator<Item = SettingsSection<'a, Message>>,
+    ) -> Self {
+        self.sections.extend(sections);
+        self
+    }
+
+    /// The navigation's entry for `section`, which is as the filter left it.
+    fn entry(&self, section: &SettingsSection<'a, Message>) -> NavigationEntry<'a, Message> {
+        let words = section.heading.clone();
+        let entry = if section.shows_something() {
+            let read = Action(Done::ReadSection(section.id.clone()));
+            NavigationEntry::new(words, (self.send)(read))
+        } else {
+            NavigationEntry::disabled(words, self.words.nothing_here.as_str())
+        };
+        let entry = match &section.icon {
+            Some(icon) => entry.icon(icon.clone()),
+            None => entry,
+        };
+        entry.current(self.state.list.groups_in_view().contains(&section.id))
+    }
+
+    /// The search box, the switch that shows changed settings only, and the
+    /// application's own action: on one line, or on more where there is no
+    /// room.
+    fn search(&self, filter: &Filter) -> Part<'a, Message> {
+        let send = self.send.clone();
+        let search = SearchBox::new(
+            &self.state.search,
+            self.words.search.as_str(),
+            move |action| send(Action(Done::Search(action))),
+        );
+        let turn = Action(Done::ChangedOnly(!filter.changed_only));
+        let changed = row(
+            Kind::GroupRelated,
+            [
+                Label::new(self.words.changed_only.as_str())
+                    .one_line()
+                    .into(),
+                Switch::new(filter.changed_only, (self.send)(turn)).into(),
+            ],
+        );
+        let action = self.action.clone().map(|action| action.named("action"));
+        wrap(
+            Kind::GroupRelated,
+            [search.named("box"), changed.named("changed")]
+                .into_iter()
+                .chain(action),
+        )
+        .named("search")
+    }
+
+    /// The sections as the page's one list, a group each.
+    fn cards(
+        &self,
+        sections: impl IntoIterator<Item = SettingsSection<'a, Message>>,
+    ) -> List<'a, Message> {
+        let send = self.send.clone();
+        list(&self.state.list, move |action| {
+            send(Action(Done::List(action)))
+        })
+        .groups(sections.into_iter().map(Group::from))
+    }
+}
+
+impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, Message> {
+    fn from(mut page: SettingsPage<'a, Message>) -> Self {
+        let filter = page.state.filter();
+        let sections: Vec<_> = std::mem::take(&mut page.sections)
+            .into_iter()
+            .map(|section| {
+                section
+                    .filtered(&filter)
+                    .highlighted(page.state.opened_at.clone())
+            })
+            .collect();
+        let shows_nothing =
+            filter.is_taken_up() && !sections.iter().any(SettingsSection::shows_something);
+        let nothing =
+            shows_nothing.then(|| Label::new(page.words.nothing.as_str()).named("nothing"));
+        let entries: Vec<_> = sections.iter().map(|section| page.entry(section)).collect();
+        let cards = page.cards(sections);
+
+        // The navigation, in its three arrangements.
+        let in_a_row = || entries.iter().map(|entry| entry.clone().in_a_row().into());
+        let in_a_list = scroller(column(
+            Kind::RowList,
+            entries.iter().map(|entry| entry.clone().into()),
+        ))
+        .wide(measures::SECTIONS)
+        .named("sections");
+        let wrapped = wrap(Kind::RowList, in_a_row()).grows().named("sections");
+        let on_one_line = sideways(row(Kind::RowList, in_a_row())).named("sections");
+
+        // The cards. Where the filter leaves none, the line that says so stands
+        // under the columns, which are blank and as wide as before.
+        let or_nothing = |columns: Part<'a, Message>| match &nothing {
+            Some(nothing) => column(Kind::GroupSeparate, [columns, nothing.clone()]),
+            None => columns,
+        };
+        let scrolled = |columns: Columns| {
+            cards
+                .in_a_page(columns, or_nothing)
+                .ranges_from(CARDS_FLOOR)
+                .grows()
+                .named("cards")
+        };
+        let beside = ColumnWidth::between(measures::CARD_BESIDE, measures::CARD);
+        let under = ColumnWidth::up_to(measures::CARD);
+
+        // What is round them.
+        let header = page
+            .header
+            .take()
+            .map(|header| Part::from(header).named("title"));
+        let search = page.search(&filter);
+        let content = |settings: Part<'a, Message>| {
+            let above = header.clone().into_iter().chain([search.clone()]);
+            column(Kind::Page, above.chain([settings.named("settings")]))
+        };
+        let whole = |settings: Part<'a, Message>| content(settings).named("settings-view");
+        let at_the_side = |columns: Columns| {
+            whole(row(
+                Kind::GroupSeparate,
+                [in_a_list.clone(), scrolled(columns)],
+            ))
+        };
+        let above = |entries: Part<'a, Message>| {
+            whole(column(
+                Kind::GroupSeparate,
+                [entries, scrolled(under.into())],
+            ))
+        };
+        let two = page.second_column.take().map(|second| {
+            let width = ColumnWidth::between(measures::CARD_COLUMN, measures::CARD);
+            at_the_side(width.in_two(second))
+        });
+        stages(
+            two.into_iter().chain([
+                at_the_side(beside.into()),
+                above(wrapped.clone()),
+                above(on_one_line),
+            ]),
+            cards
+                .in_a_page(under, |columns| {
+                    let cards = column(Kind::GroupSeparate, [or_nothing(columns)]).named("cards");
+                    content(column(Kind::GroupSeparate, [wrapped.clone(), cards]))
+                })
+                .named("settings-view"),
+        )
+    }
+}
+
+impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>>
+    for cosmic::Element<'a, Message>
+{
+    fn from(page: SettingsPage<'a, Message>) -> Self {
+        View::from(page).into()
+    }
+}
+
+#[cfg(test)]
+#[path = "settings_page_tests.rs"]
+mod tests;

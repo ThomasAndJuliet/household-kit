@@ -1,0 +1,792 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The Settings page in a window, as an application shows it: mounted, given
+//! a person's events, and with what it sends taken in.
+
+use super::super::ResetWords;
+use super::*;
+use crate::settings::SettingRow;
+use crate::spacing::control_height;
+use crate::test_renderer::renderer;
+use crate::view::part_tests::{block, named};
+use crate::window::fixture::NoMenus;
+use crate::window::{UiEvent, WindowUi};
+use cosmic::iced::advanced::renderer::{self, Headless};
+use cosmic::iced::advanced::widget::operation::Scrollable;
+use cosmic::iced::advanced::widget::{Id, Operation};
+use cosmic::iced::keyboard::{self, key};
+use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+use cosmic::iced::{Event, Point, Rectangle, Size, Vector, mouse, window};
+use cosmic::{Element, Renderer, Theme, widget};
+use std::time::{Duration, Instant};
+
+#[path = "settings_page_bench.rs"]
+mod bench;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Message {
+    Settings(Action),
+    /// The switch of the setting of this id, or its Reset.
+    Turn(&'static str),
+    Close,
+}
+
+/// A section: its id, its heading, and each of its settings, with an id, a
+/// title and a description.
+type Written = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str, &'static str)],
+);
+
+/// The page's settings. Their ids say nothing that a search could find, so a
+/// setting that is found was found by its words.
+const PAGE: [Written; 5] = [
+    (
+        "s1",
+        "Tides",
+        &[
+            ("a1", "Chart", "Where the water stands at noon."),
+            ("a2", "High water", "Ring a bell when it turns."),
+            ("a3", "Low water", ""),
+            ("a4", "Moon", "Draw it beside the chart."),
+        ],
+    ),
+    (
+        "s2",
+        "Harbour",
+        &[
+            ("b1", "Fog bell", "Ring it in a dark fog."),
+            ("b2", "Gate", "Close it at dusk."),
+            ("b3", "Lamp", ""),
+        ],
+    ),
+    (
+        "s3",
+        "Woods",
+        &[
+            ("c1", "Pine", "The dark one on the hill."),
+            ("c2", "Elm", "The tall one by the gate."),
+            ("c3", "Willow", ""),
+            ("c4", "Cedar", ""),
+        ],
+    ),
+    (
+        "s4",
+        "Paths",
+        &[
+            ("d1", "Stones", "Count them on the way."),
+            ("d2", "Bridges", ""),
+            ("d3", "Signs", "Paint them in spring."),
+        ],
+    ),
+    ("s5", "Stores", &[("e1", "Rope", "")]),
+];
+
+/// The section the second column begins at.
+const SECOND: &str = "s3";
+
+/// An application with a Settings page, for a window to show.
+trait Application {
+    fn view(&self) -> View<'_, Message>;
+    fn update(&mut self, message: Message);
+}
+
+/// The application of these tests.
+struct App {
+    state: State,
+    words: PageWords,
+    reset: ResetWords,
+    /// The settings that are on, which is not their default.
+    on: Vec<&'static str>,
+}
+
+impl App {
+    fn new() -> Self {
+        Self {
+            state: State::new(),
+            words: PageWords {
+                search: "Search settings".to_owned(),
+                changed_only: "Show changed only".to_owned(),
+                nothing_here: "Nothing here matches".to_owned(),
+                nothing: "No setting matches".to_owned(),
+            },
+            reset: ResetWords {
+                reset: "Reset to default".to_owned(),
+                at_default: "It is at its default".to_owned(),
+                changed: "Changed from its default".to_owned(),
+            },
+            on: Vec::new(),
+        }
+    }
+}
+
+impl Application for App {
+    /// The page. Its last section has two items that are no rows: the first is
+    /// found by "ledger", and the other by the section's heading alone.
+    fn view(&self) -> View<'_, Message> {
+        let row = |(id, title, description): (&'static str, &'static str, &'static str)| {
+            let on = self.on.contains(&id);
+            let row = SettingRow::new(title, Switch::new(on, Message::Turn(id)))
+                .description(description)
+                .changed(on, Message::Turn(id), &self.reset);
+            (id, row)
+        };
+        let sections = PAGE.map(|(id, heading, rows)| {
+            let section = SettingsSection::new(id, heading).rows(rows.iter().copied().map(row));
+            if id == "s5" {
+                section.part("e2", ["Ledger"], block(80.0, 20.0)).part(
+                    "e3",
+                    [] as [&str; 0],
+                    block(80.0, 20.0),
+                )
+            } else {
+                section
+            }
+        });
+        SettingsPage::new(&self.state, Message::Settings, &self.words)
+            .header(PageHeader::new("Settings").back(Message::Close, "Back"))
+            .second_column_from(SECOND)
+            .sections(sections)
+            .into()
+    }
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::Settings(action) => self.state.update(action),
+            Message::Turn(id) if self.on.contains(&id) => self.on.retain(|on| *on != id),
+            Message::Turn(id) => self.on.push(id),
+            Message::Close => {}
+        }
+    }
+}
+
+/// A room for each stage, in all of which the settings are higher than what
+/// they scroll in.
+const ROOMS: [Size; 5] = [
+    Size::new(1400.0, 420.0),
+    Size::new(1000.0, 420.0),
+    Size::new(700.0, 420.0),
+    Size::new(360.0, 320.0),
+    Size::new(360.0, 180.0),
+];
+
+type Event_ = UiEvent<NoMenus, Message>;
+type Ui<'a> = UserInterface<'a, Event_, Theme, Renderer>;
+
+/// The application in a window: the page is the whole of it, or a dialog over
+/// something else, as large as the window.
+struct Window<A = App> {
+    app: A,
+    room: Size,
+    in_a_dialog: bool,
+    owner: WindowUi<NoMenus>,
+    renderer: Renderer,
+    cache: Option<Cache>,
+    pointer: mouse::Cursor,
+    /// Everything the page sent.
+    sent: Vec<Message>,
+    /// How long the last view took to make, and then to be laid out.
+    took: [Duration; 2],
+}
+
+impl<A: Application> Window<A> {
+    fn new(app: A, room: Size) -> Self {
+        let mut window = Self::unshown(app, room);
+        window.frame();
+        window
+    }
+
+    /// A window that nothing was shown in yet.
+    fn unshown(app: A, room: Size) -> Self {
+        Self {
+            app,
+            room,
+            in_a_dialog: false,
+            owner: WindowUi::new(crate::window::fixture::icon),
+            renderer: renderer(),
+            cache: None,
+            pointer: mouse::Cursor::Unavailable,
+            sent: Vec::new(),
+            took: [Duration::ZERO; 2],
+        }
+    }
+
+    /// The page built anew over what the last build kept, for `run`; and then
+    /// the application is given what was sent.
+    fn with_ui<T>(
+        &mut self,
+        run: impl FnOnce(&mut Ui<'_>, &mut Renderer, mouse::Cursor, &mut Vec<Event_>) -> T,
+    ) -> T {
+        let mut sent = Vec::new();
+        let out = {
+            let started = Instant::now();
+            let mut view: Element<'_, Message> = self.app.view().into();
+            let made = started.elapsed();
+            if self.in_a_dialog {
+                let dialog = widget::container(view)
+                    .width(self.room.width)
+                    .height(self.room.height);
+                let under = widget::space()
+                    .width(cosmic::iced::Length::Fill)
+                    .height(cosmic::iced::Length::Fill);
+                view = widget::popover(under)
+                    .modal(true)
+                    .position(widget::popover::Position::Point(Point::ORIGIN))
+                    .popup(dialog)
+                    .into();
+            }
+            let root = self.owner.mount(view, Vec::new(), |message| message);
+            let cache = self.cache.take().unwrap_or_default();
+            let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
+            self.took = [made, started.elapsed() - made];
+            let out = run(&mut ui, &mut self.renderer, self.pointer, &mut sent);
+            self.cache = Some(ui.into_cache());
+            out
+        };
+        for event in sent {
+            match event {
+                UiEvent::Internal(action) => self.owner.apply(action),
+                UiEvent::Application(message) => {
+                    self.sent.push(message.clone());
+                    self.app.update(message);
+                }
+            }
+        }
+        out
+    }
+
+    fn send(&mut self, event: Event) {
+        self.with_ui(|ui, renderer, pointer, sent| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let _ = ui.update(&[event], pointer, renderer, clipboard, sent);
+        });
+    }
+
+    /// A few frames: enough for what a frame says of the page to be shown.
+    fn frame(&mut self) {
+        for _ in 0..3 {
+            let drawn = window::Event::RedrawRequested(Instant::now());
+            self.send(Event::Window(drawn));
+        }
+    }
+
+    fn resize(&mut self, room: Size) {
+        self.room = room;
+        self.frame();
+    }
+
+    /// Press the left button in the middle of the part at `path`.
+    fn press(&mut self, path: &str) {
+        let at = self.seen(path).center();
+        self.press_at(at);
+    }
+
+    /// Where the entry of the section at this place is, in the list at the
+    /// side: a point at its left end. The entries have no names of their own.
+    fn entry(&mut self, section: usize) -> Point {
+        let entries = self.seen("settings-view/settings/sections");
+        let entry = control_height() + Kind::RowList.gap();
+        Point::new(
+            entries.x + 8.0,
+            entries.y + entry * section as f32 + control_height() / 2.0,
+        )
+    }
+
+    fn press_entry(&mut self, section: usize) {
+        let at = self.entry(section);
+        self.press_at(at);
+    }
+
+    fn press_at(&mut self, at: Point) {
+        self.pointer = mouse::Cursor::Available(at);
+        for event in [
+            mouse::Event::CursorMoved { position: at },
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            self.send(Event::Mouse(event));
+        }
+        self.frame();
+    }
+
+    /// Turn the wheel over the settings, so that they go up by `by`.
+    fn wheel(&mut self, by: f32) {
+        let cards = "settings-view/settings/cards";
+        let cards = if self.boxes().iter().any(|(path, _)| path == cards) {
+            self.seen(cards)
+        } else {
+            Rectangle::with_size(self.room)
+        };
+        self.pointer = mouse::Cursor::Available(Point::new(
+            cards.center_x(),
+            cards.center_y().min(self.room.height - 10.0),
+        ));
+        self.send(Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -by },
+        }));
+        self.frame();
+    }
+
+    fn key(&mut self, key: keyboard::Key, text: Option<&'static str>) {
+        self.send(Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            modifiers: keyboard::Modifiers::default(),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            text: text.map(Into::into),
+            repeat: false,
+        }));
+        self.frame();
+    }
+
+    /// Type `letters` in what has the focus.
+    fn type_in(&mut self, letters: &'static str) {
+        for at in 0..letters.len() {
+            let letter = &letters[at..=at];
+            self.key(keyboard::Key::Character(letter.into()), Some(letter));
+        }
+    }
+
+    fn stage(&self) -> Option<usize> {
+        self.app.view().shown(&self.renderer, self.room).stage()
+    }
+
+    /// Turn "Show changed only" on or off.
+    fn changed_only(&mut self) {
+        let all = self.seen("settings-view/search/changed");
+        // The switch is after its words
+        self.press_at(Point::new(all.x + all.width - 10.0, all.center_y()));
+    }
+
+    /// Every named part's box, before anything is scrolled.
+    fn boxes(&self) -> Vec<(String, Rectangle)> {
+        self.app.view().shown(&self.renderer, self.room).boxes()
+    }
+
+    /// The ids of the items that are shown, in their order.
+    fn items(&self) -> Vec<String> {
+        let item = |(path, _): (String, Rectangle)| {
+            let (_, item) = path.split_once("/card/")?;
+            (!item.contains('/')).then(|| item.to_owned())
+        };
+        self.boxes().into_iter().filter_map(item).collect()
+    }
+
+    /// How far down the page's list is scrolled. Its scroller comes after
+    /// every other.
+    fn scrolled(&mut self) -> f32 {
+        #[derive(Default)]
+        struct Last(f32);
+        impl Operation for Last {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn scrollable(
+                &mut self,
+                _: Option<&Id>,
+                _: Rectangle,
+                _: Rectangle,
+                at: Vector,
+                _: &mut dyn Scrollable,
+            ) {
+                self.0 = at.y;
+            }
+        }
+        let mut last = Last::default();
+        self.with_ui(|ui, renderer, _, _| ui.operate(renderer, &mut last));
+        last.0
+    }
+
+    /// Where the part at `path` is seen now.
+    fn seen(&mut self, path: &str) -> Rectangle {
+        let bounds = named(&self.boxes(), path);
+        let in_the_list =
+            path.contains("/cards/") || self.stage() == Some(4) && path != "settings-view";
+        if in_the_list {
+            bounds - Vector::new(0.0, self.scrolled())
+        } else {
+            bounds
+        }
+    }
+
+    /// Where the item or section `id` is seen now, down from the top of what
+    /// the list scrolls in.
+    fn down(&mut self, id: &str) -> f32 {
+        let ends = format!("/{id}");
+        let paths = self.boxes().into_iter().map(|(path, _)| path);
+        let path = paths.rev().find(|path| path.ends_with(&ends));
+        let path = path.unwrap_or_else(|| panic!("{id} is shown"));
+        let scroller = match self.stage() {
+            Some(4) => "settings-view",
+            _ => "settings-view/settings/cards",
+        };
+        let top = named(&self.boxes(), scroller).y;
+        self.seen(&path).y - top
+    }
+
+    /// The colour the window has at `at`.
+    fn colour(&mut self, at: Point) -> [u8; 4] {
+        self.pointer = mouse::Cursor::Unavailable;
+        self.frame();
+        let room = self.room;
+        let drawn = self.with_ui(|ui, renderer, pointer, _| {
+            let theme = Theme::light();
+            let colour = theme.cosmic().on_bg_color().into();
+            let style = renderer::Style {
+                icon_color: colour,
+                text_color: colour,
+                scale_factor: 1.0,
+            };
+            ui.draw(renderer, &theme, &style, pointer);
+            let size = Size::new(room.width as u32, room.height as u32);
+            renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
+        });
+        let first = (at.y as usize * room.width as usize + at.x as usize) * 4;
+        std::array::from_fn(|channel| drawn[first + channel])
+    }
+}
+
+impl Window {
+    /// Search for `letters`, in place of what was searched for.
+    fn search(&mut self, letters: &'static str) {
+        self.app.state.search = Default::default();
+        self.press("settings-view/search/box");
+        self.type_in(letters);
+        assert_eq!(self.app.state.search.value(), letters);
+    }
+
+    /// Whether the item `id` is drawn otherwise than it is with no highlight on
+    /// the page, in the room at its left.
+    fn highlights(&mut self, id: &str) -> bool {
+        let ends = format!("/card/{id}");
+        let mut paths = self.boxes().into_iter().map(|(path, _)| path);
+        let path = paths.find(|path| path.ends_with(&ends));
+        let item = self.seen(&path.expect("the item is shown"));
+        let at = Point::new(item.x + 8.0, item.y + 20.0);
+        let now = self.colour(at);
+        let opened_at = self.app.state.opened_at.take();
+        let without = self.colour(at);
+        self.app.state.opened_at = opened_at;
+        now != without
+    }
+
+    /// The sections whose entries say that they are being read.
+    fn read(&self) -> Vec<&str> {
+        let read = self.app.state.list.groups_in_view();
+        read.iter().map(Name::as_str).collect()
+    }
+}
+
+/// Every id of the page's items, in their order.
+fn every_item() -> Vec<&'static str> {
+    let rows = PAGE.iter().flat_map(|(_, _, rows)| rows.iter());
+    rows.map(|(id, _, _)| *id).chain(["e2", "e3"]).collect()
+}
+
+// Each room shows its stage, whatever is filtered, with none of the mistakes a
+// view can hold quietly.
+#[test]
+fn each_room_has_its_stage_whatever_the_filter_leaves() {
+    for (stage, room) in ROOMS.into_iter().enumerate() {
+        let mut window = Window::new(App::new(), room);
+        let is_sound = |window: &Window, what: &str| {
+            assert_eq!(window.stage(), Some(stage), "{room:?}, {what}");
+            let problems = window.app.view().problems(&window.renderer, room);
+            assert_eq!(problems, [], "{room:?}, {what}");
+        };
+        is_sound(&window, "no filter");
+        for letters in ["gate", "zebra"] {
+            window.search(letters);
+            is_sound(&window, letters);
+        }
+        window.app.state = State::new();
+        window.changed_only();
+        is_sound(&window, "changed only");
+    }
+}
+
+// A row is found by its title, its description and its section's heading, and
+// by two words that are in two of them. An item that is no row is found by the
+// words it was given and the heading. In every stage.
+#[test]
+fn a_search_finds_a_row_by_title_description_and_heading() {
+    for room in ROOMS {
+        let mut window = Window::new(App::new(), room);
+        assert_eq!(window.items(), every_item(), "{room:?}");
+        for (letters, found) in [
+            ("cedar", &["c4"][..]),
+            ("PAINT", &["d3"]),
+            ("harbour", &["b1", "b2", "b3"]),
+            // A title and a description, in two sections
+            ("gate", &["b2", "c2"]),
+            // A heading and a description, a title and a description
+            ("dark woods", &["c1"]),
+            ("fog dark", &["b1"]),
+            ("dark tides", &[]),
+            ("ledger", &["e2"]),
+            ("stores", &["e1", "e2", "e3"]),
+        ] {
+            window.search(letters);
+            assert_eq!(window.items(), found, "{letters} in {room:?}");
+        }
+    }
+}
+
+// Only what is not at its default: a part that is no row is no setting. It is
+// one filter with the search. A setting that is put back goes at once.
+#[test]
+fn only_changed_settings_are_shown_when_that_is_asked() {
+    for room in ROOMS {
+        let mut app = App::new();
+        app.on = vec!["a2", "b1", "c1"];
+        let mut window = Window::new(app, room);
+        window.changed_only();
+        assert_eq!(window.items(), ["a2", "b1", "c1"], "{room:?}");
+        window.search("dark");
+        assert_eq!(window.items(), ["b1", "c1"], "{room:?}");
+        window.app.update(Message::Turn("b1"));
+        assert_eq!(window.items(), ["c1"], "{room:?}");
+        window.app.state.search = Default::default();
+        window.frame();
+        window.changed_only();
+        assert_eq!(window.items(), every_item(), "{room:?}");
+    }
+}
+
+// Where nothing matches a line says so, under columns that are where they were
+// and as wide.
+#[test]
+fn nothing_matching_is_said_and_moves_nothing() {
+    for room in ROOMS {
+        let mut window = Window::new(App::new(), room);
+        let kept = |window: &Window| -> Vec<(String, Rectangle)> {
+            let mut kept = window.boxes();
+            kept.retain(|(path, _)| {
+                !path.contains("/cards/") && !path.starts_with("settings-view/settings")
+            });
+            kept
+        };
+        let columns = |window: &Window| -> Vec<(f32, f32)> {
+            let boxes = window.boxes();
+            let column = |(path, bounds): &(String, Rectangle)| {
+                let name = path.rsplit('/').next()?;
+                name.starts_with("column-")
+                    .then_some((bounds.x, bounds.width))
+            };
+            boxes.iter().filter_map(column).collect()
+        };
+        let says_so = |window: &Window| {
+            let boxes = window.boxes();
+            boxes.iter().any(|(path, _)| path.ends_with("/nothing"))
+        };
+        let (before, wide) = (kept(&window), columns(&window));
+        assert!(!wide.is_empty());
+        assert!(!says_so(&window));
+        window.search("zebra");
+        assert_eq!(window.items(), [] as [&str; 0]);
+        assert!(says_so(&window), "{room:?}");
+        assert_eq!(kept(&window), before, "{room:?}");
+        assert_eq!(columns(&window), wide, "{room:?}");
+        // Something matches again
+        window.search("gate");
+        assert!(!says_so(&window), "{room:?}");
+        assert_eq!(columns(&window), wide, "{room:?}");
+    }
+}
+
+// A letter goes where the caret is, in every stage, while the settings round
+// the box come and go because of the letters.
+#[test]
+fn the_search_box_keeps_its_caret_and_its_text_in_every_stage() {
+    let mut window = Window::new(App::new(), ROOMS[0]);
+    window.press("settings-view/search/box");
+    window.type_in("gte");
+    window.key(keyboard::Key::Named(key::Named::ArrowLeft), None);
+    window.key(keyboard::Key::Named(key::Named::ArrowLeft), None);
+    window.type_in("a");
+    assert_eq!(window.app.state.search.value(), "gate");
+    assert_eq!(window.items(), ["b2", "c2"]);
+    let mut typed = "gate".to_owned();
+    for (at, room) in [(1, "x"), (2, "y"), (3, "z"), (4, "v"), (0, "w")] {
+        window.resize(ROOMS[at]);
+        assert_eq!(window.stage(), Some(at));
+        window.type_in(room);
+        let caret = typed.len() - 2;
+        typed.insert_str(caret, room);
+        assert_eq!(window.app.state.search.value(), typed, "stage {at}");
+    }
+}
+
+// The entry that was pressed is the one being read, though the list may end too
+// soon for its section to come to the top, until the reader moves away.
+#[test]
+fn an_entry_pressed_is_current_until_the_reader_moves_away() {
+    let mut window = Window::new(App::new(), ROOMS[1]);
+    assert_eq!(window.read(), ["s1"]);
+    window.press_entry(2);
+    assert_eq!(window.read(), ["s3"]);
+    assert!(window.down("s3").abs() < 1.0);
+    // The last section: its card ends the list.
+    window.press_entry(4);
+    assert_eq!(window.read(), ["s5"]);
+    let entries = [0, 1, 2, 3, 4].map(|section| window.entry(section));
+    let drawn = entries.map(|at| window.colour(at));
+    let current = drawn.map(|colour| colour != drawn[0]);
+    assert_eq!(current, [false, false, false, false, true], "{drawn:?}");
+    assert!(window.down("s5") > 40.0, "it cannot come to the top");
+    window.frame();
+    assert_eq!(window.read(), ["s5"]);
+    window.wheel(-60.0);
+    assert_ne!(window.read(), ["s5"], "the reader moved away");
+    window.wheel(-4000.0);
+    assert_eq!(window.read(), ["s1"]);
+}
+
+// Every section has its entry whatever the filter leaves, so the row of them
+// wraps as it did. One with nothing to show cannot be pressed, and one that has
+// something can.
+#[test]
+fn an_entry_whose_section_shows_nothing_cannot_be_pressed() {
+    // Narrow enough for the entries to be two lines
+    let mut window = Window::new(App::new(), Size::new(300.0, 420.0));
+    assert_eq!(window.stage(), Some(2));
+    let entries = window.seen("settings-view/settings/sections");
+    assert!(entries.height > control_height());
+    for letters in ["gate", "zebra"] {
+        window.search(letters);
+        let now = window.seen("settings-view/settings/sections");
+        assert_eq!(now, entries, "{letters}");
+    }
+    let mut window = Window::new(App::new(), ROOMS[1]);
+    window.search("harbour");
+    for (section, id) in [(0, None), (1, Some("s2")), (4, None)] {
+        window.sent.clear();
+        window.press_entry(section);
+        let read: Vec<_> = (window.sent.iter())
+            .filter_map(|message| match message {
+                Message::Settings(Action(Done::ReadSection(id))) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read, Vec::from_iter(id), "the entry of {section}");
+    }
+}
+
+// The words that find a setting are the ones marked in it and in its heading.
+#[test]
+fn what_is_marked_is_what_was_searched_for() {
+    let mut state = State::new();
+    state.update(Action(Done::Search(edited("dark tides"))));
+    let row = SettingRow::new("Chart", Switch::new(false, Message::Close));
+    let section = SettingsSection::new("s1", "Tides").rows([("a1", row)]);
+    let section = section.filtered(&state.filter());
+    let words = crate::view::SearchWords::typed("dark tides");
+    assert_eq!(section.words, words);
+    let marked = section.items.iter().map(|item| match &item.holds {
+        crate::settings::Holds::Row(row) => row.words.clone(),
+        crate::settings::Holds::Other { .. } => Default::default(),
+    });
+    assert_eq!(marked.collect::<Vec<_>>(), [words]);
+}
+
+// A link goes to a setting before the page was ever shown: it is at the top,
+// highlighted, and no filter hides it. In every stage.
+#[test]
+fn a_link_opened_before_the_page_was_shown_goes_to_its_setting() {
+    for room in ROOMS {
+        let mut app = App::new();
+        app.state.changed_only = true;
+        app.state.open_at("b2");
+        let mut window = Window::new(app, room);
+        assert_eq!(window.items(), every_item(), "{room:?}");
+        assert!(window.down("b2").abs() < 1.0, "{room:?}");
+        assert!(window.highlights("b2"), "{room:?}");
+        // And one to a section, which highlights nothing.
+        window.app.state.open_section("s1");
+        window.frame();
+        window.app.state.open_section("s2");
+        window.frame();
+        assert!(window.down("s2").abs() < 1.0, "{room:?}");
+        assert_eq!(window.app.state.opened_at, None, "{room:?}");
+    }
+}
+
+// Results are read from the first, and nothing in them is highlighted; to let
+// the filter go leaves the reader where they are.
+#[test]
+fn a_filter_goes_to_the_top_and_lets_go_of_the_highlight() {
+    for room in ROOMS {
+        for by_search in [true, false] {
+            let mut app = App::new();
+            app.on = every_item();
+            app.state.open_at("b2");
+            let mut window = Window::new(app, room);
+            assert!(window.scrolled() > 0.0);
+            if by_search {
+                // Said to the state, as the box is out of sight in the last
+                // stage. Spaces are no words, and change nothing.
+                window.app.state.update(Action(Done::Search(edited("  "))));
+                assert!(window.app.state.opened_at.is_some());
+                window.app.state.update(Action(Done::Search(edited("r"))));
+            } else {
+                window.app.state.update(Action(Done::ChangedOnly(true)));
+            }
+            window.frame();
+            assert_eq!(window.scrolled(), 0.0, "{room:?}");
+            assert_eq!(window.app.state.opened_at, None);
+            // The reader goes on to a row, and lets the filter go.
+            window.wheel(150.0);
+            let first = |window: &mut Window| {
+                let items = window.items();
+                let mut downs = items.into_iter().map(|id| (window.down(&id), id));
+                downs.find(|(down, _)| *down >= 0.0).expect("a row is seen")
+            };
+            let before = first(&mut window);
+            if by_search {
+                window.app.state.update(Action(Done::Search(edited(""))));
+            } else {
+                window.app.state.update(Action(Done::ChangedOnly(false)));
+            }
+            window.frame();
+            let after = window.down(&before.1);
+            assert!(
+                (after - before.0).abs() < 1.0,
+                "{room:?}: {before:?} {after}"
+            );
+        }
+    }
+}
+
+/// The search box is told that it holds `value` now.
+fn edited(value: &str) -> crate::short_text_box::Action {
+    use crate::short_text_box::{By, Edit, Span};
+    crate::short_text_box::Action::Edit(Edit {
+        value: value.to_owned(),
+        before: Span::default(),
+        after: Span::default(),
+        by: By::Other,
+        hidden: false,
+    })
+}
+
+// In a dialog the page is what it is in a window.
+#[test]
+fn the_page_in_a_dialog_is_the_page() {
+    let mut app = App::new();
+    app.state.open_at("c2");
+    let mut window = Window::new(app, ROOMS[1]);
+    window.in_a_dialog = true;
+    window.frame();
+    assert!(window.down("c2").abs() < 1.0);
+    window.search("gate");
+    assert_eq!(window.items(), ["b2", "c2"]);
+    assert_eq!(window.scrolled(), 0.0);
+    window.app.state = State::new();
+    window.frame();
+    window.press_entry(4);
+    assert_eq!(window.read(), ["s5"]);
+    window.changed_only();
+    assert_eq!(window.items(), [] as [&str; 0]);
+}

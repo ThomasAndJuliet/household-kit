@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The Settings components: a setting's row and a section of settings, as
-//! parts of a view (`view`).
+//! parts of a view (`view`), and the page of them ([`SettingsPage`]).
 //!
 //! A Settings page is sections, each a heading over a card, and a card is
 //! items one under another with a line between them. Most items are a
@@ -37,12 +37,12 @@
 //! is given ([`SettingRow`]).
 //!
 //! **Names.** A section is named by its id, its card is `card`, and each
-//! item is named by its setting, with the name the application gives with
-//! it: `appearance/card/theme`. A name is what a link goes to and what a
-//! specification calls the part. An item's name is also what keeps its
+//! item is named by its setting, with the id the application gives with
+//! it: `appearance/card/theme`. An id is what a link goes to and what a
+//! specification calls the part. It is also what keeps an item's
 //! state: a card's items come and go (a filter hides a row, a provider is
 //! added), and an item keeps what is in it, the text being typed or an
-//! open dropdown, because it is matched by its name among the card's
+//! open dropdown, because it is matched by its id among the card's
 //! items and not by its place. That is true of every item, a row or not.
 //!
 //! **What a row says beside its setting.** A setting that is not at its
@@ -55,11 +55,9 @@
 //! [`SettingsSection::marking`]), and the item a link went to is highlighted
 //! by its card ([`SettingsSection::highlighted`]). Neither moves anything.
 //!
-//! **Not here yet.** The link to the household's shared value,
-//! what a filter reads of an item, a section's icon for the navigation,
-//! and the page, which puts the header, the search and the navigation
-//! (`view::PageHeader`, `view::SearchBox`, `view::NavigationEntry`) round
-//! the sections.
+//! On a page both are the page's to say, for every section.
+//!
+//! **Not here yet.** The link to the household's shared value.
 
 use crate::spacing::Kind;
 use crate::view::{
@@ -71,14 +69,12 @@ use cosmic::{Element, widget};
 use std::borrow::Cow;
 
 #[path = "settings_filter.rs"]
-#[expect(dead_code, reason = "the page, which comes next, filters its sections")]
 mod filter;
+#[path = "settings_page.rs"]
+pub(crate) mod page;
 #[path = "settings_state.rs"]
-#[expect(
-    dead_code,
-    reason = "the page, which comes next, sends what is done on it"
-)]
 mod state;
+pub use page::{PageWords, SettingsPage};
 pub use state::{Action, State};
 
 /// How large the dot of a changed setting is, as the specification draws it
@@ -489,7 +485,6 @@ enum Holds<'a, Message> {
     Row(Box<SettingRow<'a, Message>>),
     /// Any other part, and the words it is found by.
     Other {
-        #[expect(dead_code, reason = "the page's filter, which comes next, reads it")]
         found_by: Vec<Cow<'a, str>>,
         part: Box<Part<'a, Message>>,
     },
