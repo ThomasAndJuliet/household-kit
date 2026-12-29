@@ -286,7 +286,7 @@ fn a_rows_control_is_called_by_its_title() {
         assert_eq!(paper.label(), Some("Paper of the sheets"));
         assert_eq!(paper.value(), Some("Lined"));
         assert_eq!(of(Role::Button).label(), Some("Show details"));
-        // The chevron is no control.
-        assert_eq!(of(Role::Image).label(), None);
+        // The chevron is a picture of what the button says, and is not told.
+        assert!(told.iter().all(|node| node.role() != Role::Image));
     }
 }
