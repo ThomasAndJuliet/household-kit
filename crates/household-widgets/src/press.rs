@@ -62,7 +62,11 @@
 //!   there. The key that pressed it may still be held down, so Space and
 //!   Enter are its own as long as it has the focus.
 //! - *A disabled control without the focus is handed to no focus operation*,
-//!   so one that looks for it by its `Id` does not find it either.
+//!   so one that looks for it by its `Id` does not find it either. The
+//!   exception is a control that a person comes to by the arrows, among others
+//!   of its kind, and that says there why it cannot be had: a menu's row, a
+//!   choice. It is a stop always, and with the focus it takes Space and Enter
+//!   and does nothing, as any disabled control does.
 //! - *A control that is disabled forgets its press* ([`let_go`](Press::let_go)),
 //!   which would count when it is enabled again.
 //!
@@ -184,8 +188,8 @@ impl Press {
     }
 
     /// Hands `operation` the keyboard's focus of the control `id`, whose box
-    /// is `bounds`, where the control is a `stop`: while it is enabled, or
-    /// has the focus already
+    /// is `bounds`, where the control is a `stop`: while it is enabled, or is
+    /// one that is a stop always; or where it has the focus already
     pub(crate) fn operate(
         &mut self,
         stop: bool,

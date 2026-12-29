@@ -518,6 +518,43 @@ fn what_acts_at_once_is_pressed_by_a_key_as_a_button_is() {
     }
 }
 
+/// A row of the test's own that is a stop always, [`WIDE`] by 32
+fn choice(name: &'static str, enabled: bool) -> Element<'static, Flip> {
+    let words = widget::text("Reeds").into();
+    let look = |state, theme: &Theme| crate::button::paint(LOOK, false, None, state, theme);
+    Pressable::new(words, look)
+        .width(Length::Fixed(WIDE))
+        .height(Length::Fixed(32.0))
+        .on_press_maybe(enabled.then_some((name, true)))
+        .always_a_stop()
+        .into()
+}
+
+/// What is a stop always is one though it is disabled: it has the focus and
+/// the outline, takes Space and Enter and does nothing, and a press on it does
+/// nothing and drops the focus. Tab goes on from it as from any other
+#[test]
+fn what_is_a_stop_always_is_one_though_disabled() {
+    let mut window = Window::new(|| row(vec![choice("reed", false), choice("sedge", true)]));
+    window.move_to(AWAY);
+    let rest = window.draw();
+    window.tab();
+    assert_eq!(window.focused(), [true, false]);
+    window.move_to(AWAY);
+    assert!(window.draw().rgba != rest.rgba, "the outline");
+    for named in [space(), enter()] {
+        for repeat in [false, true] {
+            let heard = window.send(key(named.clone(), alone(), repeat));
+            assert!(heard.messages.is_empty() && heard.captured);
+        }
+    }
+    window.tab();
+    assert_eq!(window.focused(), [false, true]);
+    assert_eq!(enter_alone(&mut window).messages, [("sedge", true)]);
+    assert_eq!(click(&mut window, on(0)), []);
+    assert_eq!(window.focused(), [false, false]);
+}
+
 /// A button whose content is a button: what the content takes does not press
 /// the one round it, and Tab goes to the outer one and then to its content
 #[test]

@@ -23,7 +23,9 @@
 //! open, which the window tells it ([`MenuOpen`]).
 //!
 //! Without a message it is **disabled**: it is drawn so, and nothing acts on
-//! it.
+//! it. A disabled button is no stop for the keyboard. What a person comes to by
+//! the arrows, among others of its kind, is one all the same, and says there
+//! why it cannot be had ([`always_a_stop`](Pressable::always_a_stop)).
 //!
 //! # Events
 //!
@@ -190,6 +192,8 @@ pub(crate) struct Pressable<'a, M> {
     on_down: Option<M>,
     /// The pointer's going down is the press, and publishes the message
     at_once: bool,
+    /// The focus can come to it though it is disabled
+    always_a_stop: bool,
     /// Asked at each event and each frame: while it says no, the button is
     /// disabled
     offered: Option<Box<dyn Fn() -> bool + 'a>>,
@@ -213,6 +217,7 @@ impl<'a, M> Pressable<'a, M> {
             message: None,
             on_down: None,
             at_once: false,
+            always_a_stop: false,
             offered: None,
             padding: Padding::ZERO,
             width: Length::Shrink,
@@ -248,6 +253,18 @@ impl<'a, M> Pressable<'a, M> {
     )]
     pub(crate) fn at_once(mut self) -> Self {
         self.at_once = true;
+        self
+    }
+
+    /// The focus can come to it though it is disabled: a menu's row or a choice,
+    /// which a person comes to by the arrows and which says why it cannot be
+    /// had. It has the outline then, and a key does nothing
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the menus' rows and the choices, next")
+    )]
+    pub(crate) fn always_a_stop(mut self) -> Self {
+        self.always_a_stop = true;
         self
     }
 
@@ -467,7 +484,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let kept = tree.state.downcast_mut::<Kept>();
         let bounds = layout.bounds();
         operation.custom(Some(&self.id), bounds, &mut kept.menu);
-        let stop = self.is_enabled() || kept.menu.0 == Some(true);
+        let stop = self.is_enabled() || self.always_a_stop || kept.menu.0 == Some(true);
         kept.press.operate(stop, &self.id, bounds, operation);
         if let Some(inside) = content_in(layout) {
             operation.traverse(&mut |operation| {
