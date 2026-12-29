@@ -59,13 +59,6 @@ struct State {
     redraw: bool,
 }
 
-#[cfg(test)]
-pub(super) fn keyboard_target_visible(state: &dyn std::any::Any) -> Option<bool> {
-    state
-        .downcast_ref::<State>()
-        .map(|state| state.focused && state.keyboard_target)
-}
-
 /// Set target presentation separately from native focus. Hosts invoke this
 /// after deliberate keyboard navigation; structural focus restoration does
 /// not manufacture a keyboard target, and pointer presses clear it.

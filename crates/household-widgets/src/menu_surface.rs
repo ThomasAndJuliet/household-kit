@@ -7,10 +7,11 @@ use crate::layout::{
     PresentationRequest, Side, Stage,
 };
 use crate::menu::{FindIcon, Menu, MenuMark, Row, RowTone};
-use crate::menu_parts::{self, RowContour, RowSlots, TooltipChoice};
+use crate::menu_parts::{self, ActionRow, RowContour, RowSlots};
 #[cfg(test)]
 use crate::popup::Anchors;
 use crate::popup::{FocusTarget, Panel};
+use crate::pressable::Standing;
 use crate::spacing::{Kind, SPACE_XXS};
 use crate::window::{Owner, SourceRegion};
 use cosmic::iced::advanced::widget::Id;
@@ -524,31 +525,15 @@ impl<M: Clone + 'static> Content<M> {
             .into_iter()
             .flatten()
             .filter_map(|at| {
-                let id = row_id(&self.namespace, &self.path, keys[at]);
+                let target = FocusTarget::new(row_id(&self.namespace, &self.path, keys[at]));
                 match &level.menu.rows()[at] {
-                    Row::More(_, _) => {
-                        let target = FocusTarget::new(id);
-                        Some(match self.expand(keys[at]) {
-                            Some(expand) => target.activate(expand),
-                            None => target,
-                        })
-                    }
-                    Row::Item(item) => {
-                        let target = FocusTarget::new(id);
-                        Some(if item.disabled_reason.is_none() {
-                            target.activate((self.on_action)(item.message.clone()))
-                        } else {
-                            target
-                        })
-                    }
+                    Row::Item(_) | Row::More(_, _) => Some(target),
                     Row::Folder(_, _) => {
                         let mut path = self.path.clone();
                         path.push(keys[at]);
-                        let open = (self.on_path)(path.clone());
-                        let toggle = self.folder_toggle(&path);
-                        Some(FocusTarget::new(id).activate(toggle).open(open))
+                        Some(target.open((self.on_path)(path)))
                     }
-                    _ => None,
+                    Row::Divider => None,
                 }
             })
             .collect();
@@ -875,7 +860,7 @@ impl<M: Clone + 'static> Content<M> {
                 RowContour::Rounded
             };
             let selected = matches!(&rows[at], Row::Item(item) if item.is_chosen());
-            let (mark, icon, label, trailing, message, reason, folder, tone, detail, tertiary) =
+            let (mark, icon, label, trailing, message, reason, tone, detail, tertiary) =
                 match &rows[at] {
                     Row::Divider => {
                         groups.push(std::mem::take(&mut filling));
@@ -921,7 +906,6 @@ impl<M: Clone + 'static> Content<M> {
                                 .is_none()
                                 .then(|| (self.on_action)(item.message.clone())),
                             item.disabled_reason.clone(),
-                            false,
                             item.tone(),
                             item.detail.clone(),
                             false,
@@ -947,7 +931,6 @@ impl<M: Clone + 'static> Content<M> {
                             ),
                             Some(toggle),
                             None,
-                            true,
                             RowTone::Plain,
                             None,
                             false,
@@ -960,7 +943,6 @@ impl<M: Clone + 'static> Content<M> {
                         None,
                         self.expand(keys[at]),
                         None,
-                        false,
                         RowTone::Plain,
                         None,
                         true,
@@ -987,6 +969,16 @@ impl<M: Clone + 'static> Content<M> {
                     .collect()
             } else {
                 label
+            };
+            // What assistive technology is told of the row: its words, and
+            // whether it is on, where it has a mark
+            let name = label.clone();
+            let standing = match &rows[at] {
+                Row::Item(item) => match item.mark {
+                    Some(MenuMark::Check(on) | MenuMark::Radio(on)) => Standing::Chosen(on),
+                    None => Standing::Plain,
+                },
+                Row::Folder(_, _) | Row::More(_, _) | Row::Divider => Standing::Plain,
             };
             // The label in its style: a chosen row's, an open branch's
             // and "Show more" are emphasised, and "Show more" is underlined
@@ -1039,25 +1031,21 @@ impl<M: Clone + 'static> Content<M> {
                 continue;
             }
             let row = menu_parts::row_content(slots, mark, icon, label, trailing);
-            let activation = message.clone();
-            let selected_style = selected;
-            let row = menu_parts::action_row_with(
-                row,
-                TooltipChoice::NoTooltip,
-                message,
-                move |button| {
-                    button.padding(row_padding(inline)).class(if tertiary {
-                        menu_parts::tertiary_row_style(contour)
-                    } else {
-                        menu_parts::row_style(selected_style, branch_open, contour)
-                    })
-                },
-            );
-            let target = menu_parts::row_target(id.clone(), row, contour);
-            let row = match activation {
-                Some(activation) => target.on_activate(activation).into(),
-                None => target.into(),
+            let row = ActionRow::new(row)
+                .id(id.clone())
+                .name(name)
+                .reason(reason.clone())
+                .contour(contour)
+                .padding(row_padding(inline))
+                .on_press_maybe(message);
+            let row = if tertiary {
+                row.tertiary()
+            } else if branch_open {
+                row.open()
+            } else {
+                row.selected(selected)
             };
+            let row = row.said_to_be(standing).into();
             let row = if let Some(reason) = reason {
                 let text = reason_box(reason).expect("default text presentation");
                 crate::hover_card::hover_box_owned(
@@ -1073,7 +1061,10 @@ impl<M: Clone + 'static> Content<M> {
             } else {
                 row
             };
-            let row = crate::popup::source(self.owner.clone(), id, row, folder, None);
+            // No row is told that it is an opener, not even an open folder's:
+            // a button whose menu is open is drawn pressed, and an open row
+            // has a look of its own, which goes on answering the pointer
+            let row = crate::popup::source(self.owner.clone(), id, row, false, None);
             let row = match self.resting(embedded, &rows[at], keys[at]) {
                 Some(message) => Element::new(Resting {
                     content: row,
@@ -1670,22 +1661,16 @@ mod presentation_tests {
             reveal: Reveal::State,
         };
         let (side, side_labels) = paint(content.rows_view(0, None, false));
-        let reference = menu_parts::action_row_with(
-            menu_parts::row_content(
-                RowSlots::default(),
-                None,
-                None,
-                crate::menu::CHOSEN.text("Effort").into(),
-                None,
-            ),
-            TooltipChoice::NoTooltip,
-            Some(()),
-            |button| {
-                button
-                    .padding(Kind::MenuRow.inset())
-                    .class(menu_parts::row_style(false, true, RowContour::Rounded))
-            },
-        );
+        let reference = ActionRow::new(menu_parts::row_content(
+            RowSlots::default(),
+            None,
+            None,
+            crate::menu::CHOSEN.text("Effort").into(),
+            None,
+        ))
+        .open()
+        .on_press(())
+        .into();
         let (reference, reference_labels) = paint(reference);
         let crop = |pixels: &[u8], bounds: Rectangle| {
             let mut result = Vec::new();

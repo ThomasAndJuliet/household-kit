@@ -264,10 +264,6 @@ impl<'a, M> Pressable<'a, M> {
     /// The focus can come to it though it is disabled: a menu's row or a choice,
     /// which a person comes to by the arrows and which says why it cannot be
     /// had. It has the outline then, and a key does nothing
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the menus' rows and the choices, next")
-    )]
     pub(crate) fn always_a_stop(mut self) -> Self {
         self.always_a_stop = true;
         self

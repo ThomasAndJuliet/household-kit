@@ -356,15 +356,11 @@ impl Demo {
                         crate::text_style::TextStyle::Interface.text(label).into(),
                         None,
                     );
-                    widget::container(menu_parts::action_row_with(
-                        row,
-                        menu_parts::TooltipChoice::NoTooltip,
-                        Some(action),
-                        |b| b.padding([8, 12]),
-                    ))
-                    .padding(4)
-                    .class(crate::popup_surface::style())
-                    .into()
+                    let row = menu_parts::ActionRow::new(row).padding([8, 12]);
+                    widget::container(row.on_press(action))
+                        .padding(4)
+                        .class(crate::popup_surface::style())
+                        .into()
                 })
                 .report_region(region(8)),
             );

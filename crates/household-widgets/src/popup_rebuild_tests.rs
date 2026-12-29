@@ -7,6 +7,7 @@
 use super::*;
 use crate::layout::{Alignment, AnchorCandidate, Level, Side, child};
 use crate::test_renderer::renderer;
+use crate::window::fixture::blank;
 use cosmic::iced::Point;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
@@ -215,10 +216,7 @@ fn growing_view(anchors: &Anchors, open: bool) -> Host<'static, Message> {
     let row_anchors = anchors.clone();
     let content = child(move |_| {
         let width = if open { 150.0 } else { 140.0 };
-        let row = focus_target(
-            "row",
-            native::container(native::space().width(width).height(28)).padding([4, 8]),
-        );
+        let row = blank("row", width + 16.0, 36.0, None);
         native::container(native::column(vec![row_anchors.trigger("row-source", row)])).into()
     });
     let mut panels = vec![
@@ -439,8 +437,8 @@ fn a_host_without_a_window_tells_a_trigger_that_its_menu_is_open() {
     }
 }
 
-/// Enter does what a text box's target says, also where the pointer opened the
-/// panel: the box shows that it is what the key acts on
+/// Enter is a text box's own, also where the pointer opened the panel: the box
+/// has the focus, and shows that it is what the key acts on
 #[test]
 fn enter_acts_on_a_text_box_in_a_panel_the_pointer_opened() {
     use cosmic::iced::keyboard::key;
@@ -452,13 +450,14 @@ fn enter_acts_on_a_text_box_in_a_panel_the_pointer_opened() {
             .id(Id::new("field"))
             .width(120)
             .on_input(|_| Message::Expand)
+            .on_submit(Message::Choose)
             .into()
     });
     let target = FocusTarget::new(Id::new("field")).shows_its_focus();
     let below = Attachment::below(Rectangle::default());
     let panel = Panel::new(below, vec![Stage::new(Level::Preferred, field)])
         .source("source")
-        .focus_targets(vec![target.activate(Message::Choose)])
+        .focus_targets(vec![target])
         .focus_first();
     let host = host(source).anchors(anchors.clone()).chain(vec![panel]);
     let cache = user_interface::Cache::new();

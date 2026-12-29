@@ -338,18 +338,14 @@ fn every_tertiary_washes_on_hover_and_press_and_has_none_at_rest() {
 
 #[test]
 fn the_menus_more_row_washes_on_hover_as_a_tertiary_does() {
-    use cosmic::iced::widget::button::{Catalog, Status};
-    let theme = <cosmic::Theme as Default>::default();
-    let class = crate::menu_parts::tertiary_row_style(crate::menu_parts::RowContour::Rounded);
-    let style = |status| Catalog::style(&theme, &class, status);
-    assert_eq!(style(Status::Active).background, None);
+    use crate::menu_parts::{RowContour, tertiary_row_paint};
+    let theme = cosmic::Theme::default();
+    let row = |state| tertiary_row_paint(RowContour::Rounded, state, &theme);
+    assert_eq!(row(State::Rest).background, None);
     let hovered = paint(ButtonLook::Tertiary, false, None, State::Hovered, &theme);
-    assert_eq!(
-        style(Status::Hovered).background,
-        hovered.background.map(Background::Color)
-    );
-    assert!(style(Status::Pressed).background.is_some());
-    assert_eq!(Ink::Colour(style(Status::Active).text_color), hovered.text);
+    assert_eq!(row(State::Hovered).background, hovered.background);
+    assert!(row(State::Pressed).background.is_some());
+    assert_eq!(row(State::Rest).text, hovered.text);
 }
 
 #[test]

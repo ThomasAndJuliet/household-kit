@@ -7,9 +7,10 @@ use super::*;
 use crate::focus_regions::Group;
 use crate::layout::{Alignment, AnchorCandidate, Attachment, Level, Side, Stage, child};
 use crate::list_navigation::Axis;
-use crate::popup::{FocusProbe, FocusTarget, FrozenClock, INFORMATION_DELAY, focus_target};
+use crate::popup::{FocusProbe, FocusTarget, FrozenClock, INFORMATION_DELAY};
 use crate::scroll_list::{Estimate, EstimateClass, ItemSpec, ListAction, ListChild, ListState};
 use crate::test_renderer::renderer;
+use crate::window::fixture::{self, blank};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::event::Status;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -77,27 +78,12 @@ fn below() -> Vec<AnchorCandidate> {
 
 /// A control in an area, with information
 fn info<'w>(id: &'static str) -> Element<'w, Message> {
-    hover_box(
-        id,
-        focus_target(id, native::space().width(120).height(30)),
-        help(),
-        below(),
-    )
+    hover_box(id, blank(id, 120.0, 30.0, None), help(), below())
 }
 
 /// A trigger of a provided root
 fn opener<'w>(id: &'static str, root: Root) -> Element<'w, Message> {
-    trigger(
-        id,
-        root,
-        focus_target(
-            id,
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Toggle),
-        )
-        .on_activate(Toggle),
-    )
+    trigger(id, root, fixture::opener(id, 60.0, 30.0))
 }
 
 /// The app's panels for the open root
@@ -110,27 +96,17 @@ fn panels(window: &WindowUi<Root>) -> Vec<Panel<'_, Ev>> {
         Root::B => ("b", "b-row"),
     };
     let chose = UiEvent::Application(Message::Chose(row));
-    let action = chose.clone();
     vec![
         Panel::new(
             Attachment::below(Rectangle::default()),
             vec![Stage::new(
                 Level::Preferred,
-                child(move |_| {
-                    focus_target(
-                        row,
-                        native::button(native::space().width(120).height(40))
-                            .padding(0)
-                            .on_press(action.clone()),
-                    )
-                    .on_activate(action.clone())
-                    .into()
-                }),
+                child(move |_| blank(row, 120.0, 40.0, Some(chose.clone()))),
             )],
         )
         .source(source)
         .focus_first()
-        .focus_targets(vec![FocusTarget::new(row).activate(chose)]),
+        .focus_targets(vec![FocusTarget::new(row)]),
     ]
 }
 
@@ -171,13 +147,7 @@ fn view<'w>(window: &'w WindowUi<Root>, scene: &'w Scene) -> Element<'w, Ev> {
     );
     let tools = native::row(vec![
         opener("b", Root::B),
-        focus_target(
-            "b-tool",
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Message::Pressed),
-        )
-        .into(),
+        blank("b-tool", 60.0, 30.0, Some(Message::Pressed)),
     ]);
     let area_b = focus_regions(
         native::column(vec![editor, tools.into()]),
@@ -226,12 +196,7 @@ fn view<'w>(window: &'w WindowUi<Root>, scene: &'w Scene) -> Element<'w, Ev> {
     // Two areas with legacy tooltips, which know no identity of their own
     let legacy = |id: &'static str, said: &'static str| -> Element<'w, Message> {
         crate::tooltip_with(
-            focus_target(
-                id,
-                native::button(native::space().width(60).height(30))
-                    .padding(0)
-                    .on_press(Message::Pressed),
-            ),
+            blank(id, 60.0, 30.0, Some(Message::Pressed)),
             tip(said),
             Position::Bottom,
         )

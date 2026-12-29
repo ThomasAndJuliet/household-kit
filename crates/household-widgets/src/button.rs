@@ -424,7 +424,7 @@ pub(crate) fn unringed(class: theme::Button) -> theme::Button {
 }
 
 /// The Tertiary look's wash and label colour in `state`, for a Tertiary
-/// drawn by another widget: the menu's More row ([`crate::menu_parts::tertiary_row_style`])
+/// drawn by another widget: the menu's More row ([`crate::menu_parts::tertiary_row_paint`])
 pub(crate) fn tertiary_paint(state: State, theme: &Theme) -> Paint {
     paint(ButtonLook::Tertiary, false, None, state, theme)
 }

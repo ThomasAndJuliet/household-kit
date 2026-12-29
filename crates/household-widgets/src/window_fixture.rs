@@ -36,11 +36,32 @@ pub(crate) fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
 /// A control `width` by `height`, with nothing on it, that opens a menu: a
 /// button of the kit's inside
 pub(crate) fn opener(id: impl Into<Id>, width: f32, height: f32) -> Element<'static, Toggle> {
-    use crate::button::{ButtonLook, paint};
+    blank(id, width, height, Some(Toggle))
+}
+
+/// A button of the kit's `width` by `height`, with nothing on it, which
+/// publishes `message`. It is a stop for the keyboard also where there is none,
+/// as a row of a menu is
+pub(crate) fn blank<'a, M: Clone + 'a>(
+    id: impl Into<Id>,
+    width: f32,
+    height: f32,
+    message: Option<M>,
+) -> Element<'a, M> {
     let space = cosmic::iced::widget::space().width(width).height(height);
+    pressed(id, space, message)
+}
+
+/// As [`blank`], round `content`
+pub(crate) fn pressed<'a, M: Clone + 'a>(
+    id: impl Into<Id>,
+    content: impl Into<Element<'a, M>>,
+    message: Option<M>,
+) -> Element<'a, M> {
+    use crate::button::{ButtonLook, paint};
     let look = |state, theme: &Theme| paint(ButtonLook::Plain, false, None, state, theme);
-    let button = crate::pressable::Pressable::new(space.into(), look);
-    Element::new(button.id(id.into()).on_press_maybe(Some(Toggle)))
+    let button = crate::pressable::Pressable::new(content.into(), look);
+    Element::new(button.id(id.into()).on_press_maybe(message).always_a_stop())
 }
 
 /// The application's own menus of a window that has none: a type with no

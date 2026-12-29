@@ -164,6 +164,8 @@ mod menu_fixture_tests;
 #[cfg(test)]
 mod menu_parts_tests;
 #[cfg(test)]
+mod menu_row_press_tests;
+#[cfg(test)]
 mod panel_fixture_tests;
 #[cfg(test)]
 mod short_text_box_tests;

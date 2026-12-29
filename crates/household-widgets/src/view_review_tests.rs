@@ -3912,8 +3912,7 @@ mod kit_menu {
     use super::*;
     use crate::menu::{Menu, MenuItem};
     use crate::popup::{FrozenClock, Panel};
-    use crate::window::{MenuPlace, Toggle, UiEvent, WindowUi};
-    use cosmic::iced::widget as native;
+    use crate::window::{MenuPlace, UiEvent, WindowUi};
     use cosmic::iced::window as native_window;
     use std::time::Instant;
 
@@ -3954,13 +3953,7 @@ mod kit_menu {
             crate::window::trigger(
                 BUTTON,
                 Opened,
-                crate::popup::focus_target(
-                    BUTTON,
-                    native::button(native::space().width(60).height(30))
-                        .padding(0)
-                        .on_press(Toggle),
-                )
-                .on_activate(Toggle),
+                crate::window::fixture::opener(BUTTON, 60.0, 30.0),
             )
         }))
         .named(BUTTON);

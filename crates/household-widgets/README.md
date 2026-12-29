@@ -372,11 +372,10 @@ separate shared shortcut column. `groups` and `expandable` accept arbitrary
 elements, so a heading or text field is ordinary content. Expansion state and
 the consequences of an action remain explicit application state.
 
-`action_row` requires a `TooltipChoice`, including an explicit `NoTooltip`.
-Passing no press message disables activation without removing the outer hover
-target. `action_row_with` also configures the native button, for example its
-native style. The convenience `action_row` still uses the legacy tooltip adapter.
-`menu_surface` instead wraps resolved rows with `hover_card`, giving disabled
+`ActionRow` is a row that does something: a button of the kit's, as wide as its
+list, which is a stop for the keyboard also while it is disabled and acts on its
+own Enter and Space. `with_tooltip` adds a tip to a row through the toolkit's
+tooltip. `menu_surface` instead wraps its rows with `hover_card`, giving disabled
 explanations the engine-owned placement described below.
 
 `popup::host(base).chain(panels)` presents one application-owned menu chain
@@ -387,8 +386,9 @@ the engine's existing geometry and native verification. There is no later
 move-back-inside-window operation. A non-fitting surface reports failure;
 scrolling must be a declared representation.
 
-Panel children get input before menu navigation. `FocusTarget` opts native
-focusable IDs into navigation without examining child widget types. A target
+Panel children get input before menu navigation. `FocusTarget` names a control
+that the arrows go to, and what Right opens from it, without examining child
+widget types; what the control does is its own affair. A target
 that shows whenever it has the focus, as a text box does by its caret, says so
 with `.shows_its_focus()`: a panel that begins at it gives it the focus also
 where the pointer opened the panel, and a row gets it only from a key. The app
@@ -405,9 +405,9 @@ Tab switches control groups, and each group's axis determines its arrow keys.
 The editor retains its own Tab completion and selection. An open menu forwards
 region/group navigation after restoring its trigger.
 
-`menu_parts::row_style`, `row_target` and `inline_group` share the selected wash,
+`menu_parts::row_paint`, `ActionRow` and `inline_group` share the selected wash,
 muted expansion frame and separate dark-grey keyboard target. The adjoining
-bottom contour derives from the frame's actual inset. Style helpers do not
+bottom contour derives from the frame's actual inset. The paint does not
 change font weight: a menu draws its chosen and open labels in the Interface
 emphasised style itself. Inline branches expand only on explicit activation.
 

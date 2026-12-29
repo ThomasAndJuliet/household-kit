@@ -102,13 +102,7 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
             crate::window::trigger(
                 "bar-all",
                 Root::All,
-                crate::popup::focus_target(
-                    "bar-all",
-                    native::button(native::space().width(32).height(32))
-                        .padding(0)
-                        .on_press(Toggle),
-                )
-                .on_activate(Toggle),
+                crate::window::fixture::opener("bar-all", 32.0, 32.0),
             ),
         )
     });
@@ -123,13 +117,7 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
     let other = crate::window::trigger(
         "other",
         Root::Other,
-        crate::popup::focus_target(
-            "other",
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Toggle),
-        )
-        .on_activate(Toggle),
+        crate::window::fixture::opener("other", 60.0, 30.0),
     );
     let content: Element<'w, Message> = native::column(vec![
         native::row(vec![bar]).into(),

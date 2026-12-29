@@ -1151,7 +1151,7 @@ pub fn focus_regions<'a, M: Clone + 'a>(
 
 /// How a menu opened by `event` is entered. Who clicks through assistive
 /// technology works by keys
-fn entry_of(event: &Event) -> Entry {
+pub(crate) fn entry_of(event: &Event) -> Entry {
     match event {
         Event::Keyboard(_) => Entry::Keyboard,
         #[cfg(feature = "a11y")]

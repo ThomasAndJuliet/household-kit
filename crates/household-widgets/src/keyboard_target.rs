@@ -128,9 +128,9 @@ pub(crate) enum Activation {
 /// Space comes from the toolkit as a character, `" "`, and not as a named
 /// key.
 ///
-/// A menu goes by a key map of its own (`popup.rs`): there Space and Enter
-/// choose among rows, as one of its keys among others, and Shift does not
-/// stop them. That is another rule, and is not stated here.
+/// A menu's row goes by this too, as it is a button. What Space and Enter do
+/// in an open menu where no row takes them is the menu's to say (`popup.rs`):
+/// they do nothing there, whatever is held with them.
 pub(crate) fn activation(event: &Event) -> Option<Activation> {
     let Event::Keyboard(keyboard::Event::KeyPressed {
         key,

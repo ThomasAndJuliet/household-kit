@@ -13,7 +13,6 @@ enum Message {
     Input(String),
     Dismiss,
     Close(usize),
-    Action,
     NoFit(usize),
 }
 
@@ -141,9 +140,7 @@ fn editor(value: Rc<RefCell<String>>) -> Panel<'static, Message> {
         )],
     )
     .key(1)
-    .focus_targets(vec![
-        FocusTarget::new("popup-editor").activate(Message::Action),
-    ])
+    .focus_targets(vec![FocusTarget::new("popup-editor")])
 }
 
 #[test]

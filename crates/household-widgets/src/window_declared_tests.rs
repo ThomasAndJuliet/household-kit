@@ -248,22 +248,20 @@ fn inner<'a>(rows: &Rows, name: &str) -> Element<'a, Message> {
         }
         Inner::Own => crate::window::context_menu(source, own(), space(rows, name)),
         Inner::Button => {
-            let button = native::button(space(rows, name))
-                .padding(0)
-                .on_press(Toggle);
-            let button = crate::popup::focus_target(source.clone(), button).on_activate(Toggle);
+            let button = fixture::pressed(source.clone(), space(rows, name), Some(Toggle));
             crate::window::menu_button(source, own(), button)
         }
     }
 }
 
 fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message> {
-    let button = native::button(native::space().width(30).height(20))
-        .padding(0)
-        .on_press(Message::Chose(format!("Pressed {name}")));
+    let pressed = Message::Chose(format!("Pressed {name}"));
     let button = match rows.held {
-        Held::Kept => button.into(),
-        _ => crate::popup::focus_target(format!("button-{name}"), button).into(),
+        Held::Kept => native::button(native::space().width(30).height(20))
+            .padding(0)
+            .on_press(pressed)
+            .into(),
+        _ => fixture::blank(format!("button-{name}"), 30.0, 20.0, Some(pressed)),
     };
     let content = native::row(vec![
         inner(rows, name),

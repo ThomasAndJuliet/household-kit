@@ -38,12 +38,18 @@ pub(crate) use anchor::{Answer, Ident, Told, retained_source, source};
 mod focus;
 pub use focus::{Focusable, focus_target, show_keyboard_target, state_scope};
 
-/// An explicitly participating menu navigation target. Native children always
-/// receive input first. Use only IDs of focusable children, in navigation order;
-/// disabled controls remain reachable with no activation message. No inspection of widget type occurs.
+/// A place among a panel's rows that the arrows go to, in the order they go:
+/// which control it is, and what Right opens from it. A panel's controls hear
+/// a key first, and the one that has the focus acts on Enter and Space itself,
+/// as any button does; so a target says nothing of what it does. A row that
+/// cannot be chosen is a target too, as it says there why
+/// ([`menu_parts::ActionRow`](crate::menu_parts::ActionRow)).
+///
+/// `id` is the identity of a control that can have the focus. The panel does
+/// not look at what kind it is.
 pub struct FocusTarget<Message> {
     pub id: Id,
-    pub activate: Option<Message>,
+    /// What Right publishes here: the message that opens the row's submenu
     pub open: Option<Message>,
     /// The control shows itself that it has the focus
     /// ([`shows_its_focus`](Self::shows_its_focus))
@@ -53,7 +59,6 @@ impl<Message> FocusTarget<Message> {
     pub fn new(id: impl Into<Id>) -> Self {
         Self {
             id: id.into(),
-            activate: None,
             open: None,
             shows_focus: false,
         }
@@ -64,10 +69,6 @@ impl<Message> FocusTarget<Message> {
     /// pointer opened the panel ([`Panel::focus_first`]).
     pub fn shows_its_focus(mut self) -> Self {
         self.shows_focus = true;
-        self
-    }
-    pub fn activate(mut self, message: Message) -> Self {
-        self.activate = Some(message);
         self
     }
     pub fn open(mut self, message: Message) -> Self {
@@ -159,12 +160,7 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     fn entries(&self) -> Vec<Entry<Id>> {
         self.targets
             .iter()
-            .map(|target| {
-                Entry::new(
-                    target.id.clone(),
-                    target.activate.is_some() || target.open.is_some(),
-                )
-            })
+            .map(|target| Entry::new(target.id.clone(), true))
             .collect()
     }
     /// The attachment's anchor is expressed in the preceding panel's local
@@ -201,8 +197,8 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     }
     /// The keyboard goes to the first opted-in target: as this panel session
     /// opens, where a key opened it, and else as Down is pressed. A panel the
-    /// pointer opened gives a row no focus, as nothing would show it and Enter
-    /// would choose it all the same. A target that
+    /// pointer opened gives a row no focus: the outline is for one who works
+    /// by the keyboard. A target that
     /// [shows its focus itself](FocusTarget::shows_its_focus) has it either way.
     pub fn focus_first(mut self) -> Self {
         self.focus_first = true;
@@ -697,7 +693,9 @@ struct PanelState {
     navigation: Navigation<Id>,
     /// Which of the panel's targets has the keyboard's focus
     focused: Option<usize>,
-    /// The keyboard moved to the target, rather than the pointer
+    /// The panel is worked by the keyboard: a key opened it, or has moved to a
+    /// target since the last press in the menu. The focus is on a row then, or
+    /// comes back to it from the submenu that it opened.
     keyboard_target: bool,
     /// The panel has just opened. Once it has a place, its initial target has
     /// the focus where a key opened it or the target shows its focus itself,
@@ -1186,14 +1184,24 @@ impl<Message> Level<'_, '_, Message> {
     fn has_target(&self, id: &Id) -> bool {
         self.panel.targets.iter().any(|target| &target.id == id)
     }
-    /// The target that is seen to be the one a key acts on: the keyboard has
-    /// moved there, or it has the focus and shows that itself
-    fn seen_target(&self) -> Option<&FocusTarget<Message>> {
-        let current = self.held.navigation.current()?;
-        let at = self.panel.targets.iter().position(|it| &it.id == current)?;
-        let target = self.panel.targets.get(at)?;
-        let shows = target.shows_focus && self.held.focused == Some(at);
-        (self.held.keyboard_target || shows).then_some(target)
+    /// The target that has the focus. A row that has it shows that: a press
+    /// gives a row none ([`crate::press`])
+    fn focused_target(&self) -> Option<&FocusTarget<Message>> {
+        self.panel.targets.get(self.held.focused?)
+    }
+    /// A press in the menu: the panel is worked by the pointer from now on. The
+    /// arrows go on from the row that is pressed, if one is
+    fn pressed(&mut self, at: Option<Point>, anchors: &Anchors) {
+        self.held.keyboard_target = false;
+        let row = at.and_then(|at| {
+            self.panel.targets.iter().find(|target| {
+                let row = anchors.visible(&target.id);
+                row.is_some_and(|row| row.contains(at))
+            })
+        });
+        if let Some(row) = row {
+            self.held.navigation.set_current(&row.id);
+        }
     }
 }
 
@@ -1352,12 +1360,6 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         else {
             return;
         };
-        let keyboard = self
-            .levels
-            .iter()
-            .take(self.state.visible_count)
-            .find(|level| level.has_target(&target))
-            .is_some_and(|level| level.held.keyboard_target);
         let mut native_focus = operation::focusable::focus::<()>(target.clone());
         for card in cards {
             let Some(level) = self.levels.get_mut(card.index) else {
@@ -1366,12 +1368,6 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             let layout = Layout::new(&level.node);
             let content = level.panel.content.as_widget_mut();
             content.operate(&mut level.held.tree, layout, renderer, &mut native_focus);
-            content.operate(
-                &mut level.held.tree,
-                layout,
-                renderer,
-                &mut show_keyboard_target(target.clone(), keyboard),
-            );
         }
         for level in self.levels.iter_mut().take(self.state.visible_count) {
             let targets = &level.panel.targets;
@@ -1653,10 +1649,13 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         self.respond(event, layout, cursor, renderer, clipboard, &mut local);
         crate::window::forward_status(&local, shell);
         drop(local);
-        self.state.act = match event {
-            _ if published.is_empty() => self.state.act.or(before),
-            Event::Keyboard(_) => self.state.act.or(Some(Act::Key)),
-            _ => None,
+        self.state.act = if published.is_empty() {
+            self.state.act.or(before)
+        } else {
+            match crate::window::entry_of(event) {
+                crate::window::Entry::Keyboard => self.state.act.or(Some(Act::Key)),
+                crate::window::Entry::Pointer => None,
+            }
         };
         // A row publishes only what it means; the window learns of the
         // activation first, so the chain closes before the action is routed
@@ -1781,17 +1780,13 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             );
             if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
                 self.state.keyboard_entry = None;
-                if is_opening_event(event)
-                    && before.focused.as_ref().is_some_and(|id| {
-                        let shown = self.levels.get(shows.clone()).unwrap_or_default();
-                        shown
-                            .iter()
-                            .flat_map(|level| &level.panel.targets)
-                            .any(|target| &target.id == id && target.open.is_some())
-                    })
-                {
-                    self.state.keyboard_entry = Some(count);
-                }
+            }
+            let shown = self.levels.get(shows.clone()).unwrap_or_default();
+            let mut targets = shown.iter().flat_map(|level| &level.panel.targets);
+            if let Some(id) = opened_from(event, before.focused.as_ref())
+                && targets.any(|target| &target.id == id && target.open.is_some())
+            {
+                self.state.keyboard_entry = Some(count);
             }
             let Some(level) = self.levels.get_mut(depth) else {
                 continue;
@@ -1825,17 +1820,15 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                         .iter()
                         .position(|target| &target.id == id)
                 });
+                if is_press(event) {
+                    level.pressed(cursor.position(), &self.anchors);
+                }
                 if let Some(id) = &probe.focused
                     && level.held.navigation.set_current(id)
+                    && is_navigation_event(event)
+                    && before.focused != probe.focused
                 {
-                    if matches!(
-                        event,
-                        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                    ) {
-                        level.held.keyboard_target = false;
-                    } else if is_navigation_event(event) && before.focused != probe.focused {
-                        level.held.keyboard_target = true;
-                    }
+                    level.held.keyboard_target = true;
                 }
             }
             if is_navigation_event(event) && before.focused != probe.focused {
@@ -1978,14 +1971,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 }
                 let content = level.panel.content.as_widget_mut();
                 content.operate(&mut level.held.tree, *layout, renderer, &mut native_focus);
-                // The card the target is on shows it as the keyboard's
                 if card == Some(depth) {
-                    content.operate(
-                        &mut level.held.tree,
-                        *layout,
-                        renderer,
-                        &mut show_keyboard_target(target.clone(), true),
-                    );
                     content.operate(
                         &mut level.held.tree,
                         *layout,
@@ -2007,23 +1993,24 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             shell.invalidate_layout();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         } else {
-            let target = self.levels.get(deepest).and_then(Level::seen_target);
-            let action = match key {
-                Named::Enter => target.and_then(|target| target.activate.as_ref()),
-                Named::ArrowRight => target
-                    .and_then(|target| target.open.as_ref())
-                    .or_else(|| self.lateral().map(|(_, next)| next)),
-                _ => None,
-            };
-            if let Some(action) = action
-                && !held
-            {
-                shell.publish(action.clone());
+            // Enter and Space are the menu's, though nothing in it has taken
+            // them: a row that has the focus acts on them itself. What is under
+            // an open menu is not to act on a key meant for the menu
+            if key == Named::Enter {
+                shell.capture_event();
+                return;
             }
-            // Enter and Space are the menu's, also with no target or on a row
-            // that cannot be chosen: what is under an open menu is not to act
-            // on a key meant for the menu
-            if action.is_some() || key == Named::Enter {
+            if key != Named::ArrowRight {
+                return;
+            }
+            let target = self.levels.get(deepest).and_then(Level::focused_target);
+            let action = target
+                .and_then(|target| target.open.as_ref())
+                .or_else(|| self.lateral().map(|(_, next)| next));
+            if let Some(action) = action {
+                if !held {
+                    shell.publish(action.clone());
+                }
                 shell.capture_event();
             }
         }
@@ -2214,6 +2201,26 @@ fn is_opening_event(event: &Event) -> bool {
             key,
             keyboard::Key::Named(keyboard::key::Named::Enter | keyboard::key::Named::ArrowRight)
         ) || matches!(key, keyboard::Key::Character(value) if value.as_str() == " "))
+}
+
+/// The row that `event` may open the submenu of, for one who works by keys:
+/// the one that has the focus, by a key; or the one that assistive technology
+/// clicks, wherever the focus is
+fn opened_from<'e>(event: &'e Event, focused: Option<&'e Id>) -> Option<&'e Id> {
+    match event {
+        #[cfg(feature = "a11y")]
+        Event::A11y(clicked, _) => Some(clicked),
+        _ => focused.filter(|_| is_opening_event(event)),
+    }
+}
+
+/// The mouse's left button or a finger goes down
+fn is_press(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(cosmic::iced::touch::Event::FingerPressed { .. })
+    )
 }
 
 fn is_navigation_event(event: &Event) -> bool {
