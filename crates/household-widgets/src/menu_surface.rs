@@ -230,7 +230,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
             find_icon,
             owner,
             namespace,
-            candidates: below(),
+            candidates: below_or_above(),
             whole_row_choices: false,
             row_gap: RowSlots::default().gap,
             preferred_width: None,
@@ -313,10 +313,10 @@ impl<M: Clone + 'static> MenuSurface<M> {
     /// A dropdown's list: [`Self::choice_rows`], with the same themed icon
     /// gap as the trigger, in a card that prefers what its rows need to
     /// show their words whole, and the width of its source, the trigger,
-    /// where that is more. So the list is as wide as its trigger and never
-    /// so narrow that an option wraps, wherever the window has the room,
-    /// which is the list and its shadow, 8 px beyond the trigger's end:
-    /// nearer the window's edge the card takes the room there is. The
+    /// where that is more. So the list is as wide as its trigger, and never
+    /// so narrow that an option wraps. That needs room in the window for the
+    /// list's shadow too, which reaches 8 px beyond the trigger's end: where
+    /// there is less, the list is narrower by what is wanting. The
     /// trigger's width is that of its whole box in the window, asked each
     /// time the card is laid out, so the list follows a trigger that changes
     /// while it is open. What a row needs is measured through the rows
@@ -1115,7 +1115,7 @@ enum Preferred {
 /// the source's, and its shadow reaches past that. So a source nearer the
 /// window's edge than the shadow's reach has room for neither, and there the
 /// card is moved inward as far as its shadow needs, and no further.
-fn below() -> Vec<AnchorCandidate> {
+fn below_or_above() -> Vec<AnchorCandidate> {
     let on_one_line = Attachment::below(Rectangle::default()).candidates;
     let moved_inward =
         [Side::Below, Side::Above].map(|side| AnchorCandidate::new(side, Alignment::StartBounded));

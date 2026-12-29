@@ -87,9 +87,9 @@ pub(crate) enum Opens {
     /// Also a right press on the source, and a menu key inside it. The menu
     /// stands where it was asked for: at the pointer, or at the control
     Within,
-    /// The menu stands below the source
-    Below,
-    /// The menu stands below the source, as a list of choices of which
+    /// The menu stands below the source, or above it
+    BelowOrAbove,
+    /// The menu stands there too, as a list of choices of which
     /// `selected` is the present one
     Choices { selected: Option<usize> },
 }
@@ -100,7 +100,7 @@ impl Opens {
     fn place(self) -> Option<MenuPlace> {
         match self {
             Self::Within => None,
-            Self::Below => Some(MenuPlace::Below),
+            Self::BelowOrAbove => Some(MenuPlace::BelowOrAbove),
             Self::Choices { selected } => Some(MenuPlace::Choices { selected }),
         }
     }
@@ -376,7 +376,7 @@ pub fn menu_button<'a, M: 'static>(
     declare(
         source.into(),
         Rc::new(menu),
-        Opens::Below,
+        Opens::BelowOrAbove,
         super::menu_control(content),
     )
 }
@@ -585,7 +585,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         limits: &layout::Limits,
     ) -> layout::Node {
         if !crate::layout::is_speculative()
-            && let Some(context) = current()
+            && let Some(context) = window()
         {
             let widget = tree.state.downcast_ref::<Rc<WidgetIdentity>>();
             context.declare(&self.source, widget, &self.menu);
@@ -617,7 +617,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         );
         // Where there is no menu to open, a press, and a claim on it, are for
         // the menu round this one
-        let Some(context) = current()
+        let Some(context) = window()
             .filter(|context| self.opens.within() && opens_in(&self.menu, context).is_some())
         else {
             return;

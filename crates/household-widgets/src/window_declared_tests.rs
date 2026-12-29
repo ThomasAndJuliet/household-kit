@@ -1771,6 +1771,20 @@ fn an_identity_is_shared_by_two_widgets_that_both_exist() {
     assert_eq!(context.menu_mistakes(), [], "in the next view");
 }
 
+/// A menu declared where no window can open it is a mistake that is met as
+/// the view is laid out, as any declaration is as it is traversed
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "outside any window root")]
+fn a_menu_outside_any_window_root_is_a_construction_error() {
+    drop(UserInterface::build(
+        everywhere(),
+        SIZE,
+        user_interface::Cache::new(),
+        &mut renderer(),
+    ));
+}
+
 /// The menu of an identity is the one laid out last, also where an earlier
 /// widget is laid out again; and what a widget that is gone declared is
 /// dropped with the next declaration

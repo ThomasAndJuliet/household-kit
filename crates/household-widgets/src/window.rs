@@ -496,12 +496,12 @@ pub enum MenuPlace {
     /// At this region of the source, relative to its top-left corner: the
     /// pointer's point, or the focused control ([`Invocation::region`]), or
     /// the control inside the source whose press asked for the menu
-    /// ([`menu_control`]). A right-click menu. Its exclusive choices keep their radio marks, and
-    /// it is as wide as [`Menu::width`] says.
+    /// ([`menu_control`]). A right-click menu. Its exclusive choices keep
+    /// their radio marks, and it is as wide as [`Menu::width`] says.
     At(Rectangle),
     /// Below the whole source, or above it where there is no room below: a
-    /// button's menu, and otherwise as [`Self::At`]
-    Below,
+    /// button's menu. Its rows and its width are as those of [`Self::At`].
+    BelowOrAbove,
     /// A dropdown's list: below its source, the trigger, or above it, and
     /// no narrower than it. The keyboard's target starts on the `selected`
     /// row.
@@ -554,7 +554,7 @@ impl<R: Clone + 'static> Session<R> {
                 }
             }
             MenuPlace::At(region) => surface.root_region(Some(region)).preferred_width(own_width),
-            MenuPlace::Below => surface.preferred_width(own_width),
+            MenuPlace::BelowOrAbove => surface.preferred_width(own_width),
             MenuPlace::Choices { selected } => surface.dropdown_rows().initial_target(selected),
         };
         surface.panels(source, self.path.clone(), self.on_path(false), |message| {
@@ -724,7 +724,7 @@ fn window() -> Option<Context> {
     let context = current();
     debug_assert!(
         context.is_some(),
-        "a window declaration traversed outside any window root"
+        "a window declaration laid out or traversed outside any window root"
     );
     context
 }

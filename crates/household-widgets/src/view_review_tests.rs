@@ -3940,7 +3940,12 @@ mod kit_menu {
             destructive: false,
             detail: None,
         });
-        request.menu_panels(menu, "menu", widget::Id::new(BUTTON), MenuPlace::Below)
+        request.menu_panels(
+            menu,
+            "menu",
+            widget::Id::new(BUTTON),
+            MenuPlace::BelowOrAbove,
+        )
     }
 
     /// The page: 200 of something, the button, 300 of something more.

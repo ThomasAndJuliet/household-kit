@@ -645,7 +645,7 @@ impl<'a, Message: 'a> Part<'a, Message> {
         let source = Rc::new(move |id, content| declare(id, menu.clone(), opens, content));
         self.child = match opens {
             Opens::Within => self.child.menu(source),
-            Opens::Below | Opens::Choices { .. } => self.child.opens(source),
+            Opens::BelowOrAbove | Opens::Choices { .. } => self.child.opens(source),
         };
         self
     }
@@ -825,7 +825,7 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     where
         Message: 'static,
     {
-        self.into_part().declaring(menu, Opens::Below)
+        self.into_part().declaring(menu, Opens::BelowOrAbove)
     }
 
     /// Never squeezed and never widened: its own width. It is a word

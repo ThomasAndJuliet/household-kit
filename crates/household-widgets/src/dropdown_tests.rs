@@ -1051,6 +1051,8 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     let wanted = sizes().preferred_width();
     assert!(wanted > at_fourteen);
     let mut tree = Tree::new(kept.as_widget());
+    // Measured alone, in no window, so that its list is declared to none
+    let _measured = crate::layout::speculate();
     let node = kept.as_widget_mut().layout(
         &mut tree,
         &renderer,
