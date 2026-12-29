@@ -19,7 +19,8 @@ use std::borrow::Cow;
 /// not told [`back`](Self::back), and has its title alone, at the header's
 /// side. A title longer than the room wraps.
 ///
-/// Its parts are `back` and `title`, under the name the page gives it.
+/// Its parts are `back` and the title's text, `words`, under the name the page
+/// gives it.
 ///
 /// ```
 /// use household_widgets::view::{PageHeader, Part};
@@ -62,7 +63,7 @@ impl<'a, Message> PageHeader<'a, Message> {
 impl<'a, Message: Clone + 'a> From<PageHeader<'a, Message>> for Part<'a, Message> {
     fn from(header: PageHeader<'a, Message>) -> Self {
         let back = header.back.map(|back| back.named("back"));
-        let title = Text::new(TextStyle::PageTitle, header.title).named("title");
+        let title = Text::new(TextStyle::PageTitle, header.title).named("words");
         row(Kind::Header, back.into_iter().chain([title])).grows()
     }
 }

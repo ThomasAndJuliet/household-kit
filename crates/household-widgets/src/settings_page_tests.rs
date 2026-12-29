@@ -132,8 +132,8 @@ impl App {
             words: PageWords {
                 search: "Search settings".to_owned(),
                 changed_only: "Show changed only".to_owned(),
-                nothing_here: "Nothing here matches".to_owned(),
-                nothing: "No setting matches".to_owned(),
+                no_match_here: "Nothing here matches".to_owned(),
+                no_match: "No setting matches".to_owned(),
             },
             reset: ResetWords {
                 reset: "Reset to default".to_owned(),

@@ -214,8 +214,8 @@ impl App {
                 search: words("settings-view/search/box"),
                 changed_only: words("settings-view/search/changed"),
                 // The specification draws no page that is filtered.
-                nothing_here: "Nothing here matches".to_owned(),
-                nothing: "No setting matches".to_owned(),
+                no_match_here: "Nothing here matches".to_owned(),
+                no_match: "No setting matches".to_owned(),
             },
             title: words("settings-view/title"),
             sections,

@@ -229,9 +229,12 @@ pub enum Kind {
     Toolbar,
     /// A tab's content
     Tab,
-    /// The header of a page or of a panel: its title and its controls, at
-    /// least a control and the inset high ([`Kind::least_height`]), so that
-    /// a header with a title alone is as high as one with a button
+    /// The header of a page or of a panel: its title and its controls. A part
+    /// of this kind is at least a control and the inset high
+    /// ([`Kind::least_height`]), so that a page's header with a title alone is
+    /// as high as one with a button. The panel's own header
+    /// ([`panel_header`](crate::panel_header)) takes the kind's gap and inset
+    /// alone, and is as high as what is in it
     Header,
     /// A panel: a side list of conversations, a sidebar. The design's
     /// fourteenth kind: `SPACE_XS` all round and between

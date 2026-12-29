@@ -35,7 +35,7 @@ fn a_header_is_one_height_with_a_way_back_and_without() {
             let found = boxes_in(&page, 500.0, 200.0);
             let whole = named(&found, "header");
             assert_eq!(whole.size(), Size::new(500.0, height), "{size:?} {back}");
-            let title = named(&found, "header/title");
+            let title = named(&found, "header/words");
             assert_eq!(title.height, TextStyle::PageTitle.line());
             assert_eq!(title.center_y(), whole.center_y());
             let start = if back {

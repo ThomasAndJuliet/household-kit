@@ -83,10 +83,10 @@ pub struct PageWords {
     /// The words of the switch beside it: "Show changed only"
     pub changed_only: String,
     /// Why a section's entry cannot be pressed: "Nothing here matches"
-    pub nothing_here: String,
+    pub no_match_here: String,
     /// What is said where the filter leaves nothing at all: "No setting
     /// matches"
-    pub nothing: String,
+    pub no_match: String,
 }
 
 /// A Settings page. The application writes its sections and keeps the page's
@@ -129,8 +129,8 @@ pub struct PageWords {
 /// }
 /// ```
 ///
-/// The page's parts are `title`, `search` (in it `box`, `changed` and the
-/// application's `action`), and `settings`, which has the navigation,
+/// The page's parts are `title`, `search` (in it `box`, `changed` and what the
+/// application has after them, `after`), and `settings`, which has the navigation,
 /// `sections`, and the cards, `cards`, in which the line that says that nothing
 /// matches is `nothing`. All are under `settings-view`.
 pub struct SettingsPage<'a, Message> {
@@ -138,7 +138,7 @@ pub struct SettingsPage<'a, Message> {
     send: Rc<dyn Fn(Action) -> Message + 'a>,
     words: &'a PageWords,
     header: Option<PageHeader<'a, Message>>,
-    action: Option<Part<'a, Message>>,
+    after_search: Option<Part<'a, Message>>,
     second_column: Option<Name>,
     sections: Vec<SettingsSection<'a, Message>>,
 }
@@ -156,7 +156,7 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
             send: Rc::new(send),
             words,
             header: None,
-            action: None,
+            after_search: None,
             second_column: None,
             sections: Vec::new(),
         }
@@ -170,8 +170,8 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
 
     /// With `part` after the search: something the application does with its
     /// settings as a whole.
-    pub fn action(mut self, part: impl Into<Part<'a, Message>>) -> Self {
-        self.action = Some(part.into());
+    pub fn after_search(mut self, part: impl Into<Part<'a, Message>>) -> Self {
+        self.after_search = Some(part.into());
         self
     }
 
@@ -202,7 +202,7 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
             let read = Action(Done::ReadSection(section.id.clone()));
             NavigationEntry::new(words, (self.send)(read))
         } else {
-            NavigationEntry::disabled(words, self.words.nothing_here.as_str())
+            NavigationEntry::disabled(words, self.words.no_match_here.as_str())
         };
         let entry = match &section.icon {
             Some(icon) => entry.icon(icon.clone()),
@@ -212,7 +212,7 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
     }
 
     /// The search box, the switch that shows changed settings only, and the
-    /// application's own action: on one line, or on more where there is no
+    /// application's own part: on one line, or on more where there is no
     /// room.
     ///
     /// The message that turns the switch on has the settings of `sections` that
@@ -241,12 +241,12 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
                 Switch::new(is_on, (self.send)(turn)).into(),
             ],
         );
-        let action = self.action.clone().map(|action| action.named("action"));
+        let after = self.after_search.clone().map(|part| part.named("after"));
         wrap(
             Kind::GroupRelated,
             [search.named("box"), changed.named("changed")]
                 .into_iter()
-                .chain(action),
+                .chain(after),
         )
         .named("search")
     }
@@ -279,7 +279,7 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
         let shows_nothing =
             filter.is_taken_up() && !sections.iter().any(SettingsSection::shows_something);
         let nothing =
-            shows_nothing.then(|| Label::new(page.words.nothing.as_str()).named("nothing"));
+            shows_nothing.then(|| Label::new(page.words.no_match.as_str()).named("nothing"));
         let entries: Vec<_> = sections.iter().map(|section| page.entry(section)).collect();
         let search = page.search(&filter, &sections);
         let cards = page.cards(sections);
@@ -295,11 +295,19 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
         let wrapped = wrap(Kind::RowList, in_a_row()).grows().named("sections");
         let on_one_line = sideways(row(Kind::RowList, in_a_row())).named("sections");
 
-        // The cards. Where the filter leaves none, the line that says so stands
-        // under the columns, which are blank and as wide as before.
-        let or_nothing = |columns: Part<'a, Message>| match &nothing {
-            Some(nothing) => column(Kind::GroupSeparate, [columns, nothing.clone()]),
-            None => columns,
+        // The cards: the list's columns and, where the filter leaves nothing in
+        // them, the line that says so under them. The columns are then blank,
+        // and as wide as before.
+        let with_nothing = |columns: Part<'a, Message>| {
+            let all = std::iter::once(columns).chain(nothing.clone());
+            column(Kind::GroupSeparate, all)
+        };
+        let or_nothing = |columns: Part<'a, Message>| {
+            if shows_nothing {
+                with_nothing(columns)
+            } else {
+                columns
+            }
         };
         let scrolled = |columns: Columns| {
             cards
@@ -345,7 +353,9 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
             ]),
             cards
                 .in_a_page(under, |columns| {
-                    let cards = column(Kind::GroupSeparate, [or_nothing(columns)]).named("cards");
+                    // The list names its columns, so the cards' name is the
+                    // column's round them.
+                    let cards = with_nothing(columns).named("cards");
                     content(column(Kind::GroupSeparate, [wrapped.clone(), cards]))
                 })
                 .named("settings-view"),
