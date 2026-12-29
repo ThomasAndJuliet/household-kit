@@ -11,7 +11,7 @@
 use crate::forward::InChild;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::window::{MenuPlace, Owner};
+use crate::window::{MenuPlace, Owner, SourceRegion};
 
 /// Pointer and keyboard targeting share this discovery delay.
 pub const INFORMATION_DELAY: Duration = Duration::from_millis(500);
@@ -395,30 +395,26 @@ impl Anchors {
         let source = registry.visible(&SourceKey::of(id))?;
         Some(source.full.width)
     }
-    /// `region`, given relative to the source's top-left corner, where it
-    /// is visible: a context menu's pointer or focused control. None when
-    /// that part of the source is clipped out of view.
-    pub fn visible_region(&self, id: &Id, region: Rectangle) -> Option<Rectangle> {
+    /// Where `region` of the source is in the window, and of a control the part
+    /// in view. None where the source shows nothing of it: the pointer's point
+    /// is clipped out of view, or the whole control.
+    pub fn visible_region(&self, id: &Id, region: SourceRegion) -> Option<SourceRegion> {
         let registry = self.0.borrow();
         let source = registry.visible(&SourceKey::of(id))?;
-        let region = Rectangle {
-            x: source.full.x + region.x,
-            y: source.full.y + region.y,
-            ..region
-        };
-        // A point region has no area of its own: it must lie in view
-        let inside = |r: &Rectangle| {
-            r.x >= source.bounds.x
-                && r.y >= source.bounds.y
-                && r.x <= source.bounds.x + source.bounds.width
-                && r.y <= source.bounds.y + source.bounds.height
-        };
-        if is_point(&region) {
-            return inside(&region).then_some(region);
+        let seen = source.bounds;
+        let corner = Vector::new(source.full.x, source.full.y);
+        match region {
+            SourceRegion::Pointer(at) => {
+                let at = at + corner;
+                let inside = (seen.x..=seen.x + seen.width).contains(&at.x)
+                    && (seen.y..=seen.y + seen.height).contains(&at.y);
+                inside.then_some(SourceRegion::Pointer(at))
+            }
+            SourceRegion::Control(control) => (control + corner)
+                .intersection(&seen)
+                .filter(|part| part.width > 0.0 && part.height > 0.0)
+                .map(SourceRegion::Control),
         }
-        region
-            .intersection(&source.bounds)
-            .filter(|visible| visible.width > 0.0 && visible.height > 0.0)
     }
     /// Where an information card attaches: the visible content the source
     /// draws (its text), clipped to the source's visible region, or that
@@ -747,7 +743,7 @@ impl Anchors {
         let control = Control {
             seen: bounds.intersection(viewport),
             source,
-            place: place.unwrap_or(MenuPlace::At(at)),
+            place: place.unwrap_or(MenuPlace::At(SourceRegion::Control(at))),
             focus,
         };
         registry.layer.controls.insert(SourceKey::of(id), control);
@@ -799,12 +795,7 @@ impl Anchors {
     /// The controls that count are those of the layer that the open source is
     /// in, and of the layers over it, be they a dialog or a tooltip. What lies
     /// under that layer it covers.
-    pub(crate) fn trigger_at(
-        &self,
-        point: cosmic::iced::Point,
-        open: Option<&Id>,
-        context: bool,
-    ) -> bool {
+    pub(crate) fn trigger_at(&self, point: Point, open: Option<&Id>, context: bool) -> bool {
         let registry = self.0.borrow();
         let open = open.map(SourceKey::of);
         let covered = |layer: &&Layer| open.as_ref().is_some_and(|it| !layer.present.contains(it));
@@ -893,12 +884,6 @@ impl Anchors {
             );
         }
     }
-}
-
-/// Whether a region of a source is a point in it, the pointer's, and not a
-/// control
-pub(super) fn is_point(region: &Rectangle) -> bool {
-    region.width <= 1.0 && region.height <= 1.0
 }
 
 pub(crate) fn is_escape(event: &Event) -> bool {
@@ -1121,7 +1106,6 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
 #[cfg(test)]
 mod registry_tests {
     use super::*;
-    use cosmic::iced::{Point, Size};
 
     #[test]
     fn rebuilt_named_ids_resolve_the_same_source_without_aliasing_other_ids() {

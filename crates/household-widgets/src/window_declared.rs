@@ -31,23 +31,24 @@
 //! can tell, from its own state at the moment of the press. It opens a root
 //! of the app's, whose cards the app provides.
 
-use super::{Context, Entry, Internal, MenuPlace, Queued, Root, Toggle, current, queue, window};
+use super::{
+    Context, Entry, Internal, MenuPlace, Queued, Root, SourceRegion, Toggle, current, queue, window,
+};
 use crate::forward::InChild;
 use crate::menu::Menu;
 use crate::popup::{Answer, FocusProbe};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 use std::any::{Any, TypeId, type_name};
 use std::rc::{Rc, Weak};
 
-/// Where a right-click menu was asked for, relative to its source's top-left
-/// corner, and how.
+/// Where on its source a right-click menu was asked for, and how.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Invocation {
     /// The pointer's point, or the control focused when a key asked
-    pub region: Rectangle,
+    pub region: SourceRegion,
     pub entry: Entry,
 }
 
@@ -458,10 +459,7 @@ fn context_invocation<M>(
     match event {
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
             cursor.position_over(bounds).map(|at| Invocation {
-                region: Rectangle::new(
-                    cosmic::iced::Point::new(at.x - bounds.x, at.y - bounds.y),
-                    Size::new(1.0, 1.0),
-                ),
+                region: SourceRegion::Pointer(Point::new(at.x - bounds.x, at.y - bounds.y)),
                 entry: Entry::Pointer,
             })
         }
@@ -471,11 +469,11 @@ fn context_invocation<M>(
                 .as_widget_mut()
                 .operate_in(children, layout, renderer, &mut probe);
             probe.focused_bounds().map(|focused| Invocation {
-                region: Rectangle {
+                region: SourceRegion::Control(Rectangle {
                     x: focused.x - bounds.x,
                     y: focused.y - bounds.y,
                     ..focused
-                },
+                }),
                 entry: Entry::Keyboard,
             })
         }

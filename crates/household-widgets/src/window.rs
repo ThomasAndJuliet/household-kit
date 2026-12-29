@@ -32,7 +32,7 @@ use crate::menu_surface::MenuSurface;
 use crate::popup::{Anchors, Ident, Panel};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -485,6 +485,19 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     }
 }
 
+/// The part of a source that a menu was asked for at, relative to the source's
+/// top-left corner. A card meets a control edge to edge. The pointer has no
+/// edge, so a card opened at it may stand a little beside it where its shadow
+/// needs the room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SourceRegion {
+    /// The pointer was here
+    Pointer(Point),
+    /// A control with this box: the one that had the focus when a key asked,
+    /// or the one that was pressed
+    Control(Rectangle),
+}
+
 /// Where a menu's root card opens from its source, and with that what its
 /// rows are and how wide it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -495,12 +508,11 @@ pub enum MenuPlace {
     /// width (a menu of a family that has one), and as wide as its rows need
     /// where it does not.
     Beside { side: Side, width: Option<f32> },
-    /// At this region of the source, relative to its top-left corner: the
-    /// pointer's point, or the focused control ([`Invocation::region`]), or
+    /// At this region of the source: the pointer's point, or the focused control ([`Invocation::region`]), or
     /// the control inside the source whose press asked for the menu
     /// ([`menu_control`]). A right-click menu. Its exclusive choices keep
     /// their radio marks, and it is as wide as [`Menu::width`] says.
-    At(Rectangle),
+    At(SourceRegion),
     /// Below the whole source, or above it where there is no room below: a
     /// button's menu. Its rows and its width are as those of [`Self::At`].
     BelowOrAbove,

@@ -12,7 +12,7 @@ use crate::menu_parts::{self, RowContour, RowSlots, TooltipChoice};
 use crate::popup::Anchors;
 use crate::popup::{FocusTarget, Panel};
 use crate::spacing::{Kind, SPACE_XXS};
-use crate::window::Owner;
+use crate::window::{Owner, SourceRegion};
 use cosmic::iced::advanced::widget::Id;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use cosmic::iced::{Length, Rectangle, Size};
@@ -193,7 +193,7 @@ pub(crate) struct MenuSurface<M> {
     whole_row_choices: bool,
     row_gap: f32,
     preferred_width: Option<Preferred>,
-    root_region: Option<Rectangle>,
+    root_region: Option<SourceRegion>,
     initial_target: Option<usize>,
     hover: Option<Hover<M>>,
     disclosure: Option<Disclosure<M>>,
@@ -274,10 +274,9 @@ impl<M: Clone + 'static> MenuSurface<M> {
         self
     }
 
-    /// Anchor the root panel at `region` of its source, relative to the
-    /// source's top-left corner: a context menu at the pointer, or at the
-    /// focused control when a key opened it.
-    pub fn root_region(mut self, region: Option<Rectangle>) -> Self {
+    /// Anchor the root panel at `region` of its source: a context menu at the
+    /// pointer, or at the focused control when a key opened it.
+    pub fn root_region(mut self, region: Option<SourceRegion>) -> Self {
         self.root_region = region;
         self
     }

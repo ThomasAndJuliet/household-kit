@@ -23,9 +23,10 @@ use crate::layout::{
     isolate_named_state, with_named_states,
 };
 use crate::list_navigation::{Axis, Direction, EndPolicy, Entry, Navigation};
+use crate::window::SourceRegion;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Padding, Rectangle, Size, Vector, keyboard};
+use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme, widget};
 
 #[path = "popup_anchor.rs"]
@@ -72,7 +73,7 @@ pub struct Panel<'a, Message> {
     parent_edges: bool,
     surface_insets: Padding,
     source: Option<Id>,
-    region: Option<Rectangle>,
+    region: Option<SourceRegion>,
     lateral_only: bool,
     focus_first: bool,
     /// Which target [`Self::focus_first`] focuses
@@ -170,11 +171,11 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     pub(crate) fn hangs_from(&self) -> Option<&Id> {
         self.source.as_ref()
     }
-    /// Anchor at `region` of the [`source`](Self::source), given relative
-    /// to its top-left corner: the pointer's point for a context menu, the
-    /// focused control for one opened from the keyboard. The region
-    /// follows the source; once it is out of view the panel has no fit.
-    pub fn source_region(mut self, region: Rectangle) -> Self {
+    /// Anchor at `region` of the [`source`](Self::source): the pointer's
+    /// point for a context menu, the focused control for one opened from the
+    /// keyboard. The region follows the source; once it is out of view the
+    /// panel has no fit.
+    pub fn source_region(mut self, region: SourceRegion) -> Self {
         self.region = Some(region);
         self
     }
@@ -1919,14 +1920,10 @@ fn resolved_attachment<Message>(
     attachment.surface_insets = panel.surface_insets;
     if let Some(source) = &panel.source {
         attachment.anchor = match panel.region {
-            Some(region) => {
-                let seen = anchors.visible_region(source, region)?;
-                if anchor::is_point(&region) {
-                    inside(seen, window, panel.surface_insets)
-                } else {
-                    seen
-                }
-            }
+            Some(region) => match anchors.visible_region(source, region)? {
+                SourceRegion::Pointer(at) => inside(at, window, panel.surface_insets),
+                SourceRegion::Control(seen) => seen,
+            },
             None => anchors.visible(source)?,
         };
         if panel.parent_edges
@@ -1948,19 +1945,20 @@ fn resolved_attachment<Message>(
     Some(attachment)
 }
 
-/// The pointer's place `at`, brought inside what `insets` leave of `window`,
-/// the shadow's reach. A pointer has no edge that a card must be on one line
-/// with, so a card may open from beside it, and every corner of the card then
-/// has room for its shadow.
-fn inside(at: Rectangle, window: Rectangle, insets: Padding) -> Rectangle {
-    let within = |at: f32, extent: f32, from: f32, to: f32| at.min(to - extent).max(from);
-    let right = window.x + window.width - insets.right;
-    let bottom = window.y + window.height - insets.bottom;
-    Rectangle {
-        x: within(at.x, at.width, window.x + insets.left, right),
-        y: within(at.y, at.height, window.y + insets.top, bottom),
-        ..at
-    }
+/// The pixel that a card opened by the pointer at `at` hangs from: the
+/// pointer's, brought inside what `insets` leave of `window`, the shadow's
+/// reach. A pointer has no edge that a card must be on one line with, so a card
+/// may open from beside it, and every corner of the card then has room for its
+/// shadow.
+fn inside(at: Point, window: Rectangle, insets: Padding) -> Rectangle {
+    const PIXEL: Size = Size::new(1.0, 1.0);
+    let right = window.x + window.width - insets.right - PIXEL.width;
+    let bottom = window.y + window.height - insets.bottom - PIXEL.height;
+    let at = Point::new(
+        at.x.min(right).max(window.x + insets.left),
+        at.y.min(bottom).max(window.y + insets.top),
+    );
+    Rectangle::new(at, PIXEL)
 }
 
 #[derive(Default)]
