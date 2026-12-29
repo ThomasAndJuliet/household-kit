@@ -19,9 +19,9 @@
 //! what will answer: a right press anywhere on a source, or a menu key inside
 //! it, and the press of a control
 //! ([`menu_control`](super::menu_control)). Each source says which of them it
-//! answers, and with that where its menu then stands ([`AnswersTo`]). One that has no
-//! menu to open, now or for this window, is passed over, and what is round it
-//! is asked.
+//! answers, and with that where its menu then stands ([`AnswersTo`]). One that
+//! has no menu to open, now or for this window, is passed over, and what is
+//! round it is asked.
 //!
 //! A source has an identity, and its open menu belongs to that identity: if
 //! the row moves, its menu moves with it, and if the row goes, its menu

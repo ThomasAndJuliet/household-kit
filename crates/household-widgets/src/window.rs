@@ -508,10 +508,11 @@ pub enum MenuPlace {
     /// width (a menu of a family that has one), and as wide as its rows need
     /// where it does not.
     Beside { side: Side, width: Option<f32> },
-    /// At this region of the source: the pointer's point, or the focused control ([`Invocation::region`]), or
-    /// the control inside the source whose press asked for the menu
-    /// ([`menu_control`]). A right-click menu. Its exclusive choices keep
-    /// their radio marks, and it is as wide as [`Menu::width`] says.
+    /// At this region of the source: the pointer's point, or the focused
+    /// control ([`Invocation::region`]), or the control inside the source whose
+    /// press asked for the menu ([`menu_control`]). A right-click menu. Its
+    /// exclusive choices keep their radio marks, and it is as wide as
+    /// [`Menu::width`] says.
     At(SourceRegion),
     /// Below the whole source, or above it where there is no room below: a
     /// button's menu. Its rows and its width are as those of [`Self::At`].

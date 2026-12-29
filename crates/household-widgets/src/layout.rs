@@ -575,6 +575,7 @@ impl<'a, Message: 'a> Kept<'_, 'a, Message> {
 
 type ViewFactory<'a, Message> = Rc<dyn Fn(Level) -> Element<'a, Message> + 'a>;
 type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Message> + 'a>;
+
 /// A part of a stage that was given a menu, as the mistakes of a view are
 /// looked for (`Child::menu_mistakes`)
 struct HasMenu {
