@@ -2,7 +2,7 @@
 
 //! What assistive technology is told of a thing that the thing does not say
 //! itself: what it is called, by what stands beside it (`view::IntoPart::called`),
-//! and whether it shows what it opens.
+//! whether it is on, and whether it shows what it opens.
 use super::*;
 
 /// Something that says more to assistive technology than it does by itself. It
@@ -21,6 +21,8 @@ pub(crate) struct Told<'a, Message> {
 enum Words {
     /// Its name, which every control in it takes that has none of its own
     Called(Rc<str>),
+    /// Whether it is on
+    Toggled(bool),
     /// Whether what it opens is there
     Expanded(bool),
 }
@@ -31,6 +33,14 @@ impl<'a, Message> Told<'a, Message> {
         Self {
             content,
             words: Words::Called(words),
+        }
+    }
+
+    /// `content`, a control that is `on` or off.
+    pub(crate) fn toggled(content: Element<'a, Message>, on: bool) -> Self {
+        Self {
+            content,
+            words: Words::Toggled(on),
         }
     }
 
@@ -59,6 +69,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Told<'_, Message> {
         let content = self.content.as_widget();
         let mut told = content.a11y_nodes_in(layout, &tree.children, cursor);
         match &self.words {
+            Words::Toggled(on) => {
+                for node in told.root_mut() {
+                    node.node_mut().set_toggled((*on).into());
+                }
+            }
             Words::Expanded(expanded) => {
                 for node in told.root_mut() {
                     node.node_mut().set_expanded(*expanded);

@@ -206,3 +206,19 @@ fn a_toggle_that_is_on_is_drawn_on_the_muted_accent() {
         assert_eq!(pixel[..3] == muted, on, "{pixel:?} {muted:?}");
     }
 }
+
+// Assistive technology is told a button, called by its name, and whether it is
+// on.
+#[cfg(feature = "a11y")]
+#[test]
+fn assistive_technology_is_told_whether_a_toggle_is_on() {
+    use iced_accessibility::accesskit::{Role, Toggled};
+    for on in [false, true] {
+        let toggle = IconToggle::new(pin(), "Pinned", on, 1_u8);
+        let told = super::part_tests::told(&toggle.into(), ROOM);
+        let button = told.iter().find(|node| node.role() == Role::Button);
+        let node = button.expect("a button");
+        assert_eq!(node.label(), Some("Pinned"));
+        assert_eq!(node.toggled(), Some(Toggled::from(on)));
+    }
+}
