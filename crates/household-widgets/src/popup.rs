@@ -381,29 +381,17 @@ impl<'a, Message: 'a> Host<'a, Message> {
             self.anchors.activate();
         }
         // Tab leaves a menu through the same native group route as the
-        // surrounding controls. Restore its opener before the base wrapper
-        // handles this event; the close rebuild must not override that move.
+        // surrounding controls: what opened the menu has the focus before
+        // the base wrapper handles this event, and the move starts there.
         let state = tree.state.downcast_mut::<State>();
-        if state.chain.forward_tab {
-            state.chain.forward_tab = false;
-            if let Some(base) = tree.children.first_mut() {
-                let mut ask = |operation: &mut dyn Operation| {
-                    ask_all(
-                        &mut self.content,
-                        base,
-                        layout,
-                        renderer,
-                        viewport,
-                        Vector::ZERO,
-                        operation,
-                    );
-                };
-                let mut probe = FocusProbe::default();
-                ask(&mut probe);
-                if let Some(opener) = state.opener(&probe, &self.anchors) {
-                    ask(&mut operation::focusable::focus::<()>(opener));
-                }
-            }
+        if state.chain.left_by_tab
+            && is_leaving_key(event)
+            && let Some(base) = tree.children.first_mut()
+        {
+            let (content, zero) = (&mut self.content, Vector::ZERO);
+            move_focus(content, base, layout, renderer, viewport, zero, |shown| {
+                state.focus_after(shown, &self.anchors)
+            });
         }
         // Only keys need the focus. A protected input (an embedded page
         // that gets the keys the tree leaves) takes every key.
@@ -478,26 +466,42 @@ impl<'a, Message: 'a> Host<'a, Message> {
     }
 }
 
-/// Ask `operation` of all that `content` shows, which is the content and the
-/// pop-ups over it, whatever they are and at any depth. They are laid out and
-/// traversed for it, so that what they hold is in the registry afterwards.
-/// It is asked only as a chain opens and closes, to move the focus.
-fn ask_all<Message>(
+/// Give the focus to what `target` says, of all that `content` shows: the
+/// content and the pop-ups over it, whatever they are and at any depth.
+/// `target` is told what can have the focus and what has it, and where it says
+/// nothing the focus stays. The pop-ups are laid out and traversed for it,
+/// once, before it is asked, so that what they hold is in the registry then.
+/// This is done only as a chain opens and closes.
+fn move_focus<Message>(
     content: &mut Element<'_, Message>,
     tree: &mut Tree,
     layout: Layout<'_>,
     renderer: &Renderer,
     viewport: &Rectangle,
     translation: Vector,
-    operation: &mut dyn Operation,
+    target: impl FnOnce(&FocusProbe) -> Option<Id>,
 ) {
     let content = content.as_widget_mut();
-    content.operate(tree, layout, renderer, operation);
+    let mut shown = FocusProbe::default();
+    content.operate(tree, layout, renderer, &mut shown);
     let over = content.overlay(tree, layout, renderer, viewport, translation);
-    if let Some(mut over) = over.map(overlay::Nested::new) {
+    let mut over = over.map(|over| {
+        let mut over = overlay::Nested::new(over);
         let node = over.layout(renderer, viewport.size());
-        over.operate(Layout::new(&node), renderer, operation);
+        (over, node)
+    });
+    if let Some((over, node)) = &mut over {
+        over.operate(Layout::new(node), renderer, &mut shown);
     }
+    let Some(target) = target(&shown) else {
+        return;
+    };
+    let mut focus = operation::focusable::focus::<()>(target);
+    if let Some((over, node)) = &mut over {
+        over.operate(Layout::new(node), renderer, &mut focus);
+    }
+    drop(over);
+    content.operate(tree, layout, renderer, &mut focus);
 }
 
 /// What a host keeps between views: a record for each panel of its chain,
@@ -526,10 +530,11 @@ impl State {
         self.panels.resize_with(count, PanelState::default);
     }
     /// What has the focus once the chain has closed: the control that asked
-    /// for it, or its source, or where neither is among what can have it
-    /// (`shown`), whatever had it before.
-    fn opener(&self, shown: &FocusProbe, anchors: &Anchors) -> Option<Id> {
+    /// for it, or its source, where that is in view and among what can have
+    /// the focus (`shown`), and otherwise whatever had it before.
+    fn focus_after(&self, shown: &FocusProbe, anchors: &Anchors) -> Option<Id> {
         let source = self.active_source.as_ref();
+        let source = source.filter(|source| anchors.visible(source).is_some());
         let control = source
             .zip(self.control.as_ref())
             .and_then(|(source, asked)| anchors.control_of(source, asked)?.focus);
@@ -551,8 +556,9 @@ struct ChainState {
     /// How many panels, from the root, have a place in the window
     visible_count: usize,
     pending_focus: Option<Id>,
-    forward_tab: bool,
-    skip_restore: bool,
+    /// Tab or F6 closed the chain. The focus has then moved on from what
+    /// opened it, and is not given back once the chain has closed.
+    left_by_tab: bool,
 }
 
 /// What is kept of one panel while it is open
@@ -631,7 +637,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             state.capture_return_focus = true;
         }
         if state.open && !open {
-            state.restore_pending = !std::mem::take(&mut state.chain.skip_restore);
+            state.restore_pending = !std::mem::take(&mut state.chain.left_by_tab);
         }
         state.open = open;
         if open {
@@ -763,33 +769,24 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let restore = std::mem::take(&mut state.restore_pending);
         if capture || restore {
             begin();
-            let mut ask = |operation: &mut dyn Operation| {
-                ask_all(
-                    content,
-                    base,
-                    layout,
-                    renderer,
-                    viewport,
-                    translation,
-                    operation,
-                );
-            };
-            let mut probe = FocusProbe::default();
-            ask(&mut probe);
-            let target = if capture {
-                state.return_focus = probe.focused;
-                Some(Id::unique())
-            } else {
-                state
-                    .active_source
-                    .take_if(|source| anchors.visible(source).is_none());
-                let opener = state.opener(&probe, &anchors);
+            let target = |shown: &FocusProbe| {
+                if capture {
+                    state.return_focus.clone_from(&shown.focused);
+                    return Some(Id::unique());
+                }
+                let target = state.focus_after(shown, &anchors);
                 state.active_source = None;
-                opener
+                target
             };
-            if let Some(target) = target {
-                ask(&mut operation::focusable::focus::<()>(target));
-            }
+            move_focus(
+                content,
+                base,
+                layout,
+                renderer,
+                viewport,
+                translation,
+                target,
+            );
         }
         if let Some(window) = &self.window {
             window.begin();
@@ -1751,9 +1748,8 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             keyboard::Key::Character(value) if value.as_str() == " " => Named::Enter,
             _ => return,
         };
-        if matches!(key, Named::Tab | Named::F6) {
-            self.state.forward_tab = true;
-            self.state.skip_restore = true;
+        if is_leaving_key(event) {
+            self.state.left_by_tab = true;
             self.anchors.leave_keyboard_target();
             if let Some(message) = self.dismiss {
                 shell.publish(message.clone());
@@ -2029,6 +2025,17 @@ impl Operation for RevealTarget {
         self.found = Some(target);
         self.subtree = Some(target);
     }
+}
+
+/// Whether the key leaves a menu for what is round what opened it
+fn is_leaving_key(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Tab | keyboard::key::Named::F6),
+            ..
+        })
+    )
 }
 
 fn is_opening_event(event: &Event) -> bool {

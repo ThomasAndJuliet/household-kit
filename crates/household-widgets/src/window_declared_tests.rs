@@ -95,6 +95,8 @@ struct Rows {
     twins: bool,
     /// What the rows are held in
     held: Held,
+    /// The pop-up the rows are in takes Tab, and gives button A the focus
+    takes_tab: bool,
     /// Beside the rows, where a form has the room for it ([`Held::Forms`]),
     /// stands a source whose menu is of a type the window does not take
     beside: bool,
@@ -390,6 +392,10 @@ fn held<'w>(
             );
             native::container(Element::from(list)).height(100).into()
         }
+        Held::PopUp if rows.takes_tab => {
+            let content = shown();
+            over_a_control(in_a_pop_up(Element::new(TakesTab { content })))
+        }
         Held::PopUp => over_a_control(in_a_pop_up(shown())),
         Held::PopUpOverAnother => over_a_control(in_a_pop_up(in_a_pop_up(shown()))),
     }
@@ -464,6 +470,49 @@ impl Widget<Message, Theme, Renderer> for Claimer<'_> {
             shell.capture_event();
             crate::window::claim_right_press();
         }
+    }
+}
+
+/// What moves the focus at Tab itself, as a group of controls does
+/// ([`focus_regions`](crate::window::focus_regions))
+struct TakesTab<'a> {
+    content: Element<'a, Message>,
+}
+
+impl Widget<Message, Theme, Renderer> for TakesTab<'_> {
+    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay);
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let content = self.content.as_widget_mut();
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Tab),
+            ..
+        }) = event
+        {
+            let mut focus = operation::focusable::focus::<()>(Id::new("button-A"));
+            content.operate_in(&mut tree.children, layout, renderer, &mut focus);
+            shell.capture_event();
+            return;
+        }
+        content.update_in(
+            &mut tree.children,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
     }
 }
 
@@ -1432,6 +1481,30 @@ fn a_press_in_a_pop_up_is_not_for_what_the_pop_up_covers() {
             app.window.close();
             app.frame();
         }
+    }
+}
+
+/// Tab closes a menu and moves on from what opened it. Where a pop-up takes
+/// the Tab, the focus is where the pop-up puts it, and stays there.
+#[test]
+fn tab_out_of_a_menu_goes_where_the_pop_up_that_takes_it_says() {
+    for (takes_tab, focused) in [(false, "dots-B"), (true, "button-A")] {
+        let mut app = App::new(Rows {
+            held: Held::PopUp,
+            asks: true,
+            takes_tab,
+            ..Rows::default()
+        });
+        app.press(asks_at(&app, "B"), mouse::Button::Left);
+        assert_eq!(source_of(&app), Some(Id::new("row-B")));
+        app.key(keyboard::key::Named::Tab, keyboard::Modifiers::default());
+        assert!(app.is_closed());
+        assert_eq!(app.focused(), Some(Id::new(focused)));
+        // A menu closed by another key gives the focus back as ever
+        app.press(asks_at(&app, "A"), mouse::Button::Left);
+        app.key(keyboard::key::Named::Escape, keyboard::Modifiers::default());
+        assert!(app.is_closed());
+        assert_eq!(app.focused(), Some(Id::new("dots-A")));
     }
 }
 
