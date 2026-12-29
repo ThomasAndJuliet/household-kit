@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which items of a long list are built, and which are left out.
+//!
+//! A list that is windowed ([`NewList::windowed`](super::NewList::windowed))
+//! makes the parts of the items near what the reader sees and of no others.
+//! Each run of items that are left out is one empty part, as long as they are
+//! taken to be. So the list is laid out as every list is: one that is whole has
+//! no empty parts, and there is no other difference.
+//!
+//! **When it is chosen.** As the view is built ([`Reader::choose`]), before
+//! anything of it is laid out, so from what is known by then: the reader's
+//! place, or where a jump that waits is to go; how high the view was; and how
+//! long each item was when it was laid out last. The choice says what is built
+//! and nothing else. Where anything stands is read from the plan
+//! ([`Reader::laid_out`]).
+//!
+//! **What is built.** The items in the view and a view's height above it and
+//! below it; the item that has the focus, wherever it is, or it would lose what
+//! is being typed in it; and, while Tab looks for the next control among items
+//! that are left out, the next view's height of those.
+//!
+//! **Lengths that are not known** are taken to be what the other items of the
+//! group have been, or else those of the whole list. An item that was laid out
+//! and is left out again keeps its length, which may be out of date: it has
+//! something else in it now, or the list another width. All of these are
+//! estimates, and a wrong one does no harm: the item at the top of the view is
+//! built, and it stands where it stood whatever is above it. What a wrong one
+//! can do is leave the view with too little built in it.
+//!
+//! **When the view is built again.** After each layout and each scroll the list
+//! asks whether an item within half a view's height of the view is left out
+//! ([`Reader::is_short`]), and if so it asks the application for a view. The two
+//! questions are one reckoning ([`Reader::wanted`]) with two margins, a whole
+//! height and a half. So a scroll of less than half a height builds nothing. A
+//! new view has everything that was missing, and the lengths of what it built
+//! are known after it: each time it is asked for, more is known, and it is not
+//! asked for without end.
+
+use super::super::Name;
+use super::place::{Jump, Place, Reader, Reveal};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+/// How high a list is taken to be before it was ever laid out, in pixels. More
+/// than it is costs a few items built for nothing; less, a second view.
+const LIKELY_PAGE: f32 = 1000.0;
+
+/// How long an item is taken to be while none was ever laid out, in pixels: a
+/// line of text and the room round it. An item is mostly longer, and then more
+/// of them are built the first time than are needed.
+const LIKELY_LENGTH: f32 = 40.0;
+
+/// An item of a list as one view of the list has it, hidden or not.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Item {
+    pub(crate) key: Name,
+    /// The id of the group it is in.
+    pub(super) group: Name,
+    /// Whether it is shown, or hidden by the application. A hidden one takes no
+    /// room and has no part.
+    pub(crate) shown: bool,
+    /// Whether its part is made, if it is shown.
+    pub(crate) built: bool,
+    /// How long it is taken to be while it is left out, in pixels.
+    pub(crate) length: f32,
+}
+
+impl Item {
+    /// An item that is built, as each of a list that is whole is.
+    pub(super) fn built(key: Name, group: Name, shown: bool) -> Self {
+        Self {
+            key,
+            group,
+            shown,
+            built: true,
+            length: 0.0,
+        }
+    }
+
+    /// Whether it is shown and is in one of the empty parts.
+    pub(super) fn is_left_out(&self) -> bool {
+        self.shown && !self.built
+    }
+}
+
+/// What the layouts of a list have found out about its items, which is kept
+/// while they are left out.
+#[derive(Debug, Default)]
+pub(super) struct Known {
+    /// How long each was when it was laid out last.
+    lengths: HashMap<Name, f32>,
+    /// Those that had no control in them when they were built last: Tab goes
+    /// past them.
+    without: HashSet<Name>,
+}
+
+impl Known {
+    /// An item was laid out this long.
+    pub(super) fn laid_out(&mut self, key: &Name, length: f32) {
+        match self.lengths.get_mut(key) {
+            Some(known) => *known = length,
+            None => {
+                self.lengths.insert(key.clone(), length);
+            }
+        }
+    }
+
+    /// Forget the items that are not among `items`, once there are as many of
+    /// them as there are items. One that comes back sooner is known again.
+    pub(super) fn forget_all_but(&mut self, items: &[Item]) {
+        if self.lengths.len() <= 2 * items.len() {
+            return;
+        }
+        let there: HashSet<_> = items.iter().map(|item| &item.key).collect();
+        self.lengths.retain(|key, _| there.contains(key));
+        self.without.retain(|key| there.contains(key));
+    }
+
+    /// Say of each of `items` how long it is taken to be.
+    fn estimate(&self, items: &mut [Item]) {
+        let known = |item: &Item| self.lengths.get(&item.key).copied();
+        let all = mean(items.iter().filter_map(known)).unwrap_or(LIKELY_LENGTH);
+        for group in items.chunk_by_mut(|a, b| a.group == b.group) {
+            let likely = mean(group.iter().filter_map(known)).unwrap_or(all);
+            for item in group {
+                item.length = known(item).unwrap_or(likely);
+            }
+        }
+    }
+
+    /// How long `item` is as far as is known. A hidden one has no length.
+    fn length(&self, item: &Item) -> f32 {
+        if item.shown {
+            self.lengths.get(&item.key).copied().unwrap_or(item.length)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The mean of `lengths`, or none where there are none.
+fn mean(lengths: impl Iterator<Item = f32>) -> Option<f32> {
+    let (sum, count) = lengths.fold((0.0, 0.0), |(sum, count), length| {
+        (sum + f64::from(length), count + 1.0)
+    });
+    #[expect(clippy::cast_possible_truncation, reason = "a mean of f32s is one")]
+    (count > 0.0).then_some((sum / count) as f32)
+}
+
+/// What Tab does next in a list ([`Reader::next_stop`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Stop {
+    /// It goes to the control of this number, with nothing between that could
+    /// have one.
+    Control(usize),
+    /// This item comes before any such control. It is left out and may have a
+    /// control in it, so it has to be built to know.
+    LeftOut(Name),
+    /// Nothing that comes next in the list has a control.
+    End,
+}
+
+/// The controls in a list's scroller, as they were found in it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Controls {
+    /// How far down the middle of each is, in what the scroller scrolls, in the
+    /// order Tab goes through them.
+    pub(crate) middles: Vec<f32>,
+    /// The number of the one that has the focus.
+    pub(crate) focused: Option<usize>,
+}
+
+impl Reader {
+    /// Say of each of `items`, a list's as its view is built now, whether it is
+    /// built, and how long it is taken to be if it is not.
+    pub(super) fn choose(&self, items: &mut [Item]) {
+        self.known.estimate(items);
+        let wanted = self.wanted(items, self.page());
+        for (at, item) in items.iter_mut().enumerate() {
+            item.built = wanted.iter().any(|run| run.contains(&at));
+        }
+    }
+
+    /// Whether the list as it was laid out last leaves out what the reader is
+    /// about to see.
+    pub(crate) fn is_short(&self) -> bool {
+        let wanted = self.wanted(&self.items, self.page() / 2.0);
+        let mut wanted = wanted.into_iter().filter_map(|run| self.items.get(run));
+        wanted.any(|run| run.iter().any(Item::is_left_out))
+    }
+
+    /// How high the view is, as far as is known.
+    fn page(&self) -> f32 {
+        self.page.unwrap_or(LIKELY_PAGE)
+    }
+
+    /// The runs of `items` that are to be built, with `margin` above the view
+    /// and below it.
+    ///
+    /// The headings and the gaps between the items are not reckoned, so the
+    /// items are taken to reach less far than they do, and a few more of them are
+    /// built than the margin asks for.
+    fn wanted(&self, items: &[Item], margin: f32) -> Vec<Range<usize>> {
+        let mut wanted = Vec::new();
+        if let Some(view) = self.view_among(items) {
+            let (end, short) = self.down(items, view.at, view.below + margin);
+            // Near the end of the list the view begins further up than where it
+            // was to begin, by what there is too little of below.
+            let start = self.up(items, view.at, view.above + margin + short);
+            wanted.push(start..end);
+        }
+        let at = |key: &Name| items.iter().position(|item| item.key == *key);
+        if let Some(at) = self.focused.as_ref().and_then(at) {
+            wanted.push(at..at + 1);
+        }
+        if let Some((sought, forward)) = &self.sought
+            && let Some(at) = at(sought)
+        {
+            wanted.push(if *forward {
+                at..self.down(items, at, margin).0
+            } else {
+                self.up(items, at + 1, margin)..at + 1
+            });
+        }
+        wanted
+    }
+
+    /// The number after the last of the items from `at` on that together are
+    /// `length` long, and how much they are too short where the list ends first.
+    fn down(&self, items: &[Item], at: usize, mut length: f32) -> (usize, f32) {
+        let mut end = at;
+        while length > 0.0
+            && let Some(item) = items.get(end)
+        {
+            length -= self.known.length(item);
+            end += 1;
+        }
+        (end, length.max(0.0))
+    }
+
+    /// The number of the first of the items before `at` that together are
+    /// `length` long, or of the list's first.
+    fn up(&self, items: &[Item], at: usize, mut length: f32) -> usize {
+        let mut start = at;
+        while length > 0.0
+            && let Some(before) = start.checked_sub(1)
+            && let Some(item) = items.get(before)
+        {
+            length -= self.known.length(item);
+            start = before;
+        }
+        start
+    }
+
+    /// What the next layout of `items` is to show: where a jump that waits goes,
+    /// and otherwise where the place is. None where no item is shown.
+    fn view_among(&self, items: &[Item]) -> Option<View> {
+        let page = self.page();
+        let first =
+            |is: &dyn Fn(&Item) -> bool| items.iter().position(|item| item.shown && is(item));
+        let from_the_top_of = |at| View {
+            at,
+            above: 0.0,
+            below: page,
+        };
+        let jump = match &self.jump {
+            None => None,
+            Some(Jump::Top | Jump::Start) => first(&|_| true).map(from_the_top_of),
+            Some(Jump::Group(id)) => first(&|item| item.group == *id).map(from_the_top_of),
+            Some(Jump::Item(key, reveal)) => first(&|item| item.key == *key).map(|at| View {
+                // The nearest way can bring it to the bottom of the view.
+                above: match reveal {
+                    Reveal::Start => 0.0,
+                    Reveal::Nearest => page,
+                },
+                ..from_the_top_of(at)
+            }),
+        };
+        jump.or_else(|| match self.place_among(items) {
+            Place::Head(_) => first(&|_| true).map(from_the_top_of),
+            Place::At { item: key, into } => {
+                let at = items.iter().position(|item| item.key == key)?;
+                let after = items.get(at..)?.iter().position(|item| item.shown);
+                match after {
+                    // It is hidden: the next one shown stands for it, or the
+                    // last.
+                    Some(on) if on > 0 => Some(from_the_top_of(at + on)),
+                    None => items
+                        .iter()
+                        .rposition(|item| item.shown)
+                        .map(from_the_top_of),
+                    Some(_) => Some(View {
+                        at,
+                        above: (-into).max(0.0),
+                        below: into.clamp(0.0, self.known.length(items.get(at)?)) + page,
+                    }),
+                }
+            }
+        })
+    }
+
+    /// `controls` were found in the list as it was laid out last: note which
+    /// item has the focus, and which have no control.
+    pub(crate) fn looked(&mut self, controls: &Controls) {
+        let boxes = self.boxes.clone();
+        self.focused = controls
+            .focused
+            .and_then(|at| boxes.item_at(*controls.middles.get(at)?))
+            .cloned();
+        if self.focused.is_none() {
+            self.sought = None;
+        }
+        for item in self.items.iter().filter(|item| item.shown && item.built) {
+            let has = boxes.reach(&item.key).is_some_and(|reach| {
+                let mut middles = controls.middles.iter();
+                middles.any(|middle| reach.contains(middle))
+            });
+            if has {
+                self.known.without.remove(&item.key);
+            } else if !self.known.without.contains(&item.key) {
+                self.known.without.insert(item.key.clone());
+            }
+        }
+    }
+
+    /// Where Tab goes from the control of `controls` that has the focus, or
+    /// Shift+Tab where it is not `forward`.
+    pub(crate) fn next_stop(&self, controls: &Controls, forward: bool) -> Stop {
+        let Some(here) = controls.focused else {
+            return Stop::End;
+        };
+        let next = if forward {
+            here.checked_add(1)
+        } else {
+            here.checked_sub(1)
+        };
+        let next = next.filter(|at| *at < controls.middles.len());
+        let middle = |at: usize| controls.middles.get(at).copied();
+        let far = if forward {
+            f32::INFINITY
+        } else {
+            f32::NEG_INFINITY
+        };
+        let from = middle(here).unwrap_or(far);
+        let to = next.and_then(middle).unwrap_or(far);
+        let between = from.min(to)..from.max(to);
+        let left_out = self
+            .boxes
+            .left_out_in(between, forward, &self.known.without);
+        match (left_out, next) {
+            (Some(key), _) => Stop::LeftOut(key.clone()),
+            (None, Some(at)) => Stop::Control(at),
+            (None, None) => Stop::End,
+        }
+    }
+
+    /// Have the item of this key built, and those after it, or before it where
+    /// Tab does not go `forward`, to look for a control in them.
+    pub(crate) fn seek(&mut self, key: Name, forward: bool) {
+        self.sought = Some((key, forward));
+    }
+
+    /// Whether Tab is looking for a control among items that were left out, and
+    /// if so whether it goes forward.
+    pub(crate) fn is_seeking(&self) -> Option<bool> {
+        self.sought.as_ref().map(|(_, forward)| *forward)
+    }
+
+    /// The search is over, and the control whose middle is at `middle` is given
+    /// the focus: its item is brought into view. Where there is no `middle`
+    /// nothing was found, and the focus stays where it is.
+    pub(crate) fn found(&mut self, middle: Option<f32>) {
+        self.sought = None;
+        if let Some(key) = middle.and_then(|middle| self.boxes.item_at(middle)) {
+            self.focused = Some(key.clone());
+            self.jump = Some(Jump::Item(key.clone(), Reveal::Nearest));
+        }
+    }
+}
+
+/// A view of a list, by the item it is reckoned from.
+struct View {
+    /// The number of that item.
+    at: usize,
+    /// How far above the item's top the view can begin.
+    above: f32,
+    /// How far below the item's top it can end.
+    below: f32,
+}
+
+#[cfg(test)]
+#[path = "view_list_window_tests.rs"]
+mod tests;

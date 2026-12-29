@@ -206,7 +206,7 @@ pub use crate::layout::shown::{NamedPart, Refused, Shown};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
-pub use list::{ColumnWidth, Columns, Group, List, ListAction, ListState, Reveal, list};
+pub use list::{ColumnWidth, Columns, Group, List, ListAction, ListState, NewList, Reveal, list};
 pub use part::{
     Arranged, Inside, IntoPart, Made, Mistake, Name, Part, Problem, Scroller, ShownInstead, Stage,
     TipText, View, Words, column, frame, levels, own_root, row, row_top_aligned, scroller,
@@ -573,6 +573,9 @@ mod kept_tests;
 #[cfg(test)]
 #[path = "view_list_tests.rs"]
 mod list_tests;
+#[cfg(test)]
+#[path = "view_list_windowed_tests.rs"]
+mod list_windowed_tests;
 #[cfg(test)]
 #[path = "view_marks_tests.rs"]
 mod marks_tests;

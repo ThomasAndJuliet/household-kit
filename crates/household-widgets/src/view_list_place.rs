@@ -25,10 +25,16 @@
 //! with less above its list. It is kept as it was taken, so where there is room
 //! for it again the view begins there again.
 //!
-//! Every box is read from the plan that the list is shown by, and none is
-//! reckoned. All lengths are down from the top of what the scroller scrolls.
+//! Every box of an item that is built is read from the plan that the list is
+//! shown by. An item that is left out (`super::window`) has the part it is taken
+//! to have of the empty one that stands for it, which is read from the plan too.
+//! So what is said here holds of the one as of the other, and a scroll into an
+//! empty part, or a jump to an item in it, needs no rule of its own: the place
+//! is that item, the next view has it built, and the layout of that view puts it
+//! where the place says. All lengths are down from the top of what the scroller scrolls.
 
 use super::super::Name;
+use super::window::{Item, Known};
 use crate::scroll_list;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -77,6 +83,8 @@ struct ItemBox {
     reach: Range<f32>,
     /// The number of its group among the groups shown.
     group: usize,
+    /// Whether it is in the plan, or left out and estimated.
+    built: bool,
 }
 
 /// The box of one group, its heading included.
@@ -105,14 +113,64 @@ impl Boxes {
 
     /// An item is shown at `reach`.
     pub(crate) fn item(&mut self, key: Name, reach: Range<f32>) {
+        self.push(key, reach, true);
+    }
+
+    /// An item is left out, and is taken to be at `reach`.
+    pub(crate) fn left_out(&mut self, key: Name, reach: Range<f32>) {
+        self.push(key, reach, false);
+    }
+
+    fn push(&mut self, key: Name, reach: Range<f32>, built: bool) {
         let group = self.groups.len().saturating_sub(1);
         let number = self.items.len();
         self.numbers.entry(key.clone()).or_insert(number);
-        self.items.push(ItemBox { key, reach, group });
+        self.items.push(ItemBox {
+            key,
+            reach,
+            group,
+            built,
+        });
     }
 
     fn of(&self, key: &Name) -> Option<&ItemBox> {
         self.items.get(*self.numbers.get(key)?)
+    }
+
+    /// Where the item of this key is.
+    pub(super) fn reach(&self, key: &Name) -> Option<&Range<f32>> {
+        self.of(key).map(|item| &item.reach)
+    }
+
+    /// The key of the item that has what is so far `down`. None where that is
+    /// in no item: in a heading, or above the list.
+    pub(super) fn item_at(&self, down: f32) -> Option<&Name> {
+        let mut items = self.items.iter();
+        let item = items.find(|item| item.reach.contains(&down))?;
+        Some(&item.key)
+    }
+
+    /// The key of the first item that is left out in `between`, or of the last
+    /// where it is not `forward`, those in `but` passed over.
+    pub(super) fn left_out_in(
+        &self,
+        between: Range<f32>,
+        forward: bool,
+        but: &HashSet<Name>,
+    ) -> Option<&Name> {
+        let is_there = |item: &&ItemBox| {
+            !item.built
+                && item.reach.start >= between.start
+                && item.reach.end <= between.end
+                && !but.contains(&item.key)
+        };
+        let mut items = self.items.iter();
+        let item = if forward {
+            items.find(is_there)
+        } else {
+            items.rfind(is_there)
+        };
+        item.map(|item| &item.key)
     }
 
     /// The box of the group of this id, and that of its first item.
@@ -147,7 +205,7 @@ impl Boxes {
 
 /// What the reader has at the top of the view.
 #[derive(Clone, Debug, PartialEq)]
-enum Place {
+pub(super) enum Place {
     /// The view begins above the list, or at the very top: so many pixels down
     /// from the very top. A reader there stays there whatever becomes longer or
     /// comes first, a page's title or a new item.
@@ -185,11 +243,20 @@ pub(crate) struct Reader {
     /// A jump asked for since the last layout. The next one makes it: only a
     /// layout knows where anything stands. So it may be asked before the list
     /// was ever shown.
-    jump: Option<Jump>,
-    /// The keys of every item in the last layout, the hidden ones among them.
-    keys: Rc<[Name]>,
+    pub(super) jump: Option<Jump>,
+    /// Every item in the last layout, the hidden ones among them.
+    pub(super) items: Rc<[Item]>,
     /// Those of the last layout, shared with the widget it laid out.
-    boxes: Rc<Boxes>,
+    pub(super) boxes: Rc<Boxes>,
+    /// How high the view was in the last layout. None before there was one.
+    pub(super) page: Option<f32>,
+    /// What is known of the items, built or not.
+    pub(super) known: Known,
+    /// The item that has the focus in it, which is built wherever it is.
+    pub(super) focused: Option<Name>,
+    /// The item that was left out in which Tab looks for a control next, and
+    /// whether it goes forward.
+    pub(super) sought: Option<(Name, bool)>,
 }
 
 impl Reader {
@@ -228,20 +295,26 @@ impl Reader {
             .collect()
     }
 
-    /// The list was laid out with items of these `keys`, shown at `boxes`, in
+    /// The list was laid out with these `items`, shown at `boxes`, in
     /// a view `page` high that can begin at `most` at the furthest. The answer
     /// is where it must begin: where the place stands now, or where a jump
     /// that waited goes.
     pub(crate) fn laid_out(
         &mut self,
-        keys: Rc<[Name]>,
+        items: Rc<[Item]>,
         boxes: Rc<Boxes>,
         page: f32,
         most: f32,
     ) -> f32 {
+        for item in boxes.items.iter().filter(|item| item.built) {
+            let length = item.reach.end - item.reach.start;
+            self.known.laid_out(&item.key, length);
+        }
+        self.known.forget_all_but(&items);
         self.boxes = boxes;
-        self.follow_one_that_went(&keys);
-        self.keys = keys;
+        self.place = self.place_among(&items);
+        self.items = items;
+        self.page = Some(page);
         let top = self.top_of_place().clamp(0.0, most);
         // What is not in the list, or is hidden in it, cannot be brought into
         // view, and the jump is over.
@@ -315,32 +388,32 @@ impl Reader {
     /// it. None where nothing is shown.
     fn shown_for(&self, item: &Name) -> Option<&ItemBox> {
         let after = || {
-            let after = self.keys.iter().skip_while(|key| *key != item);
-            after.filter_map(|key| self.boxes.of(key)).next()
+            let after = self.items.iter().skip_while(|told| told.key != *item);
+            after.filter_map(|told| self.boxes.of(&told.key)).next()
         };
         let shown = self.boxes.of(item).or_else(after);
         shown.or(self.boxes.items.last())
     }
 
-    /// Where the item being read is not among `keys`, the first that came
-    /// after it and is takes its place, or else the last that came before.
-    fn follow_one_that_went(&mut self, keys: &[Name]) {
+    /// The place in a list of these `items`: where the item being read is not
+    /// among them, the first that came after it and is takes its place, or else
+    /// the last that came before.
+    pub(super) fn place_among(&self, items: &[Item]) -> Place {
         let Place::At { item, into } = &self.place else {
-            return;
+            return self.place.clone();
         };
-        if keys.contains(item) {
-            return;
+        if items.iter().any(|told| told.key == *item) {
+            return self.place.clone();
         }
-        let there: HashSet<_> = keys.iter().collect();
-        let at = self.keys.iter().position(|key| key == item);
-        let (before, after) = self.keys.split_at(at.unwrap_or(0));
+        let there: HashSet<_> = items.iter().map(|told| &told.key).collect();
+        let at = self.items.iter().position(|told| told.key == *item);
+        let (before, after) = self.items.split_at(at.unwrap_or(0));
         let mut near = after.iter().chain(before.iter().rev());
-        self.place = near
-            .find(|key| there.contains(key))
-            .map_or(Place::Head(0.0), |key| Place::At {
-                item: key.clone(),
+        near.find(|told| there.contains(&told.key))
+            .map_or(Place::Head(0.0), |told| Place::At {
+                item: told.key.clone(),
                 into: into.min(0.0),
-            });
+            })
     }
 }
 

@@ -1916,6 +1916,10 @@ pub enum Mistake {
         /// How long its rail prefers to be, in logical pixels.
         rail: f32,
     },
+    /// The scroller shows a list that builds only what is near the reader
+    /// ([`NewList::windowed`](super::NewList::windowed)) and was asked for in two
+    /// columns. There is one. Leave the word out, or ask for one column.
+    WindowedInTwoColumns,
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -2116,6 +2120,11 @@ impl std::fmt::Display for Problem {
                 formatter,
                 "{part} is a slider of {steps} steps on a rail that is {rail} long: some of its \
                  values cannot be pointed at"
+            ),
+            Mistake::WindowedInTwoColumns => write!(
+                formatter,
+                "{} shows a windowed list, which has one column, in two",
+                the("scroller")
             ),
         }
     }

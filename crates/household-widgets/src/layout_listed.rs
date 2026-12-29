@@ -6,35 +6,40 @@
 use super::*;
 use crate::list_navigation::Axis;
 use crate::scroll_list::Probe;
-use crate::view::list::{Boxes, ScrolledList};
+use crate::view::list::{Boxes, Controls, Item, ScrolledList, Stop};
 use crate::view::{Mistake, Name};
 use cosmic::iced::Point;
+use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-/// The boxes of the list in `content`, which `plan` lays out at `level` and
-/// which stands at `corner` in what the list's scroller scrolls.
+/// The boxes of the list of these `items` in `content`, which `plan` lays out at
+/// `level` and which stands at `corner` in what the list's scroller scrolls.
 pub(super) fn boxes<'a, Message: 'a>(
     content: &Part<'a, Message>,
     level: Level,
     plan: &GeometryPlan,
     corner: Point,
+    items: &[Item],
 ) -> Boxes {
     let mut found = Boxes::default();
-    collect(content, level, plan, corner.y, &mut Vec::new(), &mut found);
+    let path = &mut Vec::new();
+    collect(content, level, plan, corner.y, path, items, &mut found);
     found
 }
 
 /// Tell `found` of what the node of `plan` at `path` is in the list, and then
 /// of the nodes in it. `top` is where the node stands. Nothing in an item is
 /// looked at, nor in another list's scroller. What is hidden is not in a plan,
-/// so it has no box here.
+/// so it has no box here. Items that are left out are in it as one empty part, and
+/// each is told with what it is taken to have of that.
 fn collect<'a, Message: 'a>(
     content: &Part<'a, Message>,
     level: Level,
     plan: &GeometryPlan,
     top: f32,
     path: &mut Vec<usize>,
+    items: &[Item],
     found: &mut Boxes,
 ) {
     let Some(part) = content.part_at(level, path) else {
@@ -44,6 +49,16 @@ fn collect<'a, Message: 'a>(
     match &part.note().in_list {
         Some(InList::Item(item)) => {
             found.item(item.key.clone(), reach());
+            return;
+        }
+        Some(InList::LeftOut(run)) => {
+            let mut top = top;
+            let run_of = items.get(run.items.clone()).unwrap_or_default();
+            for item in run_of.iter().filter(|item| item.shown) {
+                let end = top + item.length;
+                found.left_out(item.key.clone(), top..end);
+                top = end + run.gap;
+            }
             return;
         }
         Some(InList::Column { .. }) => found.column(),
@@ -56,7 +71,7 @@ fn collect<'a, Message: 'a>(
     for placed in &plan.children {
         path.push(placed.index);
         let top = top + placed.position.y;
-        collect(content, level, &placed.geometry, top, path, found);
+        collect(content, level, &placed.geometry, top, path, items, found);
         path.pop();
     }
 }
@@ -71,6 +86,17 @@ fn collect<'a, Message: 'a>(
 /// event, and at the start of a layout, since an operation can move it with no
 /// event. What it reads is a place among the boxes of the layout before, so it
 /// is read before those are replaced.
+///
+/// Of a list that leaves items out (`crate::view::list`'s `window`) it does three
+/// things more, none of which a layout can do:
+///
+/// - it asks for a view where the one there is has too little built round the
+///   reader;
+/// - it notes which item has the focus, so that the next view has it built;
+/// - it takes Tab where the next control may be in an item that is left out. The
+///   items there are built, a view's height of them at a time, until one has a
+///   control, and that is given the focus. Any other Tab it leaves to the window,
+///   which knows what comes before the list and after it.
 pub(super) struct Listed<'a, Message> {
     content: Element<'a, Message>,
     /// The scrollable's. It is the list's own and the same in every build: the
@@ -78,6 +104,9 @@ pub(super) struct Listed<'a, Message> {
     id: widget::Id,
     list: ScrolledList<'a, Message>,
     boxes: Rc<Boxes>,
+    /// Whether the view that this widget is in has asked for the next one, which
+    /// is one time enough: the next has a widget of its own.
+    asked: bool,
 }
 
 /// What this widget keeps in the tree: the last layout of its scrollable. None
@@ -89,9 +118,9 @@ struct Last(Option<LastLayout>);
 struct LastLayout {
     /// How the scrollable stood when this widget saw it last.
     scrolled: Scrolled,
-    /// Whether other groups may be read now than when they were looked at
-    /// last: since this layout, or since the scrollable was moved.
-    groups_due: bool,
+    /// Whether the reader may see other things now than when that was looked
+    /// at last: since this layout, or since the scrollable was moved.
+    due: bool,
     /// The groups in view that were sent last.
     sent: Option<Arc<[Name]>>,
 }
@@ -131,6 +160,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             id,
             list,
             boxes: Rc::new(boxes),
+            asked: false,
         }
     }
 
@@ -177,8 +207,176 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             && now.top != last.scrolled.top
         {
             last.scrolled.top = now.top;
-            last.groups_due = true;
+            last.due = true;
             self.list.reader.borrow_mut().moved_to(now.top);
+        }
+    }
+
+    /// The controls in the list as they stand in `layout`, the one numbered
+    /// `give` given the focus first and every other without it.
+    fn controls(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        give: Option<usize>,
+    ) -> FindControls {
+        use crate::forward::InChild;
+        let mut find = FindControls {
+            list: self.id.clone(),
+            found: Controls::default(),
+            give,
+            given: None,
+            inside: Vec::new(),
+        };
+        let content = self.content.as_widget_mut();
+        content.operate_in(children, layout, renderer, &mut find);
+        find
+    }
+
+    /// Note which item has the focus, and go on with Tab. It is done as the
+    /// window is drawn, which it is after whatever moved the focus, and as Tab is
+    /// pressed. The answer is whether an item has to be built that is left out.
+    fn mind_the_focus(
+        &mut self,
+        children: &mut [Tree],
+        event: &Event,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        shell: &mut Shell<'_, Message>,
+    ) -> bool {
+        let pressed = tab(event).filter(|_| !shell.is_event_captured());
+        let is_drawn = matches!(
+            event,
+            Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
+        );
+        if pressed.is_none() && !is_drawn {
+            return false;
+        }
+        let controls = self.controls(children, layout, renderer, None).found;
+        let reader = self.list.reader.clone();
+        reader.borrow_mut().looked(&controls);
+        let Some(forward) = pressed.or(reader.borrow().is_seeking()) else {
+            return false;
+        };
+        let stop = reader.borrow().next_stop(&controls, forward);
+        match stop {
+            Stop::LeftOut(key) => {
+                reader.borrow_mut().seek(key, forward);
+                if pressed.is_some() {
+                    shell.capture_event();
+                }
+                true
+            }
+            // The next control is built and nothing is left out before it, or
+            // there is none: that is the window's to go to.
+            _ if pressed.is_some() => {
+                reader.borrow_mut().found(None);
+                false
+            }
+            Stop::End => {
+                reader.borrow_mut().found(None);
+                false
+            }
+            Stop::Control(at) => {
+                let given = self.controls(children, layout, renderer, Some(at));
+                if let Some(id) = given.given {
+                    crate::window::keyboard_target(&id);
+                }
+                let middle = controls.middles.get(at).copied();
+                reader.borrow_mut().found(middle);
+                // The layout brings it into view.
+                shell.invalidate_layout();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+                false
+            }
+        }
+    }
+}
+
+/// Whether `event` is a press of Tab, which goes forward, or of Shift+Tab, which
+/// does not.
+fn tab(event: &Event) -> Option<bool> {
+    use cosmic::iced::keyboard::{Event::KeyPressed, Key, key::Named};
+    match event {
+        Event::Keyboard(KeyPressed {
+            key: Key::Named(Named::Tab),
+            modifiers,
+            ..
+        }) if !(modifiers.control() || modifiers.alt() || modifiers.logo()) => {
+            Some(!modifiers.shift())
+        }
+        _ => None,
+    }
+}
+
+/// Finds the controls in a list's scrollable, and gives one of them the focus
+/// where it is told which.
+///
+/// A control in another scroller inside the list is where that scroller is: it can
+/// be scrolled out of its box, and then reaches over another item's.
+struct FindControls {
+    /// The list's scrollable.
+    list: widget::Id,
+    found: Controls,
+    /// The number of the control to be given the focus.
+    give: Option<usize>,
+    /// Its id, where it has one.
+    given: Option<widget::Id>,
+    /// The scrollables that are being gone through, each with how many controls
+    /// were found before it.
+    inside: Vec<(widget::Id, usize)>,
+}
+
+impl widget::Operation for FindControls {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+        operate(self);
+    }
+
+    fn focusable(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let at = self.found.middles.len();
+        if self.give == Some(at) {
+            state.focus();
+            self.given = id.cloned();
+        } else if self.give.is_some() {
+            state.unfocus();
+        }
+        if state.is_focused() {
+            self.found.focused = Some(at);
+        }
+        self.found.middles.push(bounds.center_y());
+    }
+
+    fn pre_operation(&mut self, id: Option<&widget::Id>) {
+        if let Some(id) = id {
+            self.inside.push((id.clone(), self.found.middles.len()));
+        }
+    }
+
+    // A scrollable says where it is once what is in it was gone through.
+    fn scrollable(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        _: cosmic::iced::Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        let begun = self.inside.pop_if(|(inside, _)| Some(&*inside) == id);
+        let Some((_, before)) = begun else {
+            return;
+        };
+        for middle in self.found.middles.iter_mut().skip(before) {
+            if id == Some(&self.list) {
+                *middle -= content.y;
+            } else {
+                *middle = bounds.center_y();
+            }
         }
     }
 }
@@ -228,7 +426,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         };
         let most = (scrolled.content.height - scrolled.view.height).max(0.0);
         let top = self.list.reader.borrow_mut().laid_out(
-            self.list.keys.clone(),
+            self.list.items.clone(),
             self.boxes.clone(),
             scrolled.view.height,
             most,
@@ -244,7 +442,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         }
         last.0 = Some(LastLayout {
             scrolled,
-            groups_due: true,
+            due: true,
             sent: before.and_then(|before| before.sent),
         });
         node
@@ -270,14 +468,21 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             return;
         };
         self.read(last, children, layout, renderer);
-        if !std::mem::take(&mut last.groups_due) {
-            return;
-        }
+        let is_due = std::mem::take(&mut last.due);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
+        let is_short = self.list.windowed
+            && (is_due && self.list.reader.borrow().is_short()
+                || self.mind_the_focus(children, event, layout, renderer, shell));
+        let asks = is_short && !self.asked;
+        self.asked |= is_short;
+        if !is_due && !asks {
+            return;
+        }
         let now = self.list.reader.borrow().groups_read(last.scrolled.top);
         let known = |groups: &[Name]| *groups == *now;
-        if !known(&self.list.told) && !last.sent.as_deref().is_some_and(known) {
+        let is_told = known(&self.list.told) || last.sent.as_deref().is_some_and(known);
+        if !is_told || asks {
             let now: Arc<[_]> = now.into();
             last.sent = Some(now.clone());
             shell.publish(self.list.groups_in_view(now));
@@ -303,9 +508,9 @@ struct ShownList<'a, Message> {
 }
 
 /// The names that are given more than once in `all`, each once.
-fn given_twice(all: &[Name]) -> impl Iterator<Item = &Name> {
+fn given_twice<'n>(all: impl IntoIterator<Item = &'n Name>) -> impl Iterator<Item = &'n Name> {
     let (mut met, mut again) = (HashSet::new(), HashSet::new());
-    all.iter()
+    all.into_iter()
         .filter(move |name| !met.insert(*name) && again.insert(*name))
 }
 
@@ -336,7 +541,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     Some(InList::Item(item)) => outer.items.push((item.key.clone(), path())),
                     Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
                     Some(InList::Column { .. }) => outer.has_a_column = true,
-                    None => {}
+                    Some(InList::LeftOut(_)) | None => {}
                 }
             }
             let Some(list) = &visit.part.note().list else {
@@ -363,22 +568,26 @@ impl<'a, Message: 'a> Child<'a, Message> {
             if !ids.is_empty() && !shown.has_a_column {
                 found.push((shown.scroller.clone(), Mistake::ListNotInItsPage));
             }
-            if shown
-                .list
-                .second
-                .as_ref()
-                .is_some_and(|second| !ids.iter().skip(1).any(|id| id == second))
-            {
-                found.push((shown.scroller.clone(), Mistake::SecondColumnAtNoGroup));
+            if let Some(second) = &shown.list.second {
+                let mistake = if shown.list.windowed {
+                    Some(Mistake::WindowedInTwoColumns)
+                } else {
+                    let begins = ids.iter().skip(1).any(|id| id == second);
+                    (!begins).then_some(Mistake::SecondColumnAtNoGroup)
+                };
+                found.extend(mistake.map(|mistake| (shown.scroller.clone(), mistake)));
             }
-            let both = [(&shown.list.keys, &shown.items), (ids, &shown.groups)];
-            for (all, shown_parts) in both {
-                let parts: HashMap<_, _> =
-                    shown_parts.iter().map(|(name, at)| (name, at)).collect();
-                for name in given_twice(all) {
-                    let at = parts.get(name).copied().unwrap_or(&shown.scroller);
-                    found.push((at.clone(), Mistake::KeyGivenTwice));
-                }
+            let mut again = |name: &Name, parts: &[(Name, Vec<usize>)]| {
+                // Of two of one name, the last shown.
+                let part = parts.iter().rfind(|(shown, _)| shown == name);
+                let at = part.map_or(&shown.scroller, |(_, at)| at);
+                found.push((at.clone(), Mistake::KeyGivenTwice));
+            };
+            for key in given_twice(shown.list.items.iter().map(|item| &item.key)) {
+                again(key, &shown.items);
+            }
+            for id in given_twice(ids.iter()) {
+                again(id, &shown.groups);
             }
         }
         let named = |(path, mistake): (Vec<usize>, _)| (self.names_at(level, &path), mistake);
