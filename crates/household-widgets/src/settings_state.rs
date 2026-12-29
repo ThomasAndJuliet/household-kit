@@ -13,9 +13,13 @@
 //!
 //! **Where the reader is taken.** Results are read from the first, so a filter
 //! that is taken up, or whose words change, takes the reader to the top of the
-//! page, and what a link highlighted is highlighted no more. A filter that is
-//! let go leaves the reader where they are. A link lets go of the filter, as it
-//! may go to what the filter hides.
+//! page. A filter that is let go leaves the reader where they are. A link lets
+//! go of the filter, as it may go to what the filter hides; an entry of the
+//! navigation keeps it, as its section has something to show.
+//!
+//! **What a link highlighted** is highlighted until the reader goes elsewhere on
+//! purpose: by a filter, by an entry, by another link. Scrolling is no such
+//! thing.
 
 use super::filter::Filter;
 use crate::ShortTextBox;
@@ -103,7 +107,7 @@ impl State {
                     self.read_results();
                 }
             }
-            Done::ReadSection(id) => self.list.reveal_group(id),
+            Done::ReadSection(id) => self.read_section(id),
             Done::List(action) => self.list.update(action),
         }
     }
@@ -123,8 +127,7 @@ impl State {
     /// Nothing is highlighted.
     pub fn open_section(&mut self, id: impl Into<Name>) {
         self.let_go_of_the_filter();
-        self.list.reveal_group(id);
-        self.opened_at = None;
+        self.read_section(id.into());
     }
 
     /// What the page shows and marks now.
@@ -133,6 +136,13 @@ impl State {
             words: SearchWords::typed(self.search.value()),
             changed_only: self.changed_only,
         }
+    }
+
+    /// The reader goes to the section of this id, and has done with what a link
+    /// highlighted.
+    fn read_section(&mut self, id: Name) {
+        self.opened_at = None;
+        self.list.reveal_group(id);
     }
 
     /// The reader is given other results: they are read from the first.

@@ -619,6 +619,35 @@ fn the_search_box_keeps_its_caret_and_its_text_in_every_stage() {
     }
 }
 
+// The reader who goes elsewhere on purpose has done with what a link showed:
+// by an entry, as by the application's word. Scrolling is no such thing. An
+// entry keeps the filter, and takes the reader to what it leaves of its section.
+#[test]
+fn an_entry_pressed_lets_go_of_the_highlight_and_keeps_the_filter() {
+    let mut app = App::new();
+    app.on = every_item();
+    app.state.open_at("b2");
+    let mut window = Window::new(app, ROOMS[1]);
+    window.wheel(40.0);
+    window.wheel(-40.0);
+    assert!(window.highlights("b2"), "scrolling keeps it");
+    window.press_entry(2);
+    assert!(window.down("s3").abs() < 1.0);
+    window.app.state.list.reveal_group("s2");
+    window.frame();
+    assert!(!window.highlights("b2"));
+    assert_eq!(window.app.state.opened_at, None);
+
+    window.search("the");
+    let found = window.items();
+    assert!(found.len() < every_item().len());
+    assert_eq!(window.scrolled(), 0.0);
+    window.press_entry(2);
+    assert!(window.scrolled() > 0.0);
+    assert!(window.down("s3").abs() < 1.0);
+    assert_eq!(window.items(), found, "the filter is as it was");
+}
+
 // The entry that was pressed is the one being read, though the list may end too
 // soon for its section to come to the top, until the reader moves away.
 #[test]
