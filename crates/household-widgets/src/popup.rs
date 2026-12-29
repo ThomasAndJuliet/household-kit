@@ -2007,10 +2007,15 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                     .or_else(|| self.lateral().map(|(_, next)| next)),
                 _ => None,
             };
-            if let Some(action) = action {
-                if !held {
-                    shell.publish(action.clone());
-                }
+            if let Some(action) = action
+                && !held
+            {
+                shell.publish(action.clone());
+            }
+            // Enter and Space are the menu's, also with no target or on a row
+            // that cannot be chosen: what is under an open menu is not to act
+            // on a key meant for the menu
+            if action.is_some() || key == Named::Enter {
                 shell.capture_event();
             }
         }

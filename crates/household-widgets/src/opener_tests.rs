@@ -660,6 +660,39 @@ fn a_menu_opened_in_place_of_another_closes_to_its_own_control() {
     assert!(!pairs.contains(&(Opener::File, Opener::Split)));
 }
 
+/// Enter and Space are the menu's while it is open, whether or not a row is the
+/// target: they go no further, and choose nothing where there is nothing to
+/// choose. A letter goes on, and with no menu open so does Enter.
+#[test]
+fn enter_and_space_in_an_open_menu_go_no_further() {
+    let enter = keyboard::Key::Named(Named::Enter);
+    let space = keyboard::Key::Character(" ".into());
+    let none = keyboard::Modifiers::default();
+    for opener in Opener::KINDS {
+        let mut app = App::new();
+        assert!(!app.send(pressed(enter.clone())), "no menu is open");
+        app.opens(opener, Entry::Pointer);
+        for on_a_disabled_row in [false, true] {
+            if on_a_disabled_row {
+                for key in [Named::Home, Named::ArrowDown, Named::ArrowDown] {
+                    app.key(key);
+                }
+                assert!(app.stops().focused.is_some());
+            }
+            for key in [&enter, &space] {
+                for held in [false, true] {
+                    let event = crate::switch_tests::key(key.clone(), none, held);
+                    assert!(app.send(event), "{opener:?} {key:?} {on_a_disabled_row}");
+                    app.frame();
+                }
+            }
+            assert!(!app.send(pressed(keyboard::Key::Character("a".into()))));
+        }
+        assert_eq!(app.open(), Some(opener));
+        assert_eq!(app.chosen, []);
+    }
+}
+
 /// A control is seen to have its menu open, wherever the pointer is, and looks
 /// as before once the menu has closed
 #[test]
