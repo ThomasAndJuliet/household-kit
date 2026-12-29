@@ -70,6 +70,10 @@ use cosmic::widget::icon;
 use cosmic::{Element, widget};
 use std::borrow::Cow;
 
+#[path = "settings_filter.rs"]
+#[expect(dead_code, reason = "the page, which comes next, filters its sections")]
+mod filter;
+
 /// How large the dot of a changed setting is, as the specification draws it
 /// (`setting-row/label/changed`).
 const DOT: f32 = 6.0;
@@ -468,6 +472,8 @@ pub struct SettingsSection<'a, Message> {
 struct Item<'a, Message> {
     id: Name,
     holds: Holds<'a, Message>,
+    /// Whether a page's filter hides it ([`filter`]).
+    is_hidden: bool,
 }
 
 /// What an item is.
@@ -539,6 +545,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
         self.items.extend(rows.into_iter().map(|(id, row)| Item {
             id: id.into(),
             holds: Holds::Row(Box::new(row)),
+            is_hidden: false,
         }));
         self
     }
@@ -558,6 +565,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
                 found_by: found_by.into_iter().map(Into::into).collect(),
                 part: Box::new(part.into()),
             },
+            is_hidden: false,
         });
         self
     }
@@ -574,7 +582,7 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Mess
             .items(
                 section.items,
                 |item| item.id.clone(),
-                |item| item.holds.into_part(),
+                |item| (!item.is_hidden).then(|| item.holds.into_part()),
             )
     }
 }
