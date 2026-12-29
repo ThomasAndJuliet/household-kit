@@ -306,7 +306,7 @@ use crate::layout::faults::Differs;
 use crate::layout::shown::Shown;
 use crate::layout::{self, Child, OwnStage};
 use crate::menu::Menu;
-use crate::window::{Opens, declare};
+use crate::window::{AnswersTo, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
 use household_layout::{AllocationError, Dimension, Way};
@@ -643,17 +643,17 @@ impl<'a, Message: 'a> Part<'a, Message> {
         }
     }
 
-    /// This part as what declares `menu`, and answers with it as `opens`
+    /// This part as what declares `menu`, and answers with it what `answers`
     /// says: its own menu, or what the control in it opens.
-    pub(crate) fn declaring(mut self, menu: Menu<Message>, opens: Opens) -> Self
+    pub(crate) fn declaring(mut self, menu: Menu<Message>, answers: AnswersTo) -> Self
     where
         Message: 'static,
     {
         let menu = Rc::new(menu);
-        let source = Rc::new(move |id, content| declare(id, menu.clone(), opens, content));
-        self.child = match opens {
-            Opens::Within => self.child.menu(source),
-            Opens::BelowOrAbove | Opens::Choices { .. } => self.child.opens(source),
+        let source = Rc::new(move |id, content| declare(id, menu.clone(), answers, content));
+        self.child = match answers {
+            AnswersTo::EveryPress => self.child.menu(source),
+            AnswersTo::ItsControl | AnswersTo::ItsDropdown { .. } => self.child.opens(source),
         };
         self
     }
@@ -820,7 +820,7 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     where
         Message: 'static,
     {
-        self.into_part().declaring(menu, Opens::Within)
+        self.into_part().declaring(menu, AnswersTo::EveryPress)
     }
 
     /// This part with the menu that the control in it opens, below the part,
@@ -835,7 +835,7 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     where
         Message: 'static,
     {
-        self.into_part().declaring(menu, Opens::BelowOrAbove)
+        self.into_part().declaring(menu, AnswersTo::ItsControl)
     }
 
     /// Never squeezed and never widened: its own width. It is a word

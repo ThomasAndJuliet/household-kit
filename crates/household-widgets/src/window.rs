@@ -1362,11 +1362,11 @@ pub fn menu_control<'a, M: 'a>(content: impl Into<Element<'a, Toggle>>) -> Eleme
 
 #[path = "window_declared.rs"]
 mod declared;
+pub(crate) use declared::{AnswersTo, declare};
 use declared::{Asked, Opened};
 pub use declared::{
     Declared, Invocation, MenuMistake, context_menu, context_root, first_menu, menu_button,
 };
-pub(crate) use declared::{Opens, declare};
 
 #[cfg(test)]
 #[path = "window_fixture.rs"]

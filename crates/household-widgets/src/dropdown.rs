@@ -56,7 +56,7 @@ use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::TextStyle;
 use crate::view::{IntoPart, Leaf, Level, Part, Value, leaf};
-use crate::window::{Opens, Toggle, declare, menu_control};
+use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{
@@ -319,12 +319,12 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
         }
     }
 
-    /// The list, and how the dropdown answers its trigger with it. One that
+    /// The list, and that the dropdown answers its trigger with it. One that
     /// does not open has the empty list, and is the source of it all the
     /// same, so that what is inside keeps its state as the dropdown is locked
     /// and unlocked.
-    fn opens(self) -> (Menu<M>, Opens) {
-        let opens = Opens::Choices {
+    fn opens(self) -> (Menu<M>, AnswersTo) {
+        let answers = AnswersTo::ItsDropdown {
             selected: self.selected,
         };
         let list = if self.locked {
@@ -332,7 +332,7 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
         } else {
             self.list()
         };
-        (list, opens)
+        (list, answers)
     }
 }
 

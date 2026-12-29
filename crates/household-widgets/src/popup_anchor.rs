@@ -80,7 +80,7 @@ pub struct Anchors(Rc<RefCell<Registry>>);
 #[derive(Clone)]
 struct Registry {
     /// What has been recorded of the layer traversed last
-    layer: Layer,
+    last: Layer,
     /// The same of each layer under it, the window's view first
     under: Vec<Layer>,
     open: HashSet<SourceKey>,
@@ -119,7 +119,7 @@ struct Layer {
 impl Default for Registry {
     fn default() -> Self {
         Self {
-            layer: Layer::default(),
+            last: Layer::default(),
             under: Vec::new(),
             open: HashSet::new(),
             surfaces: Vec::new(),
@@ -138,7 +138,7 @@ impl Default for Registry {
 impl Registry {
     /// What `find` finds in a layer, the uppermost first
     fn find<'r, T>(&'r self, find: impl FnMut(&'r Layer) -> Option<T>) -> Option<T> {
-        let layers = std::iter::once(&self.layer).chain(self.under.iter().rev());
+        let layers = std::iter::once(&self.last).chain(self.under.iter().rev());
         layers.into_iter().find_map(find)
     }
     /// The source, if it is in view
@@ -542,10 +542,10 @@ impl Anchors {
     }
     pub(crate) fn register_information(&self, source: &Id, focus: impl IntoIterator<Item = Id>) {
         let mut registry = self.0.borrow_mut();
-        registry.layer.help.insert(SourceKey::of(source));
+        registry.last.help.insert(SourceKey::of(source));
         for id in focus {
             registry
-                .layer
+                .last
                 .focus_sources
                 .insert(SourceKey::of(&id), source.clone());
         }
@@ -680,7 +680,7 @@ impl Anchors {
     /// longer.
     pub(crate) fn begin(&self, open: impl IntoIterator<Item = Id>) {
         let mut registry = self.0.borrow_mut();
-        registry.layer = Layer::default();
+        registry.last = Layer::default();
         registry.under.clear();
         registry.round = None;
         drop(registry);
@@ -695,7 +695,7 @@ impl Anchors {
     /// traversed again at each step of an event.
     pub(crate) fn begin_layer(&self, under: usize) {
         let mut registry = self.0.borrow_mut();
-        let before = std::mem::take(&mut registry.layer);
+        let before = std::mem::take(&mut registry.last);
         if registry.under.len() < under {
             registry.under.push(before);
         } else {
@@ -746,7 +746,7 @@ impl Anchors {
             place: place.unwrap_or(MenuPlace::At(SourceRegion::Control(at))),
             focus,
         };
-        registry.layer.controls.insert(SourceKey::of(id), control);
+        registry.last.controls.insert(SourceKey::of(id), control);
     }
     /// The control `id`, if something answers it
     pub(crate) fn control(&self, id: &Id) -> Option<Control> {
@@ -799,7 +799,7 @@ impl Anchors {
         let registry = self.0.borrow();
         let open = open.map(SourceKey::of);
         let covered = |layer: &&Layer| open.as_ref().is_some_and(|it| !layer.present.contains(it));
-        let layers = registry.under.iter().chain([&registry.layer]);
+        let layers = registry.under.iter().chain([&registry.last]);
         let layers = layers.skip_while(covered);
         if context
             && layers
@@ -854,7 +854,7 @@ impl Anchors {
         context: bool,
         content: Option<Rectangle>,
     ) {
-        self.0.borrow_mut().layer.present.insert(SourceKey::of(id));
+        self.0.borrow_mut().last.present.insert(SourceKey::of(id));
         let full_bounds = bounds;
         if let Some(bounds) = bounds
             .intersection(viewport)
@@ -862,7 +862,7 @@ impl Anchors {
         {
             let mut registry = self.0.borrow_mut();
             let key = SourceKey::of(id);
-            let earlier = registry.layer.visible.get(&key);
+            let earlier = registry.last.visible.get(&key);
             let trigger = trigger || earlier.is_some_and(|source| source.trigger);
             let context = context || earlier.is_some_and(|source| source.context);
             let full = full_bounds;
@@ -872,7 +872,7 @@ impl Anchors {
                 .and_then(|content| content.intersection(&bounds))
                 .filter(|content| content.width > 0.0 && content.height > 0.0)
                 .or(earlier.and_then(|source| source.content));
-            registry.layer.visible.insert(
+            registry.last.visible.insert(
                 key,
                 Source {
                     bounds,
@@ -1085,12 +1085,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
             let unique = matching.next().is_none();
             let key = SourceKey::of(&id);
             let mut registry = anchors.0.borrow_mut();
-            registry.layer.information.remove(&key);
+            registry.last.information.remove(&key);
             if unique
-                && registry.layer.visible.contains_key(&key)
+                && registry.last.visible.contains_key(&key)
                 && let Some(report) = report
             {
-                registry.layer.information.insert(key, report.report);
+                registry.last.information.insert(key, report.report);
             }
         }
         self.content.as_widget_mut().overlay_in(

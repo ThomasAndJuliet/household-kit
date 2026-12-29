@@ -18,8 +18,8 @@
 //! A press asks, and the nearest declaration answers. What asks does not know
 //! what will answer: a right press anywhere on a source, or a menu key inside
 //! it, and the press of a control
-//! ([`menu_control`](super::menu_control)). Each source says which of the two
-//! it answers, and where its menu then stands ([`Opens`]). One that has no
+//! ([`menu_control`](super::menu_control)). Each source says which of them it
+//! answers, and with that where its menu then stands ([`AnswersTo`]). One that has no
 //! menu to open, now or for this window, is passed over, and what is round it
 //! is asked.
 //!
@@ -80,35 +80,37 @@ pub(super) struct Opened {
     pub(super) control: Option<Id>,
 }
 
-/// What a source answers with its menu, and where the menu then stands. The
-/// press of a control in it ([`menu_control`](super::menu_control)) every
-/// source answers.
+/// What a source answers with its menu. Where the menu then stands follows
+/// from that ([`Self::place`]).
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Opens {
-    /// Also a right press on the source, and a menu key inside it. The menu
-    /// stands where it was asked for: at the pointer, or at the control
-    Within,
-    /// The menu stands below the source, or above it
-    BelowOrAbove,
-    /// The menu stands there too, as a list of choices of which
-    /// `selected` is the present one
-    Choices { selected: Option<usize> },
+pub(crate) enum AnswersTo {
+    /// A right press on it, a menu key inside it, and the press of any control
+    /// in it ([`menu_control`](super::menu_control)): it is the thing the menu
+    /// acts on. The menu stands where it was asked for, at the pointer or at
+    /// the control.
+    EveryPress,
+    /// The press of its control alone: the source is a button. The menu
+    /// stands below the source, or above it.
+    ItsControl,
+    /// The same, of a dropdown: the menu is a list of choices, of which
+    /// `selected` is the present one.
+    ItsDropdown { selected: Option<usize> },
 }
 
-impl Opens {
+impl AnswersTo {
     /// Where the menu stands for a control, or None where that is at the
     /// control
     fn place(self) -> Option<MenuPlace> {
         match self {
-            Self::Within => None,
-            Self::BelowOrAbove => Some(MenuPlace::BelowOrAbove),
-            Self::Choices { selected } => Some(MenuPlace::Choices { selected }),
+            Self::EveryPress => None,
+            Self::ItsControl => Some(MenuPlace::BelowOrAbove),
+            Self::ItsDropdown { selected } => Some(MenuPlace::Choices { selected }),
         }
     }
     /// Whether a right press on the source, or a menu key in it, is for the
     /// menu
-    fn within(self) -> bool {
-        matches!(self, Self::Within)
+    fn right_press(self) -> bool {
+        matches!(self, Self::EveryPress)
     }
 }
 
@@ -355,7 +357,12 @@ pub fn context_menu<'a, M: 'static>(
     menu: Menu<M>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    declare(source.into(), Rc::new(menu), Opens::Within, content.into())
+    declare(
+        source.into(),
+        Rc::new(menu),
+        AnswersTo::EveryPress,
+        content.into(),
+    )
 }
 
 /// A button whose press opens `menu` in the window's one chain, below it,
@@ -377,23 +384,23 @@ pub fn menu_button<'a, M: 'static>(
     declare(
         source.into(),
         Rc::new(menu),
-        Opens::BelowOrAbove,
+        AnswersTo::ItsControl,
         super::menu_control(content),
     )
 }
 
 /// `content` as the source `source`, which declares `menu` and answers with
-/// it as `opens` says
+/// it what `answers` says
 pub(crate) fn declare<'a, M: 'static>(
     source: Id,
     menu: Rc<Menu<M>>,
-    opens: Opens,
+    answers: AnswersTo,
     content: Element<'a, M>,
 ) -> Element<'a, M> {
     Element::new(Declarer {
         source,
         menu,
-        opens,
+        answers,
         content,
     })
 }
@@ -440,7 +447,7 @@ pub fn first_menu<'a, M: 'a, R: Clone + 'static>(
 struct Declarer<'a, M> {
     source: Id,
     menu: Rc<Menu<M>>,
-    opens: Opens,
+    answers: AnswersTo,
     content: Element<'a, M>,
 }
 
@@ -615,9 +622,9 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         );
         // Where there is no menu to open, a press, and a claim on it, are for
         // the menu round this one
-        let Some(context) = window()
-            .filter(|context| self.opens.within() && opens_in(&self.menu, context).is_some())
-        else {
+        let Some(context) = window().filter(|context| {
+            self.answers.right_press() && opens_in(&self.menu, context).is_some()
+        }) else {
             return;
         };
         // What lies inside has first refusal: a row's own menu, a text
@@ -660,7 +667,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         let answering = window().and_then(|context| {
             let opens = opens_in(&self.menu, &context).is_some();
             let bounds = layout.bounds() + translation;
-            let context_menu = opens && self.opens.within();
+            let context_menu = opens && self.answers.right_press();
             context
                 .anchors
                 .record_menu(&self.source, bounds, viewport, context_menu);
@@ -668,7 +675,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
                 context.anchors.answer(Answer {
                     source: self.source.clone(),
                     bounds,
-                    place: self.opens.place(),
+                    place: self.answers.place(),
                 })
             })
         });
