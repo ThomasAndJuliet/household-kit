@@ -43,6 +43,7 @@ fn kinds() -> Vec<Kind> {
         Kind::Indented,
         Kind::SettingUnder,
         Kind::PanelSettingUnder,
+        Kind::Sample,
     ];
     for kind in &all {
         match kind {
@@ -67,7 +68,8 @@ fn kinds() -> Vec<Kind> {
             | Kind::RowList
             | Kind::Indented
             | Kind::SettingUnder
-            | Kind::PanelSettingUnder => {}
+            | Kind::PanelSettingUnder
+            | Kind::Sample => {}
         }
     }
     all

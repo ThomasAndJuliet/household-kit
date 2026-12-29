@@ -1264,6 +1264,20 @@ pub fn frame<'a, Message: 'a>(kind: Kind, part: impl Into<Part<'a, Message>>) ->
     Part::holding(in_inset(kind, part.into_child()), Made::Frame(kind), inside)
 }
 
+/// The container of one part, as [`frame`] is, with a widget of the toolkit's
+/// round it that `decorate` makes: for a component whose box has a paint that
+/// is no kind's (`preview::on_ground`). `decorate` puts `kind`'s inset round
+/// what it is given and nothing else that takes room.
+pub(super) fn decorated<'a, Message: 'a>(
+    kind: Kind,
+    part: Part<'a, Message>,
+    decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let child = layout::framed_child(part.into_child(), kind.inset(), decorate);
+    Part::holding(child, Made::Frame(kind), inside)
+}
+
 /// A part that scrolls along `Axis`: down ([`scroller`], [`High`]) or
 /// across ([`sideways`], [`Wide`]). Along that axis it ranges: it takes the
 /// length it is given, from its floor up, whatever its content needs, and

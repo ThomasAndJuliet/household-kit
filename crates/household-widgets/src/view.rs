@@ -186,9 +186,15 @@ mod page_header;
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
+#[path = "view_preview.rs"]
+mod preview;
+pub use preview::{Ground, Swatches, on_ground};
 #[path = "view_search_box.rs"]
 mod search_box;
 pub use search_box::SearchBox;
+#[path = "view_segments.rs"]
+mod segments;
+pub use segments::Segments;
 #[path = "view_slider.rs"]
 mod slider;
 pub use slider::Slider;

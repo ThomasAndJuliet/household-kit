@@ -65,6 +65,7 @@
 //! | [`SettingRow`](Kind::SettingRow) | `SPACE_XXS` above and below, `SPACE_M` at the sides; at least a control and that inset high | `SPACE_XXS` |
 //! | [`PanelSettingRow`](Kind::PanelSettingRow) | `SPACE_XXS`; at least a control and that inset high | `SPACE_XXS` |
 //! | [`RowList`](Kind::RowList) | none | `SPACE_XXXS` |
+//! | [`Sample`](Kind::Sample) | `SPACE_XXS` above and below, `SPACE_XS` at the sides | `SPACE_XXS` |
 //! | [`Indented`](Kind::Indented) | `SPACE_M` at the start | `SPACE_XXXS` |
 //! | [`SettingUnder`](Kind::SettingUnder) | `SPACE_XXS` below, `SPACE_M` at the sides | `SPACE_XXXS` |
 //! | [`PanelSettingUnder`](Kind::PanelSettingUnder) | `SPACE_XXS` below and at the sides | `SPACE_XXXS` |
@@ -265,6 +266,9 @@ pub enum Kind {
     /// a navigation list, the rows of a list of conversations): no inset,
     /// and `SPACE_XXXS` between the rows, so that two washes never touch
     RowList,
+    /// The ground that a sample of content stands on, in a colour of the
+    /// content's own ([`on_ground`](crate::view::on_ground))
+    Sample,
     /// What belongs to the thing over it and is set in under it: one indent,
     /// `SPACE_M`, at its start and no other inset. The settings that a setting
     /// discloses
@@ -294,7 +298,7 @@ impl Kind {
             Self::Popup => Padding::from([SPACE_XXXS, crate::popup_surface::BORDER]),
             Self::Toolbar => Padding::new(SPACE_XXS),
             Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
-            Self::ListRow => Padding::from([SPACE_XXS, SPACE_XS]),
+            Self::ListRow | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
             Self::MenuRow => Padding::from([control_line_inset(), SPACE_XXS]),
             Self::GroupRelated
             | Self::GroupSeparate
@@ -324,6 +328,7 @@ impl Kind {
             | Self::PanelSettingUnder => SPACE_XXXS,
             Self::DenseRow
             | Self::ListRow
+            | Self::Sample
             | Self::MenuRow
             | Self::Tab
             | Self::Header
@@ -379,6 +384,7 @@ impl Kind {
             | Self::SettingRow
             | Self::PanelSettingRow
             | Self::RowList
+            | Self::Sample
             | Self::Indented
             | Self::SettingUnder
             | Self::PanelSettingUnder => None,
@@ -421,6 +427,7 @@ impl Kind {
             | Self::SettingsSection
             | Self::SettingsCard
             | Self::RowList
+            | Self::Sample
             | Self::Indented
             | Self::SettingUnder
             | Self::PanelSettingUnder => None,
