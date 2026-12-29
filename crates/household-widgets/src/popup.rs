@@ -634,34 +634,32 @@ struct ChainState {
     /// How many panels, from the root, have a place in the window
     visible_count: usize,
     pending_focus: Option<Id>,
-    /// The last act the chain heard, where a key's. The next view takes it: a
-    /// chain found closed there was closed by it, and one that closes later
-    /// was not.
+    /// What the chain sent its last message for, where that was a key. A view
+    /// is built after a message and takes this ([`Host::diff`]): a chain found
+    /// closed there was closed by the key, and one that closes later was not.
     act: Option<Act>,
 }
 
-/// What a person did by a key while the chain was open. An act is a key or a
-/// button going down or a turn of the wheel ([`is_act`]), and each takes the
-/// place of the one before. One that is not a key's leaves none here, and nor
-/// does a key the menu keeps to itself, as Down is, which closes nothing.
+/// A key that the chain itself sent a message for. One that it sent nothing
+/// for is none, whether it kept the key (Down) or passed it on: where the
+/// application closes the menu for such a key, the application has closed it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
-    /// A key that can have closed the chain: it chose a row, closed a menu,
-    /// or went on to the application
+    /// It chose a row or closed a menu
     Key,
     /// Tab or F6 left the chain. The focus moves on from what opened it, and
     /// is not given to it once more when the chain has closed.
     Left,
 }
 
-/// Who has the focus when a chain has closed goes by the act that closed it.
-/// A key's: what opened the chain, so that the keyboard goes on from there. A
-/// press or the wheel, or no act at all (the application closed it, or its
-/// source has gone): what had the focus as the chain opened. A press on a
-/// button drops the focus, so after a menu worked with the pointer alone that
-/// is nothing; and a text box whose menu a right press opened has it again.
-/// Where one menu took the place of another, it is what had the focus as the
-/// first opened.
+/// Who has the focus when a chain has closed goes by what closed it. A key of
+/// the chain's: what opened the chain, so that the keyboard goes on from
+/// there. Anything else (a press, the wheel, the application, the window's
+/// losing the keyboard, a source that has gone): what had the focus as the
+/// chain opened. A press on a button drops the focus, so after a menu worked
+/// with the pointer alone that is nothing; and a text box whose menu a right
+/// press opened has it again. Where one menu took the place of another, it is
+/// what had the focus as the first opened.
 fn focus_when_closed(act: Option<Act>, source: Option<Id>) -> Option<FocusMove> {
     match act {
         Some(Act::Key) => Some(FocusMove::ToOpener(source)),
@@ -1625,23 +1623,17 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
-        let act = is_act(event);
-        if act {
-            self.state.act = None;
-        }
+        let before = self.state.act.take();
         let mut published = Vec::new();
         let mut local = Shell::new(&mut published);
         self.respond(event, layout, cursor, renderer, clipboard, &mut local);
-        let kept = local.is_event_captured();
         crate::window::forward_status(&local, shell);
         drop(local);
-        if act
-            && self.state.act.is_none()
-            && matches!(event, Event::Keyboard(_))
-            && !(kept && published.is_empty())
-        {
-            self.state.act = Some(Act::Key);
-        }
+        self.state.act = match event {
+            _ if published.is_empty() => self.state.act.or(before),
+            Event::Keyboard(_) => self.state.act.or(Some(Act::Key)),
+            _ => None,
+        };
         // A row publishes only what it means; the window learns of the
         // activation first, so the chain closes before the action is routed
         if let Some((activated, is_activation)) = self.activation
@@ -2192,17 +2184,6 @@ fn is_leaving_key(event: &Event) -> bool {
             key: keyboard::Key::Named(keyboard::key::Named::Tab | keyboard::key::Named::F6),
             ..
         })
-    )
-}
-
-/// Whether `event` is something a person does, and not a move of the pointer,
-/// the end of an act or the passing of time
-fn is_act(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Keyboard(keyboard::Event::KeyPressed { .. })
-            | Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
-            | Event::Touch(cosmic::iced::touch::Event::FingerPressed { .. })
     )
 }
 

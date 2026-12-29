@@ -565,21 +565,36 @@ fn who_has_the_focus_when_a_menu_has_closed_goes_by_what_closed_it() {
     }
 }
 
-/// Which act closed a menu is asked of the last one alone, and only in the view
-/// after it. A key pressed in the menu is no reason for the control to have the
-/// focus when the application closes the menu later, whether the menu kept the
-/// key (an arrow) or the application had it (F5); and nor is an arrow once the
-/// pointer has pressed a row.
+/// A key closed a menu only where the menu itself sent a message for it. One
+/// that it kept and did nothing for (an arrow, or Enter with no target), or that
+/// went on to the application, is no reason for the control to have the focus
+/// when something else then closes the menu: the application, for that key or
+/// not, or the window's losing the keyboard. No view need have been built since
+/// the key, as it sent nothing. Nor is an arrow a reason once the pointer has
+/// pressed a row.
 #[test]
-fn a_menu_the_application_closes_was_not_closed_by_the_key_before() {
+fn a_key_that_the_menu_sent_nothing_for_did_not_close_it() {
+    let keys = [
+        keyboard::Key::Named(Named::ArrowDown),
+        keyboard::Key::Named(Named::Enter),
+        keyboard::Key::Named(Named::F5),
+        keyboard::Key::Character("a".into()),
+    ];
     for opener in Opener::KINDS {
         let mut app = App::new();
-        for key in [Named::ArrowDown, Named::F5] {
-            app.opens(opener, Entry::Pointer);
-            app.key(key);
-            app.window.close();
-            app.frame();
-            app.is_left_with(None, &format!("{opener:?} {key:?}"));
+        for key in &keys {
+            for by_application in [true, false] {
+                app.opens(opener, Entry::Pointer);
+                if by_application {
+                    app.send(pressed(key.clone()));
+                    app.window.close();
+                } else {
+                    app.send_in_one_view(&[pressed(key.clone()), App::LOST]);
+                }
+                app.frame();
+                app.back_in_front();
+                app.is_left_with(None, &format!("{opener:?} {key:?} {by_application}"));
+            }
         }
         app.opens(opener, Entry::Pointer);
         app.key(Named::ArrowDown);
