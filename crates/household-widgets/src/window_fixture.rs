@@ -45,7 +45,7 @@ pub(crate) enum NoMenus {}
 /// window keeps for a view that changed (a tip that came or went).
 pub(crate) struct Mounted {
     /// The delay before information shows passes only as the test says
-    _clock: FrozenClock,
+    clock: FrozenClock,
     window: WindowUi<NoMenus>,
     renderer: Renderer,
     /// The tree of widgets, kept between builds as the runtime keeps it.
@@ -58,7 +58,7 @@ impl Mounted {
     /// A window `room` large, with the pointer outside it.
     pub(crate) fn new(room: Size) -> Self {
         Self {
-            _clock: FrozenClock::new(),
+            clock: FrozenClock::new(),
             window: WindowUi::new(icon),
             renderer: crate::test_renderer::renderer(),
             cache: None,
@@ -259,13 +259,13 @@ impl Mounted {
 
     /// Let the delay before information shows pass, with the pointer where
     /// it is. It passes in no other way, however slow the machine is
-    /// ([`FrozenClock`]). The frame is dated later than the delay, as some
-    /// time goes by before it is met.
+    /// ([`FrozenClock`]).
     pub(crate) fn wait<M: Clone + 'static>(
         &mut self,
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Vec<M> {
-        self.frame(view, Instant::now() + INFORMATION_DELAY * 2)
+        self.clock.pass(INFORMATION_DELAY);
+        self.frame(view, Instant::now())
     }
 
     /// Run `operation` over the view.

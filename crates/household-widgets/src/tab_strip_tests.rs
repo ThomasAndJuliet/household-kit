@@ -252,7 +252,7 @@ fn view<'w>(window: &'w WindowUi<Root>, model: &'w TabStripModel) -> Element<'w,
 
 struct App {
     /// The delay before information shows passes only as the test says
-    _clock: FrozenClock,
+    clock: FrozenClock,
     window: WindowUi<Root>,
     model: TabStripModel,
     size: Size,
@@ -265,7 +265,7 @@ impl App {
     fn new(tabs: u64, width: f32) -> Self {
         let renderer = renderer();
         let mut app = Self {
-            _clock: FrozenClock::new(),
+            clock: FrozenClock::new(),
             window: WindowUi::new(crate::window::fixture::icon),
             model: TabStripModel::new(ids(tabs), Some(TabId(0))),
             size: Size::new(width, 600.0),
@@ -337,14 +337,18 @@ impl App {
         self.frame();
     }
 
-    fn frame_at(&mut self, at: Instant) {
+    fn frame(&mut self) {
         for _ in 0..2 {
-            self.send(&[Event::Window(native_window::Event::RedrawRequested(at))]);
+            self.send(&[Event::Window(native_window::Event::RedrawRequested(
+                Instant::now(),
+            ))]);
         }
     }
 
-    fn frame(&mut self) {
-        self.frame_at(Instant::now());
+    /// Let the information delay pass
+    fn wait(&mut self) {
+        self.clock.pass(INFORMATION_DELAY);
+        self.frame();
     }
 
     fn visible(&self, id: &Id) -> Option<Rectangle> {
@@ -659,7 +663,7 @@ fn a_tab_has_one_information_card_anchored_at_it_after_the_delay() {
         !app.window.anchors().information_visible(&id),
         "not before the delay"
     );
-    app.frame_at(Instant::now() + INFORMATION_DELAY * 2);
+    app.wait();
     assert!(app.window.anchors().information_visible(&id));
     assert_eq!(app.window.anchors().hovered(), Some(id.clone()));
     let tab = app.tab(3).unwrap();
@@ -677,7 +681,7 @@ fn a_tab_has_one_information_card_anchored_at_it_after_the_delay() {
     );
     // Moving to another tab hands the one card over; it never stacks
     app.point(app.title_point(2));
-    app.frame_at(Instant::now() + INFORMATION_DELAY * 2);
+    app.wait();
     assert!(
         !app.window.anchors().information_visible(&id),
         "one card at a time"

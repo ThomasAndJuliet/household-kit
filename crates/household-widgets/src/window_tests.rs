@@ -259,7 +259,7 @@ fn view<'w>(window: &'w WindowUi<Root>, scene: &'w Scene) -> Element<'w, Ev> {
 /// window's own actions back to it
 struct App {
     /// The delay before information shows passes only as the test says
-    _clock: FrozenClock,
+    clock: FrozenClock,
     window: WindowUi<Root>,
     scene: Scene,
     renderer: Renderer,
@@ -273,7 +273,7 @@ impl App {
     fn new() -> Self {
         let renderer = renderer();
         let mut app = Self {
-            _clock: FrozenClock::new(),
+            clock: FrozenClock::new(),
             window: WindowUi::new(crate::window::fixture::icon),
             scene: Scene::new(),
             renderer,
@@ -402,7 +402,8 @@ impl App {
 
     /// Let the information delay pass
     fn wait(&mut self) {
-        self.frame(Instant::now() + INFORMATION_DELAY * 2);
+        self.clock.pass(INFORMATION_DELAY);
+        self.frame(Instant::now());
     }
 
     fn informs(&self, id: &str) -> bool {
@@ -820,7 +821,7 @@ fn legacy_tips_in_two_areas_are_the_windows_one_hover() {
         .informing()
         .expect("the first tip shows after the delay");
     // The same source after the view is rebuilt; no timer restarts
-    app.frame(Instant::now() + INFORMATION_DELAY * 2);
+    app.wait();
     assert_eq!(app.informing(), Some(first.clone()));
     // Moving to the other area's tip hands the one hover over
     app.point(L2);

@@ -49,7 +49,9 @@ fn redraw_time(at: Instant) -> Instant {
 /// A test thread's information delay counted on a stopped clock, for as
 /// long as this is held. Events that carry no time of their own (moves,
 /// presses, keys) then never let the delay run out, however slow the machine
-/// is; only a redraw dated ahead (`RedrawRequested(now + delay)`) does, as a test says.
+/// is; only the test itself does, with [`FrozenClock::pass`]. (A redraw dated
+/// ahead, `RedrawRequested(now + delay)`, does too, but by what is left of its
+/// lead when it is met: a slow machine uses that up.)
 /// Without it a loaded test thread passes 500 ms between a pointer resting
 /// on a control and the next key, and a card the pointer opened takes that
 /// key (Escape) from what the test is doing.
@@ -57,8 +59,17 @@ fn redraw_time(at: Instant) -> Instant {
 pub struct FrozenClock(Option<Instant>);
 
 impl FrozenClock {
+    /// Stop the clock where it stands: at the present, or where a clock this
+    /// thread holds already has been moved to.
     pub fn new() -> Self {
-        Self(FROZEN.with(|frozen| frozen.replace(Some(Instant::now()))))
+        let now = now();
+        Self(FROZEN.with(|frozen| frozen.replace(Some(now))))
+    }
+
+    /// Let exactly `time` go by on this thread's stopped clock. What waits
+    /// for it is told by the next event, a redraw say.
+    pub fn pass(&self, time: Duration) {
+        FROZEN.with(|frozen| frozen.set(frozen.get().map(|at| at + time)));
     }
 }
 
@@ -1329,9 +1340,18 @@ mod information_state_tests {
             });
             assert!(!changed);
         }
-        // A frame dated past the delay does
-        let ahead = redraw_time(Instant::now() + INFORMATION_DELAY * 2);
-        assert!(anchors.advance(ahead).0);
+        // The test lets time pass, and it passes exactly
+        clock.pass(INFORMATION_DELAY - Duration::from_millis(1));
+        assert!(!anchors.advance(now()).0);
+        clock.pass(Duration::from_millis(1));
+        assert!(anchors.advance(now()).0);
+        // A frame dated ahead counts by its lead
+        assert!(redraw_time(Instant::now() + INFORMATION_DELAY) > now());
+        // A second clock starts where the first stands
+        let moved = now();
+        let second = FrozenClock::new();
+        assert_eq!(now(), moved);
+        drop(second);
         drop(clock);
         assert!(now() >= Instant::now() - Duration::from_secs(1));
     }
