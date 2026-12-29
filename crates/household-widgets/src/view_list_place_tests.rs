@@ -14,9 +14,14 @@ fn names(names: &[&'static str]) -> Rc<[Name]> {
 /// One column of two groups, `hill` and `shore`, each with a heading 30 high:
 /// `shown` of the trees, each `height` high, the first three on the hill.
 fn boxes(shown: &[&'static str], height: f32) -> Boxes {
+    boxes_under(0.0, shown, height)
+}
+
+/// The same under something `head` high.
+fn boxes_under(head: f32, shown: &[&'static str], height: f32) -> Boxes {
     let mut boxes = Boxes::default();
     boxes.column();
-    let mut top = 0.0;
+    let mut top = head;
     for (id, trees) in [("hill", &TREES[..3]), ("shore", &TREES[3..])] {
         let trees: Vec<_> = trees.iter().filter(|tree| shown.contains(tree)).collect();
         if trees.is_empty() {
@@ -107,20 +112,20 @@ fn the_next_item_takes_the_place_of_one_that_went() {
 #[test]
 fn a_jump_is_made_by_the_next_layout_alone() {
     let mut reader = Reader::default();
-    reader.go_to(Target::Item("willow".into()), Reveal::Start);
+    reader.go_to(Jump::Item("willow".into(), Reveal::Start));
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 230.0);
     assert_eq!(laid_out(&mut reader, &TREES, 40.0), 110.0);
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 230.0);
 
-    reader.go_to(Target::Group("shore".into()), Reveal::Start);
+    reader.go_to(Jump::Group("shore".into()));
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 330.0);
     // Cedar, 360 to 460, ends 30 below a view that begins at 330.
-    reader.go_to(Target::Item("cedar".into()), Reveal::Nearest);
+    reader.go_to(Jump::Item("cedar".into(), Reveal::Nearest));
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 360.0);
-    reader.go_to(Target::Item("cedar".into()), Reveal::Nearest);
+    reader.go_to(Jump::Item("cedar".into(), Reveal::Nearest));
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 360.0);
 
-    reader.go_to(Target::Item("elm".into()), Reveal::Start);
+    reader.go_to(Jump::Item("elm".into(), Reveal::Start));
     assert_eq!(laid_out(&mut reader, &["cedar", "alder"], 100.0), 30.0);
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 360.0);
 }
@@ -139,17 +144,95 @@ fn the_first_column_that_reaches_the_view_has_the_place() {
     boxes.item("willow".into(), 30.0..330.0);
     boxes.group("bank".into(), 354.0..484.0);
     boxes.item("cedar".into(), 384.0..484.0);
-    let place = |top| boxes.place_at(top).expect("there are items");
-    assert_eq!((place(200.0).item, place(200.0).into), ("elm".into(), 70.0));
-    assert_eq!(
-        (place(240.0).item, place(240.0).into),
-        ("willow".into(), 210.0)
+    let at = |item: &'static str, into| Place::At {
+        item: item.into(),
+        into,
+    };
+    assert_eq!(boxes.place_at(200.0), at("elm", 70.0));
+    assert_eq!(boxes.place_at(240.0), at("willow", 210.0));
+    assert_eq!(boxes.place_at(340.0), at("cedar", -44.0));
+    let mut reader = Reader::default();
+    reader.laid_out(
+        names(&["pine", "elm", "willow", "cedar"]),
+        boxes,
+        100.0,
+        384.0,
     );
-    assert_eq!(
-        (place(340.0).item, place(340.0).into),
-        ("cedar".into(), -44.0)
-    );
-    assert_eq!(boxes.groups_at(0.0), ["hill".into(), "shore".into()]);
-    assert_eq!(boxes.groups_at(240.0), ["shore".into()]);
-    assert_eq!(boxes.groups_at(340.0), ["bank".into()]);
+    let mut read = |top| {
+        reader.moved_to(top);
+        reader.groups_read(top)
+    };
+    assert_eq!(read(0.0), ["hill".into(), "shore".into()]);
+    assert_eq!(read(240.0), ["shore".into()]);
+    assert_eq!(read(340.0), ["bank".into()]);
+    // Gone to, each group is read in its own column, whatever is at the top.
+    for (id, read) in [("bank", ["hill", "bank"]), ("hill", ["hill", "shore"])] {
+        reader.moved_to(100.0);
+        reader.go_to(Jump::Group(id.into()));
+        let boxes = reader.boxes.clone();
+        let top = reader.laid_out(reader.keys.clone(), boxes, 400.0, 84.0);
+        assert_eq!(reader.groups_read(top), read.map(Name::from), "{id}");
+    }
+}
+
+// An item that became shorter than what was read of it is read to its end, and
+// no further into what comes after; long again, it is where it was.
+#[test]
+fn no_more_is_read_of_an_item_than_there_is() {
+    let mut reader = Reader::default();
+    laid_out(&mut reader, &TREES, 100.0);
+    // Elm is 130 to 230, and 70 to 110 where each is 40.
+    reader.moved_to(210.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 40.0), 110.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 210.0);
+}
+
+// Above the list the reader stays so far down the page, whatever comes above or
+// below; where nothing is above the list the view begins at its top. In the
+// first group's heading they are at the list.
+#[test]
+fn a_reader_above_the_list_stays_there() {
+    let lay = |reader: &mut Reader, head| {
+        let boxes = boxes_under(head, &TREES, 100.0);
+        reader.laid_out(names(&TREES), boxes, 100.0, 10_000.0)
+    };
+    let mut reader = Reader::default();
+    lay(&mut reader, 100.0);
+    reader.moved_to(60.0);
+    assert_eq!(lay(&mut reader, 200.0), 60.0);
+    assert_eq!(lay(&mut reader, 0.0), 0.0);
+    assert_eq!(lay(&mut reader, 100.0), 60.0);
+    // A filter that hides every item leaves the page above the list.
+    let nothing = Boxes::default();
+    assert_eq!(reader.laid_out(names(&TREES), nothing, 100.0, 80.0), 60.0);
+    lay(&mut reader, 100.0);
+    reader.moved_to(110.0);
+    assert_eq!(lay(&mut reader, 200.0), 210.0);
+    reader.go_to(Jump::Top);
+    assert_eq!(lay(&mut reader, 200.0), 0.0);
+    assert_eq!(lay(&mut reader, 300.0), 0.0);
+}
+
+// Gone to what is at the very top, the reader stays at the very top when
+// something comes above it.
+#[test]
+fn a_jump_to_the_very_top_leaves_the_reader_there() {
+    let mut reader = Reader::default();
+    reader.go_to(Jump::Group("hill".into()));
+    assert_eq!(laid_out(&mut reader, &TREES[1..], 100.0), 0.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 0.0);
+}
+
+// Every item is in view, so the view cannot begin anywhere else. The group that
+// was gone to is being read all the same, until the reader moves.
+#[test]
+fn a_group_that_cannot_come_to_the_top_is_being_read() {
+    let mut reader = Reader::default();
+    reader.go_to(Jump::Group("shore".into()));
+    let all = boxes(&TREES, 20.0);
+    let top = reader.laid_out(names(&TREES), all, 500.0, 0.0);
+    assert_eq!(top, 0.0);
+    assert_eq!(reader.groups_read(top), ["shore".into()]);
+    reader.moved_to(0.0);
+    assert_eq!(reader.groups_read(0.0), ["hill".into()]);
 }

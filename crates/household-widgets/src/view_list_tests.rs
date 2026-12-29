@@ -681,6 +681,46 @@ fn an_item_and_a_group_are_found_by_a_name_that_was_worked_out() {
     assert!(shown.boxes().iter().any(columns));
 }
 
+// The last wood is gone to, and the list ends before it can come to the top. It
+// is the one being read, as the entry that was pressed says, until the reader
+// scrolls.
+#[test]
+fn a_group_gone_to_is_being_read_until_the_reader_moves_away() {
+    let mut app = App::new(Holds::TextBox);
+    for (_, trees) in &mut app.woods[1..] {
+        trees.truncate(1);
+    }
+    let mut window = Window::new(app, ONE);
+    let read = |window: &Window| window.app.trees.groups_in_view().to_vec();
+    for wood in ["bank", "shore"] {
+        window.app.trees.reveal_group(wood);
+        window.frame();
+        assert!(window.seen(wood) > 10.0, "{wood} is not at the top");
+        assert_eq!(read(&window), [wood.into()]);
+        window.resize(WHOLE);
+        window.resize(ONE);
+        assert_eq!(read(&window), [wood.into()]);
+    }
+    window.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 5000.0 },
+    }));
+    window.frame();
+    assert_eq!(read(&window), ["hill".into()]);
+}
+
+// The page that scrolls whole has a search box above its trees. Going to the
+// top brings that into view, where going to the first wood does not.
+#[test]
+fn the_very_top_is_the_pages() {
+    let mut window = Window::new(App::new(Holds::TextBox), WHOLE);
+    window.app.trees.reveal_group("hill");
+    window.frame();
+    assert!(window.top() > 10.0);
+    window.app.trees.to_top();
+    window.frame();
+    assert_eq!(window.top(), 0.0);
+}
+
 // What a list can say wrongly is reported: an item that does not fit its
 // column, a key or an id given twice, and a state that two lists show.
 #[test]

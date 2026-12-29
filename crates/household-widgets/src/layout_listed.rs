@@ -265,7 +265,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         self.read(last, children, layout, renderer);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
-        let now = self.list.reader.borrow().groups_at(last.scrolled.top);
+        let now = self.list.reader.borrow().groups_read(last.scrolled.top);
         let known = |groups: &[Name]| *groups == *now;
         if !known(&self.list.told) && !last.sent.as_deref().is_some_and(known) {
             let now: Arc<[_]> = now.into();

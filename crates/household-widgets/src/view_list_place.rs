@@ -4,9 +4,9 @@
 //! show it.
 //!
 //! A scroller of the toolkit keeps how far it is scrolled as a length, and
-//! moves it by itself. A reader keeps an item: what stood at the top of the
-//! view. The two are made to agree in each layout, in this order
-//! (`layout::listed`):
+//! moves it by itself. A reader keeps what stood at the top of the view: an
+//! item, or what is above the list in a page that scrolls whole. The two are
+//! made to agree in each layout, in this order (`layout::listed`):
 //!
 //! 1. where the scroller was moved since the layout before, the place is
 //!    taken from where it stands, among the boxes of that layout
@@ -16,17 +16,25 @@
 //!
 //! So nothing that changes the boxes moves the reader: another width, one
 //! column where there were two, another stage of the view, items that come and
-//! go. No length is kept here that belonged to other boxes.
+//! go.
+//!
+//! **The lengths that are kept** ([`Place`]) were taken among the boxes of an
+//! earlier layout: how far into its item the view began, or how far down the
+//! page above the list. Among the boxes of this one each counts only as far as
+//! what it is measured in reaches now, an item that became shorter or a page
+//! with less above its list. It is kept as it was taken, so where there is room
+//! for it again the view begins there again.
 //!
 //! Every box is read from the plan that the list is shown by, and none is
 //! reckoned. All lengths are down from the top of what the scroller scrolls.
 
 use super::super::Name;
 use crate::scroll_list;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-/// Where a revealed item or group is brought to
+/// Where a revealed item is brought to
 /// ([`ListState::reveal`](super::ListState::reveal)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reveal {
@@ -52,9 +60,20 @@ impl From<Reveal> for scroll_list::Reveal {
 pub(crate) struct Boxes {
     /// The items shown, in the list's order: the first column's and then the
     /// second's.
-    items: Vec<(Name, Range<f32>)>,
-    /// The groups shown, in the column each stands in.
-    columns: Vec<Vec<GroupBox>>,
+    items: Vec<ItemBox>,
+    /// The groups shown, in the same order.
+    groups: Vec<GroupBox>,
+    /// How many columns there are.
+    columns: usize,
+}
+
+/// The box of one item.
+#[derive(Clone, Debug, PartialEq)]
+struct ItemBox {
+    key: Name,
+    reach: Range<f32>,
+    /// The number of its group among the groups shown.
+    group: usize,
 }
 
 /// The box of one group, its heading included.
@@ -62,108 +81,142 @@ pub(crate) struct Boxes {
 struct GroupBox {
     id: Name,
     reach: Range<f32>,
-    /// The number of its first item among the items shown.
-    first: usize,
+    /// The number of its column.
+    column: usize,
 }
 
 impl Boxes {
     /// A column begins. The groups told after it stand in it.
     pub(crate) fn column(&mut self) {
-        self.columns.push(Vec::new());
+        self.columns += 1;
     }
 
     /// A group is shown at `reach`. The items told after it are its own.
     pub(crate) fn group(&mut self, id: Name, reach: Range<f32>) {
-        let first = self.items.len();
-        if let Some(column) = self.columns.last_mut() {
-            column.push(GroupBox { id, reach, first });
-        }
+        self.groups.push(GroupBox {
+            id,
+            reach,
+            column: self.columns,
+        });
     }
 
     /// An item is shown at `reach`.
     pub(crate) fn item(&mut self, key: Name, reach: Range<f32>) {
-        self.items.push((key, reach));
+        let group = self.groups.len().saturating_sub(1);
+        self.items.push(ItemBox { key, reach, group });
     }
 
-    fn of(&self, key: &Name) -> Option<&Range<f32>> {
-        let found = self.items.iter().find(|(item, _)| item == key);
-        found.map(|(_, reach)| reach)
+    fn of(&self, key: &Name) -> Option<&ItemBox> {
+        self.items.iter().find(|item| item.key == *key)
     }
 
-    /// What stands at `top`, where the view begins: the first item that ends
-    /// below it. With two columns that is an item of the first, unless the
-    /// first has ended above. Below every item it is the last.
-    fn place_at(&self, top: f32) -> Option<Place> {
-        let here = self.items.iter().find(|(_, reach)| reach.end > top);
-        here.or(self.items.last()).map(|(item, reach)| Place {
-            item: item.clone(),
-            into: top - reach.start,
-        })
+    /// The box of the group of this id, and that of its first item.
+    fn of_group(&self, id: &Name) -> Option<(&GroupBox, &ItemBox)> {
+        let at = self.groups.iter().position(|group| group.id == *id)?;
+        let first = self.items.iter().find(|item| item.group == at)?;
+        Some((self.groups.get(at)?, first))
     }
 
-    /// For each column that reaches below `top`, the first group in it that
-    /// does.
-    pub(crate) fn groups_at(&self, top: f32) -> Vec<Name> {
-        let first = |column: &Vec<GroupBox>| {
-            let here = column.iter().find(|group| group.reach.end > top);
-            here.map(|group| group.id.clone())
-        };
-        self.columns.iter().filter_map(first).collect()
+    /// Where the list begins, which is where its first group does. None where
+    /// nothing in it is shown.
+    fn start(&self) -> Option<f32> {
+        self.groups.first().map(|group| group.reach.start)
+    }
+
+    /// The place of a view that begins at `top`. In the list it is at the first
+    /// item that ends below that. With two columns that is an item of the
+    /// first, unless the first has ended above. Below every item it is at the
+    /// last.
+    fn place_at(&self, top: f32) -> Place {
+        let in_head = top <= 0.0 || self.start().is_none_or(|start| top < start);
+        let here = self.items.iter().find(|item| item.reach.end > top);
+        match here.or(self.items.last()) {
+            Some(item) if !in_head => Place::At {
+                item: item.key.clone(),
+                into: top - item.reach.start,
+            },
+            _ => Place::Head(top),
+        }
     }
 }
 
-/// What stands at the top of the view: an item, and how far below its own top
-/// the view begins, in pixels. That is less than nothing where the view begins
-/// above the item, at its group's heading or at what is above the list.
+/// What the reader has at the top of the view.
 #[derive(Clone, Debug, PartialEq)]
-struct Place {
-    item: Name,
-    into: f32,
+enum Place {
+    /// The view begins above the list, or at the very top: so many pixels down
+    /// from the very top. A reader there stays there whatever becomes longer or
+    /// comes first, a page's title or a new item.
+    Head(f32),
+    /// The view begins so many pixels below the top of this item. That is less
+    /// than nothing where it begins above the item, at its group's heading.
+    At { item: Name, into: f32 },
 }
 
-/// What a jump that waits goes to.
+impl Default for Place {
+    fn default() -> Self {
+        Self::Head(0.0)
+    }
+}
+
+/// Where an application asks to go ([`ListState`](super::ListState)).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Target {
-    Item(Name),
+pub(crate) enum Jump {
+    /// To the very top, what is above the list included.
+    Top,
+    /// To the group of this id, brought to the top of the view.
     Group(Name),
+    /// To the item of this key.
+    Item(Name, Reveal),
 }
 
 /// The reader of a list: their place, and what it is read among. A list keeps
 /// it from one layout to the next.
 #[derive(Debug, Default)]
 pub(crate) struct Reader {
-    /// None at the very top. A reader who has scrolled nowhere stays there
-    /// whatever comes first, a page's title or a new item.
-    place: Option<Place>,
+    place: Place,
     /// A jump asked for since the last layout. The next one makes it: only a
     /// layout knows where anything stands. So it may be asked before the list
     /// was ever shown.
-    jump: Option<(Target, Reveal)>,
+    jump: Option<Jump>,
     /// The keys of every item in the last layout, the hidden ones among them.
     keys: Rc<[Name]>,
     boxes: Boxes,
 }
 
 impl Reader {
-    /// Go to `target` in the next layout.
-    pub(crate) fn go_to(&mut self, target: Target, reveal: Reveal) {
-        self.jump = Some((target, reveal));
+    /// Make this jump in the next layout.
+    pub(crate) fn go_to(&mut self, jump: Jump) {
+        self.jump = Some(jump);
     }
 
     /// The scroller was moved to `top` since the list was laid out: that is
     /// where the reader is now.
     pub(crate) fn moved_to(&mut self, top: f32) {
-        self.place = if top > 0.0 {
-            self.boxes.place_at(top)
-        } else {
-            None
-        };
+        self.place = self.boxes.place_at(top);
     }
 
-    /// The groups at the top of a view that begins at `top`, one for each
-    /// column.
-    pub(crate) fn groups_at(&self, top: f32) -> Vec<Name> {
-        self.boxes.groups_at(top)
+    /// The groups being read in a view that begins at `top`, one for each
+    /// column that has any: the group of the item being read, and in the other
+    /// column the first that reaches below `top`.
+    ///
+    /// The place and `top` differ where the list ends too soon for the place to
+    /// be at the top of the view. What was gone to is then what is being read,
+    /// until the reader moves away.
+    pub(crate) fn groups_read(&self, top: f32) -> Vec<Name> {
+        let read = match &self.place {
+            Place::Head(_) => None,
+            Place::At { item, .. } => self.shown_for(item),
+        };
+        let read = read.and_then(|item| self.boxes.groups.get(item.group));
+        let columns = self.boxes.groups.chunk_by(|a, b| a.column == b.column);
+        columns
+            .filter_map(|column| {
+                let here =
+                    read.filter(|read| column.iter().any(|group| group.column == read.column));
+                here.or_else(|| column.iter().find(|group| group.reach.end > top))
+            })
+            .map(|group| group.id.clone())
+            .collect()
     }
 
     /// The list was laid out with items of these `keys`, shown at `boxes`, in
@@ -174,85 +227,100 @@ impl Reader {
         self.boxes = boxes;
         self.follow_one_that_went(&keys);
         self.keys = keys;
-        let stands = self.place_stands().clamp(0.0, most);
-        let Some((target, reveal)) = self.jump.take() else {
-            return stands;
-        };
+        let top = self.top_of_place().clamp(0.0, most);
         // What is not in the list, or is hidden in it, cannot be brought into
         // view, and the jump is over.
-        let Some((reach, first)) = self.reach_of(&target) else {
-            return stands;
+        let target = self.jump.take().and_then(|jump| self.target_of(jump));
+        let Some((reach, place, reveal)) = target else {
+            return top;
         };
-        let top = scroll_list::Reveal::from(reveal).view_start(
-            reach.start,
-            reach.end,
-            stands,
-            page,
-            most,
-        );
+        let to =
+            scroll_list::Reveal::from(reveal).view_start(reach.start, reach.end, top, page, most);
         match reveal {
+            // What stands at the very top is gone to by going there, and there
+            // the reader stays.
+            Reveal::Start if reach.start <= 0.0 => self.place = Place::Head(0.0),
             // What a link went to is what is being read, also where the list
             // ends too soon for it to be at the top.
-            Reveal::Start => self.place = Some(first),
-            Reveal::Nearest if top == stands => {}
-            Reveal::Nearest => self.moved_to(top),
+            Reveal::Start => self.place = place,
+            Reveal::Nearest if to == top => {}
+            Reveal::Nearest => self.moved_to(to),
         }
-        top
+        to
     }
 
-    /// Where `target` is, and the place of a view that begins at its top. None
-    /// where it is not shown.
-    fn reach_of(&self, target: &Target) -> Option<(Range<f32>, Place)> {
-        let (reach, item) = match target {
-            Target::Item(key) => (self.boxes.of(key)?.clone(), key.clone()),
-            Target::Group(id) => {
-                let group = self
-                    .boxes
-                    .columns
-                    .iter()
-                    .flatten()
-                    .find(|group| group.id == *id)?;
-                let (first, _) = self.boxes.items.get(group.first)?;
-                (group.reach.clone(), first.clone())
+    /// Where that to which `jump` goes stands, the place of a view that begins
+    /// at its top, and how it is brought into view. None where it is not shown.
+    fn target_of(&self, jump: Jump) -> Option<(Range<f32>, Place, Reveal)> {
+        match jump {
+            Jump::Top => Some((0.0..0.0, Place::Head(0.0), Reveal::Start)),
+            Jump::Item(key, reveal) => {
+                let reach = self.boxes.of(&key)?.reach.clone();
+                let place = Place::At {
+                    item: key,
+                    into: 0.0,
+                };
+                Some((reach, place, reveal))
             }
-        };
-        let into = reach.start - self.boxes.of(&item)?.start;
-        Some((reach, Place { item, into }))
+            Jump::Group(id) => {
+                let (group, first) = self.boxes.of_group(&id)?;
+                let place = Place::At {
+                    item: first.key.clone(),
+                    into: group.reach.start - first.reach.start,
+                };
+                Some((group.reach.clone(), place, Reveal::Start))
+            }
+        }
     }
 
     /// Where the place stands among the boxes now, within the view's ends or
-    /// not. A hidden item stands where the next one shown does, and is still
-    /// the place: shown again, with nothing scrolled between, it is where the
-    /// reader left it.
-    fn place_stands(&self) -> f32 {
-        let Some(Place { item, into }) = &self.place else {
-            return 0.0;
-        };
-        if let Some(reach) = self.boxes.of(item) {
-            return reach.start + into;
+    /// not.
+    fn top_of_place(&self) -> f32 {
+        match &self.place {
+            Place::Head(down) => self.boxes.start().map_or(*down, |start| down.min(start)),
+            Place::At { item, into } => self.shown_for(item).map_or(0.0, |shown| {
+                let reaches = if shown.key == *item {
+                    shown.reach.end - shown.reach.start
+                } else {
+                    0.0
+                };
+                shown.reach.start + into.min(reaches)
+            }),
         }
-        let after = self.keys.iter().skip_while(|key| *key != item);
-        let next = after.filter_map(|key| self.boxes.of(key)).next();
-        next.or(self.boxes.items.last().map(|(_, reach)| reach))
-            .map_or(0.0, |reach| reach.start + into.min(0.0))
+    }
+
+    /// The item shown that stands for `item`: itself, or while it is hidden the
+    /// next one shown, or else the last. A hidden item is still the place:
+    /// shown again, with nothing scrolled between, it is where the reader left
+    /// it. None where nothing is shown.
+    fn shown_for(&self, item: &Name) -> Option<&ItemBox> {
+        let after = || {
+            let after = self.keys.iter().skip_while(|key| *key != item);
+            after.filter_map(|key| self.boxes.of(key)).next()
+        };
+        let shown = self.boxes.of(item).or_else(after);
+        shown.or(self.boxes.items.last())
     }
 
     /// Where the item being read is not among `keys`, the first that came
     /// after it and is takes its place, or else the last that came before.
     fn follow_one_that_went(&mut self, keys: &[Name]) {
-        let Some(place) = &mut self.place else {
+        let Place::At { item, into } = &self.place else {
             return;
         };
-        if keys.contains(&place.item) {
+        if keys.contains(item) {
             return;
         }
-        let at = self.keys.iter().position(|key| *key == place.item);
+        let there: HashSet<_> = keys.iter().collect();
+        let at = self.keys.iter().position(|key| key == item);
         let (before, after) = self.keys.split_at(at.unwrap_or(0));
         let mut near = after.iter().chain(before.iter().rev());
-        self.place = near.find(|key| keys.contains(key)).map(|key| Place {
-            item: key.clone(),
-            into: place.into.min(0.0),
-        });
+        self.place = near
+            .find(|key| there.contains(key))
+            .map_or(Place::Head(0.0), |key| Place::At {
+                item: key.clone(),
+                into: into.min(0.0),
+            });
     }
 }
 

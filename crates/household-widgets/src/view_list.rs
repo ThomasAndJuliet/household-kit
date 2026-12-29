@@ -97,8 +97,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "view_list_place.rs"]
 mod place;
+use place::Jump;
 pub use place::Reveal;
-use place::Target;
 pub(crate) use place::{Boxes, Reader};
 
 /// The next number to give a list ([`ListState::new`]).
@@ -143,21 +143,31 @@ impl ListState {
     /// It may be asked before the list was ever shown. Where the list then has
     /// no such item, or has it hidden, nothing moves.
     pub fn reveal(&mut self, key: impl Into<Name>, reveal: Reveal) {
-        self.go_to(Target::Item(key.into()), reveal);
+        self.go_to(Jump::Item(key.into(), reveal));
     }
 
     /// Bring the group of this id to the top of the view with its heading, as
     /// [`ListState::reveal`] does an item.
     pub fn reveal_group(&mut self, id: impl Into<Name>) {
-        self.go_to(Target::Group(id.into()), Reveal::Start);
+        self.go_to(Jump::Group(id.into()));
     }
 
-    fn go_to(&mut self, target: Target, reveal: Reveal) {
-        self.reader.borrow_mut().go_to(target, reveal);
+    /// Bring the very top into view, with whatever a page that scrolls whole
+    /// has above the list ([`List::in_a_page`]), in the next layout of the
+    /// list.
+    pub fn to_top(&mut self) {
+        self.go_to(Jump::Top);
     }
 
-    /// The ids of the groups being read, for a navigation to mark: in each
-    /// column, the first group that reaches below the top of the view. Empty
+    fn go_to(&mut self, jump: Jump) {
+        self.reader.borrow_mut().go_to(jump);
+    }
+
+    /// The ids of the groups being read, for a navigation to mark: the group
+    /// that has the reader's place, and in the other column the first that
+    /// reaches below the top of the view. A group that was gone to
+    /// ([`ListState::reveal_group`]) is being read until the reader moves away,
+    /// also where the list ends too soon for it to come to the top. Empty
     /// before the list was shown. When they change the list sends a
     /// [`ListAction`] with the frame that shows it, and these are the new ones
     /// once that is taken in ([`ListState::update`]).
