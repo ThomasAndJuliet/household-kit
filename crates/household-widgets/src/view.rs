@@ -5,8 +5,8 @@
 //! else: the components, which are values (below); the parts a view is made
 //! of, with the words a view says about them (`view_part.rs`: containers,
 //! scrollers, names, tips and stages); and the kit's own components
-//! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`], [`NavigationEntry`]).
-//! A view goes to iced as a [`View`], made by [`stages`].
+//! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`], [`NavigationEntry`],
+//! [`SearchBox`]). A view goes to iced as a [`View`], made by [`stages`].
 //!
 //! # A leaf is a value and one function
 //!
@@ -177,6 +177,9 @@ pub use switch::Switch;
 pub(crate) mod list;
 #[path = "view_part.rs"]
 mod part;
+#[path = "view_search_box.rs"]
+mod search_box;
+pub use search_box::SearchBox;
 #[path = "view_switch.rs"]
 mod switch;
 pub use crate::layout::Level;
@@ -531,6 +534,9 @@ mod review_tests;
 #[cfg(test)]
 #[path = "view_scroller_tests.rs"]
 mod scroller_tests;
+#[cfg(test)]
+#[path = "view_search_box_tests.rs"]
+mod search_box_tests;
 #[cfg(test)]
 #[path = "view_surface_tests.rs"]
 mod surface_tests;

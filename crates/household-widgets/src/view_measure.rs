@@ -118,6 +118,13 @@ pub mod measures {
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
     pub const LABEL: Measure = Measure::named("LABEL", 160.0);
+
+    /// The least width of a search box.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const SEARCH: Measure = Measure::named("SEARCH", 240.0);
 }
 // So that a view reads `measure::LABEL`, as the design writes it.
 pub use measures::*;

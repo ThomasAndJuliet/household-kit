@@ -1620,18 +1620,22 @@ fn an_unfocused_selection_kept_through_a_change_of_size_covers_the_words() {
     assert_eq!(through, built, "from {at_fourteen} pixels at 14");
 }
 
-/// The search box and the password box are 32 at every interface size:
-/// the toolkit makes them round a 16 px icon with 8 above and below it,
-/// and the kit gives them no height of its own
+/// The search box is a control high at every interface size, with its clear
+/// button and without it. The password box stays 32: the toolkit makes it
+/// round a 16 px icon with 8 above and below it, and the kit gives it no
+/// height of its own
 #[test]
-fn the_search_and_password_boxes_stay_thirty_two() {
+fn a_search_box_is_a_control_high_and_a_password_box_stays_thirty_two() {
     let mut window = Window::new();
     let short: ShortTextBox = ShortTextBox::starting_with("words");
     let password = PasswordBox::new();
     for size in crate::view::InterfaceSize::ALL {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
-        let search = short_text_box::search(&short, "", Message::Box);
-        assert_eq!(window.size_of(search).height, 32.0, "search at {size:?}");
+        let control = crate::spacing::control_height();
+        let search = || short_text_box::search(&short, "", Message::Box);
+        assert_eq!(window.size_of(search()).height, control, "{size:?}");
+        let clears = search().on_clear(Message::Submit);
+        assert_eq!(window.size_of(clears).height, control, "{size:?}");
         let secure =
             short_text_box::secure(&password, "", Message::Box, true, Some(Message::Submit));
         assert_eq!(window.size_of(secure).height, 32.0, "password at {size:?}");

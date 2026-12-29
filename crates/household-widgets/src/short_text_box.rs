@@ -48,8 +48,8 @@
 //!
 //! **Its type is the module's**: what is typed, the placeholder and a
 //! label over the box are in the `Interface` style, whatever the kind, and
-//! a caller gives no size or font. A plain box ([`text`], [`shown`]) is a
-//! control high. The helper text under a box is the toolkit's own, at the
+//! a caller gives no size or font. A plain box ([`text`], [`shown`]) and a
+//! search box are a control high. The helper text under a box is the toolkit's own, at the
 //! toolkit's size.
 //!
 //! ```ignore
@@ -80,7 +80,7 @@ use cosmic::iced::keyboard::{self, Key, Modifiers, key::Named};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, touch};
 use cosmic::widget::text_context_menu::{TextAction, TextKind, TextMenuContext, TextMenuTarget};
 use cosmic::widget::text_input::{self, Appearance, StyleSheet, TextInput, cursor, value::Value};
-use cosmic::{Element, Renderer, Theme};
+use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::forward::{InChild, diff_in};
 use crate::history::{History, Run, Turn, Undoable};
@@ -250,6 +250,15 @@ impl<P> std::fmt::Debug for ShortTextBox<P> {
     }
 }
 
+/// It is its value, to whatever keeps something for a box that looks the
+/// same (a view's leaf, `view::Value`): its history and its caret are not
+/// drawn in it.
+impl<P> std::hash::Hash for ShortTextBox<P> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.hash(state);
+    }
+}
+
 impl<P> ShortTextBox<P> {
     fn with_history(value: String, span: Span, history: History<Line, P>) -> Self {
         Self {
@@ -295,6 +304,18 @@ impl<P: Clone> ShortTextBox<P> {
     /// The value
     pub fn value(&self) -> &str {
         &self.value
+    }
+
+    /// The edit that empties the box, a step of its own that Undo takes back:
+    /// what a search box's clear button does
+    pub(crate) fn emptied(&self) -> Action {
+        Action::Edit(Edit {
+            value: String::new(),
+            before: self.span,
+            after: Span::default(),
+            by: By::Other,
+            hidden: self.is_sensitive(),
+        })
     }
 
     /// Does `action`, keeping the history. A step undone or redone that has
@@ -648,6 +669,8 @@ pub struct Field<'a, M> {
     look: Look,
     /// Something is wrong with what it holds: an error border on the light fill
     invalid: bool,
+    /// How wide it is where nothing says how wide it may be
+    own_width: Option<f32>,
 }
 
 /// The app's messages for what a field's input says
@@ -715,15 +738,14 @@ impl<M> Messages<'_, M> {
 /// ([`control_height`](crate::spacing::control_height)), the line of its
 /// text with half the control's room above and below, and the scale's
 /// `SPACE_XS` at its sides (the library's Text box card: "12 px side
-/// padding"). No
-/// caller says a box's room: its height is the rule's.
+/// padding"). No caller says a box's room: its height is the rule's.
 ///
-/// The plain boxes are so. A box with the toolkit's icon button in it (a
-/// search box, a password's) is the toolkit's: the input takes no height,
-/// it is as high as that button, and the button's own padding says where
-/// its icon stands from the side. That lasts until this box is the kit's
-/// own on iced; nothing is to be changed in the toolkit for it. The box in
-/// a text and the editable label keep the toolkit's insets.
+/// The plain boxes are so. A box with an icon in it is as high as the room
+/// of its icon, as the toolkit's input takes no height: [`search`] gives its
+/// magnifier the room that makes a control high, and the password box is the
+/// toolkit's, as high as the button in it. That lasts until this box is the
+/// kit's own on iced; nothing is to be changed in the toolkit for it. The box
+/// in a text and the editable label keep the toolkit's insets.
 fn a_control_high<M: Clone + 'static>(input: TextInput<'_, M>) -> TextInput<'_, M> {
     input.padding([
         crate::spacing::control_line_inset(),
@@ -747,14 +769,24 @@ pub fn text<'a, P: Clone, M: Clone + 'static>(
     )
 }
 
-/// A search box, as libcosmic's `search_input`: its clear button is shown
-/// with [`Field::on_clear`]
+/// A search box, as libcosmic's `search_input`: a control high, with a
+/// magnifier before the words. Its clear button is shown with
+/// [`Field::on_clear`].
+///
+/// The magnifier is a letter-sized icon with `SPACE_XXS` round it, which is a
+/// control high at every interface size (the size and 2, and twice 8, is the
+/// line and 12), so the box is.
 pub fn search<'a, P: Clone, M: Clone + 'static>(
     text_box: &'a ShortTextBox<P>,
     placeholder: impl Into<Cow<'a, str>>,
     on_action: impl Fn(Action) -> M + 'a,
 ) -> Field<'a, M> {
-    let input = text_input::search_input(placeholder, text_box.value.as_str());
+    use crate::spacing::SPACE_XXS;
+    let magnifier =
+        widget::icon::from_name("system-search-symbolic").size(TextStyle::Interface.letter_sized());
+    let input = text_input::search_input(placeholder, text_box.value.as_str())
+        .padding([0.0, SPACE_XXS])
+        .leading_icon(widget::container(magnifier).padding(SPACE_XXS).into());
     Field::new(
         input,
         cosmic::theme::TextInput::Search,
@@ -888,6 +920,7 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
             accepts: None,
             look: Look::normal(),
             invalid: false,
+            own_width: None,
         }
     }
 
@@ -941,9 +974,8 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
         self.with(|input| input.on_submit(move |_| Change::App(message.clone())))
     }
 
-    /// A search box's clear button, shown while it has text, publishes
-    /// `message`: the app clears the box ([`Undoable::replace`] or
-    /// `replace_with`, a step Undo takes back)
+    /// With a clear button, which publishes `message`: the app clears the
+    /// box ([`Undoable::replace`] or `replace_with`, a step Undo takes back)
     pub fn on_clear(self, message: M) -> Self {
         self.with(|input| input.on_clear(Change::App(message)))
     }
@@ -976,6 +1008,14 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
 
     pub fn width(self, width: impl Into<Length>) -> Self {
         self.with(|input| input.width(width))
+    }
+
+    /// `width` as the field's own width: what it is laid out at where its
+    /// room has no bound. A field fills the width it is given and so has
+    /// none by itself; a view asks for one
+    pub(crate) fn own_width(mut self, width: f32) -> Self {
+        self.own_width = Some(width);
+        self
     }
 
     /// A label above the field
@@ -1247,6 +1287,10 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let limits = &match self.own_width {
+            Some(own) if limits.max().width.is_infinite() => limits.max_width(own),
+            _ => *limits,
+        };
         let node = self.input.layout_in(&mut tree.children, renderer, limits);
         self.keep(tree);
         // A kept selection is drawn from its own copy of the input's state,

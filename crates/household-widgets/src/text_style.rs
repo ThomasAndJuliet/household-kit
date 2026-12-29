@@ -270,19 +270,19 @@
 //! The tabs (`tabs.rs`) are 44 high, or as high as their caller says, at
 //! every interface size; the tab strip (`tab_strip.rs`) is a control high.
 //!
-//! The search box and the password box are 32 at every size, where a
-//! plain box is a control high (32, 34, 36), and their sides are the
-//! toolkit's 8 with its icon button's own 8 inside, where a plain box's
-//! are the scale's `SPACE_XS`, 12
-//! (`short_text_box.rs`). The toolkit's input takes no height, so a box
-//! with an icon button in it is as high as that button, and the toolkit
-//! sets that button's padding itself. It lasts until the short text box is
-//! the kit's own on iced; nothing is to be changed in the toolkit for it.
+//! The password box is 32 at every size, where a plain box and a search box
+//! are a control high (32, 34, 36), and its sides are the toolkit's 8 with
+//! its icon button's own 8 inside, where a plain box's are the scale's
+//! `SPACE_XS`, 12 (`short_text_box.rs`). The toolkit's input takes no
+//! height, so a box with an icon button in it is as high as that button, and
+//! the toolkit sets that button's padding itself. It lasts until the short
+//! text box is the kit's own on iced; nothing is to be changed in the
+//! toolkit for it.
 //!
 //! **Icons that are the toolkit's.** The icons of the toolkit's own
 //! widgets are the size the toolkit draws them, 16 at every interface
-//! size: the magnifier and the clear button of a search box and the eye of
-//! a password box (`short_text_box.rs`), which the toolkit's input makes
+//! size: the clear button of a search box and the eye of a password box
+//! (`short_text_box.rs`), which the toolkit's input makes
 //! and pads itself. A box's own leading or trailing element
 //! (`Field::leading_icon`, `Field::trailing_icon`) is its caller's.
 //!
