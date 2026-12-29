@@ -89,8 +89,9 @@
 //! exception: where the part whose box it is was made with a surface
 //! (`arranged_child`, `inset_child`; `crate::surface`), it draws it in its
 //! box before the things it holds, and hands the surface's colours for
-//! text and icons to them. The surface's lines are boxes that whoever made
-//! the widget read from the plan (`gaps`).
+//! text and icons to them. The surface's lines, and the box of the part that
+//! is highlighted in it, are boxes that whoever made the widget read from the
+//! plan (`gaps`, `highlighted_part`).
 //!
 //! **The tree of widgets.** A placing widget has one child in the tree
 //! for each thing it holds, in the plan's order, and a tag of its own, so
@@ -127,6 +128,9 @@ struct Painted {
     /// The boxes its lines are drawn in, from the corner of the widget's
     /// own box.
     lines: Vec<Rectangle>,
+    /// The part of it that is highlighted, if one is, its box from the same
+    /// corner.
+    highlighted: Option<crate::surface::Highlighted>,
 }
 
 /// Whose box a placing widget's is. The widget knows nothing of what
@@ -405,14 +409,20 @@ impl<'a, Message> Placing<'a, Message> {
     }
 
     /// This widget, drawing `surface` in its box before what it holds,
-    /// with a line in each of `lines` where the surface draws lines:
-    /// boxes from the corner of this widget's own box.
+    /// with a line in each of `lines` where the surface draws lines, and
+    /// its wash over the part that is `highlighted`: boxes from the corner of
+    /// this widget's own box.
     pub(super) fn painting(
         mut self,
         surface: crate::surface::Surface,
         lines: Vec<Rectangle>,
+        highlighted: Option<crate::surface::Highlighted>,
     ) -> Self {
-        self.painted = Some(Painted { surface, lines });
+        self.painted = Some(Painted {
+            surface,
+            lines,
+            highlighted,
+        });
         self
     }
 }
@@ -556,12 +566,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         let handed_on = self.painted.as_ref().map(|painted| {
             let paint = painted.surface.paint(theme);
             if bounds.intersection(viewport).is_some() {
-                let lines: Vec<Rectangle> = painted
-                    .lines
-                    .iter()
-                    .map(|line| *line + Vector::new(bounds.x, bounds.y))
-                    .collect();
-                crate::surface::draw(renderer, &paint, bounds, &lines);
+                let corner = Vector::new(bounds.x, bounds.y);
+                let lines: Vec<Rectangle> =
+                    painted.lines.iter().map(|line| *line + corner).collect();
+                let highlighted = (painted.highlighted).map(|part| crate::surface::Highlighted {
+                    bounds: part.bounds + corner,
+                    ..part
+                });
+                crate::surface::draw(renderer, &paint, bounds, highlighted, &lines);
             }
             paint.handed_on(style)
         });

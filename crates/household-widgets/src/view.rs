@@ -545,7 +545,7 @@ mod scroller_tests;
 mod search_box_tests;
 #[cfg(test)]
 #[path = "view_surface_tests.rs"]
-mod surface_tests;
+pub(crate) mod surface_tests;
 #[cfg(test)]
 #[path = "view_switch_tests.rs"]
 mod switch_tests;

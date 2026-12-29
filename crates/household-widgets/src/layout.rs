@@ -738,6 +738,11 @@ struct Note<'a, Message> {
     /// one of those is made and nowhere else (`arranged_child`,
     /// `inset_child`), so no part holds a surface that nothing draws.
     surface: Option<crate::surface::Surface>,
+    /// The name of the part in it that this part's surface highlights, where
+    /// the view layer said one (`Child::highlighting`). Planning never reads
+    /// it: a wash takes no room. It is read where the surface is painted
+    /// (`Child::held`), and a name that no part in it has highlights nothing.
+    highlighted: Option<crate::view::Name>,
 }
 
 /// A child's note before anything is declared: a fresh preparation
@@ -763,6 +768,7 @@ impl<Message> Default for Note<'_, Message> {
             asks: false,
             words: crate::view::Words::default(),
             surface: None,
+            highlighted: None,
         }
     }
 }
@@ -788,6 +794,7 @@ impl<Message> Clone for Note<'_, Message> {
             asks: self.asks,
             words: self.words,
             surface: self.surface,
+            highlighted: self.highlighted.clone(),
         }
     }
 }
@@ -1039,6 +1046,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// say a surface on one.
     fn painted(mut self, surface: Option<crate::surface::Surface>) -> Self {
         self.part.note_mut().surface = surface;
+        self
+    }
+
+    /// This part, whose surface highlights the part in it called `name`, or
+    /// none (`Note::highlighted`).
+    pub(crate) fn highlighting(mut self, name: Option<crate::view::Name>) -> Self {
+        self.part.note_mut().highlighted = name;
         self
     }
 
@@ -1889,9 +1903,13 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 });
                 let placing = Placing::of(plan.size, at.clone(), parts, rendering.faults());
                 let placing = match note.surface {
-                    Some(surface) => {
-                        placing.painting(surface, gaps(composition.arrangement(), plan))
-                    }
+                    Some(surface) => placing.painting(
+                        surface,
+                        gaps(composition.arrangement(), plan),
+                        note.highlighted
+                            .as_ref()
+                            .and_then(|name| highlighted_part(composition.children(), plan, name)),
+                    ),
                     None => placing,
                 };
                 Held::filling(placing.into(), within, plan.size, at.clone())
@@ -2038,6 +2056,34 @@ fn gaps(arrangement: household_layout::Arrangement, plan: &GeometryPlan) -> Vec<
             (gap.width > 0.0 && gap.height > 0.0).then_some(gap)
         })
         .collect()
+}
+
+/// The box in `plan` of the one of `parts` that is called `name`, and whether
+/// it is the first or the last of those that are shown: what a surface needs
+/// of the part it highlights. None where no part has the name, or the one
+/// that has it is hidden.
+///
+/// First and last are said of parts that stand one under another. Only a
+/// column of the kit's highlights a part (a section's card).
+fn highlighted_part<Message>(
+    parts: &[Part<'_, Message>],
+    plan: &GeometryPlan,
+    name: &crate::view::Name,
+) -> Option<crate::surface::Highlighted> {
+    let mut shown = (plan.children.iter()).filter(|placed| !placed.geometry.hidden);
+    let mut before = 0;
+    let placed = shown.by_ref().find(|placed| {
+        let is_it = parts
+            .get(placed.index)
+            .is_some_and(|part| part.note().name.as_ref() == Some(name));
+        before += usize::from(!is_it);
+        is_it
+    })?;
+    Some(crate::surface::Highlighted {
+        bounds: Rectangle::new(placed.position, placed.geometry.size),
+        first: before == 0,
+        last: shown.next().is_none(),
+    })
 }
 
 /// A leaf that is a value (`crate::view::leaf`): `view` draws the form it is

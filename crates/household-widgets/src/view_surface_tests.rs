@@ -279,12 +279,16 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
             Color::from_rgb(tone.r, tone.g, tone.b)
         };
         let on: Color = cosmic.background(false).on.into();
+        // The library's `grey/wash/light`
+        let grey: Color = cosmic.palette.neutral_5.into();
+        let wash = Color { a: 0.16, ..grey };
         assert_eq!(
             card.paint(&theme),
             Paint {
                 fill: tone(household_tones::Surface::Card),
                 radius: cosmic.radius_s(),
                 line: Some(cosmic.background(false).divider.into()),
+                highlight: wash,
                 text: on,
                 icon: on,
             },
@@ -296,6 +300,7 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
                 fill: tone(household_tones::Surface::Page),
                 radius: [0.0; 4],
                 line: None,
+                highlight: wash,
                 text: on,
                 icon: on,
             },

@@ -50,9 +50,16 @@
 //! application's items for the setting, and "Reset to default"
 //! ([`SettingRow::changed`], [`SettingRow::menu`]).
 //!
+//! **What a search and a link show.** The words of a search are marked in a
+//! row's label and a section's heading ([`SettingRow::marking`],
+//! [`SettingsSection::marking`]), and the item a link went to is highlighted
+//! by its card ([`SettingsSection::highlighted`]). Neither moves anything.
+//!
 //! **Not here yet.** The link to the household's shared value,
 //! what a filter reads of an item, a section's icon for the navigation,
-//! and the page with its header, its filter and its navigation.
+//! and the page, which puts the header, the search and the navigation
+//! (`view::PageHeader`, `view::SearchBox`, `view::NavigationEntry`) round
+//! the sections.
 
 use crate::spacing::Kind;
 use crate::view::{
@@ -452,6 +459,7 @@ pub struct SettingsSection<'a, Message> {
     heading: Cow<'a, str>,
     items: Vec<Part<'a, Message>>,
     words: SearchWords,
+    highlighted: Option<Name>,
 }
 
 impl<'a, Message: 'static> SettingsSection<'a, Message> {
@@ -464,6 +472,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
             heading: heading.into(),
             items: Vec::new(),
             words: SearchWords::default(),
+            highlighted: None,
         }
     }
 
@@ -471,6 +480,16 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// it. A row marks them in its own label ([`SettingRow::marking`]).
     pub fn marking(mut self, words: &SearchWords) -> Self {
         self.words = words.clone();
+        self
+    }
+
+    /// With the item named `name` highlighted, or none: the one a link went
+    /// to. The card lays a wash over the whole of the item's box, to the
+    /// card's sides and round its corners, and nothing moves. A name that no
+    /// item of this section has highlights nothing, so a page may tell every
+    /// section the one name.
+    pub fn highlighted(mut self, name: Option<Name>) -> Self {
+        self.highlighted = name;
         self
     }
 
@@ -511,7 +530,9 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Messa
         } else {
             vec![
                 heading,
-                column(Kind::SettingsCard, section.items).named("card"),
+                column(Kind::SettingsCard, section.items)
+                    .highlighting(section.highlighted)
+                    .named("card"),
             ]
         };
         column(Kind::SettingsSection, parts).named(section.id)

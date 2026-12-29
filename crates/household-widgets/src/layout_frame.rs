@@ -183,7 +183,7 @@ pub(super) fn held<'a, Message: 'a>(
                 // from here. So a kind whose surface draws lines has no
                 // inset and no least height, either of which would make
                 // this frame the kind's box (`spacing::Kind::surface`).
-                Some(surface) => placing.painting(surface, Vec::new()),
+                Some(surface) => placing.painting(surface, Vec::new(), None),
                 None => placing,
             };
             return Ok(Held::filling(

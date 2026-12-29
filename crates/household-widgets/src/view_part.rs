@@ -693,6 +693,14 @@ impl<'a, Message: 'a> Part<'a, Message> {
         self
     }
 
+    /// This part, a container whose kind paints a surface with its parts one
+    /// under another, laying the surface's wash over the part in it called
+    /// `name`, or over none (`surface`, "The highlighted part").
+    pub(crate) fn highlighting(mut self, name: Option<Name>) -> Self {
+        self.child = self.child.highlighting(name);
+        self
+    }
+
     /// A stage at `level`, where a stage list is written
     /// ([`stages`], [`own_root`]): this arrangement, with every component in
     /// it in its form for that level.

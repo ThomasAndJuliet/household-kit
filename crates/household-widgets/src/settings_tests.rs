@@ -7,6 +7,7 @@
 use super::*;
 use crate::test_renderer::renderer;
 use crate::view::part_tests::{block, boxes_in, named};
+use crate::view::surface_tests::{Picture, bytes, drawn, same};
 use crate::view::{Made, Stage, View, Width, stages};
 use crate::window::fixture::Mounted;
 use cosmic::iced::{Point, Rectangle, Size, mouse};
@@ -764,6 +765,90 @@ fn the_dot_is_drawn_and_has_its_tip_while_the_setting_is_changed() {
         window.wait(&view);
         window.frame(&view, Instant::now());
         assert_eq!(window.informing().is_some(), changed);
+    }
+}
+
+/// A section of `items` rows in a card, one row of 48 under another, with
+/// the one named `highlighted` highlighted. The names are made as an
+/// application makes them, and so are not the same strings.
+fn section_of(items: usize, highlighted: Option<&str>) -> Part<'static, ()> {
+    let row = |_| SettingRow::new("Tides", block(52.0, 26.0));
+    SettingsSection::new("sheets", "Sheets")
+        .rows((0..items).map(|at| (format!("row-{at}"), row(at))))
+        .highlighted(highlighted.map(|name| name.to_owned().into()))
+        .into()
+}
+
+// A section told to highlight an item lays the wash over the whole of the
+// item's box, from side to side of the card, with the card's corners where
+// the item reaches them and square ones where it meets another. The lines
+// beside it, the other items and every box are as they were.
+#[test]
+fn a_card_highlights_the_whole_of_one_item_with_its_own_corners() {
+    let _size =
+        crate::text_style::tests::WithInterfaceSize::set(crate::view::InterfaceSize::Fourteen);
+    let theme = cosmic::Theme::light();
+    let size = Size::new(400, 220);
+    let ground = cosmic::iced::Color::from_rgb(0.0, 0.5, 0.0);
+    let ink = cosmic::iced::Color::BLACK;
+    let picture =
+        |part: &Part<'static, ()>| -> Picture { drawn(part, &theme, size, ground, (ink, ink)) };
+    let paint = Kind::SettingsCard
+        .surface()
+        .expect("a card has a surface")
+        .paint(&theme);
+    let washed = bytes(crate::kept::flat(paint.highlight.into(), paint.fill));
+    assert!(!same(washed, bytes(paint.fill)));
+    for (items, which) in [(1, 0), (3, 0), (3, 1), (3, 2)] {
+        let name = format!("row-{which}");
+        let (told, plain) = (section_of(items, Some(&name)), section_of(items, None));
+        let boxes = boxes_in(&told, 400.0, 220.0);
+        assert_eq!(boxes, boxes_in(&plain, 400.0, 220.0));
+        let item = named(&boxes, &format!("sheets/card/{name}"));
+        assert_eq!((item.x, item.width), (0.0, 400.0));
+        let (told, plain) = (picture(&told), picture(&plain));
+        let (first, last) = (which == 0, which + 1 == items);
+        let what = format!("item {which} of {items}");
+        // The four corner pixels: the ground where the card's corner is
+        // round, the wash where the item is square.
+        let (top, bottom) = (item.y as u32, (item.y + item.height) as u32 - 1);
+        for (y, round) in [(top, first), (bottom, last)] {
+            for x in [0, 399] {
+                let expected = if round { bytes(ground) } else { washed };
+                let found = told.at(x, y);
+                assert!(same(found, expected), "{what} {x},{y}: {found:?}");
+            }
+            // And along the edge between them, the wash.
+            for x in [12, 200, 387] {
+                assert!(same(told.at(x, y), washed), "{what} {x},{y}");
+            }
+        }
+        // The sides, half way down.
+        for x in [0, 399] {
+            assert!(same(told.at(x, item.center_y() as u32), washed), "{what}");
+        }
+        // Nothing else is another.
+        for y in (0..top).chain(bottom + 1..220) {
+            for x in 0..400 {
+                assert_eq!(told.at(x, y), plain.at(x, y), "{what} {x},{y}");
+            }
+        }
+    }
+}
+
+// Every section may be told the one name: where no item has it, nothing is
+// highlighted.
+#[test]
+fn a_name_that_no_item_has_highlights_nothing() {
+    let theme = cosmic::Theme::light();
+    let size = Size::new(300, 220);
+    let ink = cosmic::iced::Color::BLACK;
+    let [told, plain] = [Some("willow"), None]
+        .map(|name| drawn(&section_of(3, name), &theme, size, ink, (ink, ink)));
+    for y in 0..220 {
+        for x in 0..300 {
+            assert_eq!(told.at(x, y), plain.at(x, y), "{x},{y}");
+        }
     }
 }
 
