@@ -50,8 +50,10 @@ pub enum Entry {
     Keyboard,
 }
 
-/// What a [`trigger`]'s content publishes, typically from its button's press,
-/// to open its root's chain, or close it when it is the one open.
+/// What the content of a control that opens a menu publishes, typically from
+/// its button's press: a [`trigger`]'s, which opens the chain of its root, and
+/// a [`menu_control`]'s, which opens the menu of what is round it. Where that
+/// is the chain that is open, it closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Toggle;
 
@@ -1053,13 +1055,14 @@ pub fn trigger<'a, M: 'a, R: Clone + 'static>(
     root: R,
     content: impl Into<Element<'a, Toggle>>,
 ) -> Element<'a, M> {
+    let opens = Rc::new(move |entry| {
+        queue(Internal::Toggle {
+            root: Root::Application(root.clone()),
+            entry,
+        });
+    });
     let opener = Element::new(Opener {
-        on_toggle: Rc::new(move |entry| {
-            queue(Internal::Toggle {
-                root: Root::Application(root.clone()),
-                entry,
-            });
-        }),
+        opens: OpenerOf::Root(opens),
         content: content.into(),
     });
     crate::popup::source(Owner::Window, id.into(), opener, true, None)
@@ -1134,16 +1137,58 @@ fn entry_of(event: &Event) -> Entry {
     }
 }
 
-/// What a trigger's toggle does: queue the opening of its root
-type OnToggle = Rc<dyn Fn(Entry)>;
+/// What the [`Toggle`] of an [`Opener`]'s content opens, or closes
+#[derive(Clone)]
+enum OpenerOf {
+    /// A root of the app's, whose opening this queues ([`trigger`])
+    Root(Rc<dyn Fn(Entry)>),
+    /// The menu of the nearest source round the control that has one
+    /// ([`menu_control`]). The control asks for it by the identity that the
+    /// tree keeps for its widget.
+    Nearest(Ident),
+}
 
-pub(super) struct Opener<'a> {
-    pub(super) on_toggle: OnToggle,
-    pub(super) content: Element<'a, Toggle>,
+impl OpenerOf {
+    fn toggle(&self, entry: Entry) {
+        match self {
+            Self::Root(opens) => opens(entry),
+            Self::Nearest(control) => declared::ask(control.get(), entry),
+        }
+    }
+}
+
+/// A control that opens a menu. What its content publishes as a [`Toggle`],
+/// also from over itself, goes no further, and is turned into what it opens.
+///
+/// One that asks for the nearest menu puts itself in the window's registry,
+/// where it meets the source that answers it. That happens as the window is
+/// traversed, which is when both are known with their places in the window,
+/// also inside a scroller.
+struct Opener<'a> {
+    opens: OpenerOf,
+    content: Element<'a, Toggle>,
 }
 
 impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+    fn tag(&self) -> tree::Tag {
+        match &self.opens {
+            OpenerOf::Root(_) => tree::Tag::stateless(),
+            OpenerOf::Nearest(_) => tree::Tag::of::<Id>(),
+        }
+    }
+    fn state(&self) -> tree::State {
+        match &self.opens {
+            OpenerOf::Root(_) => tree::State::None,
+            OpenerOf::Nearest(control) => tree::State::new(control.get()),
+        }
+    }
+    fn diff(&mut self, tree: &mut Tree) {
+        if let OpenerOf::Nearest(control) = &self.opens {
+            control.set(tree.state.downcast_ref::<Id>().clone());
+        }
+        tree.diff_children(std::slice::from_mut(&mut self.content));
+    }
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -1170,7 +1215,7 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         forward_status(&local, shell);
         drop(local);
         if !toggles.is_empty() {
-            (self.on_toggle)(entry_of(event));
+            self.opens.toggle(entry_of(event));
         }
     }
     fn overlay<'b>(
@@ -1181,6 +1226,23 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let OpenerOf::Nearest(control) = &self.opens
+            && let Some(context) = window()
+        {
+            let mut inside = crate::popup::FocusProbe::default();
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                &mut inside,
+            );
+            context.anchors.record_control(
+                &control.get(),
+                layout.bounds() + translation,
+                viewport,
+                inside.ids.into_iter().next(),
+            );
+        }
         let inner = self.content.as_widget_mut().overlay_in(
             &mut tree.children,
             layout,
@@ -1190,16 +1252,16 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         )?;
         Some(overlay::Element::new(Box::new(Intercepted {
             inner,
-            on_toggle: self.on_toggle.clone(),
+            opens: self.opens.clone(),
         })))
     }
 }
 
-/// A trigger content's overlay (its information, say), turning its toggles
-/// into the window's.
+/// What an [`Opener`]'s content shows over itself (its information, say),
+/// whose toggles are the control's too
 struct Intercepted<'b> {
     inner: overlay::Element<'b, Toggle, Theme, Renderer>,
-    on_toggle: OnToggle,
+    opens: OpenerOf,
 }
 
 impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
@@ -1240,7 +1302,7 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
         forward_status(&local, shell);
         drop(local);
         if !toggles.is_empty() {
-            (self.on_toggle)(entry_of(event));
+            self.opens.toggle(entry_of(event));
         }
     }
     fn mouse_interaction(
@@ -1261,7 +1323,7 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
         let nested = self.inner.as_overlay_mut().overlay(layout, renderer)?;
         Some(overlay::Element::new(Box::new(Intercepted {
             inner: nested,
-            on_toggle: self.on_toggle.clone(),
+            opens: self.opens.clone(),
         })))
     }
     fn index(&self) -> f32 {
@@ -1280,70 +1342,10 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
 /// the button is a `menu_control` in the row, and opens the row's menu at the
 /// button. The focus is the control's once the menu has closed.
 pub fn menu_control<'a, M: 'a>(content: impl Into<Element<'a, Toggle>>) -> Element<'a, M> {
-    let id = Ident::new(Id::unique());
-    let asks = id.clone();
-    Element::new(MenuControl {
-        id,
-        content: Element::new(Opener {
-            on_toggle: Rc::new(move |entry| declared::ask(asks.get(), entry)),
-            content: content.into(),
-        }),
+    Element::new(Opener {
+        opens: OpenerOf::Nearest(Ident::new(Id::unique())),
+        content: content.into(),
     })
-}
-
-/// A control that asks for a menu: it puts itself in the window's registry,
-/// where it meets the source that answers it. That happens as the window is
-/// traversed, which is when both are known with their places in the window,
-/// also inside a scroller.
-struct MenuControl<'a, M> {
-    /// The identity the tree keeps for this widget
-    id: Ident,
-    content: Element<'a, M>,
-}
-
-impl<M> Widget<M, Theme, Renderer> for MenuControl<'_, M> {
-    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, update, mouse_interaction, drag_destinations, a11y_nodes);
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Id>()
-    }
-    fn state(&self) -> tree::State {
-        tree::State::new(self.id.get())
-    }
-    fn diff(&mut self, tree: &mut Tree) {
-        self.id.set(tree.state.downcast_ref::<Id>().clone());
-        tree.diff_children(std::slice::from_mut(&mut self.content));
-    }
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        if let Some(context) = window() {
-            let mut inside = crate::popup::FocusProbe::default();
-            self.content.as_widget_mut().operate_in(
-                &mut tree.children,
-                layout,
-                renderer,
-                &mut inside,
-            );
-            context.anchors.record_control(
-                &self.id.get(),
-                layout.bounds() + translation,
-                viewport,
-                inside.ids.into_iter().next(),
-            );
-        }
-        self.content.as_widget_mut().overlay_in(
-            &mut tree.children,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
-    }
 }
 
 #[path = "window_declared.rs"]
