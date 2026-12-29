@@ -32,8 +32,8 @@ pub(crate) fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
 }
 
-/// The application's own menus of a window that has none: a type with no value, so no chain
-/// can be open in it.
+/// The application's own menus of a window that has none: a type with no
+/// value, so no chain can be open in it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum NoMenus {}
 

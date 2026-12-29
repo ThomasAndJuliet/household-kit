@@ -282,10 +282,11 @@ impl<'a, Message> Held<'a, Message> {
     /// (`crate::window::declare`).
     ///
     /// **The source is the part's box.** The pointer anywhere on the box
-    /// is on the part, and what is shown is attached to the part. A thing whose node is its box is wrapped as it is. A leaf's
-    /// view may be smaller than its box (`fills`), so it is first put at
-    /// the corner of a placing widget of the box's size, as the inside of
-    /// a decoration is, and the source goes round that.
+    /// is on the part, and what is shown is attached to the part. A thing
+    /// whose node is its box is wrapped as it is. A leaf's view may be
+    /// smaller than its box (`fills`), so it is first put at the corner of
+    /// a placing widget of the box's size, as the inside of a decoration
+    /// is, and the source goes round that.
     ///
     /// The source hands its layout on unchanged, so nothing of how the
     /// thing is laid out or what its node may be is another; and it is the
