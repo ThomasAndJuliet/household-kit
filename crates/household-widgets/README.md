@@ -415,8 +415,6 @@ emphasised style itself. Inline branches expand only on explicit activation.
 popup trigger with `anchors.trigger(id, content)` and attach its panel using
 `Panel::source(id)`. Hidden sources fail placement, allowing the application to
 close their sessions. Named sources are keyed by logical identity across rebuilds.
-`popup::focus_target` exposes native focus operations for controls that do not
-provide them themselves; do not duplicate its ID on the wrapped child.
 
 `Alignment::StartBounded` declares a bounded cross-axis origin while preserving
 the requested side. `hover_card::hover` takes the same registry and explicit

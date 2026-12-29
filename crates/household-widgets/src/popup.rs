@@ -34,9 +34,9 @@ mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
 pub(crate) use anchor::{Answer, Ident, Told, retained_source, source};
 
-#[path = "popup_focus.rs"]
-mod focus;
-pub use focus::{Focusable, focus_target, show_keyboard_target, state_scope};
+#[path = "popup_state.rs"]
+mod state;
+pub use state::state_scope;
 
 /// A place among a panel's rows that the arrows go to, in the order they go:
 /// which control it is, and what Right opens from it. A panel's controls hear

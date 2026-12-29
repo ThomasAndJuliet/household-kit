@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The keyboard's outline on a button ([`super::TargetState`]), and the key
-//! that activates a focus target ([`super::activation`]). The switch has its
+//! that activates a menu's row ([`super::activation`]). The switch has its
 //! own tests of the same two rules (`switch_tests.rs`).
 
 use cosmic::iced::{Point, keyboard};
@@ -36,14 +36,14 @@ fn a_buttons_outline_goes_and_comes_with_the_window() {
     assert!(window.draw().rgba == focused.rgba);
 }
 
-/// Content made a focus target (`popup_focus.rs`) goes by the same key as
-/// the switch: Space or Enter, alone, and once however long it is held
+/// A menu's row (`menu_parts.rs`) goes by the same key as the switch: Space or
+/// Enter, alone, and once however long it is held
 #[test]
-fn a_focus_target_is_activated_by_space_or_enter_alone() {
+fn a_row_is_activated_by_space_or_enter_alone() {
     let mut window = Window::new(|| {
         let words = cosmic::widget::text("A row");
-        crate::popup::focus_target("row", words)
-            .on_activate(("row", true))
+        crate::menu_parts::ActionRow::new(words)
+            .on_press(("row", true))
             .into()
     });
     let away = Point::new(200.0, 40.0);

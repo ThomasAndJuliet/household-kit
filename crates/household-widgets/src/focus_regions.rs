@@ -171,13 +171,6 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                         renderer,
                         &mut focus,
                     );
-                    let mut show = crate::popup::show_keyboard_target(id.clone(), true);
-                    self.content.as_widget_mut().operate_in(
-                        &mut tree.children,
-                        layout,
-                        renderer,
-                        &mut show,
-                    );
                     target(&id);
                     state.owned = Some(id.clone());
                     probe.focused = Some(id);
@@ -293,15 +286,6 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
         }
         if let Some(id) = destination {
             state.owned = (id != self.editor).then(|| id.clone());
-            if let Some(previous) = probe.focused {
-                let mut hide = crate::popup::show_keyboard_target(previous, false);
-                self.content.as_widget_mut().operate_in(
-                    &mut tree.children,
-                    layout,
-                    renderer,
-                    &mut hide,
-                );
-            }
             let mut focus = operation::focusable::focus::<()>(id.clone());
             self.content.as_widget_mut().operate_in(
                 &mut tree.children,
@@ -309,15 +293,6 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                 renderer,
                 &mut focus,
             );
-            if id != self.editor {
-                let mut show = crate::popup::show_keyboard_target(id.clone(), true);
-                self.content.as_widget_mut().operate_in(
-                    &mut tree.children,
-                    layout,
-                    renderer,
-                    &mut show,
-                );
-            }
             target(&id);
             shell.capture_event();
             crate::frames::redraw(shell, crate::frames::Kind::Change);

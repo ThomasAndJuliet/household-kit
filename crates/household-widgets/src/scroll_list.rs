@@ -1430,8 +1430,6 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
             self.operate_child(tree, layout, renderer, child, &mut focus);
             if let Some(Some(id)) = focus.focused {
                 crate::window::keyboard_target(&id);
-                let mut show = crate::popup::show_keyboard_target(id, true);
-                self.operate_child(tree, layout, renderer, child, &mut show);
             }
         }
         crate::frames::redraw(shell, crate::frames::Kind::Change);
