@@ -872,6 +872,31 @@ mod accessibility {
         }
     }
 
+    /// One of a few to choose from is a radio button, chosen or not, and is
+    /// clicked as a button is
+    #[test]
+    fn one_of_a_few_to_choose_from_is_a_radio_button() {
+        use crate::pressable::{Pressable, Said, Standing};
+        for chosen in [false, true] {
+            let look = move |state, theme: &Theme| {
+                crate::button::paint(ButtonLook::Plain, chosen, None, state, theme)
+            };
+            let one = Pressable::new(widget::Space::new().into(), look)
+                .on_press_maybe(Some(("pine", true)))
+                .said(Said {
+                    name: Some("Pine".into()),
+                    standing: Standing::OneOf(chosen),
+                    reason: None,
+                });
+            let mut view = View::new(one);
+            let node = view.nodes().remove(0);
+            assert_eq!(node.node().role(), Role::RadioButton);
+            assert_eq!(node.node().toggled(), Some(Toggled::from(chosen)));
+            let id = NodeId::from(node.id().clone());
+            assert_eq!(view.ask(Action::Click, id), (vec![("pine", true)], true));
+        }
+    }
+
     /// A button that opens a menu says whether the menu is open, and any other
     /// says nothing of one
     #[test]

@@ -62,11 +62,12 @@
 //!
 //! # Assistive technology
 //!
-//! It is one node: a button, or a combo box where it shows what is chosen from
-//! the list it opens; its name, whether it is chosen or current
-//! ([`Standing`]), whether it is disabled and why ([`Said`]). Its content
-//! adds no node of its own, or its words would be read twice. Only where it
-//! was given no name is its content under it, whose words name it then.
+//! It is one node: a button, a combo box where it shows what is chosen from
+//! the list it opens, or a radio button where it is one of a few to choose
+//! from; its name, whether it is chosen or current ([`Standing`]), whether it
+//! is disabled and why ([`Said`]). Its content adds no node of its own, or its
+//! words would be read twice. Only where it was given no name is its content
+//! under it, whose words name it then.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
@@ -176,6 +177,11 @@ pub(crate) enum Standing {
     /// It opens a list to choose from, and shows what is chosen: a combo box
     /// to assistive technology, with this for its value, and not a button
     Shows(String),
+    /// It is one of a few of which one at most is chosen, and is that one or
+    /// is not: a radio button to assistive technology, and not a button. What
+    /// holds them all says that they are one group
+    #[cfg_attr(not(test), expect(dead_code, reason = "the segmented control, next"))]
+    OneOf(bool),
 }
 
 /// The state a button is drawn in, from the one it is in and whether its menu is
@@ -669,6 +675,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let bounds = layout.bounds();
         let mut node = Node::new(match self.said.standing {
             Standing::Shows(_) => Role::ComboBox,
+            Standing::OneOf(_) => Role::RadioButton,
             Standing::Plain | Standing::Chosen(_) | Standing::Current(_) => Role::Button,
         });
         node.set_bounds(Rect::new(
@@ -683,7 +690,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 node.set_has_popup(HasPopup::Listbox);
             }
             Standing::Plain => {}
-            Standing::Chosen(chosen) => node.set_toggled(chosen.into()),
+            Standing::Chosen(chosen) | Standing::OneOf(chosen) => node.set_toggled(chosen.into()),
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
         }
