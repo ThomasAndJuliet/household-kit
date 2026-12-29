@@ -901,6 +901,30 @@ fn a_control_opens_its_rows_menu_by_key() {
     assert_eq!(app.focused(), Some(Id::new("dots-B")));
 }
 
+/// The key that opened a menu may still be held down. Its repeats choose
+/// nothing, and go no further than the menu
+#[test]
+fn a_held_key_opens_a_menu_and_does_no_more() {
+    let none = keyboard::Modifiers::default();
+    let mut app = App::new(Rows {
+        asks: true,
+        ..Rows::default()
+    });
+    for key in [
+        keyboard::Key::Named(keyboard::key::Named::Enter),
+        keyboard::Key::Character(" ".into()),
+    ] {
+        app.focus(Id::new("dots-B"));
+        for repeat in [false, true, true] {
+            app.send(&[crate::switch_tests::key(key.clone(), none, repeat)]);
+            app.frame();
+            assert_eq!(source_of(&app), Some(Id::new("row-B")), "{key:?}, {repeat}");
+        }
+        assert!(app.app.is_empty(), "{key:?}: {:?}", app.app);
+        app.key(keyboard::key::Named::Escape, none);
+    }
+}
+
 /// A press asks the nearest source that has a menu to open. One whose menu is
 /// empty, or in a type the window does not take, is passed over, by a
 /// control's press as by a right press; and where none is left, a control

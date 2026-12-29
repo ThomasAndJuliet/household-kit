@@ -461,6 +461,42 @@ fn left_and_right_move_between_the_bars_menus_and_wrap_at_its_ends() {
     assert!(app.app.is_empty(), "nothing was activated");
 }
 
+/// Right held goes to the next menu once, and Left to the one before; Down
+/// held goes on from row to row
+#[test]
+fn a_held_arrow_moves_among_rows_and_not_among_menus() {
+    use keyboard::key::Named;
+    let mut app = App::new(WIDE);
+    let hold = |app: &mut App, key| {
+        for repeat in [false, true, true] {
+            let key = keyboard::Key::Named(key);
+            app.send(&[crate::switch_tests::key(
+                key,
+                keyboard::Modifiers::empty(),
+                repeat,
+            )]);
+            app.frame();
+        }
+    };
+    app.focus(MenuBar::<Root>::title_id(NS, 0));
+    app.named(Named::Enter);
+    hold(&mut app, Named::ArrowRight);
+    assert_eq!(app.open(), Some(Root::Edit));
+    hold(&mut app, Named::ArrowLeft);
+    assert_eq!(app.open(), Some(Root::File));
+    let mut targets = Vec::new();
+    for repeat in [false, true] {
+        app.send(&[crate::switch_tests::key(
+            keyboard::Key::Named(Named::ArrowDown),
+            keyboard::Modifiers::empty(),
+            repeat,
+        )]);
+        app.frame();
+        targets.push(app.focused());
+    }
+    assert!(targets[0].is_some() && targets[0] != targets[1]);
+}
+
 #[test]
 fn a_press_outside_closes_the_menu_and_is_kept_from_what_is_under_it() {
     let mut app = App::new(WIDE);

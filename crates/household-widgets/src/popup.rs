@@ -1772,9 +1772,14 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             }
             return;
         }
-        let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else {
+        let Event::Keyboard(keyboard::Event::KeyPressed { key, repeat, .. }) = event else {
             return;
         };
+        // The keys that move the target go on while they are held. Those that
+        // open, close or choose act as they go down, and their repeats are
+        // taken and do nothing (`crate::press`). Escape's go on to what is
+        // under the menu once it has closed
+        let held = *repeat;
         use keyboard::key::Named;
         let key = match key {
             keyboard::Key::Named(named) => *named,
@@ -1793,8 +1798,14 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             && count == 1
             && let Some((previous, _)) = self.lateral()
         {
-            self.anchors.leave_keyboard_target();
-            shell.publish(previous.clone());
+            if !held {
+                self.anchors.leave_keyboard_target();
+                shell.publish(previous.clone());
+            }
+            shell.capture_event();
+            return;
+        }
+        if key == Named::ArrowLeft && count > 1 && held {
             shell.capture_event();
             return;
         }
@@ -1888,7 +1899,9 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 _ => None,
             });
             if let Some(action) = action {
-                shell.publish(action.clone());
+                if !held {
+                    shell.publish(action.clone());
+                }
                 shell.capture_event();
             }
         }

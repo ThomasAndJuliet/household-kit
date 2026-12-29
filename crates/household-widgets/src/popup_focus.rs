@@ -5,6 +5,7 @@
 //! their own native contract and do not need this adapter.
 
 use crate::forward::InChild;
+use crate::keyboard_target::Activation;
 use cosmic::iced::advanced::renderer::Renderer as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -36,7 +37,8 @@ pub struct Focusable<'a, Message> {
     target_border: Option<TargetBorder>,
 }
 impl<'a, Message> Focusable<'a, Message> {
-    /// Only unhandled Enter/Space activates; arbitrary child events run first.
+    /// Only unhandled Enter/Space activates, once however long it is held;
+    /// arbitrary child events run first.
     pub fn on_activate(mut self, message: Message) -> Self {
         self.activate = Some(message);
         self
@@ -180,11 +182,15 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Focusable<'a,
         if shell.is_event_captured() || !state.focused {
             return;
         }
-        // A key that is held activates it again at every repeat
-        if crate::keyboard_target::activation(event).is_some()
+        // A key acts as it goes down. Its repeats are taken, and do nothing:
+        // the key that opened a menu may still be held down when the first
+        // row has the focus
+        if let Some(key) = crate::keyboard_target::activation(event)
             && let Some(message) = &self.activate
         {
-            shell.publish(message.clone());
+            if key == Activation::Pressed {
+                shell.publish(message.clone());
+            }
             shell.capture_event();
         }
     }

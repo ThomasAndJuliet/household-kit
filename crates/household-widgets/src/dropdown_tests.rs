@@ -625,6 +625,27 @@ fn the_keyboard_opens_navigates_and_chooses() {
     assert!(!app.is_dropdown_open());
 }
 
+/// Enter held on an option chooses it once, and does not open the list again
+#[test]
+fn a_held_key_chooses_an_option_once() {
+    use keyboard::key::Named;
+    let mut app = App::new();
+    app.focus(trigger_id("sizes"));
+    app.named(Named::Enter);
+    app.named(Named::ArrowDown);
+    for repeat in [false, true, true] {
+        let enter = keyboard::Key::Named(Named::Enter);
+        app.send(&[crate::switch_tests::key(
+            enter,
+            keyboard::Modifiers::empty(),
+            repeat,
+        )]);
+        app.frame();
+        assert!(!app.is_dropdown_open(), "{repeat}");
+    }
+    assert_eq!(app.app, [Message::Size(1)]);
+}
+
 #[test]
 fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
     use keyboard::key::Named;

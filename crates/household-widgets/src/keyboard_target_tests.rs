@@ -37,8 +37,7 @@ fn a_buttons_outline_goes_and_comes_with_the_window() {
 }
 
 /// Content made a focus target (`popup_focus.rs`) goes by the same key as
-/// the switch: Space or Enter, alone. Held, the key activates it at every
-/// repeat, where a switch does nothing more
+/// the switch: Space or Enter, alone, and once however long it is held
 #[test]
 fn a_focus_target_is_activated_by_space_or_enter_alone() {
     let mut window = Window::new(|| {
@@ -57,7 +56,8 @@ fn a_focus_target_is_activated_by_space_or_enter_alone() {
         window.tab();
         for held in [false, true] {
             let heard = window.send(key(named.clone(), alone(), held));
-            assert_eq!(heard.messages, [("row", true)], "{named:?}, held {held}");
+            let once: &[_] = if held { &[] } else { &[("row", true)] };
+            assert_eq!(heard.messages, once, "{named:?}, held {held}");
             assert!(heard.captured);
         }
         let shifted = window.send(key(named.clone(), keyboard::Modifiers::SHIFT, false));
