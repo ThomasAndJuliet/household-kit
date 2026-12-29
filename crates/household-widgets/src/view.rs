@@ -232,6 +232,22 @@ pub trait Leaf<'a, Message>: Hash {
         &[Level::Preferred]
     }
 
+    /// What its tip says while it is drawn in `form` in a box `width` wide,
+    /// where the view `said` something of it
+    /// ([`IntoPart::tooltip`]) or nothing. The default is what
+    /// the view said.
+    ///
+    /// A leaf with words of its own to say puts them together with the view's
+    /// here, each on a line ([`TipText::lines`]): the name of an icon, a reason,
+    /// a text that is cut in this width. So a leaf's tip is said in one place,
+    /// it is the window's, and [`Leaf::view`] draws none. The words that a leaf
+    /// may have now and then are "nothing now" at the other times and not `None`
+    /// ([`TipText`] says why).
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        let _ = (form, width);
+        said
+    }
+
     /// Whether a press on it asks for a menu, so that something round it must
     /// have one for it to open (`window::menu_control`,
     /// [`MenuButton`]). [`View::problems`] reads it. The default is no.
@@ -411,8 +427,11 @@ pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Me
     let kept_under = value_of(&value);
     let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
+    let tells = value.clone();
     Part::of_leaf(
-        layout::value_child(move |form| value.view(form), kept_under).asking(asks),
+        layout::value_child(move |form| value.view(form), kept_under)
+            .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
+            .asking(asks),
         width,
     )
 }

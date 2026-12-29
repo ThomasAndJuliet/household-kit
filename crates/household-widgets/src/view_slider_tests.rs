@@ -80,6 +80,22 @@ fn nothing_moves_from_end_to_end() {
     assert_eq!(row.y + row.height - control.y - control.height, 8.0);
 }
 
+// What a view says of it does not hide why it cannot be moved: the card has both,
+// the reason on its own line.
+#[test]
+fn what_a_view_says_of_it_does_not_hide_the_reason() {
+    let room = Size::new(300.0, 160.0);
+    let of = Rectangle::new(Point::ORIGIN, Size::new(300.0, 32.0));
+    let said = |reason: Option<&'static str>, words: &'static str| {
+        let slider = move || percent(50).disabled(reason).tooltip(words);
+        let view = move || stages(Vec::<Part<'static, i32>>::new(), slider()).into();
+        Mounted::said_of(&view, room, of)
+    };
+    let both = said(Some("The theme is opaque"), "Of the window");
+    assert!(both == said(None, "Of the window\nThe theme is opaque"));
+    assert!(both != said(None, "Of the window"));
+}
+
 // In a view it sends what it is dragged to, and the part's tip is the reason
 // where it cannot be moved.
 #[test]

@@ -87,8 +87,8 @@ impl<'a, Message> Slider<'a, Message> {
         self
     }
 
-    /// It cannot be moved now, for `reason`, which is its tip. The reason is a
-    /// text, or an `Option` of one: with `None` nothing is in the way, and it is
+    /// It cannot be moved now, for `reason`, which its tip says, after what the
+    /// view says of it. The reason is a text, or an `Option` of one: with `None` nothing is in the way, and it is
     /// as it was.
     pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
         self.reason = reason.into();
@@ -123,7 +123,10 @@ impl<'a, Message: 'a> Slider<'a, Message> {
 impl<'a, Message: 'a> IntoPart<'a, Message> for Slider<'a, Message> {
     fn into_part(self) -> Part<'a, Message> {
         let (rail, said, reason) = self.leaves();
-        row(Kind::GroupRelated, [rail.into_part(), said.into_part()]).tooltip(reason)
+        row(Kind::GroupRelated, [rail.into_part(), said.into_part()]).telling(move |said| {
+            let said = said.as_ref().and_then(TipText::words);
+            Some(TipText::lines([said, reason.words()]))
+        })
     }
 }
 

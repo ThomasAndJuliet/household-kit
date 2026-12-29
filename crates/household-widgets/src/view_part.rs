@@ -148,9 +148,12 @@
 //!   owner is (a pop-up of the toolkit's own, the file chooser) a tip
 //!   shows nothing; the part is otherwise as it is anywhere.
 //!
-//! A component's own tips are its own and inside it: a button's name
-//! where it is an icon alone, a [`Label`](super::Label)'s whole text while
-//! it is cut.
+//! *A component may have words of its own to say*: a button's name where it
+//! is an icon alone, why it cannot be pressed, a [`Label`](super::Label)'s
+//! whole text while it is cut. They and what the view says are one tip, and
+//! which of them it says, on which line, is the component's
+//! ([`Leaf::tip`](super::Leaf::tip)). So a view says its word at any place
+//! among the others and hides nothing by it.
 //!
 //! # Menus
 //!
@@ -593,6 +596,17 @@ impl<'a, Message: 'a> Part<'a, Message> {
         )
     }
 
+    /// This part, a component of several, whose tip is what `tells` makes of
+    /// what the view says of it ([`Leaf::tip`](super::Leaf::tip) for one that
+    /// is no leaf).
+    pub(super) fn telling(
+        mut self,
+        tells: impl Fn(Option<TipText>) -> Option<TipText> + 'a,
+    ) -> Self {
+        self.child = self.child.telling(move |_, _, said| tells(said));
+        self
+    }
+
     /// A part made as `made` that holds parts, of which `inside` says what
     /// it follows. It was told nothing about its width.
     fn holding(child: Child<'a, Message>, made: Made, inside: Inside) -> Self {
@@ -804,8 +818,16 @@ pub(super) fn in_list<'a, Message: 'a>(
 pub struct TipText(Option<Rc<str>>);
 
 impl TipText {
+    /// These words, each on a line of its own, without those that are not there:
+    /// nothing now where none is. It is for a component that has something to
+    /// say beside what the view says ([`Leaf::tip`](super::Leaf::tip)).
+    pub fn lines<'w>(words: impl IntoIterator<Item = Option<&'w str>>) -> Self {
+        let lines: Vec<&str> = words.into_iter().flatten().collect();
+        Self::from((!lines.is_empty()).then(|| lines.join("\n")))
+    }
+
     /// The words it says now.
-    pub(crate) fn words(&self) -> Option<&str> {
+    pub fn words(&self) -> Option<&str> {
         self.0.as_deref()
     }
 }

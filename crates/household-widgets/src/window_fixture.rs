@@ -405,6 +405,22 @@ impl Mounted {
         .0
     }
 
+    /// What the window's card says of a part whose box is `part`, in pixels: the
+    /// window under that box while the pointer rests on it. So two parts of one
+    /// box, with nothing under them, are told apart by what is said of them.
+    pub(crate) fn said_of<M: Clone + 'static>(
+        view: &dyn Fn() -> Element<'static, M>,
+        room: Size,
+        part: Rectangle,
+    ) -> Vec<u8> {
+        let mut window = Self::new(room);
+        window.frame(view, Instant::now());
+        window.point(view, part.center());
+        window.wait(view);
+        let above = (part.y + part.height).ceil() as usize * room.width as usize * 4;
+        window.drawn(view).split_off(above)
+    }
+
     /// The keyboard goes to `source`, as a list's navigation tells the
     /// window (`Anchors::keyboard_target`).
     pub(crate) fn target(&self, source: &Id) {

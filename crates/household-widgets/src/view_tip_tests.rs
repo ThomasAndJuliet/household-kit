@@ -671,6 +671,8 @@ fn file(description: Option<&'static str>) -> View<'static, ()> {
 // is cut, by the same entry a part's tip has, and is no source at all
 // while it is whole: the pointer on it is then on whatever else is under
 // it. The card is attached to the words the label draws.
+// What the view says of it is said after that, and by itself while it is whole
+// (`what_a_view_says_of_a_cut_text_follows_its_words`).
 // A description is one line with the title, and either being cut is the
 // label being cut.
 #[test]
@@ -744,6 +746,33 @@ fn a_one_line_labels_tip_takes_no_room() {
             None => assert!((shown.width - own).abs() < 0.01, "{shown:?} for {own}"),
             Some(most) => assert!(shown.width <= most, "{shown:?}"),
         }
+    }
+}
+
+// What a text on one line says of itself while it is cut and what the view says
+// of it are one tip, each on its line, the text first, and the reason it cannot
+// be pressed last. While it is whole it says what the view says.
+#[test]
+fn what_a_view_says_of_a_cut_text_follows_its_words() {
+    const SAID: &str = "Read this morning";
+    fn words<'a>(leaf: &impl Leaf<'a, ()>, width: f32) -> Option<String> {
+        let tip = leaf.tip(Level::Preferred, width, Some(TipText::from(SAID)));
+        tip.and_then(|tip| tip.words().map(str::to_owned))
+    }
+    let label = Label::new(LONG).description("Second line").one_line();
+    let entry = NavigationEntry::new(LONG, ());
+    let greyed = NavigationEntry::disabled(LONG, "Not now");
+    let wraps = Label::new(LONG);
+    for (width, whole) in [(900.0, ""), (160.0, LONG)] {
+        let lines = |lines: &[&str]| -> Option<String> {
+            let there = lines.iter().filter(|line| !line.is_empty());
+            Some(there.copied().collect::<Vec<_>>().join("\n"))
+        };
+        let second = if whole.is_empty() { "" } else { "Second line" };
+        assert_eq!(words(&label, width), lines(&[whole, second, SAID]));
+        assert_eq!(words(&entry, width), lines(&[whole, SAID]));
+        assert_eq!(words(&greyed, width), lines(&[whole, SAID, "Not now"]));
+        assert_eq!(words(&wraps, width), lines(&[SAID]));
     }
 }
 
@@ -936,11 +965,13 @@ fn a_nested_label_that_is_whole_again_leaves_the_hover_to_its_holder() {
     window.point(&view, at);
     let holder = window.hovered().expect("the row has a tip");
     assert_ne!(holder, label);
-    // Cut again, it takes it back.
+    // Cut again, it takes it back. It says other words than it did a moment
+    // ago, when it said none, so it is another source.
     window.resize(narrow);
     window.frame(&view, Instant::now());
     window.point(&view, at);
-    assert_eq!(window.hovered(), Some(label));
+    let again = window.hovered().expect("the label is cut");
+    assert_ne!(again, holder);
 }
 
 // A tip the keyboard asked for is not taken by a pointer that rests on

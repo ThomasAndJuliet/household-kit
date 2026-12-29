@@ -2,7 +2,7 @@
 
 //! What shows and hides something of a page, and the chevron it is drawn with.
 
-use super::{IconButton, Leaf, Value};
+use super::{IconButton, Leaf, TipText, Value};
 use crate::layout::Level;
 use crate::layout::told::Told;
 use cosmic::Element;
@@ -77,6 +77,10 @@ impl<Message> Disclosure<Message> {
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for Disclosure<Message> {
     fn view(&self, form: Level) -> Element<'a, Message> {
         Element::new(Told::expanded(self.button.view(form), self.open))
+    }
+
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        self.button.tip(form, width, said)
     }
 }
 

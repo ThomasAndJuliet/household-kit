@@ -14,6 +14,7 @@
 // not match the child given it is refused; a widget tree or layout without the
 // part it should hold does nothing there.
 
+use crate::view::TipText;
 use crate::view::list::{InList, ScrolledList};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -607,6 +608,10 @@ impl HasMenu {
 pub(crate) type MenuSource<'a, Message> =
     Rc<dyn Fn(widget::Id, Element<'a, Message>) -> Element<'a, Message> + 'a>;
 
+/// What a part's tip is, given the level it is shown at, how wide it is there,
+/// and what the view said of it.
+type Tells<'a> = Rc<dyn Fn(Level, f32, Option<TipText>) -> Option<TipText> + 'a>;
+
 /// The widgets as the engine's host (`household_layout::Host`): a leaf is a
 /// native view, built by its factory at a level; measuring needs the
 /// renderer; every part carries the widgets' `Note`; and a frame's chrome is
@@ -709,11 +714,16 @@ struct Note<'a, Message> {
     /// reads it. Where the part is rendered, it stands where the list's reader
     /// is (`listed::Listed`).
     list: Option<ScrolledList<'a, Message>>,
-    /// The part's tip, where the view said one (`view::IntoPart::tooltip`,
-    /// `crate::view::TipText`). Planning never reads it. Where the part is rendered, what
-    /// is held for it is made a source of the window's one information
-    /// card (`Child::held`, step 5).
-    tip: Option<crate::view::TipText>,
+    /// What the view said for the part's tip, where it said something
+    /// (`view::IntoPart::tooltip`, `crate::view::TipText`). Planning never
+    /// reads it. Where the part is rendered, what is held for it is made a
+    /// source of the window's one information card (`Child::held`, step 5).
+    tip: Option<TipText>,
+    /// What the part says of itself, given what the view said: a leaf's
+    /// (`crate::view::Leaf::tip`), or a component's that is made of several
+    /// (`Child::telling`). Without it the tip is what the view said. Planning
+    /// never reads it.
+    tells: Option<Tells<'a>>,
     /// The part's own menu, and the menu that the control in it opens, where
     /// the view said one (`view::IntoPart::menu`, `view::IntoPart::opens`).
     /// Planning never reads them. Where the part is rendered, what is held
@@ -779,6 +789,7 @@ impl<Message> Default for Note<'_, Message> {
             in_list: None,
             list: None,
             tip: None,
+            tells: None,
             menu: None,
             opens: None,
             unseen: None,
@@ -807,6 +818,7 @@ impl<Message> Clone for Note<'_, Message> {
             in_list: self.in_list.clone(),
             list: self.list.clone(),
             tip: self.tip.clone(),
+            tells: self.tells.clone(),
             menu: self.menu.clone(),
             opens: self.opens.clone(),
             unseen: self.unseen,
@@ -1003,14 +1015,25 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
-    /// Give this part a tip (`view::IntoPart::tooltip`): what the window's
-    /// one information card says about it, or nothing now (`crate::view::TipText`). Like
-    /// a name, it is kept in the part's note and read by nothing in
-    /// measuring or planning, so it changes nothing that was prepared: a
-    /// plan made before is still this child's, and the part asks its views
-    /// no question more or fewer for it. Rendering reads it (`held`).
-    pub(crate) fn tooltip(mut self, tip: crate::view::TipText) -> Self {
+    /// Say this about the part (`view::IntoPart::tooltip`) on the window's one
+    /// information card, or nothing now (`crate::view::TipText`). Like a name,
+    /// it is kept in the part's note and read by nothing in measuring or
+    /// planning, so it changes nothing that was prepared: a plan made before is
+    /// still this child's, and the part asks its views no question more or
+    /// fewer for it. Rendering reads it (`held`).
+    pub(crate) fn tooltip(mut self, tip: TipText) -> Self {
         self.part.note_mut().tip = Some(tip);
+        self
+    }
+
+    /// Say what this part's tip is, given what the view says of it: the part's
+    /// own words, and in which order they stand. Whether the view speaks before
+    /// or after this is one and the same.
+    pub(crate) fn telling(
+        mut self,
+        tells: impl Fn(Level, f32, Option<TipText>) -> Option<TipText> + 'a,
+    ) -> Self {
+        self.part.note_mut().tells = Some(Rc::new(tells));
         self
     }
 
@@ -2016,17 +2039,22 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     .publishing(own)
             }
         };
-        // 5. A name for the control in it, and a tip. The source goes round the whole of what is held for
-        // the part, the decoration too, so the pointer anywhere on the
-        // part's box is on it; and inside the keeper of step 8, so an item
-        // is still matched by its name.
+        // 5. A name for the control in it, and a tip: the part's own words with
+        // the view's, or the view's alone. The source goes round the whole of
+        // what is held for the part, the decoration too, so the pointer
+        // anywhere on the part's box is on it; and inside the keeper of step 8,
+        // so an item is still matched by its name.
         let held = match &note.called {
             Some(words) => held.called(words.clone()),
             None => held,
         };
-        let held = match &note.tip {
+        let tip = match &note.tells {
+            Some(tells) => tells(level, plan.size.width, note.tip.clone()),
+            None => note.tip.clone(),
+        };
+        let held = match tip {
             Some(tip) => held.made_a_source(rendering.faults(), |whole| {
-                crate::hover_card::tip(whole, tip.words(), None)
+                crate::hover_card::tip(whole, tip.words())
             }),
             None => held,
         };

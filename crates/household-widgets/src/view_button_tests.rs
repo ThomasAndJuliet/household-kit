@@ -3,7 +3,7 @@
 //! The buttons as parts of a view (`view_button.rs`): their sizes, the smaller
 //! form of a button with an icon, and what a press and a tip say in a window.
 
-use super::part_tests::named;
+use super::part_tests::{block, named};
 use super::*;
 use crate::button::{ButtonLook, label_width};
 use crate::spacing::{control_height, toggle_height};
@@ -110,13 +110,75 @@ fn a_button_with_an_icon_is_the_icon_alone_at_a_lower_level() {
     }
 }
 
+// What a view says of a button is the button's tip, whether it is said before
+// the button's name in the view or after it. A button with a label has no
+// other, and an icon alone says its name until something else is said.
+#[test]
+fn what_a_view_says_of_a_button_is_its_tip() {
+    const SAID: &str = "Remove the harbour";
+    let icon = || IconButton::new(pin(), "Remove", 1_u8);
+    let toggle = || IconToggle::new(pin(), "Pinned", true, 1_u8);
+    let label = || ActionButton::secondary("Remove", 1_u8);
+    let more = || MenuButton::more("More about the harbour");
+    // A box with nothing of its own to say, of which the words are said
+    let on_a_box = |size: f32, words| block(size, size).tooltip(words);
+    let on_the_label = |words| row(Kind::GroupSeparate, [label().into()]).tooltip(words);
+    type Make<'a> = &'a dyn Fn() -> Part<'static, u8>;
+    let icons: [(&str, Make<'_>, &str); 8] = [
+        ("an icon", &|| icon().into(), "Remove"),
+        ("said first", &|| icon().tooltip(SAID).named("a"), SAID),
+        ("said last", &|| icon().named("a").tooltip(SAID), SAID),
+        (
+            "the reason",
+            &|| icon().disabled("Not now").into(),
+            "Remove\nNot now",
+        ),
+        (
+            "the reason after what is said",
+            &|| icon().disabled("Not now").tooltip(SAID),
+            "Remove the harbour\nNot now",
+        ),
+        ("a toggle", &|| toggle().into(), "Pinned"),
+        ("said of it", &|| toggle().named("a").tooltip(SAID), SAID),
+        ("a menu's", &|| more().tooltip(SAID), SAID),
+    ];
+    for (what, part, words) in icons {
+        let plain = || on_a_box(size_of(part()).width, words);
+        assert!(said(part) == said(&plain), "{what}: {words:?}");
+    }
+    let labels: [(&str, Make<'_>, Option<&str>); 4] = [
+        ("a label", &|| label().into(), None),
+        ("said of it", &|| label().tooltip(SAID), Some(SAID)),
+        (
+            "the reason",
+            &|| label().disabled("Not now").into(),
+            Some("Not now"),
+        ),
+        (
+            "the reason after what is said",
+            &|| label().disabled("Not now").tooltip(SAID),
+            Some("Remove the harbour\nNot now"),
+        ),
+    ];
+    for (what, part, words) in labels {
+        let plain = || on_the_label(words);
+        assert!(said(part) == said(&plain), "{what}: {words:?}");
+    }
+}
+
+/// What the card says of `part`, alone in a window
+fn said(part: &dyn Fn() -> Part<'static, u8>) -> Vec<u8> {
+    let of = Rectangle::new(cosmic::iced::Point::ORIGIN, size_of(part()));
+    Mounted::said_of(&|| alone(part()).into(), ROOM, of)
+}
+
 // An icon button and a toggle send what they were given, on or off, and say
 // their name in a tip.
 #[test]
 fn an_icon_sends_its_message_and_says_its_name() {
     let button = || alone(IconButton::new(pin(), "Pin", 1_u8)).into();
     let off = || alone(IconToggle::new(pin(), "Pinned", false, 1_u8)).into();
-    let on = || alone(IconToggle::new(pin(), "Pinned", true, 1_u8).tooltip("Unpin it")).into();
+    let on = || alone(IconToggle::new(pin(), "Pinned", true, 1_u8)).into();
     let views: [&dyn Fn() -> Element<'static, u8>; 3] = [&button, &off, &on];
     for view in views {
         let mut window = Mounted::new(ROOM);

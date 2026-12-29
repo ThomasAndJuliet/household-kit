@@ -4,18 +4,13 @@
 //! label. One leaf to the engine.
 
 use super::marks::marked;
-use super::{Leaf, SearchWords, TextStyle, Unmeasured, Value, Width};
+use super::{Leaf, SearchWords, TextStyle, TipText, Unmeasured, Value, Width};
 use crate::layout::Level;
 use crate::spacing::SPACE_XXXS;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
-use cosmic::iced::advanced::widget::{Operation, Tree};
-use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
-use cosmic::{Element, Renderer, Theme, widget};
+use cosmic::{Element, widget};
 use std::borrow::Cow;
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// A label: a text in the Interface style, and under it, when there is
 /// one, a description in the Caption style ([`TextStyle`]).
@@ -31,13 +26,11 @@ use std::rc::Rc;
 /// [`one_line`](Self::one_line): it is fixed at its own width, and where
 /// its holder gives it less it is cut and ends in an ellipsis.
 ///
-/// **While it is cut it says the whole of itself**: the pointer resting
-/// on it shows its text, and its description under that, on the window's
-/// information card, as a part's tip is shown
-/// ([`IntoPart::tooltip`](super::IntoPart::tooltip)). The tip is the
-/// label's own and inside it: it takes no room, and a label that is whole
-/// has none, so the pointer on it is on whatever else is under it. A
-/// label that wraps is never cut.
+/// **While it is cut its tip says the whole of it**: its text, its description
+/// under that, and then what the view says of it
+/// ([`IntoPart::tooltip`](super::IntoPart::tooltip)). A label that is whole
+/// has no words of its own to say, so the pointer on it is on whatever else is
+/// under it. A label that wraps is never cut.
 ///
 /// Its value is its two texts and whether it is one line. The words marked in
 /// it ([`marking`](Self::marking)) are no part of that, as they change no size.
@@ -127,7 +120,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
             marked(text, content, &self.words.0)
         };
         let text = line(TextStyle::Interface, &self.text);
-        let shown: Element<'a, Message> = match &self.description {
+        match &self.description {
             None => text,
             Some(description) => widget::column::with_capacity(2)
                 .push(text)
@@ -135,24 +128,23 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
                 // The two lines belong together: the smallest step.
                 .spacing(SPACE_XXXS)
                 .into(),
-        };
-        if !one_line {
-            return shown;
         }
-        // On one line it may be cut, and while it is, it says the whole
-        // of itself. `OneLine` finds out at each layout; the tip asks
-        // each time it would show.
-        let is_cut = Rc::new(Cell::new(false));
-        let whole = match &self.description {
-            None => self.text.to_string(),
-            Some(description) => format!("{}\n{description}", self.text),
-        };
-        let lines = [(TextStyle::Interface, self.text.clone())]
-            .into_iter()
-            .chain((self.description.clone()).map(|description| (TextStyle::Caption, description)))
-            .collect();
-        let lines = OneLine::new(shown, lines, is_cut.clone()).into();
-        crate::hover_card::tip(lines, Some(&whole), Some(Rc::new(move || is_cut.get())))
+    }
+
+    fn tip(&self, _: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        if !self.one_line {
+            return said;
+        }
+        let description = self.description.as_deref();
+        let needs = TextStyle::Interface
+            .width_of(&self.text)
+            .max(description.map_or(0.0, |words| TextStyle::Caption.width_of(words)));
+        let whole = is_cut(needs, width);
+        Some(TipText::lines([
+            whole.then_some(&*self.text),
+            description.filter(|_| whole),
+            said.as_ref().and_then(TipText::words),
+        ]))
     }
 
     fn width(&self) -> Width {
@@ -207,60 +199,9 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Text<'a> {
 /// the arithmetic of the layout, and the text widget draws the line whole.
 const CUT_BY: f32 = 0.01;
 
-/// Texts that are kept on one line each, under one another (a one-line
-/// label's, a navigation entry's words), which say while they are laid out
-/// whether they are cut: whether the widest of them, whole, is wider than the
-/// room they are given. Nothing else of the content is changed.
-///
-/// A text widget does not say that it was cut, so this asks the width of
-/// each line whole (`TextStyle::width_of`, which is kept once measured)
-/// and compares it with the width the layout allows. The flag is read by
-/// the tip round it, which shows the texts whole only while it is set.
-pub(super) struct OneLine<'a, Message> {
-    content: Element<'a, Message>,
-    lines: Vec<(TextStyle, Cow<'a, str>)>,
-    is_cut: Rc<Cell<bool>>,
-}
-
-impl<'a, Message: 'a> OneLine<'a, Message> {
-    /// `content`, which draws `lines`, each in its style, and sets `is_cut`.
-    pub(super) fn new(
-        content: Element<'a, Message>,
-        lines: Vec<(TextStyle, Cow<'a, str>)>,
-        is_cut: Rc<Cell<bool>>,
-    ) -> Self {
-        Self {
-            content,
-            lines,
-            is_cut,
-        }
-    }
-}
-
-impl<'a, Message: 'a> From<OneLine<'a, Message>> for Element<'a, Message> {
-    fn from(lines: OneLine<'a, Message>) -> Self {
-        Element::new(lines)
-    }
-}
-
-impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for OneLine<'a, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, operate, update, draw, mouse_interaction, overlay, drag_destinations, a11y_nodes);
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let whole = (self.lines.iter())
-            .map(|(style, text)| style.width_of(text))
-            .fold(0.0, f32::max);
-        self.is_cut.set(whole > limits.max().width + CUT_BY);
-        crate::forward::InChild::layout_in(
-            self.content.as_widget_mut(),
-            &mut tree.children,
-            renderer,
-            limits,
-        )
-    }
+/// Whether a line that `needs` this width is cut in a box `width` wide. A text
+/// widget does not say that it was cut, so a one-line text's component works it
+/// out from the width of the line whole (`TextStyle::width_of`).
+pub(super) fn is_cut(needs: f32, width: f32) -> bool {
+    needs > width + CUT_BY
 }

@@ -6,13 +6,12 @@
 //! itself with the kit's one button (`crate::button`), which says how a button
 //! looks and what it does. One leaf each to the engine.
 
-use super::{Leaf, On, TipText, Value};
-use crate::button::{Button, ButtonLook};
+use super::label::is_cut;
+use super::{Leaf, On, TextStyle, TipText, Value};
+use crate::button::{Button, ButtonLook, label_width};
 use crate::layout::Level;
 use crate::spacing::toggle_height;
-use crate::tooltip::Tip;
 use cosmic::Element;
-use cosmic::widget::tooltip::Position;
 use cosmic::widget::{self, icon};
 
 /// A button that says in words what a press of it does.
@@ -22,9 +21,13 @@ use cosmic::widget::{self, icon};
 /// undone, and one of that kind kept out of the way.
 ///
 /// **It is fixed**, never squeezed and never widened. **With an icon it has a
-/// second, smaller form**, the icon alone in a square a control high, whose tip
-/// is then the label. No view asks for that form: a stage at a lower level has
+/// second, smaller form**, the icon alone in a square a control high. No view asks for that form: a stage at a lower level has
 /// it ([`Part::at`](super::Part::at)), and the engine chooses the stage.
+///
+/// **Its tip** is what the view says of it
+/// ([`IntoPart::tooltip`](super::IntoPart::tooltip)), with the label on a line
+/// before that where the label is not shown whole, and the reason it cannot be
+/// pressed, where it cannot, on one after it.
 ///
 /// ```
 /// use household_widgets::view::{ActionButton, Part};
@@ -108,8 +111,8 @@ impl<Message> ActionButton<Message> {
         self
     }
 
-    /// It cannot be pressed now, for `reason`, which is its tip. The reason is
-    /// a text, or an `Option` of one: with `None` nothing is in the way, and
+    /// It cannot be pressed now, for `reason`, which its tip says. The reason
+    /// is a text, or an `Option` of one: with `None` nothing is in the way, and
     /// the button is as it was.
     pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
         self.reason = reason.into().words().map(str::to_owned);
@@ -121,18 +124,31 @@ impl<Message> ActionButton<Message> {
         self.opens_a_menu = true;
         self
     }
+
+    /// Whether it is its icon alone in `form`
+    fn is_the_icon_alone(&self, form: Level) -> bool {
+        self.icon.is_some() && form >= Level::Strong
+    }
+
+    /// Whether its label is not shown whole in `form`, `width` wide
+    fn hides_the_label(&self, form: Level, width: f32) -> bool {
+        // The icon before it, as large as the letters of a button
+        let icon = self.icon.as_ref();
+        let icon = icon.map(|_| TextStyle::InterfaceEmphasised.letter_sized().into());
+        let needs = label_width(self.look, &[&self.label], icon, self.opens_a_menu);
+        self.is_the_icon_alone(form) || is_cut(needs, width)
+    }
 }
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     fn view(&self, form: Level) -> Element<'a, Message> {
-        let is_the_icon_alone = self.icon.is_some() && form >= Level::Strong;
         let press = match self.reason {
             Some(_) => None,
             None => self.press.get(),
         };
         let mut button = Button::new(self.look, self.label.clone())
             .other_labels(self.other_labels.clone())
-            .compact(is_the_icon_alone)
+            .compact(self.is_the_icon_alone(form))
             .on_press_maybe(press);
         if let Some(icon) = self.icon.clone() {
             button = button.leading_icon(icon);
@@ -140,15 +156,19 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
         if self.opens_a_menu {
             button = button.trailing_icon(icon::from_name("pan-down-symbolic"));
         }
-        // The words that are not shown, and the reason, each on its line
-        let label = is_the_icon_alone.then_some(&self.label);
-        let says: Vec<&str> = (label.into_iter().chain(&self.reason))
-            .map(String::as_str)
-            .collect();
-        if !says.is_empty() {
-            button = button.tooltip(Tip::text(says.join("\n")), Position::Bottom);
-        }
-        button.into()
+        // Without the tip that a button by itself has while its label is cut:
+        // this one's is said below
+        let (button, _, _) = button.assemble();
+        button
+    }
+
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        let label = self.hides_the_label(form, width);
+        Some(TipText::lines([
+            label.then_some(self.label.as_str()),
+            said.as_ref().and_then(TipText::words),
+            self.reason.as_deref(),
+        ]))
     }
 
     fn forms(&self) -> &'static [Level] {
@@ -162,11 +182,13 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 /// A button that is an icon alone, in a square a control high. It is fixed.
 ///
 /// It shows no word, so it has a name, which says what a press of it does:
-/// assistive technology reads it, and it is the button's tip.
+/// assistive technology reads it, and it is the button's tip, unless the view
+/// says something else of it ([`IntoPart::tooltip`](super::IntoPart::tooltip)).
+/// Where the button cannot be pressed the tip says why, on a line after that.
 ///
 /// ```
 /// use cosmic::widget::icon;
-/// use household_widgets::view::{IconButton, Part};
+/// use household_widgets::view::{IconButton, IntoPart, Part};
 ///
 /// #[derive(Clone)]
 /// enum Message {
@@ -177,16 +199,15 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 ///     let bin = icon::from_name("user-trash-symbolic");
 ///     IconButton::new(bin, "Remove", Message::Remove)
 ///         .tooltip("Remove the harbour from the list")
-///         .into()
 /// }
 /// ```
 #[derive(Clone, Debug, Value)]
 pub struct IconButton<Message> {
     icon: icon::Handle,
     name: String,
-    /// What its tip says, where that is not its name
-    tip: Option<String>,
     press: On<Message>,
+    /// Why it cannot be pressed now, where it cannot
+    reason: Option<String>,
 }
 
 impl<Message> IconButton<Message> {
@@ -196,15 +217,15 @@ impl<Message> IconButton<Message> {
         Self {
             icon: icon.into(),
             name: name.into(),
-            tip: None,
             press: On::message(message),
+            reason: None,
         }
     }
 
-    /// With `words` for its tip in place of its name: where more is to be said
-    /// than what it is called.
-    pub fn tooltip(mut self, words: impl Into<String>) -> Self {
-        self.tip = Some(words.into());
+    /// It cannot be pressed now, for `reason`, as an
+    /// [`ActionButton`] ([`ActionButton::disabled`]).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.reason = reason.into().words().map(str::to_owned);
         self
     }
 
@@ -213,16 +234,29 @@ impl<Message> IconButton<Message> {
     where
         Message: Clone + 'a,
     {
-        let tip = self.tip.as_ref().unwrap_or(&self.name);
-        let icon = icon::icon(self.icon.clone());
-        Button::icon(icon, self.name.clone(), Tip::text(tip.clone()))
-            .on_press_maybe(self.press.get())
+        let press = match self.reason {
+            Some(_) => None,
+            None => self.press.get(),
+        };
+        Button::new(ButtonLook::Icon, self.name.clone())
+            .leading_icon(self.icon.clone())
+            .on_press_maybe(press)
+    }
+
+    /// Its tip, where the view `said` something or nothing
+    fn says(&self, said: Option<&TipText>) -> TipText {
+        let said = said.and_then(TipText::words);
+        TipText::lines([said.or(Some(&self.name)), self.reason.as_deref()])
     }
 }
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
     fn view(&self, _: Level) -> Element<'a, Message> {
         self.button().into()
+    }
+
+    fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        Some(self.says(said.as_ref()))
     }
 }
 
@@ -271,12 +305,6 @@ impl<Message> IconToggle<Message> {
             on,
         }
     }
-
-    /// With `words` for its tip in place of its name ([`IconButton::tooltip`]).
-    pub fn tooltip(mut self, words: impl Into<String>) -> Self {
-        self.button = self.button.tooltip(words);
-        self
-    }
 }
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
@@ -287,5 +315,9 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
             .width(toggle_height())
             .height(toggle_height())
             .into()
+    }
+
+    fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        Some(self.button.says(said.as_ref()))
     }
 }

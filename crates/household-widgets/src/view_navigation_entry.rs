@@ -4,8 +4,8 @@
 //! button (`crate::navigation_style`) with its words and its icon. One leaf
 //! to the engine.
 
-use super::label::OneLine;
-use super::{Leaf, On, TextStyle, Value, Width, measures};
+use super::label::is_cut;
+use super::{Leaf, On, TextStyle, TipText, Value, Width, measures};
 use crate::layout::Level;
 use crate::navigation_style::{NavigationButton, Prominence};
 use crate::spacing::{SPACE_XS, SPACE_XXS, control_height, toggle_height};
@@ -15,8 +15,6 @@ use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, icon};
 use std::borrow::Cow;
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// An entry of a navigation: it goes to a fixed place of the page, a section
 /// of the Settings. It is not a choice (which filters a list) and not an
@@ -40,7 +38,8 @@ use std::rc::Rc;
 ///
 /// Its words are on one line. Where a list is narrower than an entry's words
 /// they end in an ellipsis, and the entry's tip says them whole, as a
-/// [`Label`](super::Label) of one line does.
+/// [`Label`](super::Label) of one line does, before what the view says of it
+/// and the reason.
 ///
 /// ```
 /// use household_widgets::view::{Kind, NavigationEntry, Part, column, wrap};
@@ -127,16 +126,10 @@ const STYLE: TextStyle = TextStyle::InterfaceEmphasised;
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let is_cut = Rc::new(Cell::new(false));
         let words = STYLE
             .text(self.words.clone())
             .wrapping(Wrapping::None)
             .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
-        let words = OneLine::new(
-            words.into(),
-            vec![(STYLE, self.words.clone())],
-            is_cut.clone(),
-        );
         let icon = self.icon.clone().map(|handle| {
             // The button gives it the colour of the words.
             icon::icon(handle).size(STYLE.letter_sized())
@@ -157,19 +150,22 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
             .height(height)
             .on_press_maybe(self.press.get())
             .name(self.words.clone());
-        let entry = match &self.reason {
+        match &self.reason {
             Some(reason) => entry.reason(reason.clone()),
             None => entry,
-        };
-        // The reason it is disabled, whenever it is; else the words whole,
-        // while they are cut.
-        let tip = self.reason.as_ref().unwrap_or(&self.words);
-        let always = self.reason.is_some();
-        crate::hover_card::tip(
-            entry.into(),
-            Some(tip),
-            Some(Rc::new(move || always || is_cut.get())),
-        )
+        }
+        .into()
+    }
+
+    fn tip(&self, _: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        let icon = self.icon.as_ref();
+        let icon = icon.map_or(0.0, |_| f32::from(STYLE.letter_sized()) + SPACE_XXS);
+        let needs = SPACE_XS + icon + STYLE.width_of(&self.words) + SPACE_XS;
+        Some(TipText::lines([
+            is_cut(needs, width).then_some(&*self.words),
+            said.as_ref().and_then(TipText::words),
+            self.reason.as_deref(),
+        ]))
     }
 
     fn width(&self) -> Width {

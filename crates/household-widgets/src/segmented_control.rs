@@ -342,7 +342,7 @@ impl<'a, M: Clone + 'static> Bar<'a, M> {
                 })
                 .width(Length::Fill)
                 .height(Length::Fill);
-            hover_card::tip(inside.into(), choice.tip.as_deref(), None)
+            hover_card::tip(inside.into(), choice.tip.as_deref())
         };
         Self {
             id: Id::unique(),

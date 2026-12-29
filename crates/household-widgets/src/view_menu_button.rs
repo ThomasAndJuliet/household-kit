@@ -4,7 +4,7 @@
 //! (`super::button`) that asks for a menu where another sends a message. One
 //! leaf to the engine.
 
-use super::{ActionButton, IconButton, Leaf, Value};
+use super::{ActionButton, IconButton, Leaf, TipText, Value};
 use crate::button::ButtonLook;
 use crate::layout::Level;
 use crate::window::{Toggle, menu_control};
@@ -68,20 +68,39 @@ impl MenuButton {
             words: name.into(),
         }
     }
+
+    /// The kit's button that this is
+    fn button(&self) -> Shown {
+        let words = self.words.as_str();
+        match self.look {
+            Some(look) => Shown::Label(ActionButton::new(look, words, Toggle).opening_a_menu()),
+            None => {
+                let more = icon::from_name("view-more-symbolic");
+                Shown::Icon(IconButton::new(more, words, Toggle))
+            }
+        }
+    }
+}
+
+/// The button that asks for the menu
+enum Shown {
+    Label(ActionButton<Toggle>),
+    Icon(IconButton<Toggle>),
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
     fn view(&self, form: Level) -> Element<'a, Message> {
-        let words = self.words.clone();
-        menu_control(match self.look {
-            Some(look) => ActionButton::new(look, words, Toggle)
-                .opening_a_menu()
-                .view(form),
-            None => {
-                let more = icon::from_name("view-more-symbolic");
-                IconButton::new(more, words, Toggle).view(form)
-            }
+        menu_control(match self.button() {
+            Shown::Label(button) => button.view(form),
+            Shown::Icon(button) => button.view(form),
         })
+    }
+
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        match self.button() {
+            Shown::Label(button) => button.tip(form, width, said),
+            Shown::Icon(button) => button.tip(form, width, said),
+        }
     }
 
     fn asks_for_a_menu(&self) -> bool {

@@ -469,7 +469,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         self.shared = Some(Shared {
             follows,
             use_shared: use_shared.unseen(follows),
-            chain: chain.tooltip(tip.as_str()).into(),
+            chain: chain.tooltip(tip.as_str()),
             item: MenuItem {
                 icon: Some(icon),
                 ..MenuItem::new(does.as_str(), message)
