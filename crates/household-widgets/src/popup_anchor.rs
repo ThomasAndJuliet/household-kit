@@ -3,6 +3,10 @@
 //! Live source geometry is collected during native overlay traversal. Pure
 //! staged-engine measurements only invoke layout, so disposable probes never
 //! publish geometry into this registry.
+//!
+//! What a window shows lies in layers, its view and the pop-ups over it, and
+//! each is traversed after the one under it. The registry keeps what each
+//! layer's traversal recorded apart ([`Layer`]).
 
 use crate::forward::InChild;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
@@ -75,9 +79,10 @@ pub struct Anchors(Rc<RefCell<Registry>>);
 
 #[derive(Clone)]
 struct Registry {
-    visible: HashMap<SourceKey, Source>,
-    present: HashSet<SourceKey>,
-    information: HashMap<SourceKey, crate::layout::SourceReport>,
+    /// What has been recorded of the layer traversed last
+    layer: Layer,
+    /// The same of each layer under it, the window's view first
+    under: Vec<Layer>,
     open: HashSet<SourceKey>,
     surfaces: Vec<Rectangle>,
     hovered: Option<Id>,
@@ -89,22 +94,34 @@ struct Registry {
     opened: bool,
     suppressed: bool,
     active: bool,
-    help: HashSet<SourceKey>,
-    focus_sources: HashMap<SourceKey, Id>,
-    /// The controls that ask for a menu some source round them has, by the
-    /// identity each keeps ([`Anchors::record_control`])
-    controls: HashMap<SourceKey, Control>,
     /// The nearest source, round what is being traversed, that has a menu to
     /// open for a control
     round: Option<Answer>,
 }
 
+/// What the traversal of one layer of a window recorded: the window's view,
+/// or what stands over the layer under it. While a chain is open, the layer
+/// it stands over is the last, and has also what is traversed after the
+/// chain stands: the chain's own cards, and what is beside them.
+#[derive(Clone, Default)]
+struct Layer {
+    /// The sources in it, in view or not
+    present: HashSet<SourceKey>,
+    visible: HashMap<SourceKey, Source>,
+    information: HashMap<SourceKey, crate::layout::SourceReport>,
+    /// The sources that have information to show
+    help: HashSet<SourceKey>,
+    focus_sources: HashMap<SourceKey, Id>,
+    /// The controls that ask for a menu some source round them has, by the
+    /// identity each keeps ([`Anchors::record_control`])
+    controls: HashMap<SourceKey, Control>,
+}
+
 impl Default for Registry {
     fn default() -> Self {
         Self {
-            visible: HashMap::new(),
-            present: HashSet::new(),
-            information: HashMap::new(),
+            layer: Layer::default(),
+            under: Vec::new(),
             open: HashSet::new(),
             surfaces: Vec::new(),
             hovered: None,
@@ -114,11 +131,30 @@ impl Default for Registry {
             opened: false,
             suppressed: false,
             active: true,
-            help: HashSet::new(),
-            focus_sources: HashMap::new(),
-            controls: HashMap::new(),
             round: None,
         }
+    }
+}
+
+impl Registry {
+    /// What `find` finds in a layer, the uppermost first
+    fn find<'r, T>(&'r self, find: impl FnMut(&'r Layer) -> Option<T>) -> Option<T> {
+        let layers = std::iter::once(&self.layer).chain(self.under.iter().rev());
+        layers.into_iter().find_map(find)
+    }
+    /// The source, if it is in view
+    fn visible(&self, key: &SourceKey) -> Option<&Source> {
+        self.find(|layer| layer.visible.get(key))
+    }
+    fn is_present(&self, key: &SourceKey) -> bool {
+        self.find(|layer| layer.present.get(key)).is_some()
+    }
+    fn has_help(&self, key: &SourceKey) -> bool {
+        self.find(|layer| layer.help.get(key)).is_some()
+    }
+    /// The source whose information the control `key` shows
+    fn focus_source(&self, key: &SourceKey) -> Option<&Id> {
+        self.find(|layer| layer.focus_sources.get(key))
     }
 }
 
@@ -338,25 +374,26 @@ impl Anchors {
     /// Information loss reported by the currently accepted source layout.
     /// Absence is not a claim that all information is visible.
     pub fn information(&self, id: &Id) -> Option<crate::layout::SourceReport> {
-        self.0.borrow().information.get(&SourceKey::of(id)).cloned()
+        let registry = self.0.borrow();
+        let key = SourceKey::of(id);
+        registry.find(|layer| layer.information.get(&key)).cloned()
     }
     /// The source exists in the native traversal, even when clipped out of view.
     pub(crate) fn present(&self, id: &Id) -> bool {
-        self.0.borrow().present.contains(&SourceKey::of(id))
+        self.0.borrow().is_present(&SourceKey::of(id))
     }
     /// The positive-area intersection of the source and its native clip viewport.
     pub fn visible(&self, id: &Id) -> Option<Rectangle> {
         self.0
             .borrow()
-            .visible
-            .get(&SourceKey::of(id))
+            .visible(&SourceKey::of(id))
             .map(|source| source.bounds)
     }
     /// How wide the source is, whatever part of it is in view: None while
     /// none is.
     pub(crate) fn source_width(&self, id: &Id) -> Option<f32> {
         let registry = self.0.borrow();
-        let source = registry.visible.get(&SourceKey::of(id))?;
+        let source = registry.visible(&SourceKey::of(id))?;
         Some(source.full.width)
     }
     /// `region`, given relative to the source's top-left corner, where it
@@ -364,7 +401,7 @@ impl Anchors {
     /// that part of the source is clipped out of view.
     pub fn visible_region(&self, id: &Id, region: Rectangle) -> Option<Rectangle> {
         let registry = self.0.borrow();
-        let source = registry.visible.get(&SourceKey::of(id))?;
+        let source = registry.visible(&SourceKey::of(id))?;
         let region = Rectangle {
             x: source.full.x + region.x,
             y: source.full.y + region.y,
@@ -392,8 +429,7 @@ impl Anchors {
     pub fn information_anchor(&self, id: &Id) -> Option<Rectangle> {
         self.0
             .borrow()
-            .visible
-            .get(&SourceKey::of(id))
+            .visible(&SourceKey::of(id))
             .map(|source| source.content.unwrap_or(source.bounds))
     }
     /// State comes from the actual host chain, rather than per-tooltip booleans.
@@ -411,23 +447,22 @@ impl Anchors {
             .as_ref()
             .filter(|id| {
                 let key = SourceKey::of(id);
-                registry.visible.contains_key(&key) && !registry.open.contains(&key)
+                registry.visible(&key).is_some() && !registry.open.contains(&key)
             })
             .cloned()
     }
     fn target_at(&self, id: &Id, pointer: bool, now: Instant) -> bool {
         let mut registry = self.0.borrow_mut();
         let source = registry
-            .focus_sources
-            .get(&SourceKey::of(id))
+            .focus_source(&SourceKey::of(id))
             .cloned()
             .unwrap_or_else(|| id.clone());
         let key = SourceKey::of(&source);
         if !registry.active
             || registry.open.contains(&key)
-            || (pointer && !registry.visible.contains_key(&key))
-            || (!pointer && !registry.present.contains(&key))
-            || !registry.help.contains(&key)
+            || (pointer && registry.visible(&key).is_none())
+            || (!pointer && !registry.is_present(&key))
+            || !registry.has_help(&key)
         {
             if registry.hovered.as_ref() == Some(&source) {
                 Self::clear_target(&mut registry);
@@ -495,8 +530,8 @@ impl Anchors {
         let mut registry = self.0.borrow_mut();
         let invalid = registry.hovered.as_ref().is_some_and(|id| {
             let key = SourceKey::of(id);
-            !registry.visible.contains_key(&key)
-                || !registry.help.contains(&key)
+            registry.visible(&key).is_none()
+                || !registry.has_help(&key)
                 || registry.open.contains(&key)
         });
         if invalid {
@@ -512,9 +547,10 @@ impl Anchors {
     }
     pub(crate) fn register_information(&self, source: &Id, focus: impl IntoIterator<Item = Id>) {
         let mut registry = self.0.borrow_mut();
-        registry.help.insert(SourceKey::of(source));
+        registry.layer.help.insert(SourceKey::of(source));
         for id in focus {
             registry
+                .layer
                 .focus_sources
                 .insert(SourceKey::of(&id), source.clone());
         }
@@ -569,7 +605,7 @@ impl Anchors {
             registry.deadline = None;
             registry.opened = registry.hovered.as_ref().is_some_and(|id| {
                 let key = SourceKey::of(id);
-                registry.visible.contains_key(&key) && !registry.open.contains(&key)
+                registry.visible(&key).is_some() && !registry.open.contains(&key)
             });
             return (registry.opened, None);
         }
@@ -596,15 +632,9 @@ impl Anchors {
         let source = {
             let registry = self.0.borrow();
             registry
-                .focus_sources
-                .get(&SourceKey::of(id))
+                .focus_source(&SourceKey::of(id))
                 .cloned()
-                .or_else(|| {
-                    registry
-                        .help
-                        .contains(&SourceKey::of(id))
-                        .then(|| id.clone())
-                })
+                .or_else(|| registry.has_help(&SourceKey::of(id)).then(|| id.clone()))
         };
         let Some(source) = source else {
             return false;
@@ -651,32 +681,40 @@ impl Anchors {
         }
         false
     }
+    /// The window's view is traversed next: nothing recorded before is so any
+    /// longer.
     pub(crate) fn begin(&self, open: impl IntoIterator<Item = Id>) {
         let mut registry = self.0.borrow_mut();
-        registry.visible.clear();
-        registry.present.clear();
-        registry.information.clear();
-        registry.help.clear();
-        registry.focus_sources.clear();
-        registry.controls.clear();
+        registry.layer = Layer::default();
+        registry.under.clear();
         registry.round = None;
         drop(registry);
         self.set_open(open);
+    }
+    /// How many layers of the window have been traversed
+    pub(crate) fn layers(&self) -> usize {
+        self.0.borrow().under.len() + 1
+    }
+    /// The layer with `under` layers under it is traversed next. What it and
+    /// those above it recorded the last time is so no longer: a layer is
+    /// traversed again at each step of an event.
+    pub(crate) fn begin_layer(&self, under: usize) {
+        let mut registry = self.0.borrow_mut();
+        let before = std::mem::take(&mut registry.layer);
+        if registry.under.len() < under {
+            registry.under.push(before);
+        } else {
+            registry.under.truncate(under);
+        }
+    }
+    /// Whether the source is in the layer traversed last
+    pub(crate) fn in_last_layer(&self, id: &Id) -> bool {
+        self.0.borrow().layer.present.contains(&SourceKey::of(id))
     }
     /// The sources whose menus are open
     pub(crate) fn set_open(&self, open: impl IntoIterator<Item = Id>) {
         let open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
         self.0.borrow_mut().open = open;
-    }
-    /// The source is in the window no longer, until a traversal meets it
-    pub(crate) fn forget(&self, id: &Id) {
-        let mut registry = self.0.borrow_mut();
-        let key = SourceKey::of(id);
-        registry.present.remove(&key);
-        registry.visible.remove(&key);
-        registry
-            .controls
-            .retain(|_, control| SourceKey::of(&control.source) != key);
     }
     /// What is traversed until the guard is dropped lies in a source that
     /// has a menu, and so is the nearest to answer a control in it.
@@ -717,11 +755,13 @@ impl Anchors {
             place: place.unwrap_or(MenuPlace::At(at)),
             focus,
         };
-        registry.controls.insert(SourceKey::of(id), control);
+        registry.layer.controls.insert(SourceKey::of(id), control);
     }
     /// The control `id`, if something answers it
     pub(crate) fn control(&self, id: &Id) -> Option<Control> {
-        self.0.borrow().controls.get(&SourceKey::of(id)).cloned()
+        let registry = self.0.borrow();
+        let key = SourceKey::of(id);
+        registry.find(|layer| layer.controls.get(&key)).cloned()
     }
     /// The control `id` that asked for the menu of `source`, as it is now. A
     /// view of another form (a narrower stage) has made the control's widget
@@ -732,9 +772,13 @@ impl Anchors {
         let answers = |control: &Control| SourceKey::of(&control.source) == source;
         self.control(id).filter(answers).or_else(|| {
             let registry = self.0.borrow();
-            let mut all = registry.controls.values().filter(|it| answers(it));
-            let only = all.next()?;
-            all.next().is_none().then(|| only.clone())
+            // The source is in one layer, and so is what it answers
+            let answered = |layer: &Layer| {
+                let mut all = layer.controls.values().filter(|it| answers(it));
+                let only = all.next()?;
+                all.next().is_none().then(|| only.clone())
+            };
+            registry.find(answered)
         })
     }
     pub(crate) fn set_surfaces(&self, surfaces: Vec<Rectangle>) {
@@ -742,10 +786,9 @@ impl Anchors {
     }
     pub(crate) fn focused_trigger(&self, id: &Id) -> bool {
         let registry = self.0.borrow();
-        let source = registry.focus_sources.get(&SourceKey::of(id)).unwrap_or(id);
+        let source = registry.focus_source(&SourceKey::of(id)).unwrap_or(id);
         registry
-            .visible
-            .get(&SourceKey::of(source))
+            .visible(&SourceKey::of(source))
             .is_some_and(|source| source.trigger)
     }
     /// Whether a press at `point` is on a control that opens another menu
@@ -753,15 +796,18 @@ impl Anchors {
     /// in one press. A right press (`context`) also counts a context menu's
     /// source, the open one included: right-clicking again opens the menu
     /// where the pointer is now.
+    ///
+    /// What a pop-up covers has no part in it: of the layers that have been
+    /// traversed the chain stands over the last, and the press is met there.
     pub(crate) fn trigger_at(
         &self,
         point: cosmic::iced::Point,
         open: Option<&Id>,
         context: bool,
     ) -> bool {
-        let registry = self.0.borrow();
+        let layer = &self.0.borrow().layer;
         if context
-            && registry
+            && layer
                 .visible
                 .values()
                 .any(|source| source.context && source.bounds.contains(point))
@@ -770,12 +816,12 @@ impl Anchors {
         }
         // What the controls at the point open: a declared menu by a control
         // inside its source, a root of the app's by the trigger itself
-        let declared = registry
+        let declared = layer
             .controls
             .values()
             .filter(|control| control.seen.is_some_and(|seen| seen.contains(point)))
             .map(|control| SourceKey::of(&control.source));
-        let provided = registry
+        let provided = layer
             .visible
             .iter()
             .filter(|(_, source)| source.trigger && source.bounds.contains(point))
@@ -814,7 +860,7 @@ impl Anchors {
         context: bool,
         content: Option<Rectangle>,
     ) {
-        self.0.borrow_mut().present.insert(SourceKey::of(id));
+        self.0.borrow_mut().layer.present.insert(SourceKey::of(id));
         let full_bounds = bounds;
         if let Some(bounds) = bounds
             .intersection(viewport)
@@ -822,7 +868,7 @@ impl Anchors {
         {
             let mut registry = self.0.borrow_mut();
             let key = SourceKey::of(id);
-            let earlier = registry.visible.get(&key);
+            let earlier = registry.layer.visible.get(&key);
             let trigger = trigger || earlier.is_some_and(|source| source.trigger);
             let context = context || earlier.is_some_and(|source| source.context);
             let full = full_bounds;
@@ -832,7 +878,7 @@ impl Anchors {
                 .and_then(|content| content.intersection(&bounds))
                 .filter(|content| content.width > 0.0 && content.height > 0.0)
                 .or(earlier.and_then(|source| source.content));
-            registry.visible.insert(
+            registry.layer.visible.insert(
                 key,
                 Source {
                     bounds,
@@ -1045,12 +1091,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
             let unique = matching.next().is_none();
             let key = SourceKey::of(&id);
             let mut registry = anchors.0.borrow_mut();
-            registry.information.remove(&key);
+            registry.layer.information.remove(&key);
             if unique
-                && registry.visible.contains_key(&key)
+                && registry.layer.visible.contains_key(&key)
                 && let Some(report) = report
             {
-                registry.information.insert(key, report.report);
+                registry.layer.information.insert(key, report.report);
             }
         }
         self.content.as_widget_mut().overlay_in(
@@ -1095,6 +1141,36 @@ mod registry_tests {
             None,
             "distinct unique IDs remain distinct"
         );
+    }
+
+    /// A layer traversed again drops what it and those above it recorded, and
+    /// nothing of those under it. A press is for the last layer's sources.
+    #[test]
+    fn a_layer_traversed_again_begins_anew_with_all_above_it() {
+        let anchors = Anchors::default();
+        let bounds = Rectangle::with_size(Size::new(40.0, 20.0));
+        let layer = |under: usize, name: &'static str| {
+            anchors.begin_layer(under);
+            anchors.record(Id::new(name), bounds, bounds, true);
+        };
+        let shown = || ["view", "dialog", "over it"].map(|name| anchors.present(&Id::new(name)));
+        let pressed = |name| {
+            let at = Point::new(10.0, 10.0);
+            anchors.trigger_at(at, Some(&Id::new(name)), false)
+        };
+        anchors.begin([]);
+        anchors.record(Id::new("view"), bounds, bounds, true);
+        layer(1, "dialog");
+        layer(2, "over it");
+        assert_eq!((shown(), anchors.layers()), ([true; 3], 3));
+        assert!(!pressed("over it"), "its own control, and no other's");
+        assert!(anchors.in_last_layer(&Id::new("over it")));
+        assert!(!anchors.in_last_layer(&Id::new("dialog")));
+        layer(1, "dialog");
+        assert_eq!((shown(), anchors.layers()), ([true, true, false], 2));
+        assert!(!pressed("dialog"));
+        anchors.begin([]);
+        assert_eq!((shown(), anchors.layers()), ([false; 3], 1));
     }
 
     #[test]

@@ -313,6 +313,9 @@ menu stays with it: make it from the thing's key, never from its place. When a
 row above leaves, a menu that is known by its place passes to the next row.
 Identities are one namespace in the window, across rows, buttons and the names
 of dropdowns: a row and the button in it that both have menus need two.
+A pop-up over the view is in the same namespace: what is shown in both, with a
+menu in each, needs an identity for each. A menu opened in the pop-up under an
+identity that the view has too would hang from the view's, under the pop-up.
 
 A menu whose target only the app can tell (a menu bar, a split button, the tab
 under the pointer) opens a root `R` of the app's own, through `trigger`,

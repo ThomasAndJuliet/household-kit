@@ -342,7 +342,10 @@ pub(super) fn ask(control: Id, entry: Entry) {
 /// from the thing itself: a row's key, a file's path, a message's number in
 /// its conversation. It must be the same each time the view is built, and no
 /// other source in the window may declare a menu under it: two that do are
-/// reported ([`MenuMistake::SharedIdentity`]). An open menu stays with its
+/// reported ([`MenuMistake::SharedIdentity`]). The window's pop-ups count too:
+/// a thing shown both in the view and in a dialog over it is two sources, and
+/// a menu asked for in the dialog under the view's identity would hang from
+/// the source in the view, under the dialog. An open menu stays with its
 /// source, whatever it then declares. So an identity made from a *place* (the
 /// third row) is wrong: when a row above goes, the open menu passes to the
 /// next row, and acts on it. One made afresh for each view (`Id::unique()`)

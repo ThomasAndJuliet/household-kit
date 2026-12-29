@@ -245,7 +245,9 @@ fn inner<'a>(rows: &Rows, name: &str) -> Element<'a, Message> {
 }
 
 fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message> {
-    let button = native::button(native::space().width(30).height(20)).padding(0);
+    let button = native::button(native::space().width(30).height(20))
+        .padding(0)
+        .on_press(Message::Chose(format!("Pressed {name}")));
     let button = match rows.held {
         Held::Kept => button.into(),
         _ => crate::popup::focus_target(format!("button-{name}"), button).into(),
@@ -388,19 +390,32 @@ fn held<'w>(
             );
             native::container(Element::from(list)).height(100).into()
         }
-        Held::PopUp => in_a_pop_up(shown()),
-        Held::PopUpOverAnother => in_a_pop_up(in_a_pop_up(shown())),
+        Held::PopUp => over_a_control(in_a_pop_up(shown())),
+        Held::PopUpOverAnother => over_a_control(in_a_pop_up(in_a_pop_up(shown()))),
     }
 }
 
 /// `shown` in a modal pop-up of the toolkit's, whose place is that of its
-/// own source
+/// own source, with a mark below it that is in no source of the pop-up's and
+/// tells of a right press
 fn in_a_pop_up<'a>(shown: Element<'a, Message>) -> Element<'a, Message> {
+    let mark = Element::new(Claimer {
+        content: native::space().width(300).height(40).into(),
+    });
+    let shown = native::column(vec![shown, mark]);
     cosmic::widget::popover(native::space().width(300).height(80))
         .modal(true)
         .position(cosmic::widget::popover::Position::Point(Point::ORIGIN))
         .popup(shown)
         .into()
+}
+
+/// `pop_up`, over a control of the window's view that opens a menu of the
+/// application's own
+fn over_a_control<'a>(pop_up: Element<'a, Message>) -> Element<'a, Message> {
+    let covered = native::space().width(300).height(80);
+    let covered = crate::window::trigger("covered", Root::Other, covered);
+    native::stack(vec![covered, pop_up]).into()
 }
 
 /// The rows as a leaf of a view: a value, whose size is kept under it
@@ -1376,6 +1391,47 @@ fn a_right_press_in_a_pop_up_opens_the_menu_of_another_source_there() {
         app.press(Point::new(590.0, 490.0), mouse::Button::Left);
         assert!(app.is_closed(), "a press beside it closes it, {held:?}");
         assert!(app.app.is_empty());
+    }
+}
+
+/// What a pop-up covers has no part in a press on the pop-up. With a menu open
+/// there, a press beside it only closes it, though a control of the window's
+/// view that opens a menu lies under the pointer, or a source for a right
+/// press.
+#[test]
+fn a_press_in_a_pop_up_is_not_for_what_the_pop_up_covers() {
+    for held in [Held::PopUp, Held::PopUpOverAnother] {
+        let mut app = App::new(Rows {
+            held,
+            ..Rows::default()
+        });
+        let (a, b) = (row_bounds(&app, "A"), row_bounds(&app, "B"));
+        // The menu's card is to the right of all that is pressed
+        let opened_at = Point::new(a.x + 290.0, a.y + 30.0);
+        let button = Point::new(b.x + 275.0, b.y + 10.0);
+        let mark = Point::new(b.x + 100.0, b.y + b.height + 20.0);
+        // Both in one view: a named control in a pop-up does not keep over a
+        // new view that it is pressed
+        let press = |app: &mut App, at, button| {
+            app.point(at);
+            app.send(&[
+                Event::Mouse(mouse::Event::ButtonPressed(button)),
+                Event::Mouse(mouse::Event::ButtonReleased(button)),
+            ]);
+            app.frame();
+        };
+        for (at, pressed) in [(button, mouse::Button::Left), (mark, mouse::Button::Right)] {
+            app.press(opened_at, mouse::Button::Right);
+            assert_eq!(source_of(&app), Some(Id::new("row-A")), "{held:?}");
+            press(&mut app, at, pressed);
+            assert!(app.is_closed(), "{held:?} {pressed:?}");
+            assert_eq!(app.app, [], "it goes no further, {held:?} {pressed:?}");
+            press(&mut app, at, pressed);
+            assert_eq!(app.app.len(), 1, "with no menu open it does, {held:?}");
+            app.app.clear();
+            app.window.close();
+            app.frame();
+        }
     }
 }
 

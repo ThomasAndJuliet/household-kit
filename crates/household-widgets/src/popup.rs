@@ -876,11 +876,12 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let here = self
             .source
-            .is_none_or(|source| self.anchors.present(source));
+            .is_none_or(|source| self.anchors.in_last_layer(source));
         let shown = match shown {
             Some(layer) if !here => {
                 return Some(overlay::Element::new(Box::new(Under {
                     layer,
+                    under: self.anchors.layers(),
                     chain: self,
                 })));
             }
@@ -991,6 +992,8 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
 /// chain among what is over it
 struct Under<'b, 'a, Message> {
     layer: overlay::Element<'b, Message, Theme, Renderer>,
+    /// How many layers are under it
+    under: usize,
     chain: OpenChain<'b, 'a, Message>,
 }
 
@@ -1041,11 +1044,7 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         layout: Layout<'c>,
         renderer: &Renderer,
     ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
-        // This is asked again at each step of an event, and what was over
-        // the layer the last time is in the registry still
-        if let Some(source) = self.chain.source {
-            self.chain.anchors.forget(source);
-        }
+        self.chain.anchors.begin_layer(self.under);
         let shown = self.layer.as_overlay_mut().overlay(layout, renderer);
         self.chain.reborrow().over(shown)
     }
