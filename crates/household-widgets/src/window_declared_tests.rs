@@ -211,15 +211,12 @@ fn asking<'a, M: 'a>(rows: &Rows, name: &str) -> Element<'a, M> {
 }
 
 fn control_asking<'a, M: 'a>(rows: &Rows, name: &str) -> Element<'a, M> {
-    let button = native::button(native::space().width(40).height(20))
-        .padding(0)
-        .on_press(Toggle);
     match rows.held {
-        Held::Kept => crate::window::menu_control(button),
-        _ => {
-            let named = crate::popup::focus_target(format!("dots-{name}"), button);
-            crate::window::menu_control(named.on_activate(Toggle))
+        Held::Kept => {
+            let button = native::button(native::space().width(40).height(20));
+            crate::window::menu_control(button.padding(0).on_press(Toggle))
         }
+        _ => crate::window::menu_control(fixture::opener(format!("dots-{name}"), 40.0, 20.0)),
     }
 }
 
@@ -297,17 +294,8 @@ fn view<'w>(
     rows: &Rows,
     list: &'w ListState<usize>,
 ) -> Element<'w, Ev> {
-    let other = crate::window::trigger(
-        "other",
-        Root::Other,
-        crate::popup::focus_target(
-            "other",
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Toggle),
-        )
-        .on_activate(Toggle),
-    );
+    let other = fixture::opener("other", 60.0, 30.0);
+    let other = crate::window::trigger("other", Root::Other, other);
     let mut names = if rows.swapped {
         vec!["B", "A"]
     } else {
@@ -829,22 +817,19 @@ fn a_control_opens_and_closes_the_menu_of_the_row_it_is_in() {
         assert_eq!(card.position(), below, "{held:?}: at the control's corner");
         app.press(control, mouse::Button::Left);
         assert!(app.is_closed(), "{held:?}: its second press closes it");
-        if held != Held::Kept {
-            assert_eq!(app.focused(), Some(Id::new("dots-A")), "{held:?}");
-        }
+        assert_eq!(app.focused(), None, "{held:?}: a press drops the focus");
         app.press(control, mouse::Button::Left);
         app.press(app.menu_row("Copy").center(), mouse::Button::Left);
         assert_eq!(app.app, [Message::Chose("Copy A".into())], "{held:?}");
         assert!(app.is_closed(), "{held:?}");
-        if held != Held::Kept {
-            assert_eq!(app.focused(), Some(Id::new("dots-A")), "{held:?}");
-        }
+        assert_eq!(app.focused(), None, "{held:?}");
     }
 }
 
 /// While one row's menu is open, the control of another opens that row's in
-/// one press, and has the focus once it closes. So does the control of a menu
-/// of the app's own.
+/// one press, and has the focus once a key closes it. So does the control of a
+/// menu of the app's own; pressed again, it closes its menu, and nothing has
+/// the focus.
 #[test]
 fn a_control_opens_its_menu_in_place_of_the_one_that_is_open() {
     for held in Held::ALL {
@@ -877,7 +862,7 @@ fn a_control_opens_its_menu_in_place_of_the_one_that_is_open() {
     );
     app.press(other, mouse::Button::Left);
     assert!(app.is_closed());
-    assert_eq!(app.focused(), Some(Id::new("other")));
+    assert_eq!(app.focused(), None);
 }
 
 /// From the keyboard, a control's menu is entered at its first row, and the

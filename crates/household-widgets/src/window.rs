@@ -1384,3 +1384,7 @@ mod layer_tests;
 #[cfg(test)]
 #[path = "window_declared_tests.rs"]
 mod declared_tests;
+
+#[cfg(test)]
+#[path = "opener_tests.rs"]
+mod opener_tests;

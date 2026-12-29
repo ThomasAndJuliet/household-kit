@@ -195,8 +195,11 @@ fn a_more_button_opens_the_menu_of_the_row_it_is_in() {
         assert!(starts_at(card, more), "{card:?} under {more:?}");
         window.press(&view, more.center(), LEFT);
         assert_eq!(window.open_menu(), None, "its second press closes it");
+        assert_eq!(window.focused(&view), None, "a press drops the focus");
+        // By key, once a key that closed the menu has given it the focus
+        window.press(&view, more.center(), LEFT);
+        window.key(&view, Named::Escape);
         assert_eq!(window.focused(&view), Some(more), "{dialog}");
-        // By key, from where the focus is now
         window.key(&view, Named::Enter);
         assert!(is_open(&window, "list/Kelp", "menu"));
         let mut sent = window.key(&view, Named::ArrowDown);
@@ -372,7 +375,7 @@ fn an_open_menu_keeps_to_its_row_as_rows_arrive_and_leave() {
         window.press(&two, copy.center(), LEFT),
         [Message::Chose("Copy", "Kelp".into())]
     );
-    assert_eq!(window.focused(&two), Some(more), "the row is an item");
+    assert_eq!(window.focused(&two), None, "the pointer did it all");
     window.press(&two, more.center(), LEFT);
     let copy = window.menu_row("Copy").expect("the row is shown");
     let sent = window.press(&other, copy.center(), LEFT);

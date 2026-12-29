@@ -431,13 +431,13 @@ impl<'a, Message: 'a> Host<'a, Message> {
         // surrounding controls: what opened the menu has the focus before
         // the base wrapper handles this event, and the move starts there.
         let state = tree.state.downcast_mut::<State>();
-        if state.chain.left_by_tab
+        if state.chain.act == Some(Act::Left)
             && is_leaving_key(event)
             && let Some(base) = tree.children.first_mut()
         {
             let (content, zero) = (&mut self.content, Vector::ZERO);
             move_focus(content, base, layout, renderer, viewport, zero, |shown| {
-                state.focus_after(state.active_source.as_ref(), shown, &self.anchors)
+                state.opener(state.active_source.as_ref(), shown, &self.anchors)
             });
         }
         // Only keys need the focus. A protected input (an embedded page
@@ -576,9 +576,11 @@ struct State {
 enum FocusMove {
     /// A chain has opened: take the focus, and keep what had it
     Take,
-    /// The chain that hung from this source has closed: give it back
-    /// ([`State::focus_after`])
-    GiveBack(Option<Id>),
+    /// A key has closed the chain that hung from this source: give it to what
+    /// opened the chain ([`State::opener`])
+    ToOpener(Option<Id>),
+    /// The chain has closed in another way: give it back to what had it
+    GiveBack,
 }
 
 impl State {
@@ -587,16 +589,11 @@ impl State {
     fn hold(&mut self, count: usize) {
         self.panels.resize_with(count, PanelState::default);
     }
-    /// What has the focus once the chain that hangs from `source` has closed:
-    /// the control that asked for it, or the source, where that is in view and
-    /// among what can have the focus (`shown`), and otherwise whatever had it
-    /// before.
-    fn focus_after(
-        &self,
-        source: Option<&Id>,
-        shown: &FocusProbe,
-        anchors: &Anchors,
-    ) -> Option<Id> {
+    /// What has the focus once a key has closed the chain that hangs from
+    /// `source`: the control that asked for it, or the source, where that is in
+    /// view and among what can have the focus (`shown`), and otherwise whatever
+    /// had it before.
+    fn opener(&self, source: Option<&Id>, shown: &FocusProbe, anchors: &Anchors) -> Option<Id> {
         let source = source.filter(|source| anchors.visible(source).is_some());
         let control = source
             .zip(self.control.as_ref())
@@ -619,9 +616,40 @@ struct ChainState {
     /// How many panels, from the root, have a place in the window
     visible_count: usize,
     pending_focus: Option<Id>,
-    /// Tab or F6 closed the chain. The focus has then moved on from what
-    /// opened it, and is not given back once the chain has closed.
-    left_by_tab: bool,
+    /// The last act the chain heard, where a key's. The next view takes it: a
+    /// chain found closed there was closed by it, and one that closes later
+    /// was not.
+    act: Option<Act>,
+}
+
+/// What a person did by a key while the chain was open. An act is a key or a
+/// button going down or a turn of the wheel ([`is_act`]), and each takes the
+/// place of the one before. One that is not a key's leaves none here, and nor
+/// does a key the menu keeps to itself, as Down is, which closes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    /// A key that can have closed the chain: it chose a row, closed a menu,
+    /// or went on to the application
+    Key,
+    /// Tab or F6 left the chain. The focus moves on from what opened it, and
+    /// is not given to it once more when the chain has closed.
+    Left,
+}
+
+/// Who has the focus when a chain has closed goes by the act that closed it.
+/// A key's: what opened the chain, so that the keyboard goes on from there. A
+/// press or the wheel, or no act at all (the application closed it, or its
+/// source has gone): what had the focus as the chain opened. A press on a
+/// button drops the focus, so after a menu worked with the pointer alone that
+/// is nothing; and a text box whose menu a right press opened has it again.
+/// Where one menu took the place of another, it is what had the focus as the
+/// first opened.
+fn focus_when_closed(act: Option<Act>, source: Option<Id>) -> Option<FocusMove> {
+    match act {
+        Some(Act::Key) => Some(FocusMove::ToOpener(source)),
+        Some(Act::Left) => None,
+        None => Some(FocusMove::GiveBack),
+    }
 }
 
 /// What is kept of one panel while it is open
@@ -700,10 +728,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         if open && !state.open {
             state.focus = Some(FocusMove::Take);
         }
+        let act = state.chain.act.take();
         if state.open && !open {
-            let left = std::mem::take(&mut state.chain.left_by_tab);
-            let source = state.active_source.take();
-            state.focus = (!left).then_some(FocusMove::GiveBack(source));
+            state.focus = focus_when_closed(act, state.active_source.take());
         }
         state.open = open;
         if let Open::Asked { control, .. } = &self.open {
@@ -833,7 +860,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                     state.return_focus.clone_from(&shown.focused);
                     Some(Id::unique())
                 }
-                FocusMove::GiveBack(source) => state.focus_after(source.as_ref(), shown, &anchors),
+                FocusMove::ToOpener(source) => state.opener(source.as_ref(), shown, &anchors),
+                FocusMove::GiveBack => state.return_focus.clone(),
             };
             move_focus(
                 content,
@@ -1569,18 +1597,28 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
-        let Some((activated, is_activation)) = self.activation else {
-            self.respond(event, layout, cursor, renderer, clipboard, shell);
-            return;
-        };
-        // A row publishes only what it means; the window learns of the
-        // activation first, so the chain closes before the action is routed
+        let act = is_act(event);
+        if act {
+            self.state.act = None;
+        }
         let mut published = Vec::new();
         let mut local = Shell::new(&mut published);
         self.respond(event, layout, cursor, renderer, clipboard, &mut local);
+        let kept = local.is_event_captured();
         crate::window::forward_status(&local, shell);
         drop(local);
-        if published.iter().any(is_activation) {
+        if act
+            && self.state.act.is_none()
+            && matches!(event, Event::Keyboard(_))
+            && !(kept && published.is_empty())
+        {
+            self.state.act = Some(Act::Key);
+        }
+        // A row publishes only what it means; the window learns of the
+        // activation first, so the chain closes before the action is routed
+        if let Some((activated, is_activation)) = self.activation
+            && published.iter().any(is_activation)
+        {
             shell.publish(activated.clone());
         }
         for message in published {
@@ -1816,7 +1854,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             _ => return,
         };
         if is_leaving_key(event) {
-            self.state.left_by_tab = true;
+            self.state.act = Some(Act::Left);
             self.anchors.leave_keyboard_target();
             if let Some(message) = self.dismiss {
                 shell.publish(message.clone());
@@ -2121,6 +2159,17 @@ fn is_leaving_key(event: &Event) -> bool {
             key: keyboard::Key::Named(keyboard::key::Named::Tab | keyboard::key::Named::F6),
             ..
         })
+    )
+}
+
+/// Whether `event` is something a person does, and not a move of the pointer,
+/// the end of an act or the passing of time
+fn is_act(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed { .. })
+            | Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+            | Event::Touch(cosmic::iced::touch::Event::FingerPressed { .. })
     )
 }
 

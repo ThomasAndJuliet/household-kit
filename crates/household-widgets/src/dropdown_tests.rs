@@ -94,17 +94,8 @@ const LONG: [&str; 3] = [
 ];
 
 fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
-    let menu = crate::window::trigger(
-        "other",
-        Other,
-        crate::popup::focus_target(
-            "other",
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Toggle),
-        )
-        .on_activate(Toggle),
-    );
+    let menu = crate::window::fixture::opener("other", 60.0, 30.0);
+    let menu = crate::window::trigger("other", Other, menu);
     let mut sizes = if let Some(labels) = picker.labels {
         Dropdown::new(labels.iter().copied(), Some(selected), Message::Size)
     } else if picker.long {
@@ -521,7 +512,7 @@ fn escape_closes_a_dropdown_and_not_the_dialog_it_is_in() {
     assert_eq!(app.focused(), Some(trigger_id("sizes")));
     assert_eq!(app.press_key(Named::Escape), event::Status::Ignored);
     // Opened by the pointer in place of another control's menu: the trigger
-    // has the focus afterwards, not that control, which had it before the first
+    // has the focus afterwards, not that control
     app.click(app.visible(&Id::new("other")).unwrap().center());
     assert!(app.is_other_open());
     app.click(app.trigger());

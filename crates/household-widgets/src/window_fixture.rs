@@ -33,6 +33,16 @@ pub(crate) fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
 }
 
+/// A control `width` by `height`, with nothing on it, that opens a menu: a
+/// button of the kit's inside
+pub(crate) fn opener(id: impl Into<Id>, width: f32, height: f32) -> Element<'static, Toggle> {
+    use crate::button::{ButtonLook, paint};
+    let space = cosmic::iced::widget::space().width(width).height(height);
+    let look = |state, theme: &Theme| paint(ButtonLook::Plain, false, None, state, theme);
+    let button = crate::pressable::Pressable::new(space.into(), look);
+    Element::new(button.id(id.into()).on_press_maybe(Some(Toggle)))
+}
+
 /// The application's own menus of a window that has none: a type with no
 /// value, so no chain can be open in it.
 #[derive(Clone, Debug, PartialEq)]
