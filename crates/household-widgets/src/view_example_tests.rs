@@ -4,13 +4,14 @@
 //! out and compared with the drawn one.
 //!
 //! The page's cards are a list (`view::list`), whose groups are the
-//! sections, with the kit's headings and rows (`crate::settings`). A setting
-//! whose control is a switch has the
-//! kit's switch (`Switch`). The components the page needs and the kit does
-//! not have as parts of a view (a dropdown, a set of choices, a search
-//! box, a checkbox, a header, the sections list, the chips) are stand-ins
-//! of the sizes the specification draws. The page itself is the example's
-//! own: the kit has no page component.
+//! sections, with the kit's headings and rows (`crate::settings`), and a
+//! setting whose control is a switch has the kit's switch (`Switch`). Round
+//! them are the kit's header (`PageHeader`), search box (`SearchBox`) and
+//! navigation entries (`NavigationEntry`), in a list or in a row that wraps or
+//! scrolls. The components the page needs and the kit does not have as parts
+//! of a view (a set of choices, a checkbox), and the dropdowns, are stand-ins
+//! of the sizes the specification draws. The page itself is the example's own:
+//! the kit has no page component.
 //!
 //! The page's parts have the specification's names, and its content is
 //! the drawn one: the sections, cards and rows of `spec/view-settings.spec`,
@@ -19,10 +20,10 @@
 //! size its part is drawn. The last tests compare the page with each of
 //! the five frames the specification draws of it, and the setting row
 //! with the six that draw it as it is at rest, in a card and in a panel,
-//! and the four that draw it with a preview. The specification also draws
-//! the row changed, unlinked, highlighted and searched (`State`); no test
-//! compares those, since the kit's row has none of the parts they add (a
-//! dot on the label, a second control and a chain).
+//! the four that draw it with a preview, and those that draw it changed,
+//! highlighted and searched (`State`). The specification also draws the row
+//! unlinked; no test compares that, since the kit's row has none of the parts
+//! it adds (a second control and a chain).
 
 use super::part_tests::{block, named};
 use super::*;
@@ -36,12 +37,12 @@ use cosmic::iced::Size;
 mod measures {
     use crate::view::Measure;
 
-    /// The least width of the search box.
+    /// How wide the list of sections is beside the cards.
     #[expect(
         clippy::disallowed_methods,
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
-    pub const SEARCH: Measure = Measure::named("SEARCH", 240.0);
+    pub const SECTIONS: Measure = Measure::named("SECTIONS", 220.0);
     /// The least width of each of two columns of cards.
     #[expect(
         clippy::disallowed_methods,
@@ -69,39 +70,22 @@ fn cards_floor() -> Extent<High> {
     Extent::lines(4)
 }
 
-/// What the page sends: a switch that is pressed asks for its setting,
-/// by the setting's number on the page, to be on or off; and the list of
-/// cards says what it has to say to its state.
+/// What the page sends.
 #[derive(Clone, Debug, PartialEq)]
 enum Message {
+    /// A switch that is pressed asks for its setting, by the setting's number
+    /// on the page, to be on or off.
     Set(usize, bool),
+    /// An entry of the navigation goes to its section, by its number.
+    Read(usize),
+    Search(crate::short_text_box::Action),
+    /// What the list of cards has to say to its state.
     Cards(ListAction),
-}
-
-/// A stand-in for the page's header, which is not built: nothing drawn,
-/// of the height the header is drawn. Like a header it grows by its own
-/// answer, with no word from the view, and it has no width of its own, so
-/// it is as wide as the page gives it.
-#[derive(Clone, Value)]
-struct HeaderStandIn {
-    height: LogicalPixels,
-}
-
-impl<'a, M: 'a> Leaf<'a, M> for HeaderStandIn {
-    fn view(&self, _: Level) -> Element<'a, M> {
-        cosmic::widget::Space::new()
-            .height(self.height.get())
-            .into()
-    }
-
-    fn width(&self) -> Width {
-        Width::Grows
-    }
 }
 
 /// How the cards are set out. A column of cards has one of three floors,
 /// by where it is: 480 each for two, 660 for one beside the sections list,
-/// and none of its own under the chips, where it is squeezed as far as its
+/// and none of its own under the entries, where it is squeezed as far as its
 /// rows are, and a row's last stage comes down to the label floor.
 #[derive(Clone, Copy, PartialEq)]
 enum Columns {
@@ -109,7 +93,7 @@ enum Columns {
     Two,
     /// One beside the sections list.
     One,
-    /// One under the chips, with no floor of its own.
+    /// One under the entries, with no floor of its own.
     Under,
 }
 
@@ -189,27 +173,19 @@ struct Section {
 /// it so. A stand-in of such a size proves the layout round it and
 /// nothing about itself.
 struct Drawn {
-    /// The header's height.
-    title: f32,
-    /// The search box's height.
-    search_box: f32,
-    /// The group of chips beside the search box.
+    /// The checkbox beside the search box.
     changed: Size,
-    /// The sections list, as the first stage draws it.
-    list: Size,
-    /// The chips, wrapped, as the third stage draws them.
-    chips: Size,
-    /// The chips on one line: as high as the fourth stage draws them,
-    /// and as wide as the third does, since the fourth scrolls them.
-    chips_on_one_line: Size,
-    /// The chips, wrapped, as the last stage draws them in the least
-    /// window.
-    chips_in_the_least_window: Size,
 }
 
 struct App {
     /// The state of the list of cards.
     cards: ListState,
+    /// The page's title, as drawn.
+    title: String,
+    /// What the search box shows while it is empty, as drawn.
+    placeholder: String,
+    /// What is typed in the search box: nothing.
+    typed: crate::ShortTextBox,
     sections: Vec<Section>,
     drawn: Drawn,
 }
@@ -276,7 +252,7 @@ impl App {
                 .bounds
                 .size()
         };
-        let [first, _, third, fourth, last] = frames;
+        let [first, ..] = frames;
         let columns = "settings-view/settings/cards/columns";
         let mut sections = Vec::new();
         let mut settings = 0;
@@ -308,21 +284,15 @@ impl App {
                 });
             }
         }
-        let sections_at = "settings-view/settings/sections";
+        let words = |path: &str| label(first, path).title.to_owned();
         Self {
             cards: ListState::new(),
+            title: words("settings-view/title"),
+            placeholder: words("settings-view/search/box"),
+            typed: crate::ShortTextBox::new(),
             sections,
             drawn: Drawn {
-                title: size(first, "settings-view/title").height,
-                search_box: size(first, "settings-view/search/box").height,
                 changed: size(first, "settings-view/search/changed"),
-                list: size(first, sections_at),
-                chips: size(third, sections_at),
-                chips_on_one_line: Size::new(
-                    size(third, sections_at).width,
-                    size(fourth, sections_at).height,
-                ),
-                chips_in_the_least_window: size(last, sections_at),
             },
         }
     }
@@ -332,10 +302,7 @@ impl App {
     /// say nothing about the kit. A switch is the kit's own and is not
     /// among them.
     fn stand_ins(&self, stage: usize) -> Vec<String> {
-        let mut paths: Vec<String> = ["title", "search/box", "search/changed", "settings/sections"]
-            .iter()
-            .map(|path| format!("settings-view/{path}"))
-            .collect();
+        let mut paths = vec!["settings-view/search/changed".to_owned()];
         for section in &self.sections {
             // Two columns in the first stage, and one after it.
             let column = if stage == 0 { section.column } else { 1 };
@@ -354,44 +321,37 @@ impl App {
     }
 }
 
-/// The sections of the page: a list at the side, or chips.
-///
-/// The view makes one and asks it for parts in several stages. The parts
-/// outlive it, so they cannot borrow from it: each method gives parts that
-/// borrow nothing of `&self` (`Part<'a, _>`).
-///
-/// The list and the chips are stand-ins of the sizes the
-/// specification draws. A block does not wrap, so the chips wrapped in the
-/// least window are another block than the chips wrapped in the third
-/// stage, each as its own frame draws them: under the width the third
-/// stage draws them at, the page goes on to the chips on one line, where
-/// real chips would wrap further.
-struct Sections<'d>(&'d Drawn);
+/// The navigation of the page: an entry for each section, in a list at the
+/// side, or in a row above the cards that wraps or scrolls.
+impl App {
+    /// The entries, the first section's the current one.
+    fn entries(&self) -> impl Iterator<Item = NavigationEntry<'_, Message>> {
+        self.sections.iter().enumerate().map(|(at, section)| {
+            NavigationEntry::new(section.heading.as_str(), Message::Read(at)).current(at == 0)
+        })
+    }
 
-impl Sections<'_> {
     /// The list takes the height it is given (it is drawn as high as what
-    /// the window leaves): a scroller over a block of the drawn size.
-    fn list<'a>(&self) -> Part<'a, Message> {
-        scroller(block(self.0.list.width, self.0.list.height)).named("sections")
+    /// the window leaves): a scroller over the entries, as wide as
+    /// `SECTIONS`. No word of a view says a width that is a measure's, so the
+    /// layout module's is used here.
+    fn beside(&self) -> Part<'_, Message> {
+        let entries = column(Kind::RowList, self.entries().map(Part::from));
+        let entries: crate::layout::Child<'_, Message> = entries.into();
+        let width = Some(measures::SECTIONS.pixels());
+        scroller(part::unconverted(entries.fixed_dimensions(width, None))).named("sections")
     }
 
-    fn chips<'a>(&self) -> Part<'a, Message> {
-        block(self.0.chips.width, self.0.chips.height).named("sections")
+    /// The entries in a row that wraps.
+    fn wrapped(&self) -> Part<'_, Message> {
+        let entries = self.entries().map(|entry| entry.in_a_row().into());
+        wrap(Kind::RowList, entries).grows().named("sections")
     }
 
-    /// The chips on one line, which the fourth stage scrolls sideways: the
-    /// strip is the part the specification names.
-    fn chips_on_one_line<'a>(&self) -> Part<'a, Message> {
-        block(
-            self.0.chips_on_one_line.width,
-            self.0.chips_on_one_line.height,
-        )
-        .into_part()
-    }
-
-    fn chips_in_the_least_window<'a>(&self) -> Part<'a, Message> {
-        let chips = self.0.chips_in_the_least_window;
-        block(chips.width, chips.height).named("sections")
+    /// The entries on one line, which scrolls sideways.
+    fn on_one_line(&self) -> Part<'_, Message> {
+        let entries = self.entries().map(|entry| entry.in_a_row().into());
+        sideways(row(Kind::RowList, entries)).named("sections")
     }
 }
 
@@ -405,26 +365,16 @@ impl App {
     // The lifetime has a name, `'a`, for the closures below.
     fn settings<'a>(&'a self) -> View<'a, Message> {
         let drawn = &self.drawn;
-        // The header is a stand-in of the drawn height, which
-        // takes the page's width as the drawn one does.
-        let title = HeaderStandIn {
-            height: drawn.title.into(),
-        }
-        .named("title");
+        let title = PageHeader::new(self.title.as_str()).named("title");
         let search = wrap(
             Kind::GroupRelated,
             [
-                // The search box is a stand-in of the drawn height, whose
-                // own width is its floor.
-                block(measures::SEARCH.pixels(), drawn.search_box)
-                    .shrinks_to(measures::SEARCH)
-                    .grows()
+                SearchBox::new(&self.typed, self.placeholder.as_str(), Message::Search)
                     .named("box"),
                 block(drawn.changed.width, drawn.changed.height).named("changed"),
             ],
         )
         .named("search");
-        let sections = Sections(drawn);
         // One list for every stage, so each row is made once.
         let list = self.list();
         // `.grows()` makes the scroller a part, and a part has no
@@ -447,25 +397,17 @@ impl App {
             |body: Part<'a, Message>| column(Kind::Page, [title.clone(), search.clone(), body]);
         let page = |body: Part<'a, Message>| content(body).named("settings-view");
         let beside = |columns| {
-            row(
-                Kind::GroupSeparate,
-                [sections.list().fixed(), cards(columns)],
-            )
-            .named("settings")
+            row(Kind::GroupSeparate, [self.beside().fixed(), cards(columns)]).named("settings")
         };
-        let under = |chips: Part<'a, Message>| {
-            column(Kind::GroupSeparate, [chips, cards(Columns::Under)]).named("settings")
+        let under = |entries: Part<'a, Message>| {
+            column(Kind::GroupSeparate, [entries, cards(Columns::Under)]).named("settings")
         };
         stages(
             [
                 page(beside(Columns::Two)),
                 page(beside(Columns::One)),
-                page(under(sections.chips())),
-                // The strip is named, as the part the
-                // specification draws scrolling.
-                page(under(
-                    sideways(sections.chips_on_one_line()).named("sections"),
-                )),
+                page(under(self.wrapped())),
+                page(under(self.on_one_line())),
             ],
             // The last stage is not the third in a scroller: that would
             // put the cards' own scroller inside the page's, and a
@@ -477,7 +419,7 @@ impl App {
                     column(
                         Kind::GroupSeparate,
                         [
-                            sections.chips_in_the_least_window(),
+                            self.wrapped(),
                             column(Kind::GroupSeparate, [columns]).named("cards"),
                         ],
                     )
@@ -631,17 +573,14 @@ fn the_settings_example_has_the_drawn_words() {
     }
 }
 
-// The header's stand-in says of its width what a header says: it grows,
-// as the specification's `title` does (`share=grows`), by its own answer
-// and with no word from the view.
+// The header grows, as the specification's `title` does (`share=grows`), by
+// its own answer and with no word from the view.
 #[test]
-fn the_headers_stand_in_grows_as_a_header_does() {
-    let renderer = renderer();
+fn the_header_is_as_wide_as_the_page() {
     let app = app();
-    let shown = app.settings().shown(&renderer, ROOMS[0]);
-    let title = shown
-        .parts()
-        .into_iter()
+    let shown = app.settings().shown(&renderer(), ROOMS[0]);
+    let parts = shown.parts();
+    let title = (parts.iter())
         .find(|part| part.path == "settings-view/title")
         .expect("the title is named");
     assert_eq!(title.words.width, Some(Width::Grows));
@@ -650,8 +589,8 @@ fn the_headers_stand_in_grows_as_a_header_does() {
 
 // The page chooses its stage from the room, with no width written in the
 // view: every room at which the stage changes is a sum of named measures,
-// kinds' spaces and the stand-ins' drawn sizes, worked out here and then
-// asserted to the pixel.
+// kinds' spaces and controls' heights, worked out here and then asserted to
+// the pixel.
 #[test]
 fn the_settings_page_chooses_its_stage_from_the_room() {
     let renderer = renderer();
@@ -664,8 +603,7 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
     let page = Kind::Page.inset();
     let page = page.left + page.right;
     let between = Kind::GroupSeparate.gap();
-    let drawn = &app.drawn;
-    let sections = drawn.list.width;
+    let sections = measures::SECTIONS.pixels();
     let card_column = measures::CARD_COLUMN.pixels();
 
     // The content is real: a column of cards prefers more than both
@@ -687,76 +625,59 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
     assert_eq!(stage_in(one, 860.0), Some(1));
     assert_eq!(stage_in(one - 1.0, 860.0), Some(2));
 
-    // Under that the chips are above one column of cards. Their stand-in
-    // is a block as wide as the third stage draws them and does not wrap:
-    // the third stage is chosen down to that width, and a pixel under it
-    // the page goes on to the chips on one line. (Real chips wrap, and
-    // the third stage is then chosen down to the least window's width,
-    // where the specification draws them four lines high.)
-    let wrapped = page + drawn.chips.width;
-    assert_eq!(wrapped, 700.0);
-    assert_eq!(stage_in(wrapped, 800.0), Some(2));
-    assert_eq!(stage_in(wrapped - 1.0, 800.0), Some(3));
-    assert_eq!(stage_in(360.0, 800.0), Some(3));
-    // The specification draws the fourth stage at 360 by 312, and that
-    // room chooses it.
-    assert_eq!(stage_in(360.0, 312.0), Some(3));
-    // In the lowest one, 180, nothing but the last stage fits: the whole
-    // page in one scroller.
-    assert_eq!(stage_in(360.0, 180.0), Some(4));
-    // By height, at 700 wide, where the search group is on one line. The
-    // page needs its title, the search group, the chips and the cards'
-    // floor, with the gaps between.
-    let gap = Kind::Page.gap();
-    let floor = cards_floor().pixels();
-    let above = drawn.title + gap + drawn.search_box + gap;
-    let chips_on_one_line = above + drawn.chips_on_one_line.height + between + floor;
-    let chips_wrapped = above + drawn.chips.height + between + floor;
-    // The chips are wrapped while the cards keep their floor under them.
-    assert_eq!(stage_in(700.0, chips_wrapped), Some(2));
-    // A pixel lower the chips go on one line that scrolls sideways.
-    assert_eq!(stage_in(700.0, chips_wrapped - 1.0), Some(3));
-    assert_eq!(stage_in(700.0, chips_on_one_line), Some(3));
-    // And a pixel lower than that the whole page scrolls.
-    assert_eq!(stage_in(700.0, chips_on_one_line - 1.0), Some(4));
-
-    // The parts that are built come down to 288, each in the page's inset
-    // (24 + .. + 24):
+    // Under that the entries are above one column of cards, and wrap: in a
+    // room high enough the third stage is chosen down to the least width of
+    // the parts it is made of. They come down to 288, each in the page's
+    // inset (24 + .. + 24):
     // - the search box's floor, SEARCH, 240;
     // - a card at its narrowest, 24 + LABEL + 24 = 208: a setting row's
     //   inset at each side of a label at its floor. The card has no inset
     //   of its own.
-    // So the search box's floor is the page's. The fourth stage, whose
-    // chips scroll sideways, is as narrow as that where the room is high
-    // enough for it. Narrower, no stage fits, and the page shows its last
-    // all the same, in a scroller of its own.
-    let least = page + measures::SEARCH.pixels();
+    // So the search box's floor is the page's. Narrower, no stage fits, and
+    // the page shows its last all the same, in a scroller of its own.
+    let least = page + crate::view::measures::SEARCH.pixels();
     let row = Kind::SettingRow.inset();
     let card = row.left + measure::LABEL.pixels() + row.right;
     assert_eq!(card, 208.0);
     assert!(page + card < least);
     assert_eq!(least, 288.0);
-    assert_eq!(stage_in(least, 800.0), Some(3));
+    for width in [one - 2.0, 700.0, 360.0, least] {
+        assert_eq!(stage_in(width, 800.0), Some(2), "{width}");
+    }
     assert_eq!(stage_in(least - 1.0, 800.0), Some(4));
     let view = app.settings();
-    assert!(!view.shown(&renderer, Size::new(least, 800.0)).scrolled());
-    assert!(
-        view.shown(&renderer, Size::new(least - 1.0, 800.0))
-            .scrolled()
-    );
-    // The last stage is wider at its least: the stand-in for its chips is
-    // a block as wide as the least window draws them, so the last stage's
-    // least width is the least window's, 360. (Real chips wrap to one a
-    // line, and the last stage comes down to 288 as the fourth does.)
-    let last = page + drawn.chips_in_the_least_window.width;
-    assert_eq!(last, 360.0);
-    assert_eq!(stage_in(last, 180.0), Some(4));
-    assert_eq!(stage_in(last - 1.0, 180.0), Some(4));
-    assert!(!view.shown(&renderer, Size::new(last, 180.0)).scrolled());
-    assert!(
-        view.shown(&renderer, Size::new(last - 1.0, 180.0))
-            .scrolled()
-    );
+    let scrolled =
+        |width: f32, height: f32| view.shown(&renderer, Size::new(width, height)).scrolled();
+    assert!(!scrolled(least, 800.0));
+    assert!(scrolled(least - 1.0, 800.0));
+    // The specification draws the fourth stage at 360 by 312, and that
+    // room chooses it.
+    assert_eq!(stage_in(360.0, 312.0), Some(3));
+    // In the lowest one, 180, nothing but the last stage fits: the whole
+    // page in one scroller, as narrow as the others.
+    for width in [360.0, least] {
+        assert_eq!(stage_in(width, 180.0), Some(4));
+        assert!(!scrolled(width, 180.0));
+    }
+    assert!(scrolled(least - 1.0, 180.0));
+
+    // By height, at 700 wide, where the search group is on one line. The
+    // page needs its header, the search group, the entries and the cards'
+    // floor, with the gaps between. The entries are two lines there.
+    let gap = Kind::Page.gap();
+    let floor = cards_floor().pixels();
+    let header = Kind::Header.least_height().expect("a header has one");
+    let above = header + gap + crate::spacing::control_height() + gap;
+    let entry = crate::spacing::toggle_height();
+    let on_one_line = above + entry + between + floor;
+    let wrapped = on_one_line + Kind::RowList.gap() + entry;
+    // They are wrapped while the cards keep their floor under them.
+    assert_eq!(stage_in(700.0, wrapped), Some(2));
+    // A pixel lower they go on one line that scrolls sideways.
+    assert_eq!(stage_in(700.0, wrapped - 1.0), Some(3));
+    assert_eq!(stage_in(700.0, on_one_line), Some(3));
+    // And a pixel lower than that the whole page scrolls.
+    assert_eq!(stage_in(700.0, on_one_line - 1.0), Some(4));
     // An app's view gives iced an element.
     let _element: Element<'_, Message> = app.settings().into();
 }
@@ -765,7 +686,7 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
 // the page's inset leaves, and each setting row in it is in its last
 // stage or the one before, by its own room.
 #[test]
-fn the_cards_under_the_chips_have_what_the_page_leaves() {
+fn the_cards_under_the_entries_have_what_the_page_leaves() {
     let app = app();
     let cards = app.cards(Columns::Under).into_part();
     let child: crate::layout::Child<'_, Message> = cards.into();
@@ -958,12 +879,9 @@ fn the_settings_page_shows_something_in_every_room() {
     let renderer = renderer();
     let app = app();
     let page = Kind::Page.inset();
-    // Under `least` no stage fits. From `last` up the last stage does, in
-    // any room high enough; between the two only the fourth stage does,
-    // where the room is high enough for it
-    // (`the_settings_page_chooses_its_stage_from_the_room`).
-    let least = page.left + page.right + measures::SEARCH.pixels();
-    let last = page.left + page.right + app.drawn.chips_in_the_least_window.width;
+    // Under `least` no stage fits. From it up the last stage does, in any
+    // room high enough (`the_settings_page_chooses_its_stage_from_the_room`).
+    let least = page.left + page.right + crate::view::measures::SEARCH.pixels();
     // A linear congruential sequence (Knuth's multiplier): the same rooms
     // in every run.
     let mut state: u64 = 0x2026_1222;
@@ -1008,11 +926,10 @@ fn the_settings_page_shows_something_in_every_room() {
             );
         }
         // The last stage scrolls down, from a floor of one line: 180 is
-        // high enough at its least width, and so at every width from
-        // there.
+        // high enough at every width from its least.
         if room.width < least {
             assert!(shown.scrolled(), "{room:?}");
-        } else if room.width >= last && room.height >= 180.0 {
+        } else if room.height >= 180.0 {
             assert!(!shown.scrolled(), "{room:?}");
         }
         if shown.scrolled() {
@@ -1152,6 +1069,39 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
     report(frame, &stand_in, &spec::compare(&shown, frame));
 }
 
+/// The row a link went to, or a search found, against the frame that draws
+/// its `stage` (from 1) in `state`. The specification draws the row alone,
+/// and neither the wash, which is the card's, nor a mark is a part: so what is
+/// compared is that the row in a card that highlights it, and with words marked
+/// in it, has the drawn boxes.
+fn the_found_row_against_its_frame(stage: usize, state: &str) {
+    const ROOMS: [Size; 2] = [Size::new(520.0, 58.0), Size::new(340.0, 92.0)];
+    let page = settings_page();
+    let number = stage.to_string();
+    let with = [("Stage", &*number), ("Place", "Card"), ("State", state)];
+    let frame = page.frame(Some("setting-row"), ROOMS[stage - 1], &with);
+    let frame = frame.expect("the row's frame");
+    let control = frame.part("setting-row/control").expect("it is drawn");
+    let size = control.bounds.size();
+    let label = label(frame, "setting-row/label");
+    let words = SearchWords::typed(if state == "Searched" {
+        "dark theme"
+    } else {
+        ""
+    });
+    let row = SettingRow::new(label.title, block(size.width, size.height))
+        .description(label.description.expect("it is drawn"))
+        .marking(&words);
+    let row = row.in_place(crate::settings::Place::Card).grows();
+    let highlighted = (state == "Highlighted").then(|| "setting-row".into());
+    // The card has no name, so that the row's paths are the drawn ones
+    let card = column(Kind::SettingsCard, [row.named("setting-row")]).highlighting(highlighted);
+    let view: View<'_, Message> = stages(Vec::<Part<'_, Message>>::new(), card);
+    let shown = view.shown(&renderer(), frame.room);
+    let stand_in = ["setting-row/control".to_owned()];
+    report(frame, &stand_in, &spec::compare(&shown, frame));
+}
+
 /// The four frames the specification draws of a setting row with a
 /// preview in a card (`State=Preview`), in the order of their stages.
 fn preview_frames(page: &spec::Page) -> [&spec::Frame; 4] {
@@ -1251,9 +1201,9 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
         (1600.0, 900.0, 0, false),
         (1100.0, 860.0, 1, false),
         (700.0, 800.0, 2, false),
-        (600.0, 800.0, 3, false),
-        (500.0, 800.0, 3, false),
-        (420.0, 800.0, 3, false),
+        (500.0, 800.0, 2, false),
+        (700.0, 270.0, 3, false),
+        (360.0, 312.0, 3, false),
         (700.0, 240.0, 4, false),
         (360.0, 180.0, 4, false),
         (280.0, 180.0, 4, true),
@@ -1277,76 +1227,76 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     // Every count is held. The page publishes no region of those tests,
     // so nothing that is published is compared. Each of the page's
     // scrollers is told as its plan says, before and after it is
-    // scrolled, in each of the two listenings: 16 scrollers. The cards'
-    // and the sections' in the first two rooms; the cards' in the third;
-    // the cards' and the chips' strip in the next three; and in each of
-    // the last three the page's own, and in the two narrowest also the
-    // strip of the one control that is wider than a row has room for
-    // (275 in the 264 that a card of 312 leaves inside the row's inset).
+    // scrolled, in each of the two listenings: 23 scrollers. The cards'
+    // and the sections' in the first two rooms; the cards' in the next two,
+    // where the entries wrap; the cards' and the entries' strip in the next
+    // two; and in each of the last three the page's own. The rest are strips
+    // of controls that are wider than a row has room for: one in each of the
+    // two rooms that are 360 wide (275 in the 264 that a card of 312 leaves
+    // inside the row's inset), and eight in the narrowest.
     assert_eq!(
         (tally.planned, tally.in_order, tally.scrollers),
-        ([0; 4], 0, [32, 0])
+        ([0; 4], 0, [2 * 23, 0])
     );
     // Every scroller of the page is named, so each keeps its reading
-    // position under a name and not by its place in the tree: 16 names
-    // in the nine rooms. Every setting row is an item of its card, which
-    // keeps what is in it under its name as its neighbours come and go:
-    // 28 rows in each room, 252. No two widgets of a rendering have one
-    // name.
-    assert_eq!(tally.kept, [16 + 9 * 28, 0]);
-    // What the page's own content tells an operation of itself. 198
-    // things that can be focused: the 11 switches, in each room in each
-    // of the two listenings. And 882 texts, 49 in each room in each
-    // listening. Nothing of the page can be typed in: its search box is a
-    // stand-in.
-    assert_eq!(tally.native, [11 * 9 * 2, 0, 882, 0]);
-    // At 610 points nothing answers the pointer, and three are on a
-    // scrollbar. At 341 the pointer is over a leaf, which answers as the
-    // leaf's own view answers laid out by itself, at the same place in
-    // its box: the shape it gives the pointer, and what a click sends. A
-    // switch is the one part of the page that sends anything, and the
-    // clicks that fell on a switch sent 21 messages between them, so an
-    // event does reach a leaf through the page.
-    assert_eq!((tally.pointed, tally.sent), ([0, 610, 3, 341, 0, 0], 21));
-    // The wheel is turned over the middle of each of the 16 scrollers:
-    // 13 were scrolled and moved back, each alone, and three were at
+    // position under a name and not by its place in the tree: 23 names
+    // in the nine rooms. The search box is an item, so the caret in it
+    // stays as the stage changes: a name in each room. Every setting row is
+    // an item of its card, which keeps what is in it under its name as its
+    // neighbours come and go: 28 rows in each room, 252. No two widgets of a
+    // rendering have one name.
+    assert_eq!(tally.kept, [23 + 9 + 9 * 28, 0]);
+    // What the page's own content tells an operation of itself, in each room
+    // in each of the two listenings. The things that can be focused: the 11
+    // switches and the 11 entries. One thing that can be typed in, the
+    // search box. And 60 texts.
+    assert_eq!(tally.native, [22 * 18, 18, 60 * 18, 0]);
+    // At 691 points nothing answers the pointer, and two are on a
+    // scrollbar; the six after those are not compared, as the page was
+    // scrolled by the press. At 336 the pointer is over a leaf, which
+    // answers as the leaf's own view answers laid out by itself, at the same
+    // place in its box: the shape it gives the pointer, and what a click
+    // sends. The clicks that fell on a switch or an entry sent 109 messages
+    // between them, so an event does reach a leaf through the page.
+    assert_eq!((tally.pointed, tally.sent), ([0, 691, 2, 336, 6, 0], 109));
+    // The wheel is turned over the middle of each of the 23 scrollers:
+    // 11 were scrolled and moved back, each alone, and 12 were at
     // their start and nothing moved. No scroller of the page is inside
     // another.
-    assert_eq!((tally.wheel, tally.wheeled), ([13, 3, 0, 0], 13));
+    assert_eq!((tally.wheel, tally.wheeled), ([11, 12, 0, 0], 11));
     // Every part's box is the box of a node that was laid out, to the
-    // last bit: 1,280 of them. And 360 leaves, 40 in each room, whose
-    // view is smaller than the box, as their plan allows: the 28 labels
-    // and the 10 headings, whose words do not fill the width they are
-    // given, and the stand-ins of the header and of the search box.
-    assert_eq!(tally.boxes, [1280, 40 * 9, 0, 0]);
+    // last bit: 1,415 of them. And 342 leaves, 38 in each room, whose
+    // view is smaller than the box, as their plan allows: texts, whose words
+    // do not fill the width they are given.
+    assert_eq!(tally.boxes, [1415, 38 * 9, 0, 0]);
 }
 
 #[test]
-#[ignore = "missing: the page's title, its filter of changed settings and its list of sections are stand-ins with no kind, and the floor of its cards' height is not compared"]
+#[ignore = "missing: the page's filter of changed settings is a stand-in with no kind, the title's own text has no part in the drawing, the width of its list is said in the layout module's words, and the floor of its cards' height is not compared"]
 fn the_settings_page_is_as_its_first_stage_is_drawn() {
     the_page_against_its_frame(0);
 }
 
 #[test]
-#[ignore = "missing: the page's title, its filter of changed settings and its list of sections are stand-ins with no kind, and the floor of its cards' height is not compared"]
+#[ignore = "missing: the page's filter of changed settings is a stand-in with no kind, the title's own text has no part in the drawing, the width of its list is said in the layout module's words, and the floor of its cards' height is not compared"]
 fn the_settings_page_is_as_its_second_stage_is_drawn() {
     the_page_against_its_frame(1);
 }
 
 #[test]
-#[ignore = "missing: the page's title, its filter of changed settings and its list of sections are stand-ins with no kind, and the floor of its cards' height is not compared"]
+#[ignore = "missing: the page's filter of changed settings is a stand-in with no kind, the title's own text has no part in the drawing, its entries are as wide as their widest line, and the floor of its cards' height is not compared"]
 fn the_settings_page_is_as_its_third_stage_is_drawn() {
     the_page_against_its_frame(2);
 }
 
 #[test]
-#[ignore = "missing: the page's title, its filter of changed settings and its list of sections are stand-ins with no kind, and the floor of its cards' height is not compared"]
+#[ignore = "missing: the page's filter of changed settings is a stand-in with no kind, the title's own text has no part in the drawing, and the floor of its cards' height is not compared"]
 fn the_settings_page_is_as_its_fourth_stage_is_drawn() {
     the_page_against_its_frame(3);
 }
 
 #[test]
-#[ignore = "missing: the page's title, its filter of changed settings and its list of sections are stand-ins with no kind, and the floor of its cards' height is not compared"]
+#[ignore = "missing: the page's filter of changed settings is a stand-in with no kind, the title's own text has no part in the drawing, and its entries are as wide as their widest line"]
 fn the_settings_page_is_as_its_last_stage_is_drawn() {
     the_page_against_its_frame(4);
 }
@@ -1374,6 +1324,20 @@ fn a_changed_settings_row_is_as_its_first_stage_is_drawn() {
 #[test]
 fn a_changed_settings_row_is_as_its_second_stage_is_drawn() {
     the_changed_row_against_its_frame(2, Size::new(340.0, 92.0));
+}
+
+#[test]
+fn a_highlighted_settings_row_is_as_its_two_stages_are_drawn() {
+    for stage in [1, 2] {
+        the_found_row_against_its_frame(stage, "Highlighted");
+    }
+}
+
+#[test]
+fn a_searched_settings_row_is_as_its_two_stages_are_drawn() {
+    for stage in [1, 2] {
+        the_found_row_against_its_frame(stage, "Searched");
+    }
 }
 
 #[test]
