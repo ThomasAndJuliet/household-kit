@@ -65,6 +65,9 @@
 //! | [`SettingRow`](Kind::SettingRow) | `SPACE_XXS` above and below, `SPACE_M` at the sides; at least a control and that inset high | `SPACE_XXS` |
 //! | [`PanelSettingRow`](Kind::PanelSettingRow) | `SPACE_XXS`; at least a control and that inset high | `SPACE_XXS` |
 //! | [`RowList`](Kind::RowList) | none | `SPACE_XXXS` |
+//! | [`Indented`](Kind::Indented) | `SPACE_M` at the start | `SPACE_XXXS` |
+//! | [`SettingUnder`](Kind::SettingUnder) | `SPACE_XXS` below, `SPACE_M` at the sides | `SPACE_XXXS` |
+//! | [`PanelSettingUnder`](Kind::PanelSettingUnder) | `SPACE_XXS` below and at the sides | `SPACE_XXXS` |
 //!
 //! **Surfaces.** Two kinds paint their box, and the paint is a value in
 //! this table too ([`Kind::surface`], `surface`): a container of the kind
@@ -262,6 +265,16 @@ pub enum Kind {
     /// a navigation list, the rows of a list of conversations): no inset,
     /// and `SPACE_XXXS` between the rows, so that two washes never touch
     RowList,
+    /// What belongs to the thing over it and is set in under it: one indent,
+    /// `SPACE_M`, at its start and no other inset. The settings that a setting
+    /// discloses
+    Indented,
+    /// What stands under a setting's row in a card and belongs to the setting
+    /// (a list of folders): the row's room at the sides and below, and none
+    /// above, where the row has its own
+    SettingUnder,
+    /// The same in a panel, with the room at the sides that a row has there
+    PanelSettingUnder,
 }
 
 /// The width of the line a card draws between its items
@@ -291,6 +304,9 @@ impl Kind {
             Self::Tab => Padding::from([0.0, SPACE_S]),
             Self::SettingRow => Padding::from([SPACE_XXS, SPACE_M]),
             Self::PanelSettingRow => Padding::new(SPACE_XXS),
+            Self::Indented => Padding::ZERO.left(SPACE_M),
+            Self::SettingUnder => Self::SettingRow.inset().top(0.0),
+            Self::PanelSettingUnder => Self::PanelSettingRow.inset().top(0.0),
         }
     }
 
@@ -301,7 +317,11 @@ impl Kind {
             Self::Page | Self::Card | Self::GroupSeparate => SPACE_M,
             Self::InputCard | Self::GroupRelated | Self::Panel => SPACE_XS,
             Self::Toolbar => 0.0,
-            Self::InformationCard | Self::RowList => SPACE_XXXS,
+            Self::InformationCard
+            | Self::RowList
+            | Self::Indented
+            | Self::SettingUnder
+            | Self::PanelSettingUnder => SPACE_XXXS,
             Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
@@ -358,7 +378,10 @@ impl Kind {
             | Self::SettingsSection
             | Self::SettingRow
             | Self::PanelSettingRow
-            | Self::RowList => None,
+            | Self::RowList
+            | Self::Indented
+            | Self::SettingUnder
+            | Self::PanelSettingUnder => None,
         }
     }
 
@@ -397,7 +420,10 @@ impl Kind {
             | Self::Panel
             | Self::SettingsSection
             | Self::SettingsCard
-            | Self::RowList => None,
+            | Self::RowList
+            | Self::Indented
+            | Self::SettingUnder
+            | Self::PanelSettingUnder => None,
         }
     }
 }

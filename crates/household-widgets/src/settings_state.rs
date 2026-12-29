@@ -175,6 +175,7 @@ impl State {
         Filter {
             words: SearchWords::typed(self.search.value()),
             changed_only: self.changed_only.clone(),
+            linked: self.opened_at.clone(),
         }
     }
 

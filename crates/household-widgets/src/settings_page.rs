@@ -69,6 +69,15 @@ pub(crate) mod measures {
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
     pub(crate) const CARD: Measure = Measure::named("CARD", 720.0);
+    /// The least width of the label of a setting that belongs to another. In
+    /// from the side as it is, its row then needs 200, and any other row whose
+    /// label is at its floor needs 208: so a setting that opens makes no card
+    /// wider than its room, down to 200.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub(crate) const INNER_LABEL: Measure = Measure::named("INNER_LABEL", 128.0);
 }
 
 /// The least height the cards scroll in: a section's heading and its first row

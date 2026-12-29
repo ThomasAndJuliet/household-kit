@@ -56,6 +56,12 @@
 //! value or is this application's own, and makes it the other
 //! ([`SettingRow::shared`]).
 //!
+//! **What belongs to a setting.** What does not fit beside a setting, such as
+//! the list it is about, stands under its row ([`SettingRow::under`]). Settings
+//! that belong to a setting are settings of their own, and stand after it one
+//! indent in, while they are asked for
+//! ([`SettingsSection::inner`]).
+//!
 //! **What a search and a link show.** The words of a search are marked in a
 //! row's label and a section's heading ([`SettingRow::marking`],
 //! [`SettingsSection::marking`]), and the item a link went to is highlighted
@@ -66,8 +72,8 @@
 use crate::menu::FindIcon;
 use crate::spacing::Kind;
 use crate::view::{
-    ActionButton, Extent, Group, IconToggle, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name,
-    Part, SearchWords, Text, TextStyle, Value, column, frame, line, measures, own_root, row,
+    ActionButton, Extent, Group, IconToggle, IntoPart, Label, Leaf, Level, Measure, Menu, MenuItem,
+    Name, Part, SearchWords, Text, TextStyle, Value, column, frame, line, measures, own_root, row,
     sideways,
 };
 use cosmic::widget::icon;
@@ -153,6 +159,15 @@ impl Place {
         }
     }
 
+    /// The kind of what stands under a row of this place
+    /// ([`SettingRow::under`]).
+    fn kind_under(self) -> Kind {
+        match self {
+            Self::Card => Kind::SettingUnder,
+            Self::Panel => Kind::PanelSettingUnder,
+        }
+    }
+
     /// The place the specification calls `name` in its `Place` property;
     /// none for a name that is no place of a row.
     #[cfg(test)]
@@ -199,6 +214,11 @@ impl Place {
 /// today put it level with the label's first lines by a widget of their
 /// own (`level`), and a plan has no word for that: a row puts its parts
 /// in the middle of its height, or all of them at its top.
+///
+/// **What belongs to the setting** and does not fit beside it stands under all
+/// of that ([`under`](Self::under)), in every stage. The stages do not know of
+/// it: the row is in the one it would be in without it, so nothing of the row
+/// moves as it comes, goes or grows.
 ///
 /// A row is not a part by itself: a section makes it one
 /// ([`SettingsSection::rows`]), in the card's row kind and under the
@@ -247,6 +267,8 @@ pub struct SettingRow<'a, Message> {
     description: Cow<'a, str>,
     control: Part<'a, Message>,
     preview: Option<Part<'a, Message>>,
+    /// What belongs to the setting and stands under the row
+    under: Option<Part<'a, Message>>,
     /// The application's items for the setting. None where the row was not
     /// told [`menu`](Self::menu).
     menu: Option<Menu<Message>>,
@@ -255,6 +277,8 @@ pub struct SettingRow<'a, Message> {
     /// The chain of another row of its card, whose room this row, which has
     /// none, keeps beside its control ([`SettingsSection`]).
     keeps_room_for: Option<Part<'a, Message>>,
+    /// The least width of its label
+    label_floor: Measure,
     words: SearchWords,
 }
 
@@ -297,10 +321,12 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             description: Cow::default(),
             control: control.into(),
             preview: None,
+            under: None,
             menu: None,
             reset: None,
             shared: None,
             keeps_room_for: None,
+            label_floor: measures::LABEL,
             words: SearchWords::default(),
         }
     }
@@ -320,6 +346,38 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// (the type's documentation).
     pub fn preview(mut self, preview: impl Into<Part<'a, Message>>) -> Self {
         self.preview = Some(preview.into());
+        self
+    }
+
+    /// With `part` under the row: something that belongs to the setting and
+    /// does not fit beside it, such as the list of what "Add" at the row's end
+    /// adds to. It stands one indent in, and is as wide as the row; where it
+    /// needs more than that, it scrolls sideways by itself. It is named
+    /// `under`. What the setting is, and what changes it, is beside it, so it is
+    /// no place for another setting: those are the section's
+    /// ([`SettingsSection::inner`]).
+    ///
+    /// A setting that has something there now and then is told this word
+    /// always, with a part that has nothing in it when there is nothing, so that
+    /// its control keeps its state (an open list) as that comes and goes.
+    ///
+    /// ```
+    /// use household_widgets::settings::SettingRow;
+    /// use household_widgets::view::{ActionButton, Kind, Label, Part, column};
+    ///
+    /// #[derive(Clone)]
+    /// enum Message {
+    ///     AddFolder,
+    /// }
+    ///
+    /// fn folders<'a>(paths: &'a [String]) -> SettingRow<'a, Message> {
+    ///     let add = ActionButton::secondary("Add folder", Message::AddFolder);
+    ///     let lines = paths.iter().map(|path| Label::new(path).one_line().into());
+    ///     SettingRow::new("Folders", add).under(column(Kind::RowList, lines))
+    /// }
+    /// ```
+    pub fn under(mut self, part: impl Into<Part<'a, Message>>) -> Self {
+        self.under = Some(part.into());
         self
     }
 
@@ -432,12 +490,15 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         description: Cow<'a, str>,
         words: &SearchWords,
         reset: Option<&Reset<Message>>,
+        floor: Measure,
         kind: Kind,
     ) -> Part<'a, Message> {
         let Some(reset) = reset else {
             return Label::new(title)
                 .description(description)
                 .marking(words)
+                .shrinks_to(floor)
+                .grows()
                 .named("label");
         };
         let dot = Dot
@@ -460,7 +521,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         // frame, of the same kind, adds no room: it takes the width the row
         // gives the label, as one text does, where the words are narrower.
         frame(Kind::RowList, column(Kind::RowList, lines))
-            .shrinks_to(measures::LABEL)
+            .shrinks_to(floor)
             .grows()
             .named("label")
     }
@@ -469,7 +530,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// each a container of the place's row kind ([`Place::kind`]).
     ///
     /// **The names are one rule.** The row's parts are `label`, `preview`,
-    /// `control`, `chain` and `use-shared`, each directly under the row in
+    /// `control`, `chain`, `use-shared` and `under`, each directly under the row in
     /// every stage that has it, so a link, a specification and a test find each at one
     /// path whatever the room. A line of the row that holds one part has that
     /// part's name: in the last stage `control` and `preview` are the strips
@@ -495,6 +556,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             self.description,
             &self.words,
             self.reset.as_ref(),
+            self.label_floor,
             kind,
         );
         let (item, shared) = match self.shared {
@@ -582,6 +644,17 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             ]),
         );
         let row = own_root(beside.chain(under).chain([stacked]), last);
+        // What belongs to the setting, under the row and no part of its stages:
+        // a second stage list, as it finds its own room.
+        let row = match self.under {
+            Some(part) => {
+                let part = own_root([part.clone()], sideways(part));
+                let part = frame(Kind::Indented, part.grows().named("under"));
+                let under = frame(place.kind_under(), part.grows()).grows();
+                column(Kind::RowList, [row, under])
+            }
+            None => row,
+        };
         match menu {
             Some(menu) => row.menu(menu),
             None => row,
@@ -639,6 +712,11 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
 /// every other row keeps the room of a chain there. A row that a page's filter
 /// hides counts too, so a search moves no control.
 ///
+/// **Settings that belong to a setting** are items like any other, after it and
+/// one indent in ([`inner`](Self::inner)). They are there while the setting is
+/// open. On a page a search and "Show changed only" find them also while it is
+/// closed, and a link goes to one.
+///
 /// **An item keeps its state by its id**, whatever it holds: when the
 /// items before it come and go, it is given back what was in it (the
 /// module's documentation, "Names").
@@ -655,8 +733,33 @@ pub struct SettingsSection<'a, Message> {
 struct Item<'a, Message> {
     id: Name,
     holds: Holds<'a, Message>,
-    /// Whether a page's filter hides it ([`filter`]).
+    /// Whether it belongs to the setting before it, and is there while that one
+    /// is open ([`SettingsSection::inner`]).
+    belongs: Belongs,
+    /// Whether it is not shown: a page's filter hides it, or it belongs to a
+    /// setting that is closed ([`filter`]).
     is_hidden: bool,
+}
+
+/// What an item belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Belongs {
+    /// Its section.
+    Section,
+    /// The setting before it, which shows what belongs to it while it is
+    /// `open`.
+    Setting { open: bool },
+}
+
+impl Belongs {
+    /// Whether an item that belongs to this is shown where nothing asks for it
+    /// by itself.
+    fn is_shown(self) -> bool {
+        match self {
+            Self::Section => true,
+            Self::Setting { open } => open,
+        }
+    }
 }
 
 /// What an item is.
@@ -679,15 +782,22 @@ impl<'a, Message: 'static> Holds<'a, Message> {
         }
     }
 
-    /// The item's part, in the card's row kind. A row with no chain keeps the
-    /// room of `chain`.
-    fn into_part(self, chain: Option<&Part<'a, Message>>) -> Part<'a, Message> {
-        match self {
+    /// The item's part, in the card's row kind, and one indent in where it
+    /// `belongs` to a setting. A row with no chain keeps the room of `chain`.
+    fn into_part(self, belongs: Belongs, chain: Option<&Part<'a, Message>>) -> Part<'a, Message> {
+        let part = match self {
             Self::Row(mut row) => {
                 row.keeps_room_for = chain.cloned();
+                if matches!(belongs, Belongs::Setting { .. }) {
+                    row.label_floor = page::measures::INNER_LABEL;
+                }
                 row.in_place(Place::Card)
             }
             Self::Other { part, .. } => frame(Kind::SettingRow, *part),
+        };
+        match belongs {
+            Belongs::Section => part,
+            Belongs::Setting { .. } => frame(Kind::Indented, part.grows()),
         }
     }
 }
@@ -733,13 +843,62 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// With each of `rows` as the next item, each named by its setting:
     /// the id given with it.
     pub fn rows<N: Into<Name>>(
+        self,
+        rows: impl IntoIterator<Item = (N, SettingRow<'a, Message>)>,
+    ) -> Self {
+        self.rows_that_belong(Belongs::Section, rows)
+    }
+
+    /// With each of `rows` as the next item, as [`rows`](Self::rows) has them,
+    /// each a setting that belongs to the one before them: the finer sizes
+    /// after the size, say. They stand one indent in, and are there while
+    /// `open`, which that setting's control turns
+    /// ([`Disclosure`](crate::view::Disclosure)).
+    ///
+    /// They are given always, open or not. So on a page a search finds one, and
+    /// so does "Show changed only", also while the others are not shown; and a
+    /// link to one shows that one ([`State::open_at`]).
+    ///
+    /// ```
+    /// use household_widgets::settings::{SettingRow, SettingsSection};
+    /// use household_widgets::view::{Disclosure, DisclosureWords, Switch};
+    ///
+    /// #[derive(Clone)]
+    /// enum Message {
+    ///     ShowBells(bool),
+    ///     Fog(bool),
+    /// }
+    ///
+    /// fn harbour<'a>(
+    ///     open: bool,
+    ///     fog: bool,
+    ///     words: &DisclosureWords,
+    /// ) -> SettingsSection<'a, Message> {
+    ///     let more = Disclosure::new(open, Message::ShowBells(!open), words);
+    ///     let fog = Switch::new(fog, Message::Fog(!fog));
+    ///     SettingsSection::new("harbour", "Harbour")
+    ///         .rows([("bells", SettingRow::new("Bells", more))])
+    ///         .inner(open, [("fog", SettingRow::new("Ring in a fog", fog))])
+    /// }
+    /// ```
+    pub fn inner<N: Into<Name>>(
+        self,
+        open: bool,
+        rows: impl IntoIterator<Item = (N, SettingRow<'a, Message>)>,
+    ) -> Self {
+        self.rows_that_belong(Belongs::Setting { open }, rows)
+    }
+
+    fn rows_that_belong<N: Into<Name>>(
         mut self,
+        belongs: Belongs,
         rows: impl IntoIterator<Item = (N, SettingRow<'a, Message>)>,
     ) -> Self {
         self.items.extend(rows.into_iter().map(|(id, row)| Item {
             id: id.into(),
             holds: Holds::Row(Box::new(row)),
-            is_hidden: false,
+            belongs,
+            is_hidden: !belongs.is_shown(),
         }));
         self
     }
@@ -759,6 +918,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
                 found_by: found_by.into_iter().map(Into::into).collect(),
                 part: Box::new(part.into()),
             },
+            belongs: Belongs::Section,
             is_hidden: false,
         });
         self
@@ -778,7 +938,9 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Mess
             .items(
                 section.items,
                 |item| item.id.clone(),
-                |item| (!item.is_hidden).then(|| item.holds.into_part(chain.as_ref())),
+                |item| {
+                    (!item.is_hidden).then(|| item.holds.into_part(item.belongs, chain.as_ref()))
+                },
             )
     }
 }
@@ -790,6 +952,9 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Messa
     }
 }
 
+#[cfg(test)]
+#[path = "settings_belongs_tests.rs"]
+mod belongs_tests;
 #[cfg(test)]
 #[path = "settings_shared_tests.rs"]
 pub(crate) mod shared_tests;

@@ -247,7 +247,7 @@ fn the_controls_of_a_card_stand_in_one_line_at_the_right() {
     assert_eq!(right(section(true), &all), [with_chains; 4]);
     let filter = Filter {
         words: SearchWords::typed("pine"),
-        changed_only: None,
+        ..Filter::default()
     };
     let filtered = section(true).filtered(&filter);
     assert_eq!(

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! What assistive technology is told of a thing that the thing does not say
-//! itself: what it is called, by what stands beside it (`view::IntoPart::called`).
+//! itself: what it is called, by what stands beside it (`view::IntoPart::called`),
+//! and whether it shows what it opens.
 use super::*;
 
 /// Something that says more to assistive technology than it does by itself. It
@@ -20,6 +21,8 @@ pub(crate) struct Told<'a, Message> {
 enum Words {
     /// Its name, which every control in it takes that has none of its own
     Called(Rc<str>),
+    /// Whether what it opens is there
+    Expanded(bool),
 }
 
 impl<'a, Message> Told<'a, Message> {
@@ -28,6 +31,15 @@ impl<'a, Message> Told<'a, Message> {
         Self {
             content,
             words: Words::Called(words),
+        }
+    }
+
+    /// `content`, a control that opens and closes something, which is
+    /// `expanded` now.
+    pub(crate) fn expanded(content: Element<'a, Message>, expanded: bool) -> Self {
+        Self {
+            content,
+            words: Words::Expanded(expanded),
         }
     }
 }
@@ -47,6 +59,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Told<'_, Message> {
         let content = self.content.as_widget();
         let mut told = content.a11y_nodes_in(layout, &tree.children, cursor);
         match &self.words {
+            Words::Expanded(expanded) => {
+                for node in told.root_mut() {
+                    node.node_mut().set_expanded(*expanded);
+                }
+            }
             Words::Called(words) => {
                 // What only holds others or shows something is no control
                 let is_control =

@@ -9,6 +9,10 @@
 //! words it was given ([`SettingsSection::part`]), and is hidden while only
 //! changed settings are shown, as it is no setting that could be changed.
 //!
+//! **A setting that belongs to another** ([`SettingsSection::inner`]) is there
+//! while that one is open. While something is asked for it is there if it is
+//! found, open or not; and the one a link went to is there.
+//!
 //! **A setting is changed** if it is not at its default, or if it has a value
 //! that the household's applications share and does not take it: that is a thing
 //! somebody did in this application, whatever the value is.
@@ -31,6 +35,8 @@ pub(super) struct Filter {
     /// While only changed settings are shown, those that were changed when that
     /// was asked for.
     pub(super) changed_only: Option<Arc<[Name]>>,
+    /// The item a link went to, which is shown whatever it belongs to.
+    pub(super) linked: Option<Name>,
 }
 
 impl Filter {
@@ -46,7 +52,9 @@ impl Filter {
             Holds::Other { found_by, .. } => found_by.iter().map(|words| &**words).collect(),
         };
         let was_changed = |then: &Arc<[Name]>| item.is_changed() || then.contains(&item.id);
-        self.changed_only.as_ref().is_none_or(was_changed)
+        let is_asked_for = self.is_taken_up() || self.linked.as_ref() == Some(&item.id);
+        (is_asked_for || item.belongs.is_shown())
+            && self.changed_only.as_ref().is_none_or(was_changed)
             && self.words.find(std::iter::once(heading).chain(says))
     }
 }

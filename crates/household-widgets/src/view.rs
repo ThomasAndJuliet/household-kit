@@ -154,6 +154,9 @@ use std::rc::Rc;
 #[path = "view_button.rs"]
 mod button;
 pub use button::{ActionButton, IconButton, IconToggle};
+#[path = "view_disclosure.rs"]
+mod disclosure;
+pub use disclosure::{Disclosure, DisclosureWords, chevron};
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,
