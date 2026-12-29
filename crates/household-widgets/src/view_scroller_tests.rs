@@ -81,7 +81,8 @@ fn what_a_scroller_scrolls_is_in_the_plan_of_its_stage() {
     holds(
         "sideways",
         sideways(block(900.0, 30.0)).named("s"),
-        Size::new(400.0, 30.0),
+        // With the room of its bar under the content
+        Size::new(400.0, 30.0 + 10.0),
         (Point::ORIGIN, Size::new(900.0, 30.0)),
     );
     holds(

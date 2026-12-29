@@ -1553,3 +1553,87 @@ fn under_any_holders_a_scrollers_content_is_planned_once_and_its_box_is_within_i
          {with_one_in_another} with one in another"
     );
 }
+
+/// A host of plain boxes whose strips have a bar 10 high, with the room round it,
+/// under what they hold.
+struct WithABar;
+
+impl Host for WithABar {
+    type Leaf = Size;
+    type Context = ();
+    type Note = ();
+    type Chrome = ();
+    const BAR: f32 = 10.0;
+
+    fn size(leaf: &Size, _: Level, _: &(), _: Offer) -> Size {
+        *leaf
+    }
+}
+
+/// A box 300 by 40 in a scroller of `way`, at least 100 long along it
+fn barred(way: Way) -> Child<'static, WithABar> {
+    let content = Child::leaf(Size::new(300.0, 40.0));
+    Child::scroller(content, way, Ranges::from(|_, _, _| 100.0))
+}
+
+/// The size of `part` and its floor of height in a room of `width` by `height`
+fn in_a_room(part: &Child<'static, WithABar>, width: f32, height: f32) -> (Size, f32) {
+    let plan = part
+        .query_at(Level::Preferred, &(), Size::new(width, height))
+        .expect("there is room for it");
+    (plan.size(), plan.minimum_height())
+}
+
+// A strip has the room of the host's bar under what it holds where it scrolls,
+// and none where it does not: its height follows from its width, as a text's
+// does. The room is in its floor too, so a holder that shares height keeps it.
+#[test]
+fn a_strip_has_room_for_the_bar_where_it_scrolls() {
+    let strip = barred(Way::Sideways);
+    assert_eq!(
+        in_a_room(&strip, 300.0, 900.0),
+        (Size::new(300.0, 40.0), 40.0)
+    );
+    assert_eq!(
+        in_a_room(&strip, 299.0, 900.0),
+        (Size::new(299.0, 50.0), 50.0)
+    );
+    assert_eq!(
+        in_a_room(&strip, 100.0, 50.0),
+        (Size::new(100.0, 50.0), 50.0)
+    );
+    let too_low = strip.query_at(Level::Preferred, &(), Size::new(100.0, 49.0));
+    assert!(too_low.is_err(), "the bar would lie over it");
+    // What it holds is not moved, nor made higher.
+    let plan = strip
+        .query_at(Level::Preferred, &(), Size::new(200.0, 900.0))
+        .expect("there is room for it");
+    let held = &plan.children()[0];
+    assert_eq!(held.position(), Point::new(0.0, 0.0));
+    assert_eq!(held.plan().size(), Size::new(300.0, 40.0));
+    // As wide as it likes, it does not scroll.
+    let measured = strip.query(Level::Preferred, &());
+    assert_eq!(measured.preferred, Size::new(300.0, 40.0));
+}
+
+// In a column, what is under it stands under the bar.
+#[test]
+fn what_is_under_a_strip_stands_under_its_bar() {
+    let under = |width| {
+        let line = Child::leaf(Size::new(80.0, 20.0));
+        let column = Child::column(vec![barred(Way::Sideways), line], 0.0);
+        let plan = column
+            .query_at(Level::Preferred, &(), Size::new(width, 900.0))
+            .expect("there is room for it");
+        plan.children()[1].position().y
+    };
+    assert_eq!((under(300.0), under(200.0)), (40.0, 50.0));
+}
+
+// A scroller down has none: its bar lies over the end of its lines, and room
+// beside them would wrap them anew.
+#[test]
+fn a_scroller_down_has_no_room_for_its_bar() {
+    let down = barred(Way::Down);
+    assert_eq!(in_a_room(&down, 900.0, 100.0).0, Size::new(300.0, 100.0));
+}

@@ -632,6 +632,8 @@ impl<'a, Message> Host for Native<'a, Message> {
     type Context = Renderer;
     type Note = Note<'a, Message>;
     type Chrome = frame::Chrome<'a, Message>;
+    /// The bar that `scroller::held` gives a strip, and the gap over it
+    const BAR: f32 = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
 
     fn size(
         leaf: &Self::Leaf,

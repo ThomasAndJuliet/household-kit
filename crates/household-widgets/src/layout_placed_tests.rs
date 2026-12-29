@@ -336,7 +336,7 @@ fn compared(seeds: std::ops::Range<u64>) -> Tally {
 // is everywhere but inside a frame's chrome. There the toolkit's
 // container places the frame's content by its own padding, and a corner
 // can be a rounding step from the plan's: 195 parts and 139 leaves' views
-// of the 658,059 parts, the farthest 0.000061 away, each beginning
+// of the 657,939 parts, the farthest 0.000061 away, each beginning
 // across, in a frame. The numbers are held, so that a change in what
 // places a part is seen here.
 #[test]
@@ -413,8 +413,8 @@ fn a_random_view_is_laid_out_where_its_plan_says() {
     assert!(tally.unbounded.0 > 1000 && tally.unbounded.1 > 1000);
     assert!(tally.no_plan > 1000 && tally.hidden > 1000);
     // Every box is the plan's size to the last bit.
-    assert_eq!((tally.parts, tally.sizes), (658_059, (658_059, 0)));
-    assert_eq!(tally.leaves, 383_117);
+    assert_eq!((tally.parts, tally.sizes), (657_939, (657_939, 0)));
+    assert_eq!(tally.leaves, 383_059);
     // The corners a rounding step off are inside a frame's chrome, across.
     assert_eq!(tally.corners_near, (195, 139));
     assert_eq!(tally.farthest, 0.000_061_035_156);

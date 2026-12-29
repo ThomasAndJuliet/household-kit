@@ -77,7 +77,9 @@ pub(super) fn held<'a, Message: 'a>(
         ),
         Way::Sideways => (
             Size::new(across, down.min(plan.size.height)),
-            Direction::Horizontal(Scrollbar::default()),
+            // Its lane is in the plan already (`Host::BAR`), so the bar is
+            // not told to make one.
+            Direction::Horizontal(crate::scroll::bar()),
         ),
     };
     let placing = Placing::of(reaches, inside, [content], rendering.faults());

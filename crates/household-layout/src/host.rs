@@ -34,6 +34,13 @@ pub trait Host {
     /// padding).
     type Chrome;
 
+    /// The room that the bar of a strip (`Way::Sideways`) takes under what
+    /// the strip holds, with the gap between the two. A strip has it where it
+    /// scrolls and not where it shows all it holds. A scroller down has none
+    /// for its bar, which lies over the end of its lines: beside them it would
+    /// wrap them anew, and make them longer than they were without it.
+    const BAR: f32 = 0.0;
+
     /// The one question the core asks: this leaf's size at this level within
     /// this offer.
     ///

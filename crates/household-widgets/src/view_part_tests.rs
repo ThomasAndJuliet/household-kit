@@ -847,7 +847,7 @@ fn a_scroller_ranges_from_its_floor() {
 }
 
 // A part scrolls sideways in less width than it needs, down to its floor,
-// and is as high as its content.
+// and is as high as its content and, where it scrolls, its bar.
 #[test]
 fn a_part_scrolls_sideways_from_its_floor() {
     let twelve = Extent::characters(12).pixels();
@@ -862,7 +862,10 @@ fn a_part_scrolls_sideways_from_its_floor() {
     let found = boxes(&strip(), 400.0);
     let shown = named(&found, "strip");
     assert_eq!(shown.width, 400.0);
-    assert!(shown.height >= 30.0, "{shown:?}");
+    let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    assert_eq!(shown.height, 30.0 + bar);
+    let whole = named(&boxes(&strip(), 600.0), "strip");
+    assert_eq!(whole.height, 30.0);
     assert_eq!(named(&boxes(&strip(), twelve), "strip").width, twelve);
     assert!(boxes(&strip(), twelve - 1.0).is_empty());
 }

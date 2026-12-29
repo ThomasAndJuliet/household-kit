@@ -1297,7 +1297,8 @@ pub fn scroller<'a, Message: 'a>(
 /// left, from its floor up, and `part` scrolls sideways in it. Its floor is
 /// two ems unless the view says ([`Scroller::ranges_from`]).
 ///
-/// It is as high as `part`. Where `part` takes the height it is given (a
+/// It is as high as `part`, and higher by the room of its bar where it
+/// scrolls: the bar never lies over what is in it. Where `part` takes the height it is given (a
 /// [`scroller`] in it, a strip of columns that each scroll down), the strip
 /// takes it too, as a [`frame`] round `part` would
 /// ([`Words::takes_height`]).

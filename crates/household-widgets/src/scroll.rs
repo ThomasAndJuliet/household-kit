@@ -12,16 +12,18 @@ use cosmic::{Element, Renderer, Theme, widget};
 pub(crate) const SCROLLBAR_WIDTH: f32 = 8.0;
 pub(crate) const SCROLLBAR_GAP: f32 = 2.0;
 
+/// The bar of what scrolls sideways, which has its own lane under the content
+pub(crate) fn bar() -> Scrollbar {
+    Scrollbar::new()
+        .width(SCROLLBAR_WIDTH)
+        .scroller_width(SCROLLBAR_WIDTH)
+}
+
 /// A horizontal viewport with an embedded scrollbar below its content.
 /// The outer height includes the shared scrollbar lane, even without overflow.
 pub fn horizontal_scroll<'a, Message: 'a>(content: Element<'a, Message>) -> Element<'a, Message> {
     let content = widget::scrollable(content)
-        .direction(Direction::Horizontal(
-            Scrollbar::new()
-                .width(SCROLLBAR_WIDTH)
-                .scroller_width(SCROLLBAR_WIDTH)
-                .spacing(SCROLLBAR_GAP),
-        ))
+        .direction(Direction::Horizontal(bar().spacing(SCROLLBAR_GAP)))
         .width(Length::Fill)
         .height(Length::Shrink)
         .into();

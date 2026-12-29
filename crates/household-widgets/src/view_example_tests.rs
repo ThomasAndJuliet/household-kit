@@ -500,9 +500,9 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
         |width: f32, height: f32| view.shown(&renderer, Size::new(width, height)).scrolled();
     assert!(!scrolled(least, 800.0));
     assert!(scrolled(least - 1.0, 800.0));
-    // The specification draws the fourth stage at 360 by 312, and that
-    // room chooses it.
-    assert_eq!(stage_in(360.0, 312.0), Some(3));
+    // The specification draws the fourth stage at 360 by 312, with no bar under
+    // the entries: with one it is chosen from the bar's height more.
+    assert_eq!(stage_in(360.0, 322.0), Some(3));
     // In the lowest one, 180, nothing but the last stage fits: the whole
     // page in one scroller, as narrow as the others.
     for width in [360.0, least] {
@@ -519,8 +519,10 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
     let header = Kind::Header.least_height().expect("a header has one");
     let above = header + gap + crate::spacing::control_height() + gap;
     let entry = crate::spacing::toggle_height();
-    let on_one_line = above + entry + between + floor;
-    let wrapped = on_one_line + Kind::RowList.gap() + entry;
+    // On one line that scrolls sideways they have a bar under them.
+    let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    let on_one_line = above + entry + bar + between + floor;
+    let wrapped = above + entry + Kind::RowList.gap() + entry + between + floor;
     // They are wrapped while the cards keep their floor under them.
     assert_eq!(stage_in(700.0, wrapped), Some(2));
     // A pixel lower they go on one line that scrolls sideways.
@@ -539,7 +541,7 @@ fn the_cards_under_the_entries_have_what_the_page_leaves() {
     let app = app();
     let page = Kind::Page.inset();
     assert_eq!(360.0 - page.left - page.right, 312.0);
-    for (height, stage) in [(800.0, 2), (312.0, 3), (180.0, 4)] {
+    for (height, stage) in [(800.0, 2), (322.0, 3), (180.0, 4)] {
         let shown = app.settings().shown(&renderer(), Size::new(360.0, height));
         assert_eq!(shown.stage(), Some(stage));
         let column = "settings-view/settings/cards/columns/column-1";
@@ -795,6 +797,21 @@ fn the_page_against_its_frame(stage: usize) {
     report(frame, &app.stand_ins(stage), &spec::compare(&shown, frame));
 }
 
+/// `frame`, with room for the bar of the last strip in it, `strip`: the
+/// specification draws what scrolls sideways without one, and the kit gives it
+/// room under what it scrolls.
+fn with_a_bar(frame: &spec::Frame, strip: &str) -> spec::Frame {
+    let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    let mut frame = frame.clone();
+    frame.room.height += bar;
+    for part in &mut frame.parts {
+        if [Some(strip), frame.path.as_deref()].contains(&Some(&part.path)) {
+            part.bounds.height += bar;
+        }
+    }
+    frame
+}
+
 /// The setting row against the frame that draws its `stage` (from 1) in
 /// `place`. The row has the words that frame draws in its label, and the
 /// control the first stage draws in that place, as a stand-in: the row is
@@ -821,6 +838,8 @@ fn the_row_against_its_frame(stage: usize, place: &str) {
         .expect("the row's frame")
     };
     let (first, frame) = (of(1), of(stage));
+    let barred = with_a_bar(frame, "setting-row/control");
+    let frame = if stage == 3 { &barred } else { frame };
     let drawn = |path: &str| first.part(path).expect("the part is drawn").bounds;
     let control = drawn("setting-row/control");
     let label = label(frame, "setting-row/label");
@@ -1035,6 +1054,8 @@ fn the_row_with_a_preview_against_its_frame(stage: usize) {
     let page = settings_page();
     let frames = preview_frames(&page);
     let (first, frame) = (frames[0], frames[stage - 1]);
+    let barred = with_a_bar(frame, "setting-row/preview");
+    let frame = if stage == 4 { &barred } else { frame };
     let sample = first
         .part("setting-row/preview")
         .expect("the sample is drawn")
@@ -1088,8 +1109,8 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
         (1100.0, 860.0, 1, false),
         (700.0, 800.0, 2, false),
         (500.0, 800.0, 2, false),
-        (700.0, 270.0, 3, false),
-        (360.0, 312.0, 3, false),
+        (700.0, 280.0, 3, false),
+        (360.0, 322.0, 3, false),
         (700.0, 240.0, 4, false),
         (360.0, 180.0, 4, false),
         (280.0, 180.0, 4, true),
@@ -1137,14 +1158,13 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     // switches of the settings, the page's own, the search box and the 10
     // entries. One thing that can be typed in, the search box. And 61 texts.
     assert_eq!(tally.native, [23 * 18, 18, 61 * 18, 0]);
-    // At 693 points nothing answers the pointer, and two are on a
-    // scrollbar; the six after those are not compared, as the page was
-    // scrolled by the press. At 343 the pointer is over a leaf, which
+    // At 685 points nothing answers the pointer, and two are on a
+    // scrollbar. At 357 the pointer is over a leaf, which
     // answers as the leaf's own view answers laid out by itself, at the same
     // place in its box: the shape it gives the pointer, and what a click
-    // sends. The clicks that fell on a switch or an entry sent 122 messages
+    // sends. The clicks that fell on a switch or an entry sent 128 messages
     // between them, so an event does reach a leaf through the page.
-    assert_eq!((tally.pointed, tally.sent), ([0, 693, 2, 343, 6, 0], 122));
+    assert_eq!((tally.pointed, tally.sent), ([0, 685, 2, 357, 0, 0], 128));
     // The wheel is turned over the middle of each of the 23 scrollers:
     // 11 were scrolled and moved back, each alone, and 12 were at
     // their start and nothing moved. No scroller of the page is inside

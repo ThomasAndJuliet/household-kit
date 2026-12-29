@@ -199,6 +199,27 @@ fn the_button_is_the_first_thing_to_go() {
     }
 }
 
+// The strip that the control and the chain scroll in has the room of its bar
+// under them where it scrolls, and is no higher where they fit. They have their
+// names in it, directly under the row.
+#[test]
+fn a_strip_that_does_not_scroll_has_no_room_for_a_bar() {
+    let under = |wide| {
+        let words = shared_words();
+        let row = SettingRow::new("Margin of the sheet", block(140.0, 32.0));
+        let row = row.shared(false, Sent::Follows(true), &words);
+        let boxes = boxes(&card(vec![("margin", row)]), wide);
+        let part = |name: &str| named(&boxes, &format!("sheets/card/margin/{name}"));
+        let (row, control) = (named(&boxes, "sheets/card/margin"), part("control"));
+        assert_eq!(part("chain").x - control.x, 140.0 + 24.0);
+        assert!(control.y > part("label").y);
+        row.y + row.height - control.y - control.height
+    };
+    let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    // They need 190 beside the row's inset of 48
+    assert_eq!((under(260.0), under(220.0)), (8.0, 8.0 + bar));
+}
+
 // The controls of a card stand in one line at the right, with a chain and
 // without, whichever way the chain is turned. The filter hides the two shared
 // rows here, and the others stand where they stood. A card with no shared

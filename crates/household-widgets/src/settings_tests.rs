@@ -221,7 +221,10 @@ fn a_row_with_a_preview_has_four_stages_in_a_card_and_in_a_panel() {
         assert_eq!(control.y, label.y + label.height + gap, "{place:?}");
         assert_eq!((preview.x, preview.width), (inset.left, 179.0), "{place:?}");
         assert_eq!(preview.y, control.y + control.height + gap, "{place:?}");
-        assert_eq!(preview.height, 106.0, "{place:?}");
+        // It has the room of its bar under the preview: it scrolls.
+        let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+        assert_eq!(preview.height, 106.0 + bar, "{place:?}");
+        assert_eq!(control.height, 26.0, "{place:?}");
     }
 }
 
