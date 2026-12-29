@@ -45,18 +45,40 @@
 //! open dropdown, because it is matched by its name among the card's
 //! items and not by its place. That is true of every item, a row or not.
 //!
-//! **Not here yet.** The row's other parts (the mark of a changed setting,
-//! the link to the household's shared value, the row's menu),
+//! **What a row says beside its setting.** A setting that is not at its
+//! default has a dot after its title, and a row has a menu: the
+//! application's items for the setting, and "Reset to default"
+//! ([`SettingRow::changed`], [`SettingRow::menu`]).
+//!
+//! **Not here yet.** The link to the household's shared value,
 //! what a filter reads of an item, a section's icon for the navigation,
 //! and the page with its header, its filter and its navigation.
 
 use crate::spacing::Kind;
 use crate::view::{
-    IntoPart, Label, Leaf, Level, Name, Part, TextStyle, Value, Width, column, frame, line,
-    own_root, row, sideways,
+    Extent, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name, Part, TextStyle, Value, Width,
+    column, frame, line, measures, own_root, row, sideways,
 };
-use cosmic::Element;
+use cosmic::widget::icon;
+use cosmic::{Element, widget};
 use std::borrow::Cow;
+
+/// How large the dot of a changed setting is, as the specification draws it
+/// (`setting-row/label/changed`).
+const DOT: f32 = 6.0;
+
+/// What a row says of a setting that can be reset, in the application's
+/// language ([`SettingRow::changed`]).
+#[derive(Clone, Debug)]
+pub struct ResetWords {
+    /// The menu's item: "Reset to default"
+    pub reset: String,
+    /// Why there is nothing to reset: "This setting is already at its
+    /// default"
+    pub at_default: String,
+    /// The tip of the dot: "Changed from its default"
+    pub changed: String,
+}
 
 /// Where a setting's row is: what holds it. The specification draws the
 /// row in each place and tells them apart by the property of this name
@@ -137,26 +159,86 @@ impl Place {
 /// A row is not a part by itself: a section makes it one
 /// ([`SettingsSection::rows`]), in the card's row kind and under the
 /// setting's name.
+///
+/// **It has one menu**, where it was told [`menu`](Self::menu) or
+/// [`changed`](Self::changed): the application's items, and after them, as a
+/// group of their own, the row's. A row that was told neither has none.
+///
+/// ```
+/// use household_widgets::settings::{ResetWords, SettingRow};
+/// use household_widgets::view::{Menu, MenuItem, Part};
+///
+/// #[derive(Clone)]
+/// enum Message {
+///     CopyName,
+///     ResetTheme,
+/// }
+///
+/// fn theme<'a>(
+///     control: Part<'a, Message>,
+///     is_default: bool,
+///     words: &ResetWords,
+/// ) -> SettingRow<'a, Message> {
+///     SettingRow::new("Theme", control)
+///         .menu(Menu::new().item(MenuItem::new("Copy its name", Message::CopyName)))
+///         .changed(!is_default, Message::ResetTheme, words)
+/// }
+/// ```
 pub struct SettingRow<'a, Message> {
-    label: Label<'a>,
+    title: Cow<'a, str>,
+    description: Cow<'a, str>,
     control: Part<'a, Message>,
     preview: Option<Part<'a, Message>>,
+    /// The application's items for the setting
+    menu: Menu<Message>,
+    reset: Option<Reset<Message>>,
+    /// How the row is given its menu, where it was told that it has one. A
+    /// menu's messages outlive the view and a row's need not, so the words
+    /// that ask it of them say this ([`SettingRow::menu`]).
+    attach: Option<Attach<'a, Message>>,
+}
+
+/// A part, given a menu ([`IntoPart::menu`])
+type Attach<'a, Message> = fn(Part<'a, Message>, Menu<Message>) -> Part<'a, Message>;
+
+/// What a row knows of a setting that can be reset
+struct Reset<Message> {
+    /// Whether the setting is not at its default
+    changed: bool,
+    message: Message,
+    words: ResetWords,
+}
+
+impl<Message> Reset<Message> {
+    /// The row's own item. It is there always, and says why where it cannot
+    /// be chosen.
+    fn item(self) -> MenuItem<Message> {
+        MenuItem {
+            icon: Some(icon::from_name("edit-undo-symbolic").handle()),
+            disabled_reason: (!self.changed).then_some(self.words.at_default),
+            ..MenuItem::new(self.words.reset, self.message)
+        }
+    }
 }
 
 impl<'a, Message: 'a> SettingRow<'a, Message> {
     /// The row of a setting called `title`, changed by `control`.
     pub fn new(title: impl Into<Cow<'a, str>>, control: impl Into<Part<'a, Message>>) -> Self {
         Self {
-            label: Label::new(title),
+            title: title.into(),
+            description: Cow::default(),
             control: control.into(),
             preview: None,
+            menu: Menu::new(),
+            reset: None,
+            attach: None,
         }
     }
 
     /// With `description` under the title, in the Caption style. An empty
     /// description is none.
     pub fn description(mut self, description: impl Into<Cow<'a, str>>) -> Self {
-        self.label = self.label.description(description);
+        self.description = description.into();
         self
     }
 
@@ -169,6 +251,73 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
     pub fn preview(mut self, preview: impl Into<Part<'a, Message>>) -> Self {
         self.preview = Some(preview.into());
         self
+    }
+
+    /// With `menu` as the application's items for this setting, in the
+    /// row's one menu (the type's documentation).
+    pub fn menu(mut self, menu: Menu<Message>) -> Self
+    where
+        Message: 'static,
+    {
+        self.menu = menu;
+        self.attach = Some(IntoPart::menu);
+        self
+    }
+
+    /// Of a setting that has a default: `changed` says that it is not at it
+    /// now, and `reset` puts it back.
+    ///
+    /// A changed setting has a dot after its title, which says so in its tip,
+    /// and "Reset to default" in the row's menu sends `reset`. At its default
+    /// the dot is not drawn and the item cannot be chosen, and says why. The
+    /// dot's room is kept either way, so a change never wraps the title anew:
+    /// so a setting with a default is told this word always, whatever its
+    /// value is.
+    pub fn changed(mut self, changed: bool, reset: Message, words: &ResetWords) -> Self
+    where
+        Message: 'static,
+    {
+        self.attach = Some(IntoPart::menu);
+        self.reset = Some(Reset {
+            changed,
+            message: reset,
+            words: words.clone(),
+        });
+        self
+    }
+
+    /// The row's label: its title and, under it, its description. The label
+    /// of a setting that can be reset has the dot's room after the title, and
+    /// the dot is a part of its own there (`label/changed`), as it has a tip.
+    fn label(
+        title: Cow<'a, str>,
+        description: Cow<'a, str>,
+        reset: Option<&Reset<Message>>,
+        kind: Kind,
+    ) -> Part<'a, Message> {
+        let Some(reset) = reset else {
+            return Label::new(title).description(description).named("label");
+        };
+        let dot = Dot {
+            shown: reset.changed,
+        };
+        let dot = dot
+            .tooltip(reset.changed.then(|| reset.words.changed.clone()))
+            .named("changed");
+        // The title is as wide as its words, so that the dot is beside them,
+        // and gives way as far as the label does: the label has the floor.
+        let title = Label::new(title).fixed().shrinks_to(Extent::characters(1));
+        let mut lines = vec![line(kind, [title, dot])];
+        if !description.is_empty() {
+            lines.push(Description { text: description }.into_part());
+        }
+        // The gap is the one between a label's two texts, `Label`'s own. The
+        // frame, of the same kind, adds no room: it takes the width the row
+        // gives the label, as one text does, where the words are narrower.
+        frame(Kind::RowList, column(Kind::RowList, lines))
+            .shrinks_to(measures::LABEL)
+            .grows()
+            .named("label")
     }
 
     /// The row as a part, in `place`, where its holder is: its stages,
@@ -196,7 +345,14 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
         let kind = place.kind();
         // The label says how it shares width itself, as every text that
         // wraps does (`Width::wrapping_text`): the row adds no word.
-        let label = self.label.named("label");
+        let label = Self::label(self.title, self.description, self.reset.as_ref(), kind);
+        // The application's items, then the row's own as a group after them
+        let own = self.reset.map(|reset| Menu::new().item(reset.item()));
+        let menu = match own {
+            Some(own) if self.menu.is_empty() => own,
+            Some(own) => self.menu.append(own),
+            None => self.menu,
+        };
         // The preview keeps its own width, whatever part it is: a text
         // that wraps would else be widened and squeezed with the label.
         let (control, preview) = (self.control, self.preview.map(IntoPart::fixed));
@@ -222,7 +378,56 @@ impl<'a, Message: 'a> SettingRow<'a, Message> {
                 preview.map(|preview| sideways(preview).named("preview")),
             ]),
         );
-        own_root(of([Some(beside), under, Some(stacked)]), last)
+        let row = own_root(of([Some(beside), under, Some(stacked)]), last);
+        match self.attach {
+            Some(attach) => attach(row, menu),
+            None => row,
+        }
+    }
+}
+
+/// The dot after the title of a changed setting. Where it is not shown it has
+/// its room still.
+#[derive(Clone, Debug, Value)]
+struct Dot {
+    shown: bool,
+}
+
+impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        let room = widget::space().width(DOT).height(DOT);
+        if !self.shown {
+            return room.into();
+        }
+        // The accent, as every dot is that marks something of the person's
+        let look = |theme: &cosmic::Theme| widget::container::Style {
+            background: Some(cosmic::iced::Color::from(theme.cosmic().accent_color()).into()),
+            border: cosmic::iced::Border {
+                radius: (DOT / 2.0).into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        widget::container(room)
+            .class(cosmic::theme::Container::custom(look))
+            .into()
+    }
+}
+
+/// The description in a label that has a dot, in the style of one that has
+/// none ([`Label`])
+#[derive(Clone, Debug, Value)]
+struct Description<'a> {
+    text: Cow<'a, str>,
+}
+
+impl<'a, Message: 'a> Leaf<'a, Message> for Description<'a> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        TextStyle::Caption.text(self.text.clone()).into()
+    }
+
+    fn width(&self) -> Width {
+        Width::wrapping_text()
     }
 }
 
@@ -335,4 +540,4 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Heading<'a> {
 
 #[cfg(test)]
 #[path = "settings_tests.rs"]
-mod tests;
+pub(crate) mod tests;

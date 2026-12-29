@@ -1121,6 +1121,33 @@ fn the_row_against_its_frame(stage: usize, place: &str) {
     );
 }
 
+/// The row of a changed setting against the frame that draws its `stage`
+/// (from 1): the dot after the title, and what is round it.
+fn the_changed_row_against_its_frame(stage: usize, room: Size) {
+    let page = settings_page();
+    let number = stage.to_string();
+    let with = [("Stage", &*number), ("Place", "Card"), ("State", "Changed")];
+    let frame = page.frame(Some("setting-row"), room, &with);
+    let frame = frame.expect("the row's frame");
+    let control = frame
+        .part("setting-row/control")
+        .expect("it is drawn")
+        .bounds;
+    let words = crate::settings::tests::reset_words();
+    let label = label(frame, "setting-row/label");
+    let row = SettingRow::new(label.title, block(control.width, control.height))
+        .description(label.description.expect("it is drawn"))
+        .changed(true, Message::Set(0, false), &words);
+    let view: View<'_, Message> = stages(
+        Vec::<Part<'_, Message>>::new(),
+        row.in_place(crate::settings::Place::Card)
+            .named("setting-row"),
+    );
+    let shown = view.shown(&renderer(), frame.room);
+    let stand_in = ["setting-row/control".to_owned()];
+    report(frame, &stand_in, &spec::compare(&shown, frame));
+}
+
 /// The four frames the specification draws of a setting row with a
 /// preview in a card (`State=Preview`), in the order of their stages.
 fn preview_frames(page: &spec::Page) -> [&spec::Frame; 4] {
@@ -1331,6 +1358,16 @@ fn the_setting_row_in_a_card_is_as_its_second_stage_is_drawn() {
 #[test]
 fn the_setting_row_in_a_card_is_as_its_last_stage_is_drawn() {
     the_row_against_its_frame(3, "Card");
+}
+
+#[test]
+fn a_changed_settings_row_is_as_its_first_stage_is_drawn() {
+    the_changed_row_against_its_frame(1, Size::new(520.0, 76.0));
+}
+
+#[test]
+fn a_changed_settings_row_is_as_its_second_stage_is_drawn() {
+    the_changed_row_against_its_frame(2, Size::new(340.0, 92.0));
 }
 
 #[test]

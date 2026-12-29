@@ -5,9 +5,12 @@
 //! and items. Every box is read by name from what a view showed.
 
 use super::*;
+use crate::test_renderer::renderer;
 use crate::view::part_tests::{block, boxes_in, named};
-use crate::view::{Made, Stage, measures, stages};
-use cosmic::iced::{Rectangle, Size};
+use crate::view::{Made, Stage, View, stages};
+use crate::window::fixture::Mounted;
+use cosmic::iced::{Point, Rectangle, Size, mouse};
+use std::time::Instant;
 
 /// The two places a row is in: a card, and a panel.
 const PLACES: [Place; 2] = [Place::Card, Place::Panel];
@@ -571,5 +574,197 @@ fn a_frame_that_grows_has_the_width_it_is_given() {
         assert_eq!((framed.x, framed.width), (0.0, 400.0), "{kind:?}");
         let inside = named(&found, "holder/frame/inside");
         assert_eq!((inside.x, inside.width), (inset.left, 100.0), "{kind:?}");
+    }
+}
+
+/// The words of a setting that can be reset
+pub(crate) fn reset_words() -> ResetWords {
+    ResetWords {
+        reset: "Reset to default".into(),
+        at_default: "This setting is already at its default".into(),
+        changed: "Changed from its default".into(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sent {
+    Copied,
+    Reset,
+}
+
+/// What a row is told of its menu
+#[derive(Clone, Copy, Debug, Default)]
+struct Told {
+    /// It has an item of the application's
+    item: bool,
+    /// Whether the setting is changed, where it can be reset
+    changed: Option<bool>,
+}
+
+/// A section of one row, `sheets/card/margin`, told `told`
+fn section_told(told: Told) -> View<'static, Sent> {
+    let row = SettingRow::new("Margin", block(100.0, 26.0)).description("Beside each sheet.");
+    let row = match told.item {
+        true => row.menu(Menu::new().item(MenuItem::new("Copy its name", Sent::Copied))),
+        false => row,
+    };
+    let row = match told.changed {
+        Some(changed) => row.changed(changed, Sent::Reset, &reset_words()),
+        None => row,
+    };
+    let section = SettingsSection::new("sheets", "Sheets").rows([("margin", row)]);
+    stages(Vec::<Part<'static, Sent>>::new(), Part::from(section))
+}
+
+const WINDOW: Size = Size::new(500.0, 300.0);
+const LEFT: mouse::Button = mouse::Button::Left;
+const RIGHT: mouse::Button = mouse::Button::Right;
+
+/// That section in a window, and the box of the part of the row at `path`
+fn in_a_window(told: Told, path: &str) -> (Mounted, Rectangle) {
+    let boxes = section_told(told).shown(&renderer(), WINDOW).boxes();
+    let part = named(&boxes, &format!("sheets/card/margin{path}"));
+    let mut window = Mounted::new(WINDOW);
+    window.frame(&move || section_told(told).into(), Instant::now());
+    (window, part)
+}
+
+// A change of a setting moves nothing: at every width a changed row and the
+// same row at its default have the same boxes, the dot's room among them. The
+// title here wraps in the narrow ones. And beside a row that was told nothing
+// of a default the label and the control are where they were, with a
+// description or without.
+#[test]
+fn a_change_of_a_setting_moves_nothing_in_its_row() {
+    for description in ["", "How wide the text of a sheet is, from edge to edge."] {
+        let row = |changed: Option<bool>| -> View<'static, ()> {
+            let title = "The width of the reading column";
+            let row = SettingRow::new(title, block(100.0, 26.0)).description(description);
+            let row = match changed {
+                Some(changed) => row.changed(changed, (), &reset_words()),
+                None => row,
+            };
+            let row = row.in_place(Place::Card).named("row");
+            stages(Vec::<Part<'static, ()>>::new(), row)
+        };
+        for width in (210..700).step_by(7).map(|width| width as f32) {
+            let room = Size::new(width, 2000.0);
+            let at = |changed| row(changed).shown(&renderer(), room).boxes();
+            let (changed, default) = (at(Some(true)), at(Some(false)));
+            assert_eq!(changed, default, "{width}");
+            let label = named(&changed, "row/label");
+            let dot = named(&changed, "row/label/changed");
+            assert_eq!(dot.size(), Size::new(6.0, 6.0), "{width}");
+            assert!(dot.x + dot.width <= label.x + label.width, "{width}");
+            let untold = at(None);
+            let there = |boxes, path| {
+                let part: Rectangle = named(boxes, path);
+                (part.x, part.width)
+            };
+            for path in ["row/label", "row/control"] {
+                assert_eq!(
+                    there(&changed, path),
+                    there(&untold, path),
+                    "{width} {path}"
+                );
+            }
+        }
+    }
+}
+
+// The row has one menu: the application's items, then "Reset to default" as a
+// group after them. It opens from anywhere in the row, and choosing sends.
+#[test]
+fn a_rows_menu_has_the_applications_items_and_then_reset() {
+    let told = Told {
+        item: true,
+        changed: Some(true),
+    };
+    let view = move || section_told(told).into();
+    let (mut window, row) = in_a_window(told, "");
+    let at = Point::new(row.x + 5.0, row.y + 5.0);
+    window.press(&view, at, RIGHT);
+    let box_of = |window: &Mounted, word| window.menu_row(word).expect("the row is there");
+    let copy = box_of(&window, "Copy its name");
+    let reset = box_of(&window, "Reset to default");
+    assert!(reset.y > copy.y + copy.height, "a line is between them");
+    let sent = window.press(&view, reset.center(), LEFT);
+    assert_eq!(sent, [Sent::Reset]);
+    window.press(&view, at, RIGHT);
+    assert_eq!(window.press(&view, copy.center(), LEFT), [Sent::Copied]);
+}
+
+// At its default there is nothing to reset: the item is there, sends nothing
+// and says why, whether the application has items of its own or not.
+#[test]
+fn reset_is_there_and_says_why_where_a_setting_is_at_its_default() {
+    for item in [false, true] {
+        let told = Told {
+            item,
+            changed: Some(false),
+        };
+        let view = move || section_told(told).into();
+        let (mut window, row) = in_a_window(told, "");
+        window.press(&view, Point::new(row.x + 5.0, row.y + 5.0), RIGHT);
+        let reset = window.menu_row("Reset to default").expect("it is there");
+        assert_eq!(window.menu_row("Copy its name").is_some(), item);
+        assert_eq!(window.press(&view, reset.center(), LEFT), []);
+        window.wait(&view);
+        window.frame(&view, Instant::now());
+        let informed = window.informing().expect("it says why");
+        assert!(informed.intersects(&reset), "{informed:?} {reset:?}");
+    }
+}
+
+// A row that was told neither word has no menu, and one whose menu has nothing
+// in it opens nothing.
+#[test]
+fn a_row_told_neither_word_has_no_menu() {
+    for (told, opens) in [
+        (Told::default(), false),
+        (
+            Told {
+                item: true,
+                changed: None,
+            },
+            true,
+        ),
+        (
+            Told {
+                item: false,
+                changed: Some(true),
+            },
+            true,
+        ),
+    ] {
+        let view = move || section_told(told).into();
+        let (mut window, row) = in_a_window(told, "");
+        window.press(&view, row.center(), RIGHT);
+        assert_eq!(window.open_menu().is_some(), opens, "{told:?}");
+        assert_eq!(window.menu_mistakes(), []);
+    }
+}
+
+// The dot is drawn in the accent where the setting is changed, and says so
+// under the pointer. At the default its room is empty and says nothing.
+#[test]
+fn the_dot_is_drawn_and_has_its_tip_while_the_setting_is_changed() {
+    let accent = cosmic::Theme::light().cosmic().accent_color();
+    let accent = [accent.red, accent.green, accent.blue].map(|part| (part * 255.0).round() as u8);
+    for changed in [true, false] {
+        let told = Told {
+            item: false,
+            changed: Some(changed),
+        };
+        let view = move || section_told(told).into();
+        let (mut window, dot) = in_a_window(told, "/label/changed");
+        let pixels = window.drawn(&view);
+        let at = dot.center().y as usize * WINDOW.width as usize + dot.center().x as usize;
+        let pixel = pixels.chunks(4).nth(at).expect("it is in the window");
+        assert_eq!(pixel[..3] == accent, changed, "{pixel:?} {accent:?}");
+        window.point(&view, dot.center());
+        window.wait(&view);
+        window.frame(&view, Instant::now());
+        assert_eq!(window.informing().is_some(), changed);
     }
 }
