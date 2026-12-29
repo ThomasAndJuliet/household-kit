@@ -116,70 +116,73 @@ fn changed(before: &Picture, after: &Picture, size: Size<u32>) -> Vec<(u32, u32)
 
 // What is drawn: the letters where they were, and behind the found ones the
 // accent, a full line high. Off the marks no pixel is another, and a pixel
-// that is the text's own colour is that colour still.
+// that is the text's own colour is that colour still. In both themes.
 #[test]
 fn a_mark_is_behind_the_letters_and_a_line_high() {
     let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
-    let theme = cosmic::Theme::light();
-    let (ground, ink) = (Color::WHITE, Color::BLACK);
-    let size = Size::new(400, 60);
-    let picture = |label: Label<'static>| {
-        let part = label.named("label");
-        drawn(&part, &theme, size, ground, (ink, ink))
-    };
-    let label = Label::new("Harbour lights").description("By the harbour");
-    let plain = picture(label.clone());
-    let marked = picture(label.marking(&SearchWords::typed("harbour")));
-    let mut accent: Color = theme.cosmic().accent_color().into();
-    accent.a = 0.32;
-    let mark = bytes(crate::kept::flat(accent.into(), ground));
+    for (theme, ground, ink) in [
+        (cosmic::Theme::light(), Color::WHITE, Color::BLACK),
+        (cosmic::Theme::dark(), Color::BLACK, Color::WHITE),
+    ] {
+        let size = Size::new(400, 60);
+        let picture = |label: Label<'static>| {
+            let part = label.named("label");
+            drawn(&part, &theme, size, ground, (ink, ink))
+        };
+        let label = Label::new("Harbour lights").description("By the harbour");
+        let plain = picture(label.clone());
+        let marked = picture(label.marking(&SearchWords::typed("harbour")));
+        let mut accent: Color = theme.cosmic().accent_color().into();
+        accent.a = 0.32;
+        let mark = bytes(crate::kept::flat(accent.into(), ground));
 
-    // The first text's word is at the start of a line of 20; the second's is
-    // after "By the ", in a line of 18 that starts 4 lower.
-    let title = Rectangle {
-        x: 0.0,
-        y: 0.0,
-        width: TextStyle::Interface.width_of("Harbour"),
-        height: 20.0,
-    };
-    let about = Rectangle {
-        x: TextStyle::Caption.width_of("By the "),
-        y: 24.0,
-        width: TextStyle::Caption.width_of("harbour"),
-        height: 18.0,
-    };
-    for (x, y) in changed(&plain, &marked, size) {
-        let at = Rectangle::new(
-            cosmic::iced::Point::new(x as f32, y as f32),
-            Size::new(1.0, 1.0),
-        );
-        let near = |place: Rectangle| at.intersection(&place.expand(1.0)).is_some();
-        assert!(near(title) || near(about), "{x},{y} is off both marks");
-    }
-    for place in [title, about] {
-        // The first and the last row of the line, above and below the
-        // letters, from side to side
-        for y in [place.y, place.y + place.height - 1.0] {
-            for x in [place.x + 1.0, place.center_x(), place.x + place.width - 2.0] {
-                let (x, y) = (x as u32, y as u32);
-                assert!(
-                    same(marked.at(x, y), mark),
-                    "{x},{y}: {:?} and not {mark:?}",
-                    marked.at(x, y)
-                );
+        // The first text's word is at the start of a line of 20; the second's is
+        // after "By the ", in a line of 18 that starts 4 lower.
+        let title = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: TextStyle::Interface.width_of("Harbour"),
+            height: 20.0,
+        };
+        let about = Rectangle {
+            x: TextStyle::Caption.width_of("By the "),
+            y: 24.0,
+            width: TextStyle::Caption.width_of("harbour"),
+            height: 18.0,
+        };
+        for (x, y) in changed(&plain, &marked, size) {
+            let at = Rectangle::new(
+                cosmic::iced::Point::new(x as f32, y as f32),
+                Size::new(1.0, 1.0),
+            );
+            let near = |place: Rectangle| at.intersection(&place.expand(1.0)).is_some();
+            assert!(near(title) || near(about), "{x},{y} is off both marks");
+        }
+        for place in [title, about] {
+            // The first and the last row of the line, above and below the
+            // letters, from side to side
+            for y in [place.y, place.y + place.height - 1.0] {
+                for x in [place.x + 1.0, place.center_x(), place.x + place.width - 2.0] {
+                    let (x, y) = (x as u32, y as u32);
+                    assert!(
+                        same(marked.at(x, y), mark),
+                        "{x},{y}: {:?} and not {mark:?}",
+                        marked.at(x, y)
+                    );
+                }
             }
         }
-    }
-    let mut letters = 0;
-    for y in 0..size.height {
-        for x in 0..size.width {
-            if plain.at(x, y) == bytes(ink) {
-                letters += 1;
-                assert_eq!(marked.at(x, y), bytes(ink), "{x},{y}");
+        let mut letters = 0;
+        for y in 0..size.height {
+            for x in 0..size.width {
+                if plain.at(x, y) == bytes(ink) {
+                    letters += 1;
+                    assert_eq!(marked.at(x, y), bytes(ink), "{x},{y}");
+                }
             }
         }
+        assert!(letters > 20, "{letters}");
     }
-    assert!(letters > 20, "{letters}");
 }
 
 // A word found on the second of the lines written in a text is marked there,

@@ -246,30 +246,32 @@ fn words_that_are_cut_are_said_whole_in_the_tip() {
 }
 
 // Going from one place to the next repaints the two entries and moves
-// nothing: outside their boxes no pixel changes.
+// nothing: outside their boxes no pixel changes. In both themes.
 #[test]
 fn the_current_entry_has_a_wash_over_its_whole_box() {
     let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
-    let mut window = Mounted::new(ROOM);
-    let first = window.drawn(&list(1));
-    let second = window.drawn(&list(2));
-    let changed: Vec<Point> = (first.chunks(4).zip(second.chunks(4)).enumerate())
-        .filter(|(_, (was, is))| was != is)
-        .map(|(at, _)| {
-            let wide = ROOM.width as usize;
-            Point::new((at % wide) as f32 + 0.5, (at / wide) as f32 + 0.5)
-        })
-        .collect();
-    let (one, two) = (entry_box(0), entry_box(1));
-    assert!(
-        changed
-            .iter()
-            .all(|at| one.contains(*at) || two.contains(*at))
-    );
-    for entry in [one, two] {
-        let middle = entry.center_y() + 0.5;
-        for x in [0.5, entry.width - 0.5] {
-            assert!(changed.contains(&Point::new(x, middle)), "{entry:?} at {x}");
+    for theme in [cosmic::Theme::light(), cosmic::Theme::dark()] {
+        let mut window = Mounted::new(ROOM).under(theme);
+        let first = window.drawn(&list(1));
+        let second = window.drawn(&list(2));
+        let changed: Vec<Point> = (first.chunks(4).zip(second.chunks(4)).enumerate())
+            .filter(|(_, (was, is))| was != is)
+            .map(|(at, _)| {
+                let wide = ROOM.width as usize;
+                Point::new((at % wide) as f32 + 0.5, (at / wide) as f32 + 0.5)
+            })
+            .collect();
+        let (one, two) = (entry_box(0), entry_box(1));
+        assert!(
+            changed
+                .iter()
+                .all(|at| one.contains(*at) || two.contains(*at))
+        );
+        for entry in [one, two] {
+            let middle = entry.center_y() + 0.5;
+            for x in [0.5, entry.width - 0.5] {
+                assert!(changed.contains(&Point::new(x, middle)), "{entry:?} at {x}");
+            }
         }
     }
 }

@@ -3,6 +3,7 @@
 //! The search box as a part of a view (`view_search_box.rs`): its size, and
 //! what a person does with it in a window.
 
+use super::page_header_tests::stands_out;
 use super::part_tests::{block, boxes_in, named};
 use super::*;
 use crate::ShortTextBox;
@@ -164,6 +165,38 @@ fn what_is_being_typed_goes_on_whatever_changes_round_the_box() {
     *app.before.borrow_mut() = true;
     app.perform(window.send(&page, &[letter("d")]));
     assert_eq!(app.value(), "tidabcde", "and back");
+}
+
+// The magnifier, the words and the clear button are seen on the box's own
+// ground, and the box on the page's, in both themes.
+#[test]
+fn a_search_box_can_be_read_in_both_themes() {
+    let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
+    let typed = kept(ShortTextBox::starting_with("harbour"));
+    let view = move || -> Element<'static, Action> {
+        let search = SearchBox::new(typed, "Search", |action| action);
+        stages(
+            [] as [Part<'_, Action>; 0],
+            column(Kind::RowList, [search.into()]),
+        )
+        .into()
+    };
+    for theme in [cosmic::Theme::light(), cosmic::Theme::dark()] {
+        let is_dark = theme.theme_type.is_dark();
+        let mut window = Mounted::new(NARROW).under(theme);
+        let drawn = window.drawn(&view);
+        let ground = drawn[(8 * NARROW.width as usize + 150) * 4];
+        assert_eq!(ground < 128, is_dark, "the box is of its theme: {ground}");
+        for (what, left, width) in [
+            ("the magnifier", 8.0, 18.0),
+            ("the words", 34.0, 60.0),
+            ("the clear button", NARROW.width - 32.0, 20.0),
+        ] {
+            let area = Rectangle::new(Point::new(left, 8.0), Size::new(width, 16.0));
+            let most = stands_out(&drawn, NARROW.width, area);
+            assert!(most > 100, "{what}, dark {is_dark}: {most}");
+        }
+    }
 }
 
 // The clear button is there while there is something to clear. A press on it

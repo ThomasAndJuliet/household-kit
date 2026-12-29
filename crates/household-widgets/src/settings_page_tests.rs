@@ -5,10 +5,13 @@
 
 use super::super::ResetWords;
 use super::*;
+use crate::popup::{FrozenClock, INFORMATION_DELAY};
 use crate::settings::SettingRow;
 use crate::spacing::control_height;
 use crate::test_renderer::renderer;
+use crate::text_style::TextStyle;
 use crate::view::part_tests::{block, named};
+use crate::view::surface_tests::{bytes, same};
 use crate::window::fixture::NoMenus;
 use crate::window::{UiEvent, WindowUi};
 use cosmic::iced::advanced::renderer::{self, Headless};
@@ -21,7 +24,7 @@ use cosmic::iced::runtime::{
     self,
     user_interface::{Cache, UserInterface},
 };
-use cosmic::iced::{Event, Point, Rectangle, Size, Vector, mouse, window};
+use cosmic::iced::{Color, Event, Point, Rectangle, Size, Vector, mouse, window};
 use cosmic::{Element, Renderer, Theme, widget};
 use std::time::{Duration, Instant};
 
@@ -110,8 +113,13 @@ struct App {
 /// What a test's page has otherwise than the page most of them have.
 #[derive(Clone, Copy)]
 struct Shape {
+    has_a_header: bool,
+    /// There is a switch after the search, which sends `Close`.
+    after_search: bool,
+    /// How many of the sections it has, from the first.
+    sections: usize,
     /// The section the second column begins at.
-    second: &'static str,
+    second: Option<&'static str>,
     /// This section is given no item.
     empty: Option<&'static str>,
 }
@@ -119,7 +127,10 @@ struct Shape {
 impl Default for Shape {
     fn default() -> Self {
         Self {
-            second: SECOND,
+            has_a_header: true,
+            after_search: false,
+            sections: PAGE.len(),
+            second: Some(SECOND),
             empty: None,
         }
     }
@@ -181,11 +192,18 @@ impl Application for App {
                 section
             }
         });
-        SettingsPage::new(&self.state, Message::Settings, &self.words)
-            .header(PageHeader::new("Settings").back(Message::Close, "Back"))
-            .second_column_from(self.shape.second)
-            .sections(sections)
-            .into()
+        let mut page = SettingsPage::new(&self.state, Message::Settings, &self.words)
+            .sections(sections.into_iter().take(self.shape.sections));
+        if self.shape.has_a_header {
+            page = page.header(PageHeader::new("Settings").back(Message::Close, "Back"));
+        }
+        if self.shape.after_search {
+            page = page.after_search(Switch::new(false, Message::Close));
+        }
+        if let Some(second) = self.shape.second {
+            page = page.second_column_from(second);
+        }
+        page.into()
     }
 
     fn update(&mut self, message: Message) {
@@ -217,6 +235,9 @@ struct Window<A = App> {
     app: A,
     room: Size,
     in_a_dialog: bool,
+    theme: Theme,
+    /// The delay before information shows passes only as a test says
+    clock: FrozenClock,
     owner: WindowUi<NoMenus>,
     renderer: Renderer,
     cache: Option<Cache>,
@@ -240,6 +261,8 @@ impl<A: Application> Window<A> {
             app,
             room,
             in_a_dialog: false,
+            theme: Theme::light(),
+            clock: FrozenClock::new(),
             owner: WindowUi::new(crate::window::fixture::icon),
             renderer: renderer(),
             cache: None,
@@ -479,13 +502,34 @@ impl<A: Application> Window<A> {
         self.seen(&path).y - top
     }
 
+    /// The window as it is drawn once the pointer has rested at `at` for the
+    /// delay before information.
+    fn informed_at(&mut self, at: Point) -> Vec<u8> {
+        self.pointer = mouse::Cursor::Available(at);
+        self.send(Event::Mouse(mouse::Event::CursorMoved { position: at }));
+        self.clock.pass(INFORMATION_DELAY);
+        self.frame();
+        self.drawn()
+    }
+
     /// The colour the window has at `at`.
     fn colour(&mut self, at: Point) -> [u8; 4] {
         self.pointer = mouse::Cursor::Unavailable;
         self.frame();
-        let room = self.room;
-        let drawn = self.with_ui(|ui, renderer, pointer, _| {
-            let theme = Theme::light();
+        let first = (at.y as usize * self.room.width as usize + at.x as usize) * 4;
+        let drawn = self.drawn();
+        std::array::from_fn(|channel| drawn[first + channel])
+    }
+
+    /// The window as it is drawn now, four bytes for each pixel. A frame is
+    /// delivered first, as the runtime does: what is over the view is drawn only
+    /// after it.
+    fn drawn(&mut self) -> Vec<u8> {
+        let (room, theme) = (self.room, self.theme.clone());
+        self.with_ui(|ui, renderer, pointer, sent| {
+            let frame = Event::Window(window::Event::RedrawRequested(Instant::now()));
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let _ = ui.update(&[frame], pointer, renderer, clipboard, sent);
             let colour = theme.cosmic().on_bg_color().into();
             let style = renderer::Style {
                 icon_color: colour,
@@ -495,9 +539,7 @@ impl<A: Application> Window<A> {
             ui.draw(renderer, &theme, &style, pointer);
             let size = Size::new(room.width as u32, room.height as u32);
             renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
-        });
-        let first = (at.y as usize * room.width as usize + at.x as usize) * 4;
-        std::array::from_fn(|channel| drawn[first + channel])
+        })
     }
 }
 
@@ -587,6 +629,59 @@ fn each_room_has_its_stage_whatever_the_filter_leaves() {
     }
 }
 
+// A page with less than the others, and with more: without a header, with one
+// section alone, and with a part of the application's after the search. In
+// every room it has no mistake, its filter works, and its parts are there.
+#[test]
+fn a_page_may_have_less_and_more() {
+    let usual = Shape::default();
+    let without_header = Shape {
+        has_a_header: false,
+        ..usual
+    };
+    let one_section = Shape {
+        sections: 1,
+        second: None,
+        ..usual
+    };
+    let with_more = Shape {
+        after_search: true,
+        ..usual
+    };
+    for (what, shape) in [
+        ("no header", without_header),
+        ("one section", one_section),
+        ("a part after the search", with_more),
+    ] {
+        for room in ROOMS {
+            let mut window = Window::new(App::shaped(shape), room);
+            let is_sound = |window: &Window| {
+                let problems = window.app.view().problems(&window.renderer, room);
+                assert_eq!(problems, [], "{what} in {room:?}");
+            };
+            is_sound(&window);
+            let there = |window: &Window, part: &str| {
+                let path = format!("settings-view/{part}");
+                window.boxes().iter().any(|(at, _)| *at == path)
+            };
+            assert_eq!(there(&window, "title"), shape.has_a_header, "{what}");
+            assert_eq!(there(&window, "search/after"), shape.after_search, "{what}");
+            if shape.after_search {
+                window.press("settings-view/search/after");
+                assert_eq!(window.sent.last(), Some(&Message::Close), "{room:?}");
+            }
+            let count = window.items().len();
+            assert_eq!(count, if shape.sections == 1 { 4 } else { 17 }, "{what}");
+            window.search("moon");
+            assert_eq!(window.items(), ["a4"], "{what} in {room:?}");
+            is_sound(&window);
+            window.search("zebra");
+            assert_eq!(window.items(), [] as [&str; 0], "{what} in {room:?}");
+            is_sound(&window);
+        }
+    }
+}
+
 // A section that is given no item is not on the page: it has no entry and no
 // group, with a filter and without.
 #[test]
@@ -614,7 +709,7 @@ fn a_section_with_no_items_is_not_on_the_page() {
 fn a_second_column_at_no_later_section_is_a_mistake() {
     for second in ["s1", "zebra"] {
         let app = App::shaped(Shape {
-            second,
+            second: Some(second),
             ..Shape::default()
         });
         let window = Window::new(app, ROOMS[0]);
@@ -886,6 +981,68 @@ fn an_entry_whose_section_shows_nothing_cannot_be_pressed() {
     }
 }
 
+// The entry says why it cannot be pressed, in the page's words.
+#[test]
+fn an_entry_whose_section_shows_nothing_says_why() {
+    // Two pages that differ in those words alone are drawn otherwise where the
+    // words are shown, and nowhere else.
+    let mut pages = ["No pine in this wood", "Nor an elm"].map(|words| {
+        let mut window = Window::new(App::new(), ROOMS[1]);
+        window.app.words.no_match_here = words.to_owned();
+        // Said to the state: a caret in the box would blink in one page and
+        // not in the other
+        let typed = Action(Done::Search(edited("harbour")));
+        window.app.state.update(typed);
+        window.frame();
+        window
+    });
+    for (section, says) in [(0, true), (1, false), (3, true)] {
+        let [one, other] = pages.each_mut().map(|window| {
+            let at = window.entry(section);
+            window.informed_at(at)
+        });
+        assert_eq!(one != other, says, "the entry of {section}");
+    }
+}
+
+// The words that were typed are marked on the page itself, in a heading and in a
+// row's title, in both themes: behind the first letters, down to the foot of
+// their line, is the accent over what is beside the words.
+#[test]
+fn a_search_is_marked_on_the_page() {
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut window = Window::new(App::new(), ROOMS[1]);
+        window.theme = theme;
+        let section = "settings-view/settings/cards/columns/column-1/s1";
+        let places = |window: &mut Window| {
+            let heading = window.seen(section);
+            let title = window.seen(&format!("{section}/card/a1/label"));
+            [
+                (heading, TextStyle::SectionHeading, "Tides"),
+                (title, TextStyle::Interface, "Chart"),
+            ]
+            .map(|(text, style, words)| {
+                let foot = text.y + style.line() - 1.0;
+                let after = text.x + style.width_of(words) + 3.0;
+                [text.x + 1.0, after].map(|x| Point::new(x, foot))
+            })
+        };
+        for [word, beside] in places(&mut window) {
+            assert_eq!(window.colour(word), window.colour(beside), "no search");
+        }
+        window.search("tides chart");
+        assert_eq!(window.items(), ["a1", "a4"]);
+        for [word, beside] in places(&mut window) {
+            let mut accent: Color = window.theme.cosmic().accent_color().into();
+            accent.a = 0.32;
+            let [red, green, blue, _] = window.colour(beside);
+            let mark = crate::kept::flat(accent.into(), Color::from_rgb8(red, green, blue));
+            let drawn = window.colour(word);
+            assert!(same(drawn, bytes(mark)), "{drawn:?} and not {mark:?}");
+        }
+    }
+}
+
 // The words that find a setting are the ones marked in it and in its heading.
 #[test]
 fn what_is_marked_is_what_was_searched_for() {
@@ -948,6 +1105,27 @@ fn a_link_lets_go_of_a_search_and_undo_brings_it_back() {
             window.app.state.update(Action(Done::Search(undo)));
             assert_eq!(window.app.state.search.value(), "zebra");
         }
+    }
+}
+
+// A link to what is not on the page: the filter goes, as for any link, and
+// nothing moves and nothing is highlighted. The next link is as any.
+#[test]
+fn a_link_to_a_setting_that_is_not_there_moves_nothing() {
+    for room in ROOMS {
+        let mut window = Window::new(App::new(), room);
+        window.wheel(60.0);
+        let before = window.scrolled();
+        assert!(before > 0.0, "{room:?}");
+        let drawn = window.drawn();
+        window.app.state.open_at("zebra");
+        window.frame();
+        assert_eq!(window.scrolled(), before, "{room:?}");
+        assert!(window.drawn() == drawn, "{room:?}: something is drawn anew");
+        window.app.state.open_at("b2");
+        window.frame();
+        assert!(window.down("b2").abs() < 1.0, "{room:?}");
+        assert!(window.highlights("b2"), "{room:?}");
     }
 }
 

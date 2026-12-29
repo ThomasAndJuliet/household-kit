@@ -52,6 +52,7 @@ pub(crate) struct Mounted {
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
     room: Size,
+    theme: Theme,
 }
 
 impl Mounted {
@@ -64,7 +65,15 @@ impl Mounted {
             cache: None,
             cursor: mouse::Cursor::Unavailable,
             room,
+            theme: Theme::light(),
         }
+    }
+
+    /// The window under `theme` from now on: it is in the light one until it is
+    /// told another.
+    pub(crate) fn under(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
     }
 
     /// The window is resized to `room`, as a person drags its edge: the
@@ -277,16 +286,16 @@ impl Mounted {
         self.mounted(view, |ui, renderer, _, _| ui.operate(renderer, operation));
     }
 
-    /// The window as it is drawn now, in the light theme: `room` rows of
-    /// pixels, four bytes each. A frame is delivered first, as the runtime
-    /// delivers one before it draws.
+    /// The window as it is drawn now, in its theme: `room` rows of pixels,
+    /// four bytes each. A frame is delivered first, as the runtime delivers
+    /// one before it draws.
     pub(crate) fn drawn<M: Clone + 'static>(
         &mut self,
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Vec<u8> {
         let size = Size::new(self.room.width as u32, self.room.height as u32);
+        let theme = self.theme.clone();
         self.mounted(view, |ui, renderer, cursor, published| {
-            let theme = Theme::light();
             let colour = theme.cosmic().on_bg_color().into();
             let style = renderer::Style {
                 icon_color: colour,

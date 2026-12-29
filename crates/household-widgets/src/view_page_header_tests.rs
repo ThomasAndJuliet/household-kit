@@ -53,6 +53,44 @@ fn a_header_is_one_height_with_a_way_back_and_without() {
     }
 }
 
+/// The most that a channel of a pixel in `area` differs from the pixel at the
+/// area's top left corner, in a window `wide` drawn as `drawn`: what is drawn
+/// there, against what it is drawn on.
+pub(super) fn stands_out(drawn: &[u8], wide: f32, area: Rectangle) -> u8 {
+    let pixel = |x: usize, y: usize| &drawn[(y * wide as usize + x) * 4..][..3];
+    let (left, top) = (area.x as usize, area.y as usize);
+    let ground = pixel(left, top);
+    let rows = top..(area.y + area.height) as usize;
+    rows.flat_map(|y| (left..(area.x + area.width) as usize).map(move |x| pixel(x, y)))
+        .flat_map(|pixel| pixel.iter().zip(ground).map(|(is, on)| is.abs_diff(*on)))
+        .max()
+        .expect("the area has a pixel")
+}
+
+// The arrow and the title are the window's text colour on its ground, in the
+// light theme dark on light and in the dark theme the other way.
+#[test]
+fn a_header_can_be_read_in_both_themes() {
+    let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
+    let view = || -> Element<'static, u8> {
+        let header = PageHeader::new("Harbour lights").back(7, "Back");
+        stages(Vec::<Part<'static, u8>>::new(), header.into_part()).into()
+    };
+    for theme in [cosmic::Theme::light(), cosmic::Theme::dark()] {
+        let cosmic = theme.cosmic();
+        let (ground, ink) = (cosmic.bg_color().red, cosmic.on_bg_color().red);
+        let least = ((ground - ink).abs() * 255.0 * 0.8) as u8;
+        assert!(least > 100, "{ground} {ink}");
+        let mut window = Mounted::new(Size::new(500.0, 200.0)).under(theme);
+        let drawn = window.drawn(&view);
+        for (left, width) in [(16.0, 24.0), (52.0, 100.0)] {
+            let area = Rectangle::new(Point::new(left, 16.0), Size::new(width, 24.0));
+            let most = stands_out(&drawn, 500.0, area);
+            assert!(most >= least, "{area:?}: {most} of {least}");
+        }
+    }
+}
+
 // A press on the button goes back, and so does Enter while it has the focus;
 // its tip says what it does. A press on the title does nothing.
 #[test]
