@@ -234,6 +234,9 @@ impl Place {
 /// the button is unseen and keeps its room, so a turn of the chain moves
 /// nothing: not a line of the label, not the stage.
 ///
+/// **A control that grows** (a slider, a field) has the width it prefers beside
+/// the label, so that the label has the rest, and the row's width under it.
+///
 /// **Its control is called by its title** to assistive technology, where it has
 /// no name of its own ([`IntoPart::called`]).
 ///
@@ -589,22 +592,27 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         // the control, and with it the chain and its button (the type's
         // documentation).
         let and_the_chain = |chain: Part<'a, Message>| [whole(), chain];
+        // One that grows would share the room beside the label with it.
+        let beside_a_label = |chain| {
+            let [whole, chain] = and_the_chain(chain);
+            [whole.fixed(), chain]
+        };
         let beside_it = match (&shared, &self.keeps_room_for) {
             (Some((button, chain)), _) => {
                 let with_the_button = std::iter::once(button.clone());
                 vec![
                     row(
                         Kind::GroupSeparate,
-                        with_the_button.chain(and_the_chain(chain.clone())),
+                        with_the_button.chain(beside_a_label(chain.clone())),
                     ),
-                    row(Kind::GroupSeparate, and_the_chain(chain.clone())),
+                    row(Kind::GroupSeparate, beside_a_label(chain.clone())),
                 ]
             }
             (None, Some(chain)) => {
                 let room = chain.clone().unseen(true);
-                vec![row(Kind::GroupSeparate, and_the_chain(room))]
+                vec![row(Kind::GroupSeparate, beside_a_label(room))]
             }
-            (None, None) => vec![whole()],
+            (None, None) => vec![whole().fixed()],
         };
         // What stands under it
         let under_it = || match &shared {
