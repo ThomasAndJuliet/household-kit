@@ -27,7 +27,8 @@ pub(super) fn boxes<'a, Message: 'a>(
 
 /// Tell `found` of what the node of `plan` at `path` is in the list, and then
 /// of the nodes in it. `top` is where the node stands. Nothing in an item is
-/// looked at, nor in another list's scroller, and what is hidden has no box.
+/// looked at, nor in another list's scroller. What is hidden is not in a plan,
+/// so it has no box here.
 fn collect<'a, Message: 'a>(
     content: &Part<'a, Message>,
     level: Level,
@@ -36,9 +37,6 @@ fn collect<'a, Message: 'a>(
     path: &mut Vec<usize>,
     found: &mut Boxes,
 ) {
-    if plan.hidden {
-        return;
-    }
     let Some(part) = content.part_at(level, path) else {
         return;
     };

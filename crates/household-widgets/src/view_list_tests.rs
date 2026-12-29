@@ -1076,6 +1076,22 @@ fn a_list_in_a_list_is_reported_and_kept_apart() {
         });
         assert_eq!(found, Vec::from_iter(expected), "{at}");
     }
+    // The inner one's column is not the outer's, which its page leaves out.
+    let hill = Group::new(Kind::SettingsSection, "hill");
+    let hill = hill.items(["elm"], |tree| *tree, |_| block());
+    let page = list(&outer, Message::Trees)
+        .groups([hill])
+        .in_a_page(up_to, |_| {
+            column(Kind::Page, [within().named("inner")]).named("page")
+        });
+    let found = stages([] as [Part<'_, Message>; 0], page.named("trees"));
+    let found = found.problems(&renderer, room).into_iter();
+    let found: Vec<_> = found.map(|found| (found.part, found.mistake)).collect();
+    let expected = [
+        ("trees/page/inner".to_owned(), Mistake::ListInAList),
+        ("trees".to_owned(), Mistake::ListNotInItsPage),
+    ];
+    assert_eq!(found, expected);
 }
 
 // The boxes of a list are those of its own items that are shown: one of a list
