@@ -757,13 +757,17 @@ mod chain {
             self.frame();
         }
 
-        fn focus(&mut self, id: widget::Id) {
+        fn operate(&mut self, operation: &mut dyn operation::Operation) {
             let root = view(&self.window);
             let cache = self.cache.take().unwrap_or_default();
             let mut ui =
                 UserInterface::build(root, Size::new(400.0, 200.0), cache, &mut self.renderer);
-            ui.operate(&self.renderer, &mut operation::focusable::focus::<()>(id));
+            ui.operate(&self.renderer, operation);
             self.cache = Some(ui.into_cache());
+        }
+
+        fn focus(&mut self, id: widget::Id) {
+            self.operate(&mut operation::focusable::focus::<()>(id));
             self.frame();
         }
 
@@ -809,6 +813,17 @@ mod chain {
         app.click(Point::new(20.0, 16.0));
         assert_eq!(app.app, vec![1]);
         assert_eq!(app.open(), None);
+    }
+
+    /// The keyboard stops once at each part: the action part, then the menu
+    /// part
+    #[test]
+    fn each_part_is_one_stop() {
+        let mut app = App::new();
+        let mut stops = crate::popup::FocusProbe::default();
+        app.operate(&mut stops);
+        assert_eq!(stops.ids.len(), 2, "{:?}", stops.ids);
+        assert_eq!(stops.ids[1], widget::Id::new("split"));
     }
 
     /// Focused, the menu part opens its root from the keyboard

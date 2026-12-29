@@ -45,11 +45,13 @@
 //! - **Looks:** Primary, Secondary, Tertiary, Destructive,
 //!   TertiaryDestructive and Plain. Icon is drawn as Plain.
 //!
-//! The two parts are real [`Button`]s with `joined(true)` (no border of
-//! their own), so every behaviour and paint of a button is theirs. This
-//! widget lays them side by side, draws the one outline and the divider over
-//! them, and lets the action part show its hover while the pointer is on the
-//! menu part by drawing it with the pointer at its own centre.
+//! The two parts are real [`Button`]s with `joined(true)` (no border and no
+//! keyboard's outline of their own), so every behaviour and paint of a button
+//! is theirs. This widget lays them side by side and draws over them the
+//! border and the divider, and over those the outline of the part whose own
+//! state says that it shows one (`pressable::outlined`). It lets the action
+//! part show its hover while the pointer is on the menu part by drawing it
+//! with the pointer at its own centre.
 //!
 //! ```
 //! use household_widgets::button::ButtonLook;
@@ -77,7 +79,7 @@
 use crate::button::{Button, ButtonLook, State, Stroke, part_corners};
 use crate::tooltip::Tip;
 use crate::window::Toggle;
-use cosmic::iced::advanced::widget::{Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Background, Border, Color, Event, Length, Point, Rectangle, Size, Vector};
 use cosmic::widget::{self, tooltip::Position};
@@ -179,14 +181,11 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
             action = action.tooltip(tip, Position::Bottom);
         }
         let menu: Element<'a, Toggle> = menu_part(look, split.opener_name)
+            .id(split.id.clone())
             .shown_as(shown)
             .corners(part_corners(1, 2, radius))
             .into();
-        let menu = crate::window::trigger(
-            split.id.clone(),
-            split.root,
-            crate::popup::focus_target(split.id, menu).on_activate(Toggle),
-        );
+        let menu = crate::window::trigger(split.id, split.root, menu);
         Element::new(Split {
             look,
             open: split.open,
@@ -218,49 +217,7 @@ struct Split<'a, M> {
     parts: [Element<'a, M>; 2],
 }
 
-/// Which part has the keyboard's focus, as last found: 0 action, 1 menu
-#[derive(Default)]
-struct Focused(Option<usize>);
-
-/// Whether the widget it visits is focused
-#[derive(Default)]
-struct Probe(bool);
-
-impl Operation for Probe {
-    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-        visit(self);
-    }
-
-    fn focusable(
-        &mut self,
-        _: Option<&widget::Id>,
-        _: Rectangle,
-        focus: &mut dyn cosmic::iced::advanced::widget::operation::Focusable,
-    ) {
-        self.0 |= focus.is_focused();
-    }
-}
-
 impl<M> Split<'_, M> {
-    fn probe(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer) {
-        let mut found = None;
-        for (n, ((part, state), part_layout)) in self
-            .parts
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-            .enumerate()
-        {
-            let mut probe = Probe::default();
-            part.as_widget_mut()
-                .operate(state, part_layout, renderer, &mut probe);
-            if probe.0 {
-                found = Some(n);
-            }
-        }
-        tree.state.downcast_mut::<Focused>().0 = found;
-    }
-
     /// The state part `n` is drawn in: pressed while the menu is open, else
     /// hovered when the pointer is on it or, for the action part, on the
     /// menu part (the whole button is lit), else at rest
@@ -278,14 +235,6 @@ impl<M> Split<'_, M> {
 }
 
 impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Focused>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(Focused::default())
-    }
-
     fn children(&self) -> Vec<Tree> {
         self.parts.iter().map(Tree::new).collect()
     }
@@ -349,7 +298,6 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                     .operate(state, part_layout, renderer, operation);
             }
         });
-        self.probe(tree, layout, renderer);
     }
 
     fn update(
@@ -380,7 +328,6 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                 viewport,
             );
         }
-        self.probe(tree, layout, renderer);
     }
 
     fn mouse_interaction(
@@ -548,19 +495,15 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
             },
             Background::Color(colour),
         );
-        // The focused part's outline, again, over the outline and divider
-        let Some(n) = tree.state.downcast_ref::<Focused>().0 else {
-            return;
-        };
-        let part = if n == 0 { action } else { menu };
-        let corners = part_corners(n, 2, radius);
-        crate::keyboard_target::draw_outline(
-            renderer,
-            part,
-            corners.into(),
-            paint(self.state_of(n, over)).solid(),
-            theme,
-        );
+        // The outline of the part with the keyboard's focus, over the border
+        // and the divider
+        for (n, (part, state)) in [action, menu].into_iter().zip(&tree.children).enumerate() {
+            if crate::pressable::outlined(state) {
+                let fill = paint(self.state_of(n, over)).solid();
+                let corners = part_corners(n, 2, radius).into();
+                crate::keyboard_target::draw_outline(renderer, part, corners, fill, theme);
+            }
+        }
     }
 }
 

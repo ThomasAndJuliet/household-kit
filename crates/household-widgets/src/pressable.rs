@@ -44,7 +44,9 @@
 //! The fill, the wash over it, the content, the border over the content, and
 //! where the keyboard's focus shows the household's outline over that
 //! ([`keyboard_target`]), chosen against the fill just drawn. All of it is
-//! inside the box, and the content is cut to the box.
+//! inside the box, and the content is cut to the box. Of a button that is
+//! [`joined`](Pressable::joined) to others the holder draws the border and the
+//! outline, over all of them.
 //!
 //! # Assistive technology
 //!
@@ -159,6 +161,8 @@ pub(crate) struct Pressable<'a, M> {
     width: Length,
     height: Length,
     align_x: Alignment,
+    /// What holds it draws its border and the keyboard's outline
+    joined: bool,
     said: Said,
 }
 
@@ -175,6 +179,7 @@ impl<'a, M> Pressable<'a, M> {
             width: Length::Shrink,
             height: Length::Shrink,
             align_x: Alignment::Start,
+            joined: false,
             said: Said::default(),
         }
     }
@@ -215,6 +220,14 @@ impl<'a, M> Pressable<'a, M> {
         self
     }
 
+    /// It is one of boxes that stand together as one, and what holds them
+    /// draws the borders of all: its look's border, and the keyboard's
+    /// outline, which the holder asks for with [`outlined`]
+    pub(crate) fn joined(mut self, joined: bool) -> Self {
+        self.joined = joined;
+        self
+    }
+
     pub(crate) fn said(mut self, said: Said) -> Self {
         self.said = said;
         self
@@ -244,6 +257,15 @@ struct Kept {
     /// Its state at the last event: only to know when that changes, and a
     /// frame is due. What is drawn goes by what is so then
     shown: State,
+}
+
+/// Whether the button in `tree`, the tree of an element that holds one
+/// button, shows the keyboard's outline
+pub(crate) fn outlined(tree: &Tree) -> bool {
+    if tree.tag == tree::Tag::of::<Kept>() {
+        return tree.state.downcast_ref::<Kept>().press.outlined();
+    }
+    tree.children.iter().any(outlined)
 }
 
 /// The content's place in the button's `layout`
@@ -436,6 +458,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 cursor,
                 &visible,
             );
+        }
+        if self.joined {
+            return;
         }
         if let Some(Stroke { color, width }) = paint.border {
             // In a layer of its own, which lies over the content's text

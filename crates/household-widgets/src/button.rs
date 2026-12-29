@@ -648,11 +648,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// The button is one of boxes joined with no gap, so it draws no border
-    /// of its own: its parent draws one outline round the group and any
-    /// lines between the boxes ([`crate::spacing`], Borders; it is
-    /// [`crate::split_button`]'s). Fill, washes, label colours and the
-    /// keyboard-target outline are the look's as ever
+    /// The button is one of boxes joined with no gap, and its parent draws
+    /// every border of it: one round the group, the lines between the boxes,
+    /// and over them the keyboard's outline ([`crate::spacing`], Borders; it
+    /// is [`crate::split_button`]'s). Fill, washes and label colours are the
+    /// look's as ever
     pub(crate) fn joined(mut self, joined: bool) -> Self {
         self.joined = joined;
         self
@@ -793,7 +793,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         let (content, cut) = self.content();
         let look = self.look;
         let chosen = self.selected.unwrap_or(false);
-        let (fill, corners, joined, shown) = (self.fill, self.corners, self.joined, self.shown);
+        let (fill, corners, shown) = (self.fill, self.corners, self.shown);
         let drawn = move |state: State, theme: &Theme| {
             let state = match state {
                 State::Disabled => state,
@@ -802,9 +802,6 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             let mut paint = paint(look, chosen, fill, state, theme);
             if let Some(corners) = corners {
                 paint.corners = corners;
-            }
-            if joined {
-                paint.border = None;
             }
             paint
         };
@@ -818,6 +815,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
                 Alignment::Center
             })
             .on_press_maybe(self.on_press)
+            .joined(self.joined)
             .said(Said {
                 name: Some(self.label),
                 standing: self.selected.map_or(Standing::Plain, Standing::Chosen),
