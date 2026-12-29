@@ -58,7 +58,7 @@
 //! | [`GroupSeparate`](Kind::GroupSeparate) | none | `SPACE_M` |
 //! | [`Toolbar`](Kind::Toolbar) | `SPACE_XXS` | 0: its buttons touch |
 //! | [`Tab`](Kind::Tab) | `SPACE_S` at the sides (a close control is nested: it sits one gap from the end) | `SPACE_XXS` |
-//! | [`Header`](Kind::Header) | `SPACE_XS` | `SPACE_XXS` |
+//! | [`Header`](Kind::Header) | `SPACE_XS`; at least a control and that inset high | `SPACE_XXS` |
 //! | [`Panel`](Kind::Panel) | `SPACE_XS` | `SPACE_XS` |
 //! | [`SettingsSection`](Kind::SettingsSection) | none | `SPACE_XXS` between the heading and the card |
 //! | [`SettingsCard`](Kind::SettingsCard) | none: its items run to its sides | a line's width (1), drawn as a line |
@@ -79,9 +79,10 @@
 //! boxes paint changes with the pointer, the keys or the window's focus,
 //! and belongs to the component that has that state.
 //!
-//! A setting row's least height is said as that sum and never as a number
-//! ([`Kind::least_height`]): [`control_height`] and the row's inset above
-//! and below, so 48 at an interface size of 14, 50 at 16 and 52 at 18. A
+//! The least height of a header and of a setting's row is said as that sum
+//! and never as a number ([`Kind::least_height`]): [`control_height`] and the
+//! kind's inset above and below. A header is 56 at an interface size of 14.
+//! A setting's row is 48 at an interface size of 14, 50 at 16 and 52 at 18. A
 //! row of one line with a switch in it, which is lower than a control, is
 //! as high as a row with a dropdown.
 //!
@@ -228,7 +229,9 @@ pub enum Kind {
     Toolbar,
     /// A tab's content
     Tab,
-    /// A panel's header row
+    /// The header of a page or of a panel: its title and its controls, at
+    /// least a control and the inset high ([`Kind::least_height`]), so that
+    /// a header with a title alone is as high as one with a button
     Header,
     /// A panel: a side list of conversations, a sidebar. The design's
     /// fourteenth kind: `SPACE_XS` all round and between
@@ -357,9 +360,10 @@ impl Kind {
     }
 
     /// The least height of a container of this kind, where the kind says
-    /// one: a setting's row is never lower than a control with the row's
-    /// inset above and below it, whatever it holds. So a row of one line
-    /// with a switch in it, which is a toggle high and not a control, is
+    /// one: a header and a setting's row are never lower than a control with
+    /// their inset above and below it, whatever they hold. So a page's
+    /// header is one height with a way back and without. And a row of one
+    /// line with a switch in it, which is a toggle high and not a control, is
     /// as high as a row with a dropdown, and the rows of a card of
     /// one-line settings are one height. It is read when a view is built,
     /// as [`control_height`] is. None for every other kind, which is as
@@ -371,7 +375,7 @@ impl Kind {
     /// kind is as one of a kind with an inset and no least height.
     pub fn least_height(self) -> Option<f32> {
         match self {
-            Self::SettingRow | Self::PanelSettingRow => {
+            Self::Header | Self::SettingRow | Self::PanelSettingRow => {
                 let inset = self.inset();
                 Some(inset.top + control_height() + inset.bottom)
             }
@@ -387,7 +391,6 @@ impl Kind {
             | Self::GroupSeparate
             | Self::Toolbar
             | Self::Tab
-            | Self::Header
             | Self::Panel
             | Self::SettingsSection
             | Self::SettingsCard
@@ -480,8 +483,8 @@ mod tests {
     }
 
     /// A setting's row is at least a control and its inset high, at every
-    /// interface size, in a card and in a panel; no other kind says a
-    /// least height
+    /// interface size, in a card and in a panel, and so is a header; no
+    /// other kind says a least height
     #[test]
     fn a_setting_row_is_at_least_a_control_and_its_inset_high() {
         use crate::view::InterfaceSize;
@@ -498,6 +501,8 @@ mod tests {
                     Some(control_height() + kind.inset().top + kind.inset().bottom)
                 );
             }
+            // 12 above and below the control, where a row has 8
+            assert_eq!(Kind::Header.least_height(), Some(least + 8.0));
         }
         for kind in [Kind::ListRow, Kind::DenseRow, Kind::MenuRow, Kind::Card] {
             assert_eq!(kind.least_height(), None, "{kind:?}");

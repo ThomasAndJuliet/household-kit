@@ -6,7 +6,7 @@
 //! of, with the words a view says about them (`view_part.rs`: containers,
 //! scrollers, names, tips and stages); and the kit's own components
 //! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`], [`NavigationEntry`],
-//! [`SearchBox`]). A view goes to iced as a [`View`], made by [`stages`].
+//! [`SearchBox`], [`PageHeader`]). A view goes to iced as a [`View`], made by [`stages`].
 //!
 //! # A leaf is a value and one function
 //!
@@ -175,6 +175,9 @@ pub use navigation_entry::NavigationEntry;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;
+#[path = "view_page_header.rs"]
+mod page_header;
+pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
 #[path = "view_search_box.rs"]
@@ -525,6 +528,9 @@ mod menu_tests;
 #[cfg(test)]
 #[path = "view_navigation_entry_tests.rs"]
 mod navigation_entry_tests;
+#[cfg(test)]
+#[path = "view_page_header_tests.rs"]
+mod page_header_tests;
 #[cfg(test)]
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;
