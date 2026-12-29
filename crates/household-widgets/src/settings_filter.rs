@@ -9,39 +9,51 @@
 //! words it was given ([`SettingsSection::part`]), and is hidden while only
 //! changed settings are shown, as it is no setting that could be changed.
 //!
+//! **A setting is shown as changed** if it is changed now, or was when only
+//! changed settings were asked for: one that is put back meanwhile stays.
+//!
 //! **What is marked is what was found**: the words that find an item are the
 //! ones marked in the heading and in the rows.
 
-use super::{Holds, SettingsSection};
-use crate::view::SearchWords;
+use super::{Holds, Item, SettingsSection};
+use crate::view::{Name, SearchWords};
+use std::sync::Arc;
 
 /// Which items of a page are shown. The default is every item.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Filter {
     /// The words an item is found by, which are marked where they stand.
     pub(super) words: SearchWords,
-    /// Whether only settings that are not at their default are shown.
-    pub(super) changed_only: bool,
+    /// While only settings that are not at their default are shown, those that
+    /// were not when that was asked for.
+    pub(super) changed_only: Option<Arc<[Name]>>,
 }
 
 impl Filter {
     /// Whether it can hide anything.
     pub(super) fn is_taken_up(&self) -> bool {
-        self.changed_only || !self.words.is_empty()
+        self.changed_only.is_some() || !self.words.is_empty()
     }
 
     /// Whether it shows `item`, of a section headed `heading`.
-    fn shows<Message: 'static>(&self, heading: &str, item: &Holds<'_, Message>) -> bool {
-        let (says, is_changed) = match item {
-            Holds::Row(row) => {
-                let changed = row.reset.as_ref().is_some_and(|reset| reset.changed);
-                (vec![&*row.title, &*row.description], changed)
-            }
-            Holds::Other { found_by, .. } => {
-                (found_by.iter().map(|words| &**words).collect(), false)
-            }
+    fn shows<Message>(&self, heading: &str, item: &Item<'_, Message>) -> bool {
+        let says = match &item.holds {
+            Holds::Row(row) => vec![&*row.title, &*row.description],
+            Holds::Other { found_by, .. } => found_by.iter().map(|words| &**words).collect(),
         };
-        (is_changed || !self.changed_only) && self.words.find(std::iter::once(heading).chain(says))
+        let was_changed = |then: &Arc<[Name]>| item.is_changed() || then.contains(&item.id);
+        self.changed_only.as_ref().is_none_or(was_changed)
+            && self.words.find(std::iter::once(heading).chain(says))
+    }
+}
+
+impl<Message> Item<'_, Message> {
+    /// Whether it is a setting that is not at its default now.
+    fn is_changed(&self) -> bool {
+        match &self.holds {
+            Holds::Row(row) => row.reset.as_ref().is_some_and(|reset| reset.changed),
+            Holds::Other { .. } => false,
+        }
     }
 }
 
@@ -51,12 +63,18 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// is in the section still, so the page's list knows where it stands.
     pub(super) fn filtered(mut self, filter: &Filter) -> Self {
         for item in &mut self.items {
-            item.is_hidden = !filter.shows(&self.heading, &item.holds);
+            item.is_hidden = !filter.shows(&self.heading, item);
             if let Holds::Row(row) = &mut item.holds {
                 row.words = filter.words.clone();
             }
         }
         self.marking(&filter.words)
+    }
+
+    /// The ids of its settings that are not at their default now.
+    pub(super) fn changed(&self) -> impl Iterator<Item = Name> {
+        let changed = self.items.iter().filter(|item| item.is_changed());
+        changed.map(|item| item.id.clone())
     }
 
     /// Whether any of its items is shown.

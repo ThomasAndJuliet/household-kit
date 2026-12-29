@@ -211,21 +211,30 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
     /// The search box, the switch that shows changed settings only, and the
     /// application's own action: on one line, or on more where there is no
     /// room.
-    fn search(&self, filter: &Filter) -> Part<'a, Message> {
+    ///
+    /// The message that turns the switch on has the settings of `sections` that
+    /// are changed now.
+    fn search(
+        &self,
+        filter: &Filter,
+        sections: &[SettingsSection<'a, Message>],
+    ) -> Part<'a, Message> {
         let send = self.send.clone();
         let search = SearchBox::new(
             &self.state.search,
             self.words.search.as_str(),
             move |action| send(Action(Done::Search(action))),
         );
-        let turn = Action(Done::ChangedOnly(!filter.changed_only));
+        let is_on = filter.changed_only.is_some();
+        let changed = || sections.iter().flat_map(SettingsSection::changed).collect();
+        let turn = Action(Done::ChangedOnly((!is_on).then(changed)));
         let changed = row(
             Kind::GroupRelated,
             [
                 Label::new(self.words.changed_only.as_str())
                     .one_line()
                     .into(),
-                Switch::new(filter.changed_only, (self.send)(turn)).into(),
+                Switch::new(is_on, (self.send)(turn)).into(),
             ],
         );
         let action = self.action.clone().map(|action| action.named("action"));
@@ -267,6 +276,7 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
         let nothing =
             shows_nothing.then(|| Label::new(page.words.nothing.as_str()).named("nothing"));
         let entries: Vec<_> = sections.iter().map(|section| page.entry(section)).collect();
+        let search = page.search(&filter, &sections);
         let cards = page.cards(sections);
 
         // The navigation, in its three arrangements.
@@ -301,7 +311,6 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
             .header
             .take()
             .map(|header| Part::from(header).named("title"));
-        let search = page.search(&filter);
         let content = |settings: Part<'a, Message>| {
             let above = header.clone().into_iter().chain([search.clone()]);
             column(Kind::Page, above.chain([settings.named("settings")]))

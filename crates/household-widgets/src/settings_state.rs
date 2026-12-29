@@ -3,13 +3,19 @@
 //! What a Settings page keeps between one view and the next, and what is done
 //! to it.
 //!
-//! The state is four things: what is typed in the search box, whether only
-//! changed settings are shown, the setting a link opened the page at, and the
-//! state of the page's list. Where the reader is and which sections are being
+//! The state is four things: what is typed in the search box, which settings were
+//! changed when only those were asked for, the item a link opened the page at,
+//! and the state of the page's list. Where the reader is and which sections are being
 //! read are the list's to know ([`ListState`]), and are not kept here again.
 //!
 //! The filter ([`Filter`]) is worked out from the first two each time it is
 //! asked for, and is not kept beside them.
+//!
+//! **"Show changed only" shows what was changed when it was turned on**, and what
+//! was changed since. A setting that is put back to its default keeps its row, so
+//! nothing moves under the pointer that put it back, and a second press undoes
+//! the first. The page knows which settings are changed while it makes its view,
+//! so the message of the switch brings them.
 //!
 //! **Where the reader is taken.** Results are read from the first, so a filter
 //! that is taken up, or whose words change, takes the reader to the top of the
@@ -25,6 +31,7 @@ use super::filter::Filter;
 use crate::ShortTextBox;
 use crate::short_text_box;
 use crate::view::{ListAction, ListState, Name, Reveal, SearchWords};
+use std::sync::Arc;
 
 /// The state of a Settings page. An application keeps one, gives it to
 /// [`SettingsPage`](super::SettingsPage) in its view, and passes on what the
@@ -59,8 +66,9 @@ use crate::view::{ListAction, ListState, Name, Reveal, SearchWords};
 pub struct State {
     /// What is typed in the search box, with its history.
     pub(super) search: ShortTextBox,
-    /// Whether only the settings that are not at their default are shown.
-    pub(super) changed_only: bool,
+    /// While "Show changed only" is on, the settings that were changed when it
+    /// was turned on. None while it is off.
+    pub(super) changed_only: Option<Arc<[Name]>>,
     /// The item a link opened the page at, which its card highlights.
     pub(super) opened_at: Option<Name>,
     pub(super) list: ListState,
@@ -75,8 +83,9 @@ pub struct Action(pub(super) Done);
 pub(super) enum Done {
     /// Something in the search box.
     Search(short_text_box::Action),
-    /// "Show changed only" was turned on or off.
-    ChangedOnly(bool),
+    /// "Show changed only" was turned on, while these settings were changed, or
+    /// off.
+    ChangedOnly(Option<Arc<[Name]>>),
     /// The navigation entry of this section was pressed.
     ReadSection(Name),
     /// What the list says.
@@ -101,9 +110,9 @@ impl State {
                     self.read_results();
                 }
             }
-            Done::ChangedOnly(on) => {
-                self.changed_only = on;
-                if on {
+            Done::ChangedOnly(changed) => {
+                self.changed_only = changed;
+                if self.changed_only.is_some() {
                     self.read_results();
                 }
             }
@@ -134,7 +143,7 @@ impl State {
     pub(super) fn filter(&self) -> Filter {
         Filter {
             words: SearchWords::typed(self.search.value()),
-            changed_only: self.changed_only,
+            changed_only: self.changed_only.clone(),
         }
     }
 
@@ -153,6 +162,6 @@ impl State {
 
     fn let_go_of_the_filter(&mut self) {
         self.search = ShortTextBox::new();
-        self.changed_only = false;
+        self.changed_only = None;
     }
 }

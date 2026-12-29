@@ -535,7 +535,8 @@ fn a_search_finds_a_row_by_title_description_and_heading() {
 }
 
 // Only what is not at its default: a part that is no row is no setting. It is
-// one filter with the search. A setting that is put back goes at once.
+// one filter with the search. A setting that is put back is shown until the
+// filter is let go, and one that is changed since is shown too.
 #[test]
 fn only_changed_settings_are_shown_when_that_is_asked() {
     for room in ROOMS {
@@ -547,12 +548,38 @@ fn only_changed_settings_are_shown_when_that_is_asked() {
         window.search("dark");
         assert_eq!(window.items(), ["b1", "c1"], "{room:?}");
         window.app.update(Message::Turn("b1"));
-        assert_eq!(window.items(), ["c1"], "{room:?}");
+        assert_eq!(window.items(), ["b1", "c1"], "{room:?}");
         window.app.state.search = Default::default();
+        window.app.update(Message::Turn("d2"));
         window.frame();
+        assert_eq!(window.items(), ["a2", "b1", "c1", "d2"], "{room:?}");
         window.changed_only();
         assert_eq!(window.items(), every_item(), "{room:?}");
+        window.changed_only();
+        assert_eq!(window.items(), ["a2", "c1", "d2"], "{room:?}");
     }
+}
+
+// The press that puts a setting back moves nothing: its dot goes and its row
+// stays, so a second press is on the same switch and undoes the first.
+#[test]
+fn a_setting_put_back_is_still_under_the_pointer() {
+    let mut app = App::new();
+    app.on = vec!["a2", "b1", "c1"];
+    let mut window = Window::new(app, ROOMS[1]);
+    window.changed_only();
+    let row = "settings-view/settings/cards/columns/column-1/s2/card/b1";
+    let before = window.boxes();
+    let dot = window.seen(&format!("{row}/label/changed")).center();
+    let changed = window.colour(dot);
+    let switch = window.seen(&format!("{row}/control")).center();
+    window.press_at(switch);
+    assert_eq!(window.app.on, ["a2", "c1"]);
+    assert_eq!(window.boxes(), before);
+    assert_ne!(window.colour(dot), changed, "the dot goes");
+    window.press_at(switch);
+    assert_eq!(window.app.on, ["a2", "c1", "b1"]);
+    assert_eq!(window.colour(dot), changed);
 }
 
 // Where nothing matches a line says so, under columns that are where they were
@@ -726,7 +753,7 @@ fn what_is_marked_is_what_was_searched_for() {
 fn a_link_opened_before_the_page_was_shown_goes_to_its_setting() {
     for room in ROOMS {
         let mut app = App::new();
-        app.state.changed_only = true;
+        app.state.changed_only = Some(Default::default());
         app.state.open_at("b2");
         let mut window = Window::new(app, room);
         assert_eq!(window.items(), every_item(), "{room:?}");
@@ -760,7 +787,10 @@ fn a_filter_goes_to_the_top_and_lets_go_of_the_highlight() {
                 assert!(window.app.state.opened_at.is_some());
                 window.app.state.update(Action(Done::Search(edited("r"))));
             } else {
-                window.app.state.update(Action(Done::ChangedOnly(true)));
+                window
+                    .app
+                    .state
+                    .update(Action(Done::ChangedOnly(Some(Default::default()))));
             }
             window.frame();
             assert_eq!(window.scrolled(), 0.0, "{room:?}");
@@ -776,7 +806,7 @@ fn a_filter_goes_to_the_top_and_lets_go_of_the_highlight() {
             if by_search {
                 window.app.state.update(Action(Done::Search(edited(""))));
             } else {
-                window.app.state.update(Action(Done::ChangedOnly(false)));
+                window.app.state.update(Action(Done::ChangedOnly(None)));
             }
             window.frame();
             let after = window.down(&before.1);
