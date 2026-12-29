@@ -151,6 +151,9 @@ use cosmic::{Element, Renderer};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+#[path = "view_button.rs"]
+mod button;
+pub use button::{ActionButton, IconButton, IconToggle};
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,
@@ -510,6 +513,9 @@ pub fn check<'a, Message: 'a, L: Leaf<'a, Message>>(
     found
 }
 
+#[cfg(test)]
+#[path = "view_button_tests.rs"]
+mod button_tests;
 #[cfg(test)]
 #[path = "view_example_tests.rs"]
 mod example_tests;

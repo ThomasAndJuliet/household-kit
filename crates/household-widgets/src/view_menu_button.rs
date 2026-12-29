@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The button that opens a menu as a part of a view: the kit's own button
-//! (`crate::button`) that asks for a menu where another sends a message. One
+//! The button that opens a menu as a part of a view: one of the kit's buttons
+//! (`super::button`) that asks for a menu where another sends a message. One
 //! leaf to the engine.
 
-use super::{Leaf, Value};
-use crate::Tip;
-use crate::button::{Button, ButtonLook};
+use super::{ActionButton, IconButton, Leaf, Value};
+use crate::button::ButtonLook;
 use crate::layout::Level;
 use crate::window::{Toggle, menu_control};
 use cosmic::Element;
@@ -59,9 +58,8 @@ impl MenuButton {
         }
     }
 
-    /// The ⋮: an icon button, a control high and as wide. It shows no word,
-    /// so `name` says what it opens ("More about Harbour lights"): in its
-    /// tip, and to assistive technology.
+    /// The ⋮: an [`IconButton`]. Its `name` says what it opens ("More about
+    /// Harbour lights").
     pub fn more(name: impl Into<String>) -> Self {
         Self {
             look: None,
@@ -71,18 +69,17 @@ impl MenuButton {
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
-    fn view(&self, _: Level) -> Element<'a, Message> {
+    fn view(&self, form: Level) -> Element<'a, Message> {
         let words = self.words.clone();
-        let button = match self.look {
-            Some(look) => {
-                Button::new(look, words).trailing_icon(icon::from_name("pan-down-symbolic"))
-            }
+        menu_control(match self.look {
+            Some(look) => ActionButton::new(look, words, Toggle)
+                .opening_a_menu()
+                .view(form),
             None => {
-                let more = icon::from_name("view-more-symbolic").handle();
-                Button::icon(icon::icon(more), words.clone(), Tip::text(words))
+                let more = icon::from_name("view-more-symbolic");
+                IconButton::new(more, words, Toggle).view(form)
             }
-        };
-        menu_control(button.on_press(Toggle))
+        })
     }
 
     fn asks_for_a_menu(&self) -> bool {

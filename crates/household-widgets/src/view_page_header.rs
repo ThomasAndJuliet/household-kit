@@ -2,11 +2,7 @@
 
 //! The header of a page inside a window: the way back, and the page's title.
 
-use super::{IntoPart, Kind, Leaf, Part, Text, TextStyle, Unmeasured, Value, row};
-use crate::Tip;
-use crate::button::Button;
-use crate::layout::Level;
-use cosmic::Element;
+use super::{IconButton, IntoPart, Kind, Part, Text, TextStyle, row};
 use cosmic::widget::icon;
 use std::borrow::Cow;
 
@@ -36,7 +32,7 @@ use std::borrow::Cow;
 /// ```
 pub struct PageHeader<'a, Message> {
     title: Cow<'a, str>,
-    back: Option<Back<Message>>,
+    back: Option<IconButton<Message>>,
 }
 
 impl<'a, Message> PageHeader<'a, Message> {
@@ -48,14 +44,11 @@ impl<'a, Message> PageHeader<'a, Message> {
         }
     }
 
-    /// With a button before the title that sends `message`, to go back. It is
-    /// an icon alone, so `name` says what it does ("Back"): in its tip, and
-    /// to assistive technology.
+    /// With an [`IconButton`] before the title that sends `message`, to go
+    /// back. Its `name` says what it does ("Back").
     pub fn back(mut self, message: Message, name: impl Into<String>) -> Self {
-        self.back = Some(Back {
-            name: name.into(),
-            message: Unmeasured(message),
-        });
+        let arrow = icon::from_name("go-previous-symbolic");
+        self.back = Some(IconButton::new(arrow, name, message));
         self
     }
 }
@@ -71,22 +64,5 @@ impl<'a, Message: Clone + 'a> From<PageHeader<'a, Message>> for Part<'a, Message
 impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for PageHeader<'a, Message> {
     fn into_part(self) -> Part<'a, Message> {
         self.into()
-    }
-}
-
-/// The button that goes back.
-#[derive(Clone, Debug, Value)]
-struct Back<Message> {
-    name: String,
-    message: Unmeasured<Message>,
-}
-
-impl<'a, Message: Clone + 'a> Leaf<'a, Message> for Back<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        let arrow = icon::from_name("go-previous-symbolic").handle();
-        let tip = Tip::text(self.name.clone());
-        Button::icon(icon::icon(arrow), self.name.clone(), tip)
-            .on_press(self.message.0.clone())
-            .into()
     }
 }
