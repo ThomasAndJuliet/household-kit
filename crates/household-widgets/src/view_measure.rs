@@ -121,6 +121,14 @@ pub mod measures {
     )]
     pub const LABEL: Measure = Measure::named("LABEL", 160.0);
 
+    /// The least width of a slider's rail: half of what it prefers, which is a
+    /// label's floor.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const RAIL: Measure = Measure::named("RAIL", LABEL.pixels() / 2.0);
+
     /// The least width of a search box.
     #[expect(
         clippy::disallowed_methods,

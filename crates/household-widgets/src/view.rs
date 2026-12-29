@@ -189,6 +189,9 @@ mod part;
 #[path = "view_search_box.rs"]
 mod search_box;
 pub use search_box::SearchBox;
+#[path = "view_slider.rs"]
+mod slider;
+pub use slider::Slider;
 #[path = "view_switch.rs"]
 mod switch;
 pub use crate::layout::Level;

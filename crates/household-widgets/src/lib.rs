@@ -113,6 +113,7 @@ pub mod scroll_list;
 pub mod segmented_control;
 pub mod settings;
 pub mod short_text_box;
+mod slider;
 pub mod spacing;
 #[cfg(any(test, feature = "spec"))]
 pub mod spec;
