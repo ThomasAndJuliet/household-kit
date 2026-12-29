@@ -669,9 +669,58 @@ fn a_drag_reorders_within_the_visible_tabs() {
     assert_eq!(app.model.order()[0], TabId(3));
     assert_eq!(
         app.model.selected(),
-        Some(TabId(0)),
-        "a drag does not select"
+        Some(TabId(3)),
+        "the tab was gone to as the pointer went down on it"
     );
+}
+
+/// A tab is gone to as the pointer goes down on it, once: the release is over
+/// the tab and does nothing
+#[test]
+fn a_tab_is_gone_to_as_the_pointer_goes_down() {
+    let mut app = App::new(5, 900.0);
+    app.point(app.title_point(2));
+    let button = mouse::Button::Left;
+    app.send(&[Event::Mouse(mouse::Event::ButtonPressed(button))]);
+    assert_eq!(app.model.selected(), Some(TabId(2)));
+    app.model.select_visible(TabId(4));
+    app.send(&[Event::Mouse(mouse::Event::ButtonReleased(button))]);
+    assert_eq!(app.model.selected(), Some(TabId(4)));
+}
+
+/// The strip drags what the pointer holds: a pointer that went down beside the
+/// tabs, or on a tab's close button, drags nothing
+#[test]
+fn only_a_tab_that_is_held_is_dragged() {
+    let mut app = App::new(5, 900.0);
+    let order = app.model.order().to_vec();
+    let below = Point::new(app.title_point(1).x, 300.0);
+    app.point(below);
+    let button = mouse::Button::Left;
+    app.send(&[Event::Mouse(mouse::Event::ButtonPressed(button))]);
+    app.point(app.title_point(1));
+    app.point(app.title_point(4));
+    app.send(&[Event::Mouse(mouse::Event::ButtonReleased(button))]);
+    app.frame();
+    assert_eq!(app.model.order(), order);
+    assert_eq!(app.model.selected(), Some(TabId(0)));
+}
+
+/// Assistive technology goes to a tab as a press does
+#[cfg(feature = "a11y")]
+#[test]
+fn a_click_of_assistive_technology_goes_to_a_tab() {
+    use iced_accessibility::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let mut app = App::new(5, 900.0);
+    let tab = TabStrip::<Message, Root>::tab_id(NS, TabId(3));
+    let request = ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: NodeId(0),
+        data: None,
+    };
+    app.send(&[Event::A11y(tab, request)]);
+    assert_eq!(app.model.selected(), Some(TabId(3)));
 }
 
 #[test]

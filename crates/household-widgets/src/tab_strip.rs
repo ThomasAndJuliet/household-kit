@@ -34,14 +34,19 @@
 //! [`Child`]); the strip only gives it room, and the box reports any
 //! truncation. The mouse wheel over an overflowing strip scrolls it
 //! sideways without selecting; Left and Right move the keyboard focus
-//! among the tabs in view, Enter and Space select. Dragging a tab reorders it among the visible tabs; dragging
-//! beyond them is not designed yet and does nothing.
+//! among the tabs in view, Enter and Space select.
+//!
+//! A tab is a button of the kit's (`pressable.rs`) which acts as the pointer
+//! goes down on it, so a tab is gone to at once and can be dragged from there.
+//! Dragging reorders it among the visible tabs; dragging beyond them is not
+//! designed yet and does nothing. Which tab is held is that tab's own to say.
+//! The strip asks it, and itself knows only where the drag began.
 
 use crate::button::Button;
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
 use crate::menu::{Menu, MenuItem};
-use crate::pressable::{Ink, Paint, Pressable, Said, State as PressState};
+use crate::pressable::{self, Ink, Paint, Pressable, Said, Standing, State as PressState};
 use crate::spacing::Kind;
 use crate::text_style::TextStyle;
 use crate::tooltip::Tip;
@@ -49,7 +54,7 @@ use crate::window::{Toggle, hover_box, trigger};
 use cosmic::iced::advanced::renderer::Renderer as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Border, Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use cosmic::iced::{Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -469,7 +474,6 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             .find(|tab| Some(tab.id) == selected_id)
             .and_then(|tab| tab.identity);
         let mut ids = Vec::new();
-        let mut selects = Vec::new();
         let mut elements = Vec::new();
         for tab in self.tabs {
             let id = Self::tab_id(&ns, tab.id);
@@ -501,31 +505,30 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             }
             least += end;
             minimums.push(least);
-            let body = widget::container(
-                widget::row::with_children(parts)
-                    .spacing(gap)
-                    .width(Length::Fill)
-                    .height(height)
-                    .align_y(cosmic::iced::Alignment::Center),
-            )
-            .width(Length::Fill)
-            .height(height)
-            .align_y(cosmic::iced::alignment::Vertical::Center)
+            let row = widget::row::with_children(parts)
+                .spacing(gap)
+                .width(Length::Fill)
+                .height(height)
+                .align_y(cosmic::iced::Alignment::Center);
+            let button = Pressable::new(row.into(), move |state, theme| {
+                tab_paint(selected, line_colour, state, theme)
+            })
+            .id(id.clone())
             .padding(Padding {
                 top: 0.0,
                 bottom: 0.0,
                 left: inset,
                 right: end,
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(height))
+            .at_once()
+            .on_press_maybe(Some(tab.on_select))
+            .said(Said {
+                standing: Standing::Current(selected),
+                ..Said::default()
             });
-            let wash = Wash {
-                content: body.into(),
-                selected,
-                line: line_colour,
-                hovered,
-            };
-            let activate = tab.on_select.clone();
-            let focusable =
-                crate::popup::focus_target(id.clone(), Element::new(wash)).on_activate(activate);
+            let lined = Lined::new(button.into(), selected, line_colour).telling(hovered);
             let mut card = vec![engine::child({
                 let action = tab.action.clone();
                 move |_| TextStyle::Interface.text(action.clone()).into()
@@ -533,7 +536,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             card.extend(tab.preview);
             let informed = hover_box(
                 id.clone(),
-                focusable,
+                Element::new(lined),
                 engine::column_child(card, Kind::InformationCard.gap()),
                 vec![AnchorCandidate::new(
                     engine::Side::Below,
@@ -545,7 +548,6 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                 None => informed,
             };
             ids.push(tab.id);
-            selects.push(tab.on_select);
             elements.push(element);
         }
         let count = elements.len();
@@ -587,7 +589,6 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             count,
             minimums,
             ids: ids.clone(),
-            selects,
             selected: selected_id.and_then(|id| self.model.order.iter().position(|o| *o == id)),
             request: self.model.request,
             shown: self.model.shown.clone(),
@@ -615,7 +616,6 @@ struct Strip<'a, M> {
     /// The least width each tab is given
     minimums: Vec<f32>,
     ids: Vec<TabId>,
-    selects: Vec<M>,
     selected: Option<usize>,
     request: Option<Request>,
     shown: Rc<Cell<(usize, usize)>>,
@@ -631,18 +631,31 @@ struct State {
     lane: (f32, f32),
     /// Tabs' starts and widths along the strip (not scrolled)
     spans: Vec<(f32, f32)>,
-    press: Option<Press>,
+    drag: Option<Drag>,
 }
 
-struct Press {
-    tab: usize,
+/// The mouse went down on a tab here, and may drag it
+struct Drag {
     origin: Point,
+    /// It has gone far enough from there for a drag
     dragging: bool,
 }
 
 impl<M> Strip<'_, M> {
     fn hidden_counts(&self, state: &State) -> (usize, usize) {
         geometry::hidden(&state.spans, state.offset, state.lane.1)
+    }
+
+    /// The tab that the pointer went down on and has not come up from. The tab
+    /// says so itself
+    fn held(&self, tabs: &[Tree]) -> Option<usize> {
+        tabs.iter().take(self.count).position(pressable::is_down)
+    }
+
+    /// The tab that is being dragged
+    fn dragged(&self, tree: &Tree) -> Option<usize> {
+        let drag = tree.state.downcast_ref::<State>().drag.as_ref()?;
+        drag.dragging.then(|| self.held(&tree.children)).flatten()
     }
 
     fn overflowing(&self, state: &State) -> bool {
@@ -826,6 +839,8 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
+        // Before the tab hears that the pointer has come up
+        let dragged = self.dragged(tree);
         let (lane_start, lane_width) = tree.state.downcast_ref::<State>().lane;
         let lane = Rectangle::new(
             Point::new(bounds.x + lane_start, bounds.y),
@@ -855,6 +870,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
         }
+        let held = self.held(&tree.children);
         let state = tree.state.downcast_mut::<State>();
         if let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
             && overflowing
@@ -887,7 +903,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             ))
         ) {
             // A drag the app lifted out of the strip has ended
-            state.press = None;
+            state.drag = None;
         }
         let over = |state: &State, at: Point| {
             if !clipped.contains(at) {
@@ -899,46 +915,33 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             })
         };
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if !shell.is_event_captured() =>
-            {
-                if let Some(at) = cursor.position()
-                    && let Some(tab) = over(state, at)
-                {
-                    state.press = Some(Press {
-                        tab,
-                        origin: at,
-                        dragging: false,
-                    });
-                }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                state.drag = held.and(cursor.position()).map(|origin| Drag {
+                    origin,
+                    dragging: false,
+                });
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if let Some(press) = &mut state.press
-                    && !press.dragging
-                    && position.distance(press.origin) >= DRAG_THRESHOLD
+                if held.is_some()
+                    && let Some(drag) = &mut state.drag
                 {
-                    press.dragging = self.on_reorder.is_some();
-                }
-                if state.press.is_some() {
+                    drag.dragging |= self.on_reorder.is_some()
+                        && position.distance(drag.origin) >= DRAG_THRESHOLD;
                     crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(press) = state.press.take() {
+                state.drag = None;
+                if let Some(dragged) = dragged {
+                    // Within the visible tabs only
                     let target = cursor.position().and_then(|at| over(state, at));
-                    if press.dragging {
-                        // Within the visible tabs only
-                        if let (Some(target), Some(reorder)) = (target, &self.on_reorder)
-                            && target != press.tab
-                        {
-                            shell.publish(reorder(self.ids[press.tab], target));
-                        }
-                        shell.capture_event();
-                    } else if target == Some(press.tab) {
-                        // A press on a visible tab: the strip stays where it is
-                        shell.publish(self.selects[press.tab].clone());
-                        shell.capture_event();
+                    if let (Some(target), Some(reorder)) = (target, &self.on_reorder)
+                        && target != dragged
+                        && let Some(tab) = self.ids.get(dragged)
+                    {
+                        shell.publish(reorder(*tab, target));
                     }
+                    shell.capture_event();
                     crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             }
@@ -982,16 +985,16 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 );
             }
         });
-        if let Some(press) = state.press.as_ref().filter(|press| press.dragging)
+        if let Some(dragged) = self.dragged(tree)
             && let Some(at) = cursor.position()
             && let Some(target) = (0..self.count).find(|&index| {
                 let tab = self.tab_bounds(state, bounds.position(), index);
                 clip.contains(at) && at.x >= tab.x && at.x < tab.x + tab.width
             })
-            && target != press.tab
+            && target != dragged
         {
             let tab = self.tab_bounds(state, bounds.position(), target);
-            let x = if target > press.tab {
+            let x = if target > dragged {
                 tab.x + tab.width
             } else {
                 tab.x
@@ -1026,7 +1029,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        if state.press.as_ref().is_some_and(|press| press.dragging) {
+        if self.dragged(tree).is_some() {
             return mouse::Interaction::Grabbing;
         }
         let overflowing = self.overflowing(state);
@@ -1071,6 +1074,35 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             .collect();
         (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
     }
+
+    /// The tabs in view, which the keys reach too ([`Self::operate`]), and the
+    /// buttons to the others
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        let state = tree.state.downcast_ref::<State>();
+        let (hidden_left, hidden_right) = self.hidden_counts(state);
+        let overflowing = self.overflowing(state);
+        let shown = |index: usize| match index < self.count {
+            true => !overflowing || (hidden_left..hidden_right).contains(&index),
+            false => overflowing,
+        };
+        iced_accessibility::A11yTree::join(
+            self.children
+                .iter()
+                .zip(&tree.children)
+                .zip(layout.children())
+                .enumerate()
+                .filter(|(index, _)| shown(*index))
+                .map(|(_, ((child, tree), layout))| {
+                    child.as_widget().a11y_nodes(layout, tree, cursor)
+                }),
+        )
+    }
 }
 
 // --- A tab's parts ----------------------------------------------------------
@@ -1098,9 +1130,9 @@ fn close_button<'a, M: Clone + 'a>(id: Id, size: u16, close: M) -> Element<'a, M
     )
 }
 
-/// What a tab's icon and close control are drawn in: its colour for the
+/// What a tab's words, icon and close control are drawn in: its colour for the
 /// selected tab, the container's text for the others, as COSMIC's tab bar
-fn content_colour(theme: &Theme, selected: bool, identity: Option<Color>) -> Color {
+pub(crate) fn content_colour(theme: &Theme, selected: bool, identity: Option<Color>) -> Color {
     if selected {
         identity.unwrap_or_else(|| Color::from(theme.cosmic().accent_text_color()))
     } else {
@@ -1108,10 +1140,34 @@ fn content_colour(theme: &Theme, selected: bool, identity: Option<Color>) -> Col
     }
 }
 
-/// A tab's wash and underline around its content. Hover washes replace each
-/// other: only the tab under the pointer has one, and it is the same wash
-/// selected or not. The selected tab has its identity-coloured underline.
-struct Wash<'a, M> {
+/// What a tab draws, as COSMIC's tab bar does: a wash with its top corners
+/// rounded, a fifth of the neutral for the selected tab and a third for the one
+/// under the pointer. The second replaces the first and does not add to it: only
+/// the tab under the pointer has it, and it is the same selected or not
+fn tab_paint(selected: bool, identity: Option<Color>, state: PressState, theme: &Theme) -> Paint {
+    let cosmic = theme.cosmic();
+    let alpha = match state {
+        PressState::Hovered | PressState::Pressed => Some(0.3),
+        PressState::Rest | PressState::Disabled => selected.then_some(0.2),
+    };
+    let ink = Ink::Colour(content_colour(theme, selected, identity));
+    let [left, right, ..] = cosmic.corner_radii.radius_s;
+    Paint {
+        background: alpha.map(|a| Color {
+            a,
+            ..Color::from(cosmic.palette.neutral_5)
+        }),
+        overlay: None,
+        text: ink,
+        icon: ink,
+        border: None,
+        corners: [left, right, 0.0, 0.0],
+    }
+}
+
+/// A tab over its line, which lies under the tab's wash as in COSMIC's tab bar:
+/// a thick one under the selected tab, a thin one under the others
+pub(crate) struct Lined<'a, M> {
     content: Element<'a, M>,
     selected: bool,
     /// The colour of the lines: the selected tab's identity, the strip's
@@ -1120,8 +1176,26 @@ struct Wash<'a, M> {
     hovered: Rc<Cell<bool>>,
 }
 
-impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, overlay, drag_destinations, a11y_nodes);
+impl<'a, M> Lined<'a, M> {
+    pub(crate) fn new(content: Element<'a, M>, selected: bool, line: Option<Color>) -> Self {
+        Self {
+            content,
+            selected,
+            line,
+            hovered: Rc::default(),
+        }
+    }
+
+    /// It keeps in `hovered` whether the pointer is over the tab, for the tab's
+    /// title, which is emphasised then and knows only its own box
+    fn telling(mut self, hovered: Rc<Cell<bool>>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for Lined<'_, M> {
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -1148,27 +1222,6 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
             viewport,
         );
     }
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        let inner = self.content.as_widget().mouse_interaction_in(
-            &tree.children,
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        );
-        if inner == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Pointer
-        } else {
-            inner
-        }
-    }
     fn draw(
         &self,
         tree: &Tree,
@@ -1180,12 +1233,7 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let over = cursor.is_over(bounds);
-        self.hovered.set(over);
-        // As COSMIC's tab bar draws a tab: its line first, under the wash;
-        // the wash (a fifth of the neutral for the selected tab, a third for
-        // the hovered one, which replaces the selected's rather than adding
-        // to it), top corners rounded; then its content
+        self.hovered.set(cursor.is_over(bounds));
         let thick = if self.selected { UNDERLINE } else { THIN_LINE };
         renderer.fill_quad(
             renderer::Quad {
@@ -1198,42 +1246,11 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
             self.line
                 .unwrap_or_else(|| Color::from(theme.cosmic().accent_text_color())),
         );
-        let cosmic = theme.cosmic();
-        let radius = cosmic.corner_radii.radius_s;
-        let corners = cosmic::iced::border::Radius::from([radius[0], radius[1], 0.0, 0.0]);
-        let neutral = Color::from(cosmic.palette.neutral_5);
-        let alpha = if over {
-            Some(0.3)
-        } else {
-            self.selected.then_some(0.2)
-        };
-        if let Some(alpha) = alpha {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border: Border {
-                        radius: corners,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                Color {
-                    a: alpha,
-                    ..neutral
-                },
-            );
-        }
-        let colour = content_colour(theme, self.selected, self.line);
-        let style = renderer::Style {
-            icon_color: colour,
-            text_color: colour,
-            ..*style
-        };
         self.content.as_widget().draw_in(
             &tree.children,
             renderer,
             theme,
-            &style,
+            style,
             layout,
             cursor,
             viewport,
@@ -1366,6 +1383,26 @@ impl<M> Widget<M, Theme, Renderer> for Emphasis<'_, M> {
         element
             .as_widget()
             .draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    /// The words, once: those of the title that shows
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        let titles = [&self.normal, &self.strong];
+        let mut titles = titles
+            .into_iter()
+            .zip(&tree.children)
+            .zip(layout.children());
+        titles
+            .nth(usize::from(self.emphasised()))
+            .map_or_else(Default::default, |((title, tree), layout)| {
+                title.as_widget().a11y_nodes(layout, tree, cursor)
+            })
     }
 }
 

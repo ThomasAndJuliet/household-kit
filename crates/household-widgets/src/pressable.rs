@@ -252,10 +252,6 @@ impl<'a, M> Pressable<'a, M> {
     /// It acts as the pointer goes down on it, as a tab does, which is gone to
     /// at once and can be dragged from there. A key and assistive technology do
     /// the same as ever: each way of pressing it publishes the one message
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the tabs and the segmented control, next")
-    )]
     pub(crate) fn at_once(mut self) -> Self {
         self.at_once = true;
         self
@@ -406,7 +402,6 @@ pub(crate) fn outlined(tree: &Tree) -> bool {
 
 /// Whether a press stands on the button in `tree`: what holds the button drags
 /// it while one does
-#[cfg_attr(not(test), expect(dead_code, reason = "the tab strip, next"))]
 pub(crate) fn is_down(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.is_down())
 }
