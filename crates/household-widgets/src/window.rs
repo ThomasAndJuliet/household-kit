@@ -1363,5 +1363,9 @@ pub(crate) mod fixture;
 mod tests;
 
 #[cfg(test)]
+#[path = "window_layer_tests.rs"]
+mod layer_tests;
+
+#[cfg(test)]
 #[path = "window_declared_tests.rs"]
 mod declared_tests;

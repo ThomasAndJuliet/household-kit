@@ -321,3 +321,69 @@ fn a_menu_grown_wider_as_its_submenu_opens_keeps_its_named_controls_state() {
         "the row's focus is its state, kept across the rebuild"
     );
 }
+
+/// A text field in a panel over a pop-up of the toolkit's keeps the focus, and
+/// where in its words it is, as the view is built again between two keys
+#[test]
+fn a_text_field_in_a_panel_over_a_pop_up_goes_on_across_a_rebuild() {
+    use cosmic::iced::keyboard::key;
+    let anchors = Anchors::default();
+    let view = |words: &str| -> Element<'static, String> {
+        let source = anchors.trigger("source", native::space().width(40).height(20));
+        let pop_up = cosmic::widget::popover(native::space().width(300).height(200))
+            .modal(true)
+            .popup(source);
+        let words = words.to_owned();
+        let field = child(move |_| {
+            native::text_input("", &words)
+                .id(Id::new("field"))
+                .width(120)
+                .on_input(|words| words)
+                .into()
+        });
+        let attachment = Attachment::below(Rectangle::default());
+        host(pop_up)
+            .anchors(anchors.clone())
+            .chain(vec![
+                Panel::new(attachment, vec![Stage::new(Level::Preferred, field)])
+                    .source("source")
+                    .focus_targets(vec![FocusTarget::new(Id::new("field"))])
+                    .focus_first(),
+            ])
+            .into()
+    };
+    let pressed = |key: keyboard::Key, text: Option<&'static str>| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            modifiers: keyboard::Modifiers::default(),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            text: text.map(Into::into),
+            repeat: false,
+        })
+    };
+    let mut renderer = renderer();
+    let mut cache = user_interface::Cache::new();
+    let mut words = String::new();
+    let letter = |letter: &'static str| {
+        let key = keyboard::Key::Character(letter.into());
+        pressed(key, Some(letter))
+    };
+    let left = pressed(keyboard::Key::Named(key::Named::ArrowLeft), None);
+    // The last goes before the k, where the caret has been moved to
+    for event in [letter("o"), letter("k"), left, letter("a")] {
+        let mut sent = Vec::new();
+        let mut ui = UserInterface::build(view(&words), WINDOW, cache, &mut renderer);
+        let _ = ui.update(
+            &[event],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut sent,
+        );
+        cache = ui.into_cache();
+        words = sent.pop().unwrap_or(words);
+    }
+    assert_eq!(words, "oak");
+}

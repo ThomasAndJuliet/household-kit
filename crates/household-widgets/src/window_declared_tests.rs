@@ -1423,8 +1423,9 @@ fn a_menu_in_a_pop_up_opens_its_submenu() {
 }
 
 /// A press on another source of the pop-up, while a menu is open there, opens
-/// that one's: the pop-up has the press after the menu, and the window's view
-/// under it has none
+/// that one's: the menu closes and lets the press through to the pop-up. What
+/// the pop-up covers is not asked
+/// ([`a_press_in_a_pop_up_is_not_for_what_the_pop_up_covers`]).
 #[test]
 fn a_right_press_in_a_pop_up_opens_the_menu_of_another_source_there() {
     for held in [Held::PopUp, Held::PopUpOverAnother] {
@@ -1497,7 +1498,10 @@ fn tab_out_of_a_menu_goes_where_the_pop_up_that_takes_it_says() {
         });
         app.press(asks_at(&app, "B"), mouse::Button::Left);
         assert_eq!(source_of(&app), Some(Id::new("row-B")));
-        app.key(keyboard::key::Named::Tab, keyboard::Modifiers::default());
+        // An event in the same view as the Tab finds nothing left of it
+        let tab = key_pressed(keyboard::key::Named::Tab, keyboard::Modifiers::default());
+        app.send(&[tab, redraw()]);
+        app.frame();
         assert!(app.is_closed());
         assert_eq!(app.focused(), Some(Id::new(focused)));
         // A menu closed by another key gives the focus back as ever
@@ -1508,27 +1512,77 @@ fn tab_out_of_a_menu_goes_where_the_pop_up_that_takes_it_says() {
     }
 }
 
-/// A button's menu hangs from it with their visible edges on one line: below
-/// it with no gap, and from its start. Where the button is nearer the
-/// window's edge than the shadow of the card reaches, the card is as near to
-/// that as its shadow lets it be, and the menu still opens: a right press as
-/// near the edge does the same.
+/// A right press that opens another menu in place of the open one is no reason
+/// to forget what had the focus before the first: a row cannot have it, so
+/// that control has it again once the second closes.
+#[test]
+fn the_focus_goes_back_over_a_menu_that_another_replaced() {
+    for held in [Held::Column, Held::PopUp] {
+        let mut app = App::new(Rows {
+            held,
+            ..Rows::default()
+        });
+        app.focus(Id::new("button-A"));
+        let (a, b) = (row_bounds(&app, "A"), row_bounds(&app, "B"));
+        app.press(Point::new(a.x + 200.0, a.y + 5.0), mouse::Button::Right);
+        assert_ne!(app.focused(), Some(Id::new("button-A")), "{held:?}");
+        app.press(Point::new(b.x + 60.0, b.y + 5.0), mouse::Button::Right);
+        assert_eq!(source_of(&app), Some(Id::new("row-B")), "{held:?}");
+        app.key(keyboard::key::Named::Escape, keyboard::Modifiers::default());
+        assert!(app.is_closed(), "{held:?}");
+        assert_eq!(app.focused(), Some(Id::new("button-A")), "{held:?}");
+    }
+}
+
+/// A button's menu hangs from it with their visible edges on one line and no
+/// gap: below it and from its start, or where the window has no room for that,
+/// above it, or from its end. Where the button is nearer the window's edge than
+/// the shadow of the card reaches, the card is as near to that edge as its
+/// shadow lets it be, and the menu still opens.
 #[test]
 fn a_menu_meets_its_source_at_its_visible_edge() {
-    let mut app = App::new(Rows {
-        inner: Inner::Button,
-        ..Rows::default()
-    });
-    let button = app.visible(&Id::new("inner-B")).unwrap();
-    assert_eq!(button.x, 0.0, "at the window's edge");
-    app.press(button.center(), mouse::Button::Left);
-    let card = app.card();
-    assert_eq!(card.y, button.y + button.height, "no gap");
-    assert_eq!(card.x, crate::popup_surface::shadow_padding().left);
-    app.key(keyboard::key::Named::Escape, keyboard::Modifiers::empty());
-    let row = row_bounds(&app, "A");
-    app.press(Point::new(3.0, row.y + 30.0), mouse::Button::Right);
-    assert_eq!(app.card().x, crate::popup_surface::shadow_padding().left);
+    use crate::window::fixture::Mounted;
+    const ROOM: Size = Size::new(600.0, 400.0);
+    let (wide, high) = (40.0, 20.0);
+    let shadow = crate::popup_surface::shadow_padding();
+    // Where the button is across, and the card's left edge or its right one
+    let (left, right) = (shadow.left, ROOM.width - shadow.right);
+    let far = ROOM.width - wide;
+    let across = [
+        (0.0, Some(left), None),
+        (left, Some(left), None),
+        (200.0, Some(200.0), None),
+        (far - shadow.right, None, Some(right)),
+        (far, None, Some(right)),
+    ];
+    for (x, starts, ends) in across {
+        for (y, below) in [(0.0, true), (100.0, true), (ROOM.height - high, false)] {
+            let view = move || {
+                let menu = Menu::new().item(MenuItem::new("Copy", ()));
+                let button = native::button(native::space().width(wide).height(high))
+                    .padding(0)
+                    .on_press(Toggle);
+                let button = crate::window::menu_button("button", menu, button);
+                let across = native::row(vec![native::space().width(x).into(), button]);
+                native::column(vec![native::space().height(y).into(), across.into()]).into()
+            };
+            let mut window = Mounted::new(ROOM);
+            let middle = Point::new(x + wide / 2.0, y + high / 2.0);
+            window.press(&view, middle, mouse::Button::Left);
+            let card = window.menu_card().unwrap_or_else(|| panic!("at {x}, {y}"));
+            if let Some(starts) = starts {
+                assert_eq!(card.x, starts, "{x}, {y}");
+            }
+            if let Some(ends) = ends {
+                assert_eq!(card.x + card.width, ends, "{x}, {y}");
+            }
+            if below {
+                assert_eq!(card.y, y + high, "{x}, {y}");
+            } else {
+                assert_eq!(card.y + card.height, y, "{x}, {y}");
+            }
+        }
+    }
 }
 
 /// A window that is one source of a menu

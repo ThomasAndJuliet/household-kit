@@ -517,10 +517,15 @@ fn escape_closes_a_dropdown_and_not_the_dialog_it_is_in() {
     assert!(!app.is_dropdown_open());
     assert_eq!(app.focused(), Some(trigger_id("sizes")));
     assert_eq!(app.press_key(Named::Escape), event::Status::Ignored);
+    // Opened by the pointer in place of another control's menu: the trigger
+    // has the focus afterwards, not that control, which had it before the first
+    app.click(app.visible(&Id::new("other")).unwrap().center());
+    assert!(app.is_other_open());
     app.click(app.trigger());
     assert!(app.is_dropdown_open());
     app.click(Point::new(20.0, 300.0));
     assert!(!app.is_dropdown_open());
+    assert_eq!(app.focused(), Some(trigger_id("sizes")));
     // Tab leaves the list from its trigger, and is the application's
     app.named(Named::Enter);
     assert!(app.is_dropdown_open());
@@ -575,6 +580,23 @@ fn a_list_at_the_windows_edge_is_narrower_by_what_its_shadow_wants() {
         let list = app.window.anchors().surfaces()[0];
         assert_eq!(list.x + shadow.left, trigger.x, "{beyond}");
     }
+}
+
+/// A trigger at the window's left edge: the list's shadow needs 8 px there, so
+/// the list ends with its trigger and is narrower by those 8 px
+#[test]
+fn a_list_at_the_windows_left_edge_ends_with_its_trigger() {
+    use crate::window::fixture::Mounted;
+    let view = || {
+        let sizes = Dropdown::new(["Small", "Medium"], Some(0), Message::Size);
+        sizes.element_of_width("sizes", 300.0)
+    };
+    // The trigger is as wide as the window but for the list's shadow, so that
+    // the list has no more room from its start than from its end
+    let mut window = Mounted::new(Size::new(308.0, 300.0));
+    window.press(&view, Point::new(20.0, 10.0), mouse::Button::Left);
+    let card = window.menu_card().expect("the list is open");
+    assert_eq!((card.x, card.x + card.width), (8.0, 300.0));
 }
 
 #[test]
