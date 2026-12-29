@@ -222,8 +222,7 @@
 //!   the tips of its overflow buttons, and the least room of a title,
 //!   measured in the `Interface` style, which a tab's title is in;
 //! - the labels of the section tabs (`tabs.rs`) and the words of their
-//!   narrowest form, when they are laid out afresh, and not while they stay
-//!   on screen (below, "Measurements kept under something else");
+//!   narrowest form;
 //! - the busy spinner, which is sized by the text it stands beside
 //!   (`busy.rs`, `Mark`), and the icons all of these draw beside their
 //!   text (above);
@@ -294,8 +293,8 @@
 //!
 //! **Measurements kept under something else:**
 //!
-//! - The toolkit's segmented button, which the segmented control and the
-//!   tabs are drawn by, keeps the paragraphs of its labels in its state,
+//! - The toolkit's segmented button, which the segmented control is
+//!   drawn by, keeps the paragraphs of its labels in its state,
 //!   under each label and its font and not under its size or its line: a
 //!   label is not shaped again when only the size changes. The segmented
 //!   control works round it (`segmented_control.rs`): when what text is
@@ -308,14 +307,7 @@
 //!   test of the toolkit's own control
 //!   (`the_toolkit_keeps_a_labels_paragraph_through_a_change_of_size`)
 //!   fails if a move of the libcosmic pin brings a toolkit that shapes the
-//!   labels again, and says that the work-round can go sooner. The tabs
-//!   (`tabs.rs`) have no such work-round and get none. After a change of
-//!   the interface size under tabs that are on screen, their labels stay at
-//!   the old size, and the name a tab shows under the pointer and the
-//!   scroll to the current tab are worked out at the new one, so both can
-//!   be wrong. So an application does not offer a change of the interface
-//!   size while it shows `Tabs`; Specula, whose header has them, is the one
-//!   caller known. That holds until the tabs are the kit's own on iced.
+//!   labels again, and says that the work-round can go sooner.
 //!
 //! **The test fonts** are put in place where this module is asked for a
 //! font ([`interface_font`], [`monospace_font`]), and also, for itself,

@@ -2117,13 +2117,13 @@ impl Operation for FocusProbe {
 
 /// Native DFS operation: reveal only scroll ancestors containing the target.
 /// Unrelated scrollables and nonfocused editors retain their offsets.
-struct RevealTarget {
+pub(crate) struct RevealTarget {
     target: Id,
     found: Option<Rectangle>,
     subtree: Option<Rectangle>,
 }
 impl RevealTarget {
-    fn new(target: Id) -> Self {
+    pub(crate) fn new(target: Id) -> Self {
         Self {
             target,
             found: None,

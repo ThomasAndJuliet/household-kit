@@ -136,26 +136,6 @@ const EXCEPTED: &[(&str, &[&str], &str)] = &[
         &["indexing_slicing"],
         TAB_STRIP,
     ),
-    (
-        "household_widgets::tabs::Model::select",
-        &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::Model::selected_range",
-        &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::compact_with_tip",
-        &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::native_bar",
-        &["expect_used"],
-        TAB_STRIP,
-    ),
 ];
 
 #[test]

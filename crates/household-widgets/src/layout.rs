@@ -2735,13 +2735,6 @@ pub(crate) fn isolate_named_state() -> impl Drop {
     }))
 }
 
-pub(crate) fn measure_element<'a, Message>(
-    view: impl FnOnce() -> Element<'a, Message>,
-    renderer: &Renderer,
-) -> Size {
-    measure_element_in(view, renderer, Size::INFINITE, true)
-}
-
 pub(crate) fn measure_element_in<'a, Message>(
     view: impl FnOnce() -> Element<'a, Message>,
     renderer: &Renderer,
