@@ -528,10 +528,25 @@ impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
         let names = kept.stage.names_at(kept.level, at.steps()).part;
         Some(format!("{}/{names}", kept.key))
     }
+
+    /// What the menus of the part that made the node at `at` are known by in
+    /// the window: the view's key, `/`, and the name path the part is known
+    /// by (`Child::known_as`). None outside a view, and for a part that is
+    /// known by none.
+    fn known_as(&self, at: &Path) -> Option<String> {
+        let kept = self.kept.as_ref()?;
+        let names = kept.stage.known_as(kept.level, at.steps())?;
+        Some(format!("{}/{names}", kept.key))
+    }
 }
 
 type ViewFactory<'a, Message> = Rc<dyn Fn(Level) -> Element<'a, Message> + 'a>;
 type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Message> + 'a>;
+/// What makes a part the source of a menu (`crate::window::declare`): it is
+/// given the source's identity and all that is held for the part. It holds
+/// the menu, so the note asks nothing of the message type.
+pub(crate) type MenuSource<'a, Message> =
+    Rc<dyn Fn(widget::Id, Element<'a, Message>) -> Element<'a, Message> + 'a>;
 
 /// The widgets as the engine's host (`household_layout::Host`): a leaf is a
 /// native view, built by its factory at a level; measuring needs the
@@ -601,7 +616,8 @@ pub struct Child<'a, Message> {
 /// Planning never reads any of it: it is the host's note on the engine's
 /// part (`household_layout::Host::Note`).
 ///
-/// What hangs from a part is here too (`tip`), beside its name: a part's
+/// What hangs from a part is here too (`tip`, `menu`, `opens`), beside its
+/// name: a part's
 /// size never depends on what hangs from it, because nothing that
 /// measures or plans reads the note, and nothing that hangs is built
 /// until the part is rendered.
@@ -628,6 +644,16 @@ struct Note<'a, Message> {
     /// is held for it is made a source of the window's one information
     /// card (`Child::held`, step 5).
     tip: Option<crate::view::TipText>,
+    /// The part's own menu, and the menu that the control in it opens, where
+    /// the view said one (`view::IntoPart::menu`, `view::IntoPart::opens`).
+    /// Planning never reads them. Where the part is rendered, what is held
+    /// for it is made the source of each (`Child::held`, step 6).
+    menu: Option<MenuSource<'a, Message>>,
+    opens: Option<MenuSource<'a, Message>>,
+    /// Whether the part is a control that asks for a menu
+    /// (`view::Leaf::asks_for_a_menu`). It is read for the mistakes of a view
+    /// alone (`Child::menu_mistakes`).
+    asks: bool,
     /// What the view says about this part (`view::Words`): what it was
     /// made as, and the words said on it. The view layer writes it and
     /// declares the part from it (`view::Part::into_child`); a part that
@@ -662,6 +688,9 @@ impl<Message> Default for Note<'_, Message> {
             name: None,
             item: false,
             tip: None,
+            menu: None,
+            opens: None,
+            asks: false,
             words: crate::view::Words::default(),
             surface: None,
         }
@@ -681,6 +710,9 @@ impl<Message> Clone for Note<'_, Message> {
             name: self.name.clone(),
             item: self.item,
             tip: self.tip.clone(),
+            menu: self.menu.clone(),
+            opens: self.opens.clone(),
+            asks: self.asks,
             words: self.words,
             surface: self.surface,
         }
@@ -861,6 +893,28 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
+    /// Give this part a menu of its own (`view::IntoPart::menu`). Like a tip,
+    /// it is kept in the part's note and read by nothing in measuring or
+    /// planning. Rendering reads it (`held`).
+    pub(crate) fn menu(mut self, source: MenuSource<'a, Message>) -> Self {
+        self.part.note_mut().menu = Some(source);
+        self
+    }
+
+    /// Say what the control in this part opens (`view::IntoPart::opens`),
+    /// kept as [`Self::menu`] is.
+    pub(crate) fn opens(mut self, source: MenuSource<'a, Message>) -> Self {
+        self.part.note_mut().opens = Some(source);
+        self
+    }
+
+    /// Say whether this part is a control that asks for a menu
+    /// (`Note::asks`).
+    pub(crate) fn asking(mut self, asks: bool) -> Self {
+        self.part.note_mut().asks = asks;
+        self
+    }
+
     /// What the view says about this part (`Note::words`).
     pub(crate) fn words(&self) -> crate::view::Words {
         self.part.note().words
@@ -974,6 +1028,29 @@ impl<'a, Message: 'a> Child<'a, Message> {
             part,
             holder,
             root: path.is_empty(),
+        }
+    }
+
+    /// The name path that the part at `path` is known by: its own, or where
+    /// it has no name and is all that a named scroller or own root shows, that
+    /// one's. Neither has a space of its own, and the design draws it and what
+    /// it shows as one frame, with one name (`shown_by`). So a setting's
+    /// control is `control` in every stage of its row, though in the last that
+    /// is the name of the strip it scrolls in. None where the part is known by
+    /// no name.
+    fn known_as(&self, level: Level, path: &[usize]) -> Option<String> {
+        let mut path = path;
+        loop {
+            let names = self.names_at(level, path);
+            if !names.part.is_empty() {
+                return Some(names.part);
+            }
+            path = path.split_last()?.1;
+            let holder = self.part.part_at(level, path)?;
+            match holder.structure() {
+                Structure::Scroller(_) | Structure::OwnRoot(_) => {}
+                _ => return None,
+            }
         }
     }
 
@@ -1098,6 +1175,43 @@ impl<'a, Message: 'a> Child<'a, Message> {
                         .map(|stage| stage.number),
                     shows: Self::shown_by(visit.part, visit.level, visit.plan),
                 });
+            }
+        });
+        found
+    }
+
+    /// The mistakes in what `plan`, which this child made at `level`, says of
+    /// menus, each with the names of the part it is about: a part that has a
+    /// menu and no name to know it by (`known_as`), and a control that asks for a menu
+    /// where no part round it, and not the control itself, was given one.
+    /// They are read from what the view said, whatever the menus hold now.
+    pub(crate) fn menu_mistakes(
+        &self,
+        level: Level,
+        plan: &household_layout::Plan,
+    ) -> Vec<(Names, crate::view::Mistake)> {
+        use crate::view::Mistake;
+        let mut found = Vec::new();
+        // The depths of the parts with a menu, on the way down to the node
+        // being visited
+        let mut above: Vec<usize> = Vec::new();
+        self.part.walk(level, plan, |visit| {
+            let depth = visit.path.len();
+            above.retain(|at| *at < depth);
+            if visit.plan.is_hidden() {
+                return;
+            }
+            let note = visit.part.note();
+            let has_a_menu = note.menu.is_some() || note.opens.is_some();
+            if has_a_menu {
+                above.push(depth);
+            }
+            let mut mistaken = |mistake| found.push((self.names_at(level, visit.path), mistake));
+            if has_a_menu && self.known_as(level, visit.path).is_none() {
+                mistaken(Mistake::MenuWithNoName);
+            }
+            if note.asks && above.is_empty() {
+                mistaken(Mistake::OpensNothing);
             }
         });
         found
@@ -1526,8 +1640,15 @@ trait Commit<'a, Message> {
     ///    (`crate::hover_card::tip`), the same whether the tip says words
     ///    now or nothing. The source is the part's box, so a leaf's bare
     ///    view, which may be smaller than its box, is put in a placing
-    ///    widget of the box's size first (`placing::Held::with_tip`).
-    /// 6. An item of a view (`Child::item`) is kept by its name: step 5's
+    ///    widget of the box's size first (`placing::Held::made_a_source`).
+    /// 6. A part with a menu is the source of it, in the same way: step 5's
+    ///    thing is wrapped as the source of what its control opens
+    ///    (`Child::opens`), and that as the source of the part's own menu
+    ///    (`Child::menu`), the same whether a menu has rows now or none. The
+    ///    identity is the name path that the part is known by in its view
+    ///    (`Rendering::known_as`): a part known by none, or outside a view,
+    ///    has none, and declares nothing.
+    /// 7. An item of a view (`Child::item`) is kept by its name: step 6's
     ///    thing is wrapped in the keeper (`kept::KeepsState`), which the
     ///    holder matches by the item's name path.
     fn held(
@@ -1691,7 +1812,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
             Structure::Scroller(scroller) => {
                 // A named scroller of a view keeps its reading position by
                 // its name path, under the view's key (`KeepsState`). One
-                // that is an item is kept whole under that key (step 6),
+                // that is an item is kept whole under that key (step 7),
                 // its reading position with it, and is not kept twice.
                 let kept_under = match (&note.name, note.item) {
                     (Some(_), false) => rendering.key_of(at),
@@ -1723,13 +1844,27 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         };
         // 5. A tip. The source goes round the whole of what is held for
         // the part, the decoration too, so the pointer anywhere on the
-        // part's box is on it; and inside the keeper of step 6, so an item
+        // part's box is on it; and inside the keeper of step 7, so an item
         // is still matched by its name.
         let held = match &note.tip {
-            Some(tip) => held.with_tip(tip, rendering.faults()),
+            Some(tip) => held.made_a_source(rendering.faults(), |whole| {
+                crate::hover_card::tip(whole, tip.words(), None)
+            }),
             None => held,
         };
-        // 6. An item is kept by its name. The toolkit gives a widget the
+        // 6. The menus, round the tip and inside the keeper too. Each word
+        // has an identity of its own, as one part may have both.
+        let sources = [("opens", &note.opens), ("menu", &note.menu)];
+        let held = sources
+            .into_iter()
+            .fold(held, |held, (word, source)| match source {
+                Some(source) if let Some(key) = rendering.known_as(at) => {
+                    let id = widget::Id::new(format!("{key}:{word}"));
+                    held.made_a_source(rendering.faults(), |whole| source(id, whole))
+                }
+                _ => held,
+            });
+        // 7. An item is kept by its name. The toolkit gives a widget the
         // state of whatever stood at its place among its siblings, and an
         // item's neighbours come and go: by place, the item after one that
         // went would be given that one's state. So the outermost thing

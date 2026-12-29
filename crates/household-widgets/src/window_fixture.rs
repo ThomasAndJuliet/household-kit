@@ -14,9 +14,9 @@
 //! its own is given back to it (`WindowUi::apply`); and what the view
 //! published is what the test is handed.
 //!
-//! The window has no menus (`NoMenus`): a chain of panels is an
-//! application's, and the tests of those have an application of their own
-//! (`window::tests`).
+//! The window has no roots of its application's own (`NoMenus`): a chain of
+//! panels that the application makes has tests, and an application, of its
+//! own (`window::tests`). A menu that a part declares opens here.
 
 use super::*;
 use crate::popup::INFORMATION_DELAY;
@@ -32,7 +32,7 @@ pub(crate) fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
 }
 
-/// The menus of a window that has none: a type with no value, so no chain
+/// The application's own menus of a window that has none: a type with no value, so no chain
 /// can be open in it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum NoMenus {}
@@ -169,6 +169,89 @@ impl Mounted {
             ))],
         ));
         sent
+    }
+
+    /// Press `button` at `at` and, after the view is built again, release it.
+    /// The window then draws a frame, as after every event of a person's.
+    pub(crate) fn press<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        at: Point,
+        button: mouse::Button,
+    ) -> Vec<M> {
+        let mut sent = self.point(view, at);
+        for event in [
+            mouse::Event::ButtonPressed(button),
+            mouse::Event::ButtonReleased(button),
+        ] {
+            sent.extend(self.send(view, &[Event::Mouse(event)]));
+        }
+        sent.extend(self.frame(view, Instant::now()));
+        sent
+    }
+
+    /// Press the key `key`, and draw a frame.
+    pub(crate) fn key<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        key: cosmic::iced::keyboard::key::Named,
+    ) -> Vec<M> {
+        use cosmic::iced::keyboard;
+        let pressed = keyboard::Event::KeyPressed {
+            modified_key: keyboard::Key::Named(key),
+            key: keyboard::Key::Named(key),
+            modifiers: keyboard::Modifiers::default(),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            text: None,
+            repeat: false,
+        };
+        let mut sent = self.send(view, &[Event::Keyboard(pressed)]);
+        sent.extend(self.frame(view, Instant::now()));
+        sent
+    }
+
+    /// The source of the menu that is open, where a part declares it.
+    pub(crate) fn open_menu(&self) -> Option<Id> {
+        let declared = self.window.declared()?;
+        Some(declared.source().clone())
+    }
+
+    /// The box of the row labelled `label` in the open menu's root card.
+    pub(crate) fn menu_row(&self, label: &str) -> Option<Rectangle> {
+        let namespace = format!("declared-{:?}", self.open_menu()?);
+        let key = crate::menu_surface::row_key(label, false, 0);
+        let row = crate::menu_surface::row_id(&namespace, &[], key);
+        self.window.anchors().visible(&row)
+    }
+
+    /// The open menu's root card as last laid out, without its shadow.
+    pub(crate) fn menu_card(&self) -> Option<Rectangle> {
+        let shadow = crate::popup_surface::shadow_padding();
+        let surface = *self.window.anchors().surfaces().first()?;
+        Some(Rectangle {
+            x: surface.x + shadow.left,
+            y: surface.y + shadow.top,
+            width: surface.width - shadow.left - shadow.right,
+            height: surface.height - shadow.top - shadow.bottom,
+        })
+    }
+
+    /// The box of the control that has the keyboard's focus.
+    pub(crate) fn focused<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+    ) -> Option<Rectangle> {
+        let mut probe = crate::popup::FocusProbe::default();
+        self.operate(view, &mut probe);
+        probe.focused_bounds()
+    }
+
+    /// What is wrong in the menus of the view last built.
+    pub(crate) fn menu_mistakes(&self) -> Vec<MenuMistake> {
+        self.window.menu_mistakes()
     }
 
     /// Let the delay before information shows pass, with the pointer where

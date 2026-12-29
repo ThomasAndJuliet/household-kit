@@ -352,7 +352,7 @@ pub fn context_menu<'a, M: 'static>(
     menu: Menu<M>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    declare(source.into(), menu, Opens::Within, content.into())
+    declare(source.into(), Rc::new(menu), Opens::Within, content.into())
 }
 
 /// A button whose press opens `menu` in the window's one chain, below it,
@@ -373,7 +373,7 @@ pub fn menu_button<'a, M: 'static>(
 ) -> Element<'a, M> {
     declare(
         source.into(),
-        menu,
+        Rc::new(menu),
         Opens::Below,
         super::menu_control(content),
     )
@@ -383,13 +383,13 @@ pub fn menu_button<'a, M: 'static>(
 /// it as `opens` says
 pub(crate) fn declare<'a, M: 'static>(
     source: Id,
-    menu: Menu<M>,
+    menu: Rc<Menu<M>>,
     opens: Opens,
     content: Element<'a, M>,
 ) -> Element<'a, M> {
     Element::new(Declarer {
         source,
-        menu: Rc::new(menu),
+        menu,
         opens,
         content,
     })

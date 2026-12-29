@@ -106,22 +106,12 @@ fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> El
         .on_activate(Toggle),
     );
     let mut sizes = if let Some(labels) = picker.labels {
-        dropdown(
-            "sizes",
-            labels.iter().copied(),
-            Some(selected),
-            Message::Size,
-        )
+        Dropdown::new(labels.iter().copied(), Some(selected), Message::Size)
     } else if picker.long {
-        dropdown("sizes", LONG, Some(selected), Message::Size)
+        Dropdown::new(LONG, Some(selected), Message::Size)
     } else {
-        dropdown(
-            "sizes",
-            ["Small", "Medium", "Large"],
-            Some(selected),
-            Message::Size,
-        )
-        .disabled(2, "Not available on this screen")
+        Dropdown::new(["Small", "Medium", "Large"], Some(selected), Message::Size)
+            .disabled(2, "Not available on this screen")
     }
     .locked(picker.locked);
     if picker.icons {
@@ -135,13 +125,11 @@ fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> El
     if let Some(visible) = picker.reveal {
         sizes = sizes.reveal_after(visible, "More sizes");
     }
-    if let Some(width) = picker.width {
-        sizes = sizes.width(width);
-    }
-    if picker.fills {
-        sizes = sizes.width(Length::Fill);
-    }
-    let mut sizes: Element<'w, Message> = sizes.into();
+    let mut sizes = match picker.width {
+        _ if picker.fills => sizes.element_of_width("sizes", Length::Fill),
+        Some(width) => sizes.element_of_width("sizes", width),
+        None => sizes.element("sizes"),
+    };
     if let Some(width) = picker.scroller {
         sizes = native::scrollable(sizes).horizontal().width(width).into();
     }
@@ -638,13 +626,12 @@ fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
 }
 
 #[test]
-fn preferred_width_includes_hidden_icons_and_ignores_width_overrides() {
-    let sizes = dropdown("sizes", ["Small", "Extra large"], Some(0), Message::Size);
+fn preferred_width_includes_hidden_icons() {
+    let sizes = Dropdown::new(["Small", "Extra large"], Some(0), Message::Size);
     let text_width = sizes.preferred_width();
     let decorated = sizes
         .option_icon(1, icon("view-list-symbolic"))
-        .reveal_after(1, "More sizes")
-        .width(100.0);
+        .reveal_after(1, "More sizes");
     let icon_width = icon_size() + crate::spacing::SPACE_XXS;
     assert_eq!(decorated.preferred_width(), text_width + icon_width);
 }
@@ -667,12 +654,7 @@ fn the_interface_size_controls_the_preferred_width_and_the_trigger_stays_a_contr
         let _size = WithInterfaceSize::set(size);
         let app = App::new();
         let shown = app.visible(&source).unwrap();
-        let sizes = dropdown(
-            "sizes",
-            ["Small", "Medium", "Large"],
-            Some(0),
-            Message::Size,
-        );
+        let sizes = Dropdown::new(["Small", "Medium", "Large"], Some(0), Message::Size);
         assert_eq!(shown.width, sizes.preferred_width(), "{size:?}");
         let text = TEXT.width_of("Medium");
         // The words, the caret's gap, the caret (letter-sized: the size
@@ -1060,17 +1042,10 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     use crate::view::InterfaceSize;
     use cosmic::iced::advanced::layout::Limits;
     let renderer = renderer();
-    let sizes = || {
-        dropdown(
-            "sizes",
-            ["Small", "Medium", "Large"],
-            Some(0),
-            Message::Size,
-        )
-    };
+    let sizes = || Dropdown::new(["Small", "Medium", "Large"], Some(0), Message::Size);
     let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
     let at_fourteen = sizes().preferred_width();
-    let mut kept: Element<'_, Message> = sizes().into();
+    let mut kept: Element<'_, Message> = sizes().element("sizes");
     drop(made);
     let _later = WithInterfaceSize::set(InterfaceSize::Eighteen);
     let wanted = sizes().preferred_width();

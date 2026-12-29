@@ -5,7 +5,7 @@
 //! else: the components, which are values (below); the parts a view is made
 //! of, with the words a view says about them (`view_part.rs`: containers,
 //! scrollers, names, tips and stages); and the kit's own components
-//! ([`Label`], [`Switch`]). A view goes to iced as a [`View`], made by
+//! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`]). A view goes to iced as a [`View`], made by
 //! [`stages`].
 //!
 //! # A leaf is a value and one function
@@ -157,9 +157,14 @@ mod label;
 // can be named from an app's clippy.toml too.
 #[path = "view_measure.rs"]
 pub mod measure;
+pub use crate::dropdown::Dropdown;
+pub use crate::menu::{Menu, MenuItem};
 pub use household_derive::Value;
 pub use label::Label;
+#[path = "view_menu_button.rs"]
+mod menu_button;
 pub use measure::{Extent, High, LogicalPixels, Measure, Wide, measures};
+pub use menu_button::MenuButton;
 pub use switch::Switch;
 #[path = "view_part.rs"]
 mod part;
@@ -194,6 +199,13 @@ pub trait Leaf<'a, Message>: Hash {
     /// level.
     fn forms(&self) -> &'static [Level] {
         &[Level::Preferred]
+    }
+
+    /// Whether a press on it asks for a menu, so that something round it must
+    /// have one for it to open (`window::menu_control`,
+    /// [`MenuButton`]). [`View::problems`] reads it. The default is no.
+    fn asks_for_a_menu(&self) -> bool {
+        false
     }
 
     /// How this leaf takes width beside its neighbours, unless the view
@@ -352,10 +364,10 @@ fn value_of<'a, Message, L: Leaf<'a, Message>>(leaf: &L) -> layout::Value {
 /// no kept answer, and once when it is shown.
 pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Message> {
     let kept_under = value_of(&value);
-    let width = value.width();
+    let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
     Part::of_leaf(
-        layout::value_child(move |form| value.view(form), kept_under),
+        layout::value_child(move |form| value.view(form), kept_under).asking(asks),
         width,
     )
 }
@@ -471,6 +483,9 @@ pub fn check<'a, Message: 'a, L: Leaf<'a, Message>>(
 #[cfg(test)]
 #[path = "view_example_tests.rs"]
 mod example_tests;
+#[cfg(test)]
+#[path = "view_menu_tests.rs"]
+mod menu_tests;
 #[cfg(test)]
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;

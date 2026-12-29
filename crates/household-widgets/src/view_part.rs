@@ -92,7 +92,7 @@
 //! what it holds. A name may itself be a path (`setting-row/label`), for a
 //! component that names its parts and has no part of its own round them.
 //!
-//! **What a name does.** Three things, and nothing else:
+//! **What a name does.** Four things, and nothing else:
 //!
 //! - *It is how a part's box is found.* The boxes are read from what a
 //!   view showed ([`View::shown`]), each under its name path, which is
@@ -106,6 +106,7 @@
 //!   a section of settings does for every item of its card. An item is
 //!   matched by its name among its neighbours and keeps everything in
 //!   it, where the toolkit alone would give it what stood at its place.
+//! - *A menu is known by it* ("Menus", below).
 //!
 //! So a name path is one part's in a stage, and [`View::problems`] reports
 //! one that two parts have ([`Mistake::NamePathUsedTwice`]). A name on any
@@ -148,6 +149,107 @@
 //! A component's own tips are its own and inside it: a button's name
 //! where it is an icon alone, a [`Label`](super::Label)'s whole text while
 //! it is cut.
+//!
+//! # Menus
+//!
+//! A part has a menu because of what it shows: a row's menu acts on the
+//! thing the row is. The view says the menu where it says the part, whole and
+//! as it is now, and that is all it does: the window opens it, draws it,
+//! moves it with its part and closes it when the part goes.
+//!
+//! | Written | A right press on the part | The press of a control in it |
+//! |---|---|---|
+//! | `.menu(m)`: the part's own menu ([`IntoPart::menu`]) | opens it, at the pointer | opens it, under that control |
+//! | `.opens(m)`: what this control opens ([`IntoPart::opens`]) | goes on to what is round the part | opens it, under the part |
+//!
+//! **A press asks, and the nearest part that answers opens its menu.** The
+//! control that asks is a [`MenuButton`](super::MenuButton) or a
+//! [`Dropdown`](super::Dropdown), and it does not say which menu it wants. So:
+//!
+//! - *A row with a menu and a ⋮* says `.menu` on the row, and puts a
+//!   `MenuButton::more` in it. The ⋮ opens the row's menu; there is one
+//!   declaration, and the two cannot differ.
+//! - *A button with a menu of its own* (Sort ▾) says `.opens` on the button.
+//! - *A dropdown* has its list with it, and nothing is said. A right press on
+//!   it opens the menu of the row it is in.
+//!
+//! The control's second press closes what it opened, and it has the focus
+//! when the menu has closed. The Menu key and Shift+F10 are a right press at
+//! the control that has the focus.
+//!
+//! ```
+//! use household_widgets::view::{
+//!     Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, View, column, row, stages,
+//! };
+//!
+//! #[derive(Clone)]
+//! enum Message {
+//!     Rename(u32),
+//!     Remove(u32),
+//!     Paper(u32, usize),
+//! }
+//!
+//! struct Sheet {
+//!     key: u32,
+//!     title: String,
+//!     paper: usize,
+//! }
+//!
+//! fn line<'a>(sheet: &Sheet) -> Part<'a, Message> {
+//!     let key = sheet.key;
+//!     let menu = Menu::new()
+//!         .item(MenuItem::new("Rename", Message::Rename(key)))
+//!         .item(MenuItem::new("Remove", Message::Remove(key)));
+//!     let paper = Dropdown::new(["Plain", "Lined"], Some(sheet.paper), move |at| {
+//!         Message::Paper(key, at)
+//!     });
+//!     let more = MenuButton::more(format!("More about {}", sheet.title));
+//!     row(
+//!         Kind::ListRow,
+//!         [
+//!             Label::new(sheet.title.clone()).named("title"),
+//!             paper.named("paper"),
+//!             more.named("more"),
+//!         ],
+//!     )
+//!     .named(format!("sheet-{key}"))
+//!     .menu(menu)
+//! }
+//!
+//! fn sheets<'a>(sheets: &[Sheet]) -> View<'a, Message> {
+//!     let lines = column(Kind::GroupSeparate, sheets.iter().map(line)).named("sheets");
+//!     stages([] as [Part<'_, Message>; 0], lines)
+//! }
+//! ```
+//!
+//! - *A menu is known by its part's name path*, under the view's key, as a
+//!   named scroller's position is. It stays open, on the same thing, while
+//!   the view changes round it, in any stage that has the part at that path.
+//!   So a part with a menu has a name, made from the thing (its key) and not
+//!   from its place: when the third row goes, the menu of `row-3` would pass
+//!   to the row after it. A dropdown needs a name too, as any other part.
+//!   What a named scroller or own root shows is known by that name, if it has
+//!   none of its own.
+//! - *Two views in one window* have two keys, by their places, so they may
+//!   say the same names. An application that tells views apart itself
+//!   ([`View::instance`]) must give each its own value: two views of one
+//!   value whose parts have the same names declare their menus under one
+//!   identity, which the window reports
+//!   ([`WindowUi::menu_mistakes`](crate::window::WindowUi::menu_mistakes)).
+//! - *A menu that is sometimes there is told as the empty menu*
+//!   (`Menu::new()`), and never by leaving the word out: the part is built the
+//!   same either way, so what is inside it keeps its state. An empty menu is
+//!   passed over, by a right press and by a control's, and what is round the
+//!   part is asked.
+//! - *A part's size never depends on its menu*, as on its tip.
+//! - *A window's owner opens it*
+//!   ([`WindowUi::mount`](crate::window::WindowUi::mount)). A view with a menu
+//!   is shown in a window that has one, in the message type the owner was
+//!   told, and not under an `Element::map`.
+//!
+//! [`View::problems`] reports the two mistakes a view can make: a part with a
+//! menu and no name to know it by ([`Mistake::MenuWithNoName`]), and a control
+//! that opens a menu where nothing has one ([`Mistake::OpensNothing`]).
 //!
 //! # The words are one value
 //!
@@ -195,6 +297,8 @@ use super::{Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
 use crate::layout::faults::Differs;
 use crate::layout::shown::Shown;
 use crate::layout::{self, Child, OwnStage};
+use crate::menu::Menu;
+use crate::window::{Opens, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
 use household_layout::{AllocationError, Dimension, Way};
@@ -531,6 +635,21 @@ impl<'a, Message: 'a> Part<'a, Message> {
         }
     }
 
+    /// This part as what declares `menu`, and answers with it as `opens`
+    /// says: its own menu, or what the control in it opens.
+    pub(crate) fn declaring(mut self, menu: Menu<Message>, opens: Opens) -> Self
+    where
+        Message: 'static,
+    {
+        let menu = Rc::new(menu);
+        let source = Rc::new(move |id, content| declare(id, menu.clone(), opens, content));
+        self.child = match opens {
+            Opens::Within => self.child.menu(source),
+            Opens::Below | Opens::Choices { .. } => self.child.opens(source),
+        };
+        self
+    }
+
     /// A stage at `level`, where a stage list is written
     /// ([`stages`], [`own_root`]): this arrangement, with every component in
     /// it in its form for that level.
@@ -681,6 +800,32 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
         let mut part = self.into_part();
         part.child = part.child.tooltip(words.into());
         part
+    }
+
+    /// This part with a menu of its own: the menu of the thing it shows. A
+    /// right press on the part opens it at the pointer, the Menu key and
+    /// Shift+F10 at the control in the part that has the focus, and the press
+    /// of a [`MenuButton`](super::MenuButton) in the part under that button.
+    /// The part must have a name. An empty menu is no menu now, and what is
+    /// round the part is asked. See "Menus" in the module's documentation.
+    fn menu(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().declaring(menu, Opens::Within)
+    }
+
+    /// This part with the menu that the control in it opens, below the part,
+    /// and nothing else does: a right press goes on to what is round the
+    /// part. It is said of a [`MenuButton`](super::MenuButton) whose menu is
+    /// not that of the thing it stands in. The part must have a name. An
+    /// empty menu is no menu now, and what is round the part is asked. See
+    /// "Menus" in the module's documentation.
+    fn opens(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().declaring(menu, Opens::Below)
     }
 
     /// Never squeezed and never widened: its own width. It is a word
@@ -1133,6 +1278,23 @@ impl<'a, Message: 'a> Scroller<'a, Message, Wide> {
         self.into_part().tooltip(words)
     }
 
+    /// This strip with a menu of its own ([`IntoPart::menu`]).
+    pub fn menu(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().menu(menu)
+    }
+
+    /// This strip with the menu that the control in it opens
+    /// ([`IntoPart::opens`]).
+    pub fn opens(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().opens(menu)
+    }
+
     /// Never squeezed and never widened: as wide as its content.
     pub fn fixed(self) -> Part<'a, Message> {
         self.into_part().fixed()
@@ -1463,6 +1625,19 @@ pub enum Mistake {
         /// How many parts have it.
         parts: usize,
     },
+    /// The part has a menu ([`IntoPart::menu`], [`IntoPart::opens`], a
+    /// [`Dropdown`](super::Dropdown)'s list) and no name, nor is it what a
+    /// named scroller or own root shows. A menu is known by the name path of
+    /// its part, by which it stays with the part while the view changes. So
+    /// this menu is not declared, and never opens. Give the part a name.
+    MenuWithNoName,
+    /// The part is a control that opens a menu
+    /// ([`MenuButton`](super::MenuButton)), and no part round it has one, nor
+    /// was one said on the control, so its press opens nothing. Say
+    /// [`IntoPart::menu`] on the part it stands in, for the menu of that
+    /// thing, or [`IntoPart::opens`] on the control. A menu that is empty now
+    /// is no mistake.
+    OpensNothing,
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -1613,6 +1788,14 @@ impl std::fmt::Display for Problem {
                     self.part
                 )
             }
+            Mistake::MenuWithNoName => write!(
+                formatter,
+                "{part} has a menu, which never opens: a menu is known by the name of its part"
+            ),
+            Mistake::OpensNothing => write!(
+                formatter,
+                "{part} opens a menu, and neither it nor anything round it has one"
+            ),
         }
     }
 }
@@ -1657,6 +1840,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// **For the stage shown**: the scrollers left at their floor with
     /// content out of sight, at any depth, since what a scroller scrolls
     /// is a part of the stage, in its plan; two parts with one name path;
+    /// a menu on a part with no name, and a control that opens a menu where
+    /// nothing has one;
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
@@ -1775,6 +1960,9 @@ impl<'a, Message: 'a> View<'a, Message> {
             problems.extend(shown.named_faults().into_iter().map(|(names, differs)| {
                 Problem::about(stage, names, Mistake::NotAsPlanned(differs))
             }));
+            // What the stage shown says of menus.
+            let menus = shown.menu_mistakes().into_iter();
+            problems.extend(menus.map(|(names, mistake)| Problem::about(stage, names, mistake)));
             // One name path for two parts of the stage shown.
             let mut names: Vec<String> = shown.parts().into_iter().map(|part| part.path).collect();
             names.sort();

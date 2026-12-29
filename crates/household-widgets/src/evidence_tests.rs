@@ -347,7 +347,7 @@ fn type_switches() -> Element<'static, u8> {
 /// Two closed dropdowns, the second with a longer value
 fn type_dropdowns() -> Element<'static, u8> {
     let closed = |labels: [&'static str; 3], name: &'static str| -> Element<'static, u8> {
-        crate::dropdown::dropdown(name, labels, Some(1), |_| 1u8).into()
+        crate::dropdown::Dropdown::new(labels, Some(1), |_| 1u8).element(name)
     };
     row(vec![
         closed(["Small", "Medium", "Large"], "evidence-sizes"),
@@ -393,10 +393,10 @@ fn type_icons() -> Element<'static, u8> {
             .on_press(1)
             .into(),
         view(choices, Some(0), None, false),
-        crate::dropdown::dropdown("evidence-icons", ["Files", "Terminal"], Some(0), |_| 1u8)
+        crate::dropdown::Dropdown::new(["Files", "Terminal"], Some(0), |_| 1u8)
             .option_icon(0, icon("folder-symbolic"))
             .option_icon(1, icon("utilities-terminal-symbolic"))
-            .into(),
+            .element("evidence-icons"),
     ])
 }
 
@@ -497,7 +497,7 @@ fn type_menu(anchors: &Anchors) -> crate::popup::Host<'static, u8> {
 /// whole rows, the chosen one marked by its row, as wide as the trigger
 fn type_list(anchors: &Anchors) -> crate::popup::Host<'static, u8> {
     let labels = ["Never", "After five minutes", "After an hour"];
-    let choice = crate::dropdown::dropdown("evidence-times", labels, Some(1), |i| i as u8);
+    let choice = crate::dropdown::Dropdown::new(labels, Some(1), |i| i as u8);
     let width = choice.preferred_width();
     let list = MenuSurface::new(choice.list(), icon, anchors.clone(), "type".into());
     opened_from(anchors, list.dropdown_rows().initial_target(Some(1)), width)

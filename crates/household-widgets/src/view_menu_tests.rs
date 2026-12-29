@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Menus on the parts of a view (`IntoPart::menu`, `IntoPart::opens`), the
+//! button that opens one ([`MenuButton`]) and the dropdown ([`Dropdown`]):
+//! what a person does with them, under a window's owner
+//! (`window::fixture::Mounted`), and what a menu may not change.
+
+use super::part_tests::{block, named};
+use super::review_tests::Offsets;
+use super::*;
+use crate::button::ButtonLook;
+use crate::menu::MenuItem;
+use crate::settings::{SettingRow, SettingsSection};
+use crate::test_renderer::renderer;
+use crate::window::fixture::Mounted;
+use cosmic::iced::keyboard::key::Named;
+use cosmic::iced::{Point, Rectangle, Size, mouse};
+use std::time::Instant;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Message {
+    /// A row of a menu, and what the menu is of
+    Chose(&'static str, String),
+    Paper(String, usize),
+}
+
+const PAPERS: [&str; 3] = ["Plain", "Lined", "Squared"];
+const ROOM: Size = Size::new(600.0, 480.0);
+
+/// How the list is shown
+#[derive(Clone, Copy, Default)]
+struct Shown {
+    /// Its rows have no rows in their menus now
+    empty: bool,
+    /// All of it is in a dialog of the toolkit's
+    dialog: bool,
+    /// The list is a scroller this many lines high
+    scrolls: Option<u16>,
+}
+
+/// The menu of the thing called `name`
+fn menu_of(name: &str) -> Menu<Message> {
+    let item = |label| MenuItem::new(label, Message::Chose(label, name.to_owned()));
+    Menu::new().item(item("Copy")).item(item("Rename"))
+}
+
+/// A row of a list, called `name`, which has a menu: a title, a mark that has
+/// a menu of its own with nothing in it now, a dropdown and a ⋮. In less room
+/// than that needs, the title is over the others.
+fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
+    let title = || Label::new(name).one_line().named("title").grows();
+    let mark = || block(24.0, 24.0).named("mark").menu(Menu::new());
+    let paper = || {
+        let on = move |at| Message::Paper(name.to_owned(), at);
+        Dropdown::new(PAPERS, Some(1), on).named("paper")
+    };
+    let more = || MenuButton::more(format!("More about {name}")).named("more");
+    let menu = if shown.empty {
+        Menu::new()
+    } else {
+        menu_of(name)
+    };
+    let beside = row(
+        Kind::ListRow,
+        [
+            title().fixed(),
+            block(200.0, 10.0).into(),
+            mark(),
+            paper(),
+            more(),
+        ],
+    );
+    let under = column(
+        Kind::ListRow,
+        [title(), row(Kind::GroupRelated, [more(), mark(), paper()])],
+    );
+    let sheet = own_root([beside], under).menu(menu);
+    // A row that comes and goes is an item, as a card's are. The toolkit
+    // builds what a dialog shows when it has let go of all state kept by name,
+    // so an item there starts afresh in every view, a begun press and the
+    // focus too, with a menu or without. In the dialog the rows are none.
+    if shown.dialog {
+        sheet.named(name)
+    } else {
+        item(sheet, name)
+    }
+}
+
+fn sheets(names: &[&'static str], shown: Shown) -> View<'static, Message> {
+    let rows = names.iter().map(|name| sheet(name, shown));
+    let list = column(Kind::GroupSeparate, rows);
+    let list = match shown.scrolls {
+        Some(lines) => scroller(list).up_to(Extent::lines(lines)).named("list"),
+        None => list.named("list"),
+    };
+    stages(
+        [] as [Part<'_, Message>; 0],
+        column(Kind::GroupSeparate, [list]),
+    )
+}
+
+/// The list as a window shows it
+fn shown(names: &[&'static str], how: Shown) -> Element<'static, Message> {
+    let list: Element<'static, Message> = sheets(names, how).into();
+    if !how.dialog {
+        return list;
+    }
+    use cosmic::iced::widget as native;
+    let page = native::space().width(ROOM.width).height(ROOM.height);
+    cosmic::widget::popover(page)
+        .modal(true)
+        .position(cosmic::widget::popover::Position::Point(Point::ORIGIN))
+        .popup(list)
+        .into()
+}
+
+/// The box of the part at `path` in the list
+fn at(names: &[&'static str], room: Size, path: &str) -> Rectangle {
+    let boxes = sheets(names, Shown::default())
+        .shown(&renderer(), room)
+        .boxes();
+    named(&boxes, &format!("list/{path}"))
+}
+
+/// A window in which the list has had its first frame
+fn window(view: &dyn Fn() -> Element<'static, Message>, room: Size) -> Mounted {
+    let mut window = Mounted::new(room);
+    window.frame(view, Instant::now());
+    window
+}
+
+/// Whether the open menu is what the part at `path` declares with `word`
+fn is_open(window: &Mounted, path: &str, word: &str) -> bool {
+    window
+        .open_menu()
+        .is_some_and(|source| format!("{source:?}").contains(&format!("/{path}:{word}\"")))
+}
+
+const LEFT: mouse::Button = mouse::Button::Left;
+const RIGHT: mouse::Button = mouse::Button::Right;
+
+fn starts_at(card: Rectangle, under: Rectangle) -> bool {
+    (card.y - (under.y + under.height)).abs() <= 8.0 && card.x <= under.x + 1.0
+        || (card.x - under.x).abs() <= 8.0 && (card.y - under.y - under.height).abs() <= 8.0
+}
+
+// A right press anywhere on a part opens the menu of the nearest thing that
+// has one: on the row's words the row's; on a dropdown in it, which answers
+// its own press alone, the row's; and on a part whose menu is empty now, what
+// is round it. It is so in a window's view and in a dialog of the toolkit's
+// over it.
+#[test]
+fn a_right_press_opens_the_menu_of_the_thing_it_is_on() {
+    for dialog in [false, true] {
+        let how = Shown {
+            dialog,
+            ..Shown::default()
+        };
+        let view = || shown(&["Kelp", "Dunes"], how);
+        let mut window = window(&view, ROOM);
+        for path in ["title", "paper", "mark", "more"] {
+            let on = at(&["Kelp", "Dunes"], ROOM, &format!("Dunes/{path}"));
+            window.press(&view, on.center(), RIGHT);
+            assert!(is_open(&window, "list/Dunes", "menu"), "{dialog}: {path}");
+            let card = window.menu_card().expect("the menu is shown");
+            assert!((card.y - on.center_y()).abs() <= 8.0, "at the pointer");
+            window.key(&view, Named::Escape);
+            assert_eq!(window.open_menu(), None);
+        }
+        window.press(&view, at(&["Kelp"], ROOM, "Kelp/title").center(), RIGHT);
+        let copy = window.menu_row("Copy").expect("the row is shown");
+        assert_eq!(
+            window.press(&view, copy.center(), LEFT),
+            [Message::Chose("Copy", "Kelp".into())]
+        );
+        assert_eq!(window.open_menu(), None);
+        assert_eq!(window.menu_mistakes(), []);
+    }
+}
+
+// The ⋮ says of no menu: in a row that has one it opens the row's, under
+// itself. Its second press closes it, and it has the focus then, though it
+// was pressed and not reached by a key. By key the same.
+#[test]
+fn a_more_button_opens_the_menu_of_the_row_it_is_in() {
+    for dialog in [false, true] {
+        let how = Shown {
+            dialog,
+            ..Shown::default()
+        };
+        let view = || shown(&["Kelp", "Dunes"], how);
+        let mut window = window(&view, ROOM);
+        let more = at(&["Kelp", "Dunes"], ROOM, "Kelp/more");
+        assert_eq!(more.size(), Size::new(32.0, 32.0));
+        window.press(&view, more.center(), LEFT);
+        assert!(is_open(&window, "list/Kelp", "menu"), "{dialog}");
+        let card = window.menu_card().expect("the menu is shown");
+        assert!(starts_at(card, more), "{card:?} under {more:?}");
+        window.press(&view, more.center(), LEFT);
+        assert_eq!(window.open_menu(), None, "its second press closes it");
+        assert_eq!(window.focused(&view), Some(more), "{dialog}");
+        // By key, from where the focus is now
+        window.key(&view, Named::Enter);
+        assert!(is_open(&window, "list/Kelp", "menu"));
+        let mut sent = window.key(&view, Named::ArrowDown);
+        sent.extend(window.key(&view, Named::Enter));
+        assert_eq!(sent, [Message::Chose("Rename", "Kelp".into())]);
+        assert_eq!(window.open_menu(), None);
+        assert_eq!(window.focused(&view), Some(more), "{dialog}");
+    }
+}
+
+// One press goes from one open menu to another: from a row's to that of the
+// row above it, by its ⋮; to a dropdown's list; and to a menu at the pointer.
+// The control that asked last has the focus at the end.
+#[test]
+fn a_press_on_another_control_opens_its_menu_in_place_of_the_open_one() {
+    let names = ["Kelp", "Dunes"];
+    let view = || shown(&names, Shown::default());
+    let mut window = window(&view, ROOM);
+    window.press(&view, at(&names, ROOM, "Dunes/more").center(), LEFT);
+    assert!(is_open(&window, "list/Dunes", "menu"));
+    let more = at(&names, ROOM, "Kelp/more");
+    window.press(&view, more.center(), LEFT);
+    assert!(is_open(&window, "list/Kelp", "menu"));
+    window.key(&view, Named::Escape);
+    assert_eq!(window.focused(&view), Some(more));
+    window.press(&view, more.center(), LEFT);
+    let paper = at(&names, ROOM, "Kelp/paper");
+    window.press(&view, paper.center(), LEFT);
+    assert!(is_open(&window, "list/Kelp/paper", "opens"));
+    window.press(&view, at(&names, ROOM, "Kelp/title").center(), RIGHT);
+    assert!(is_open(&window, "list/Kelp", "menu"));
+}
+
+// A dropdown opens its list under itself, no narrower than itself, and sends
+// what is chosen. It has the focus afterwards. In a view it is given no name
+// but its part's.
+#[test]
+fn a_dropdown_in_a_view_is_chosen_from() {
+    for dialog in [false, true] {
+        let how = Shown {
+            dialog,
+            ..Shown::default()
+        };
+        let view = || shown(&["Kelp", "Dunes"], how);
+        let mut window = window(&view, ROOM);
+        let paper = at(&["Kelp", "Dunes"], ROOM, "Kelp/paper");
+        window.press(&view, paper.center(), LEFT);
+        assert!(is_open(&window, "list/Kelp/paper", "opens"), "{dialog}");
+        let card = window.menu_card().expect("the list is shown");
+        assert!(starts_at(card, paper), "{card:?} under {paper:?}");
+        assert!(card.width >= paper.width);
+        let lined = window.menu_row("Squared").expect("the option is shown");
+        assert_eq!(
+            window.press(&view, lined.center(), LEFT),
+            [Message::Paper("Kelp".into(), 2)]
+        );
+        assert_eq!(window.open_menu(), None);
+        assert_eq!(window.focused(&view), Some(paper), "{dialog}");
+    }
+}
+
+// A row whose menu has nothing in it now has none: neither press opens
+// anything, and it is no mistake of the view's. The dropdown in it still
+// opens.
+#[test]
+fn an_empty_menu_opens_nothing() {
+    let how = Shown {
+        empty: true,
+        ..Shown::default()
+    };
+    let view = || shown(&["Kelp"], how);
+    let mut window = window(&view, ROOM);
+    window.press(&view, at(&["Kelp"], ROOM, "Kelp/title").center(), RIGHT);
+    assert_eq!(window.open_menu(), None);
+    window.press(&view, at(&["Kelp"], ROOM, "Kelp/more").center(), LEFT);
+    assert_eq!(window.open_menu(), None);
+    assert_eq!(sheets(&["Kelp"], how).problems(&renderer(), ROOM), []);
+    window.press(&view, at(&["Kelp"], ROOM, "Kelp/paper").center(), LEFT);
+    assert!(window.open_menu().is_some());
+}
+
+// The window is made narrower while a menu is open, and the row takes its
+// other arrangement, in which the ⋮ and the dropdown are other widgets at
+// other places. Their name paths are the same, so in the first view of the
+// new width the menu is open still, under its own control, and closing it
+// gives that control the focus.
+#[test]
+fn an_open_menu_stays_when_its_row_takes_another_arrangement() {
+    let names = ["Kelp"];
+    let narrow = Size::new(300.0, 480.0);
+    let view = || shown(&names, Shown::default());
+    for (path, source, word) in [
+        ("Kelp/more", "list/Kelp", "menu"),
+        ("Kelp/paper", "list/Kelp/paper", "opens"),
+    ] {
+        for rooms in [[ROOM, narrow], [narrow, ROOM]] {
+            let [before, after] = rooms.map(|room| at(&names, room, path));
+            assert_ne!(before.position(), after.position(), "{path}");
+            let mut window = window(&view, rooms[0]);
+            window.press(&view, before.center(), LEFT);
+            assert!(is_open(&window, source, word), "{path}");
+            window.resize(rooms[1]);
+            window.frame(&view, Instant::now());
+            assert!(is_open(&window, source, word), "{path}");
+            let card = window.menu_card().expect("the menu is shown");
+            assert!(starts_at(card, after), "{path}: {card:?} under {after:?}");
+            window.key(&view, Named::Escape);
+            assert_eq!(window.open_menu(), None);
+            assert_eq!(window.focused(&view), Some(after), "{path}");
+        }
+    }
+}
+
+// The same of a setting's control, whose last arrangement scrolls it
+// sideways: it has one name path in all of them.
+#[test]
+fn a_dropdown_of_a_setting_stays_open_in_each_arrangement_of_its_row() {
+    let page = || {
+        let on = |at| Message::Paper(String::new(), at);
+        let papers = ["Plain", "Lined, with a margin at each side"];
+        let paper = Dropdown::new(papers, Some(0), on);
+        let section: Part<'static, Message> = SettingsSection::new("sheets", "Sheets")
+            .rows([("paper", SettingRow::new("Paper", paper))])
+            .into();
+        stages([] as [Part<'_, Message>; 0], section)
+    };
+    let view = || -> Element<'static, Message> { page().into() };
+    let renderer = renderer();
+    let wide = Size::new(500.0, 400.0);
+    let control = |room| {
+        let boxes = page().shown(&renderer, room).boxes();
+        named(&boxes, "sheets/card/paper/control")
+    };
+    let mut window = window(&view, wide);
+    window.press(&view, control(wide).center(), LEFT);
+    assert!(is_open(&window, "sheets/card/paper/control", "opens"));
+    let mut stages_shown = Vec::new();
+    for width in [400.0, 330.0, 240.0] {
+        let room = Size::new(width, 400.0);
+        assert_eq!(page().problems(&renderer, room), [], "{width}");
+        window.resize(room);
+        window.frame(&view, Instant::now());
+        assert!(
+            is_open(&window, "sheets/card/paper/control", "opens"),
+            "{width}"
+        );
+        let parts = page().shown(&renderer, room).parts();
+        let row = parts.iter().find(|part| part.path == "sheets/card/paper");
+        stages_shown.push(row.and_then(|row| row.stage));
+    }
+    stages_shown.dedup();
+    assert!(stages_shown.len() > 1, "{stages_shown:?}");
+    assert_eq!(stages_shown.last(), Some(&Some(2)), "the strip is reached");
+}
+
+// A row arrives above the one whose menu is open. In the first view with it
+// the menu is where its own row is, and a press there acts on that row. When
+// the row itself leaves, its menu closes, and does not act on the row that is
+// then in its place.
+#[test]
+fn an_open_menu_keeps_to_its_row_as_rows_arrive_and_leave() {
+    let one = || shown(&["Kelp"], Shown::default());
+    let two = || shown(&["Dunes", "Kelp"], Shown::default());
+    let other = || shown(&["Dunes"], Shown::default());
+    let mut window = window(&one, ROOM);
+    window.press(&one, at(&["Kelp"], ROOM, "Kelp/more").center(), LEFT);
+    window.frame(&two, Instant::now());
+    let more = at(&["Dunes", "Kelp"], ROOM, "Kelp/more");
+    let card = window.menu_card().expect("the menu is shown");
+    assert!(starts_at(card, more), "{card:?} under {more:?}");
+    let copy = window.menu_row("Copy").expect("the row is shown");
+    assert_eq!(
+        window.press(&two, copy.center(), LEFT),
+        [Message::Chose("Copy", "Kelp".into())]
+    );
+    assert_eq!(window.focused(&two), Some(more), "the row is an item");
+    window.press(&two, more.center(), LEFT);
+    let copy = window.menu_row("Copy").expect("the row is shown");
+    let sent = window.press(&other, copy.center(), LEFT);
+    assert_eq!(sent, []);
+    assert_eq!(window.open_menu(), None);
+}
+
+// A menu whose ⋮ is in a list that has been scrolled stands under the ⋮ as it
+// is seen, and so does a menu in a view shown in a scroller for want of room.
+#[test]
+fn a_menu_stands_at_its_control_in_a_scrolled_list() {
+    let names = ["Kelp", "Dunes", "Reeds", "Marram", "Samphire", "Thrift"];
+    let how = Shown {
+        scrolls: Some(8),
+        ..Shown::default()
+    };
+    let view = || shown(&names, how);
+    let unscrolled = {
+        let boxes = sheets(&names, how).shown(&renderer(), ROOM).boxes();
+        named(&boxes, "list/Reeds/more")
+    };
+    let by = 60.0;
+    let mut window = window(&view, ROOM);
+    window.operate(
+        &view,
+        &mut Offsets {
+            to: vec![by],
+            found: Vec::new(),
+        },
+    );
+    window.frame(&view, Instant::now());
+    let seen = Rectangle {
+        y: unscrolled.y - by,
+        ..unscrolled
+    };
+    window.press(&view, seen.center(), LEFT);
+    assert!(is_open(&window, "list/Reeds", "menu"));
+    let card = window.menu_card().expect("the menu is shown");
+    assert!(starts_at(card, seen), "{card:?} under {seen:?}");
+    window.press(&view, seen.center(), LEFT);
+    assert_eq!(window.open_menu(), None);
+    // By the right press too
+    window.press(&view, seen.center(), RIGHT);
+    let card = window.menu_card().expect("the menu is shown");
+    assert!((card.y - seen.center_y()).abs() <= 8.0, "{card:?}");
+}
+
+/// What the check says of a view that is `part` alone, in words
+fn said(part: Part<'static, Message>) -> Vec<String> {
+    let view = stages([] as [Part<'_, Message>; 0], part);
+    let found = view.problems(&renderer(), ROOM);
+    found.iter().map(ToString::to_string).collect()
+}
+
+// The two mistakes a view can make with a menu, each said with the part's
+// name or that of what holds it.
+#[test]
+fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
+    let more = || MenuButton::more("More");
+    let held = |part: Part<'static, Message>| row(Kind::ListRow, [part]).named("sheet");
+    let no_name = " has a menu, which never opens: a menu is known by the name of its part";
+    let nothing = " opens a menu, and neither it nor anything round it has one";
+    // No name: of a part with a menu, of a control that opens one, and of a
+    // dropdown. The ⋮ in the part is not said to open nothing.
+    let unnamed = "stage 0: a part with no name in `sheet`".to_owned() + no_name;
+    let unnamed = unnamed.as_str();
+    let inner = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
+    assert_eq!(said(held(inner)), [unnamed]);
+    assert_eq!(said(held(more().opens(menu_of("Kelp")))), [unnamed]);
+    let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
+    assert_eq!(said(held(paper.into())), [unnamed]);
+    let root = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
+    assert_eq!(said(root), ["stage 0: the stage".to_owned() + no_name]);
+    // Nothing that answers
+    assert_eq!(
+        said(held(more().named("more"))),
+        ["stage 0: `sheet/more` in `sheet`".to_owned() + nothing]
+    );
+    assert_eq!(
+        said(held(more().into())),
+        ["stage 0: a part with no name in `sheet`".to_owned() + nothing]
+    );
+    // A menu on its neighbour is not round it
+    let beside = [
+        block(30.0, 30.0).menu(menu_of("Kelp")).named("mark"),
+        more().named("more"),
+    ];
+    assert_eq!(said(row(Kind::ListRow, beside).named("sheet")).len(), 1);
+    // What a named strip shows is known by the strip's name, and what a frame
+    // or a row holds is not
+    let paper = || Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
+    let strip = sideways(paper()).named("paper");
+    assert_eq!(said(held(strip)), Vec::<String>::new());
+    let framed = frame(Kind::Card, paper()).named("paper");
+    assert_eq!(said(held(framed)).len(), 1);
+    // What answers, now or later
+    let none = Vec::<String>::new();
+    assert_eq!(said(held(more().into()).menu(Menu::new())), none);
+    assert_eq!(said(held(more().named("more").opens(Menu::new()))), none);
+    // A locked dropdown asks for nothing
+    let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
+    assert_eq!(said(held(paper.locked(true).named("paper"))), none);
+}
+
+// A menu that comes and goes keeps what is inside the part: the scroller has
+// no name, so its reading position is kept by its place among the widgets
+// alone.
+#[test]
+fn what_is_inside_a_part_keeps_its_state_as_its_menu_comes_and_goes() {
+    let reader = |menu: Menu<Message>| -> Element<'static, Message> {
+        let text = scroller(block(100.0, 3000.0)).up_to(Extent::lines(5));
+        let page = column(Kind::GroupSeparate, [text.into()]).named("page");
+        let page = page.opens(menu.clone()).menu(menu);
+        stages([] as [Part<'_, Message>; 0], page).into()
+    };
+    let some = || reader(menu_of("page"));
+    let nothing = || reader(Menu::new());
+    let builds: [&dyn Fn() -> Element<'static, Message>; 5] =
+        [&nothing, &some, &nothing, &some, &some];
+    let mut window = Mounted::new(ROOM);
+    for (pass, view) in builds.into_iter().enumerate() {
+        let mut read = Offsets {
+            to: if pass == 0 { vec![700.0] } else { Vec::new() },
+            found: Vec::new(),
+        };
+        window.operate(view, &mut read);
+        assert_eq!(read.found, [if pass == 0 { 0.0 } else { 700.0 }]);
+    }
+}
+
+// Two views in one window are two views though they say the same names: the
+// menu of a row in one is not that of the same row in the other.
+#[test]
+fn the_same_view_twice_in_a_window_has_two_menus() {
+    let half = || {
+        let half = shown(&["Kelp"], Shown::default());
+        cosmic::iced::widget::container(half).height(200).into()
+    };
+    let view = || -> Element<'static, Message> {
+        cosmic::iced::widget::column(vec![half(), half()]).into()
+    };
+    let mut window = window(&view, ROOM);
+    let more = at(&["Kelp"], ROOM, "Kelp/more");
+    window.press(&view, more.center(), LEFT);
+    let first = window.open_menu();
+    assert!(first.is_some());
+    window.press(&view, more.center(), LEFT);
+    let second = Point::new(more.center_x(), more.center_y() + 200.0);
+    window.press(&view, second, LEFT);
+    assert!(window.open_menu().is_some());
+    assert_ne!(window.open_menu(), first);
+    assert_eq!(window.menu_mistakes(), []);
+}
+
+// The components are leaves whose size is a function of their value: the ⋮
+// a control's square, the button with a word as wide as its word and its ▾
+// need, and the dropdown as wide as its widest choice needs whichever is
+// chosen. The dropdown fills the box a view gives it.
+#[test]
+fn the_controls_that_open_a_menu_are_leaves() {
+    let renderer = renderer();
+    for button in [
+        MenuButton::more("More"),
+        MenuButton::new(ButtonLook::Tertiary, "Sort"),
+        MenuButton::new(ButtonLook::Secondary, "Sort"),
+    ] {
+        assert_eq!(check::<Message, _>(&button, &renderer), [], "{button:?}");
+    }
+    let paper = |chosen| {
+        let on = |at| Message::Paper(String::new(), at);
+        Dropdown::new(PAPERS, chosen, on)
+    };
+    let width = |part: Part<'static, Message>| {
+        let view = stages(
+            [] as [Part<'_, Message>; 0],
+            row(Kind::GroupRelated, [part.named("paper")]),
+        );
+        named(&view.shown(&renderer, ROOM).boxes(), "paper").width
+    };
+    let own = paper(None).preferred_width();
+    for chosen in [None, Some(0), Some(2)] {
+        assert_eq!(width(paper(chosen).into()), own, "{chosen:?}");
+        assert_eq!(width(paper(chosen).locked(true).into()), own);
+    }
+    assert!(width(paper(None).grows()) > own + 100.0);
+}
+
+// The Menu key opens the menu of the thing the focused control is in, at the
+// control.
+#[test]
+fn the_menu_key_opens_the_rows_menu_at_the_focused_control() {
+    let view = || shown(&["Kelp"], Shown::default());
+    let mut window = window(&view, ROOM);
+    let paper = at(&["Kelp"], ROOM, "Kelp/paper");
+    window.press(&view, paper.center(), LEFT);
+    window.key(&view, Named::Escape);
+    assert_eq!(window.focused(&view), Some(paper));
+    window.key(&view, Named::ContextMenu);
+    assert!(is_open(&window, "list/Kelp", "menu"));
+    window.key(&view, Named::Escape);
+    assert_eq!(window.focused(&view), Some(paper));
+}

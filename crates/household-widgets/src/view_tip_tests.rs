@@ -8,6 +8,7 @@
 use super::part_tests::{block, named};
 use super::review_tests::Offsets;
 use super::*;
+use crate::menu::MenuItem;
 use crate::test_renderer::renderer;
 use crate::window::fixture::Mounted;
 use cosmic::iced::advanced::renderer::Headless;
@@ -305,7 +306,9 @@ fn geometry(
 // nothing now. The stage chosen, every box of the plan, every named box,
 // the number of questions put to the leaves' views and the number of
 // different ones are the same three times; so is what the view's own
-// check says of it.
+// check says of it. The same holds of the two menus a part can have, with
+// rows and with none now, but for what the check says: the page itself has
+// no name, and a menu needs one.
 #[test]
 fn a_views_plan_and_its_questions_are_the_same_with_tips_and_without() {
     let renderer = renderer();
@@ -343,6 +346,17 @@ fn a_views_plan_and_its_questions_are_the_same_with_tips_and_without() {
         assert!(without.3.0 > 0, "{room:?}: the first layout asks");
         assert_eq!(laid(says), without, "{room:?}: every part says something");
         assert_eq!(laid(nothing), without, "{room:?}: every tip says nothing");
+        for menu in [Menu::new(), Menu::new().item(MenuItem::new("Copy", 1_u8))] {
+            let menus = move |part: Part<'static, u8>, _: &'static str| {
+                part.menu(menu.clone()).opens(menu.clone())
+            };
+            let with = laid(&menus);
+            assert_eq!(
+                (with.0, with.1, with.2, with.3),
+                (without.0, without.1.clone(), without.2.clone(), without.3),
+                "{room:?}: every part has two menus"
+            );
+        }
     }
 }
 

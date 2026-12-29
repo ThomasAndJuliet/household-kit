@@ -86,7 +86,7 @@ applications written before `view`. A new view is written with `view`.
 
 ### Form controls
 
-- `dropdown(name, labels, selected, on)` opens its list in the window's one menu chain (Menus, below). The caller supplies the name of what is being chosen, the choices, the selected index, and the selection message; nothing else in the app has to do with its list. Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
+- `Dropdown::new(labels, selected, on)` opens its list in the window's one menu chain (Menus, below). The caller supplies the choices, the selected index, and the selection message; nothing else in the app has to do with its list. In a view it is a component like any other, named as every part is; in a native view it is made an element, and given a name there (`.element(name)`). Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
 - `segmented_control` uses libcosmic's native single-selection control with the household muted accent and a semibold label on the selected part. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
@@ -215,14 +215,64 @@ let fields = form::fields(
 ### Menus
 
 A window has one open menu at a time, and its owner, the app's
-`window::WindowUi<R>`, draws it. A menu is opened in one of two ways.
+`window::WindowUi<R>`, draws it. A menu is opened in one of two ways: a part of
+the view declares it, or the app provides it (at the end of this section).
 
 Most hang from the thing they act on, and are declared where that is drawn, as
-a whole `menu::Menu<M>` in the view's own message type:
+a whole `menu::Menu<M>` in the view's own message type. On the parts of a view
+there are two words:
+
+- `.menu(m)` is the part's own menu. A right press on the part opens it at the
+  pointer, and so does the press of a `MenuButton` in the part, under that
+  button.
+- `.opens(m)` is what the control in the part opens, and nothing else does: a
+  Sort ▾ button's orders. A `Dropdown` has its list with it.
+
+```rust
+use household_widgets::view::{
+    Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, row,
+};
+
+#[derive(Clone)]
+enum Message {
+    Delete(u64),
+    Size(u64, usize),
+}
+
+fn sheet<'a>(key: u64, title: &'a str) -> Part<'a, Message> {
+    let menu = Menu::new().item(MenuItem::new("Delete", Message::Delete(key)));
+    let size = Dropdown::new(["Small", "Large"], Some(0), move |at| Message::Size(key, at));
+    row(
+        Kind::ListRow,
+        [
+            Label::new(title).named("title"),
+            size.named("size"),
+            MenuButton::more(format!("More about {title}")).named("more"),
+        ],
+    )
+    .named(format!("sheet-{key}"))
+    .menu(menu)
+}
+```
+
+A press asks for a menu, and the nearest thing round it that has one answers.
+So the ⋮ says of no menu: it opens the row's. A right press on the dropdown
+opens the row's too, since a dropdown answers its own press alone. The second
+press on a control closes its menu, and the control has the focus when the menu
+has closed.
+
+The menu is known by the part's name path, so name the part from the thing's
+key. A menu that has nothing in it now is the empty menu, `Menu::new()`, and is
+passed over; do not leave the word out, or what is inside the part loses its
+state. `View::problems` reports a part with a menu and no name, and a control
+that opens a menu where nothing has one. The documentation of `view` ("Menus")
+has the rest.
+
+In a view of native elements the same is said with functions:
 
 ```rust
 use cosmic::{Element, iced::advanced::widget::Id, iced::widget::column};
-use household_widgets::dropdown::dropdown;
+use household_widgets::dropdown::Dropdown;
 use household_widgets::menu::{Menu, MenuItem};
 use household_widgets::window::{UiEvent, WindowUi, context_menu};
 
@@ -239,8 +289,8 @@ fn row(key: u64) -> Element<'static, Message> {
 
 /// A window of an app with no menu roots of its own (`()`)
 fn window(owner: &WindowUi<()>) -> Element<'_, UiEvent<(), Message>> {
-    let size = dropdown("text-size", ["Small", "Large"], Some(0), Message::Size);
-    let view = column![row(7), row(8), Element::from(size)];
+    let size = Dropdown::new(["Small", "Large"], Some(0), Message::Size);
+    let view = column![row(7), row(8), size.element("text-size")];
     owner.mount(view, Vec::new(), |message| message).into()
 }
 ```
@@ -251,13 +301,12 @@ and a branch's arrow, which every menu of the window is drawn with.
 
 `menu_button(source, menu, button)` is the same for a button. The button
 publishes `window::Toggle` where it would publish its press, and the window
-opens or closes the menu for it. Give the button's focusable control the same
-identity as the source (`popup::focus_target(source, button).on_activate(Toggle)`),
-so that the focus returns to it when the menu closes.
+opens or closes the menu for it. `menu_control(button)` is the button alone,
+which opens the menu of the nearest source round it.
 
 While a menu is open the window reads it again at each view, so it shows and
-does what its source declares now. An empty menu is no menu, and a right press
-is then for the menu round it.
+does what its source declares now. An empty menu is no menu, and a press, a
+right press or a control's, is then for the menu round it.
 
 The first argument is the identity of the thing the menu acts on, and the open
 menu stays with it: make it from the thing's key, never from its place. When a
