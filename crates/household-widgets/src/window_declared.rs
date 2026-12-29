@@ -27,7 +27,7 @@ use crate::dropdown::TriggerWidth;
 use crate::forward::InChild;
 use crate::menu::Menu;
 use crate::popup::FocusProbe;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
@@ -121,11 +121,12 @@ impl Asked {
 ///
 /// `source` is the identity of the thing the menu acts on, and must be made
 /// from the thing itself: a row's key, a file's path, a message's number in
-/// its conversation. It must be the same each time the view is built and
-/// must be no other source's in the window. An open menu stays with its
-/// source, whatever it then declares. So an identity made from a *place*
-/// (the third row) is wrong: when a row above goes, the open menu passes to
-/// the next row, and acts on it. One made afresh for each view
+/// its conversation. It must be the same each time the view is built, and no
+/// other source in the window may declare a menu under it: two that do are
+/// reported ([`MenuMistake::SharedIdentity`](super::MenuMistake)). An open
+/// menu stays with its source, whatever it then declares. So an identity made
+/// from a *place* (the third row) is wrong: when a row above goes, the open
+/// menu passes to the next row, and acts on it. One made afresh for each view
 /// (`Id::unique()`) is wrong too: the menu closes at the next view.
 pub fn context_menu<'a, M: 'static>(
     source: impl Into<Id>,
@@ -369,22 +370,29 @@ fn asks_for_menu(event: &Event) -> bool {
     }
 }
 
+/// What the tree keeps of a [`Declarer`]: the token that is this one
+/// widget's for as long as the tree keeps it
+struct Shown(Rc<()>);
+
 impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
-    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Shown>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(Shown(Rc::new(())))
+    }
     fn diff(&mut self, tree: &mut Tree) {
-        if let Some(context) = current() {
-            if !context.takes::<M>() {
-                context.report::<M>(&self.source);
-            }
-            // What the open menu shows and does is what its source declares
-            // now: nothing, if the menu has become empty, and it closes
-            if context.has_open(&self.source) {
-                let opens = self.declaration.opens_in(&context);
-                context.declare(
-                    Some(self.source.clone()),
-                    opens.then(|| self.declaration.clone() as Rc<dyn Any>),
-                );
-            }
+        // What the open menu shows and does is what its source declares
+        // now: nothing, if the menu has become empty, and it closes
+        if let Some(context) = current()
+            && context.has_open(&self.source)
+        {
+            let opens = self.declaration.opens_in(&context);
+            context.declare(
+                Some(self.source.clone()),
+                opens.then(|| self.declaration.clone() as Rc<dyn Any>),
+            );
         }
         tree.diff_children(std::slice::from_mut(&mut self.content));
     }
@@ -433,6 +441,28 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
             ask(&self.source, &self.declaration, invocation, false);
             shell.capture_event();
         }
+    }
+    /// The window finds its sources in this traversal, which only what is
+    /// shown has
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let Some(context) = current() {
+            let Shown(widget) = tree.state.downcast_ref::<Shown>();
+            context.shows_menu::<M>(&self.source, widget);
+        }
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

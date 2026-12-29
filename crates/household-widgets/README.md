@@ -260,10 +260,12 @@ under the pointer) opens a root `R` of the app's own, through `trigger`,
 `mount` as its second argument.
 
 The last argument of `mount` says how a declared message becomes one of the
-window's. The views of a window are in one message type. A menu declared in
-another, under an `Element::map`, cannot be opened, and
-`WindowUi::foreign_menus` names it: a test of an app's view asks that the list
-is empty.
+window's. The views of a window are in one message type, and a menu declared in
+another, under an `Element::map`, cannot be opened.
+
+`WindowUi::menu_mistakes` lists what is wrong in the menus of the view last
+shown: one in a foreign message type, or two sources that declare a menu under
+one identity. A test of an app's view asks that the list is empty.
 
 ### Compositional menus and hover cards
 

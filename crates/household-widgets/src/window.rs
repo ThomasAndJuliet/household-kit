@@ -323,13 +323,13 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         }
     }
 
-    /// The sources in the view last shown whose menus the window cannot
-    /// open, since they are declared in another message type than the one
-    /// its mount takes ([`Self::mount`]). A press on one opens nothing. It is
-    /// a mistake in the app's view, for a test of the view to find: an empty
-    /// list is a view without it.
-    pub fn foreign_menus(&self) -> Vec<ForeignMenu> {
-        self.context.foreign.borrow().clone()
+    /// What is wrong in the menus that the sources of the view last shown
+    /// declare, for a test of an app's view: a view without mistakes gives an
+    /// empty list. The window finds them where it finds its sources, in what
+    /// it shows, whether or not a menu is opened: so once the view has had an
+    /// event or been drawn, and not when it has only been built.
+    pub fn menu_mistakes(&self) -> Vec<MenuMistake> {
+        self.context.anchors.menu_mistakes()
     }
 
     /// For tests: the menu the open source declares now, in the message type
@@ -368,9 +368,9 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     /// (`V`) becomes one of the window's: the identity where the view is in
     /// the window's own message type. The app's views are all in one type
     /// `V`, and a menu declared in any other cannot be opened
-    /// ([`Self::foreign_menus`]). So a view that declares menus is not mapped
-    /// (`Element::map`): a component is given the constructors of its
-    /// messages instead.
+    /// ([`MenuMistake::ForeignMessages`]). So a view that declares menus is
+    /// not mapped (`Element::map`): a component is given the constructors of
+    /// its messages instead.
     ///
     /// Every application message a chain row publishes is an activation: the
     /// window closes the chain before the message is routed. Session state,
@@ -677,7 +677,6 @@ pub(crate) struct Context {
     /// The message type of the menus declared in the view, as the mount was
     /// told
     takes: Rc<Cell<Option<MessageType>>>,
-    foreign: Rc<RefCell<Vec<ForeignMenu>>>,
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
@@ -720,16 +719,22 @@ impl MessageType {
     }
 }
 
-/// A menu that its window cannot open, since its messages are of another
-/// type than those the window takes ([`WindowUi::foreign_menus`]).
+/// A mistake in a menu that a view declares ([`WindowUi::menu_mistakes`])
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForeignMenu {
-    /// The source that declares it
-    pub source: Id,
-    /// The type of its messages, by name
-    pub declared: &'static str,
-    /// The type the window takes, by name
-    pub taken: &'static str,
+pub enum MenuMistake {
+    /// The menu's messages are of another type than those the window takes
+    /// ([`WindowUi::mount`]), so the window cannot open it.
+    ForeignMessages {
+        /// The source that declares it
+        source: Id,
+        /// The type of its messages, by name
+        declared: &'static str,
+        /// The type the window takes, by name
+        taken: &'static str,
+    },
+    /// Two sources in the view declare a menu under this one identity. The
+    /// menu opened on one shows and does what the other declares.
+    SharedIdentity { source: Id },
 }
 
 thread_local! {
@@ -750,10 +755,9 @@ impl Drop for Scope {
 impl Context {
     /// A view is about to be shown, whose menus are declared in the type
     /// `takes`, while the menu of `open` is open. What was declared for any
-    /// other source is let go, and what was wrong in the view before.
+    /// other source is let go.
     fn view_begins(&self, takes: MessageType, open: Option<Id>) {
         self.takes.set(Some(takes));
-        self.foreign.borrow_mut().clear();
         if self.open.borrow().source != open {
             self.declare(open, None);
         }
@@ -781,20 +785,20 @@ impl Context {
     fn takes<M: 'static>(&self) -> bool {
         self.takes.get() == Some(MessageType::of::<M>())
     }
-    /// `source` declares a menu in `M`, which the window does not take: say
-    /// so, once for each view
-    fn report<M: 'static>(&self, source: &Id) {
-        let Some(taken) = self.takes.get() else {
-            return;
-        };
-        let menu = ForeignMenu {
-            source: source.clone(),
-            declared: MessageType::of::<M>().name,
-            taken: taken.name,
-        };
-        let mut foreign = self.foreign.borrow_mut();
-        if !foreign.contains(&menu) {
-            foreign.push(menu);
+    /// The view shows the source `source`, which declares a menu in `M` and
+    /// is known by the token `widget` ([`Anchors::declares_menu`]): find what
+    /// is wrong with it
+    fn shows_menu<M: 'static>(&self, source: &Id, widget: &Rc<()>) {
+        self.anchors.declares_menu(source, widget);
+        let declared = MessageType::of::<M>();
+        if let Some(taken) = self.takes.get()
+            && taken != declared
+        {
+            self.anchors.menu_mistake(MenuMistake::ForeignMessages {
+                source: source.clone(),
+                declared: declared.name,
+                taken: taken.name,
+            });
         }
     }
     pub(crate) fn enter(&self) -> Scope {

@@ -12,10 +12,10 @@ use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::window::Owner;
+use crate::window::{MenuMistake, Owner};
 
 /// Pointer and keyboard targeting share this discovery delay.
 pub const INFORMATION_DELAY: Duration = Duration::from_millis(500);
@@ -91,6 +91,10 @@ struct Registry {
     active: bool,
     help: HashSet<SourceKey>,
     focus_sources: HashMap<SourceKey, Id>,
+    /// The widget that declares each menu of the view
+    /// ([`Anchors::declares_menu`])
+    menus: HashMap<SourceKey, Weak<()>>,
+    menu_mistakes: Vec<MenuMistake>,
 }
 
 impl Default for Registry {
@@ -110,6 +114,8 @@ impl Default for Registry {
             active: true,
             help: HashSet::new(),
             focus_sources: HashMap::new(),
+            menus: HashMap::new(),
+            menu_mistakes: Vec::new(),
         }
     }
 }
@@ -606,7 +612,44 @@ impl Anchors {
         registry.information.clear();
         registry.help.clear();
         registry.focus_sources.clear();
+        registry.menus.clear();
+        registry.menu_mistakes.clear();
         registry.open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
+    }
+    /// The view shows a widget that declares the menu of `source`, known by
+    /// the token `widget` that its tree keeps. An open menu is found again
+    /// by its source's identity alone, so two widgets that declare one for
+    /// the same identity are a mistake.
+    ///
+    /// They are two only while both exist. One widget is met more than once
+    /// between two calls of [`Self::begin`] (what a pop-up shows is
+    /// traversed again at each step of an event), and its token is the same
+    /// each time. One that has been made anew in between has dropped its
+    /// token. And what is laid out only to be measured is never met here:
+    /// that asks for no overlay, and the trial of a chain, which does, is
+    /// undone ([`Self::transaction`]).
+    pub(crate) fn declares_menu(&self, source: &Id, widget: &Rc<()>) {
+        let earlier = self
+            .0
+            .borrow_mut()
+            .menus
+            .insert(SourceKey::of(source), Rc::downgrade(widget))
+            .and_then(|earlier| earlier.upgrade());
+        if earlier.is_some_and(|earlier| !Rc::ptr_eq(&earlier, widget)) {
+            self.menu_mistake(MenuMistake::SharedIdentity {
+                source: source.clone(),
+            });
+        }
+    }
+    /// A mistake in a menu of the view, kept once until the next traversal
+    pub(crate) fn menu_mistake(&self, mistake: MenuMistake) {
+        let mistakes = &mut self.0.borrow_mut().menu_mistakes;
+        if !mistakes.contains(&mistake) {
+            mistakes.push(mistake);
+        }
+    }
+    pub(crate) fn menu_mistakes(&self) -> Vec<MenuMistake> {
+        self.0.borrow().menu_mistakes.clone()
     }
     pub(crate) fn set_surfaces(&self, surfaces: Vec<Rectangle>) {
         self.0.borrow_mut().surfaces = surfaces;
@@ -970,6 +1013,31 @@ mod registry_tests {
             None,
             "distinct unique IDs remain distinct"
         );
+    }
+
+    /// Two widgets that declare a menu for one identity are a mistake while
+    /// both exist. One met again is not two, and neither is one that has
+    /// been dropped and made anew.
+    #[test]
+    fn a_menu_is_shared_by_two_widgets_that_both_exist() {
+        let anchors = Anchors::default();
+        let source = || Id::new("row");
+        let first = Rc::new(());
+        anchors.declares_menu(&source(), &first);
+        anchors.declares_menu(&source(), &first);
+        assert_eq!(anchors.menu_mistakes(), [], "met again");
+        drop(first);
+        let anew = Rc::new(());
+        anchors.declares_menu(&source(), &anew);
+        assert_eq!(anchors.menu_mistakes(), [], "made anew");
+        let other = Rc::new(());
+        anchors.declares_menu(&source(), &other);
+        anchors.declares_menu(&source(), &anew);
+        let shared = MenuMistake::SharedIdentity { source: source() };
+        assert_eq!(anchors.menu_mistakes(), [shared], "said once");
+        anchors.begin([]);
+        anchors.declares_menu(&source(), &other);
+        assert_eq!(anchors.menu_mistakes(), [], "only one is shown now");
     }
 
     #[test]

@@ -53,7 +53,7 @@ fn row_menu(rows: &Rows, name: &'static str, place: usize) -> Menu<Message> {
 }
 
 /// The window's state as the app has it
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rows {
     /// The two rows in the other order
     swapped: bool,
@@ -67,6 +67,29 @@ struct Rows {
     provided: bool,
     /// What stands at the start of each row
     inner: Inner,
+    /// Row B declares its menu under row A's identity
+    twins: bool,
+    /// What the rows are held in
+    held: Held,
+}
+
+/// What the rows are held in, each of which has a widget in it laid out,
+/// traversed or kept in a way of its own
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Held {
+    /// The window's own column
+    #[default]
+    Column,
+    /// A list of two forms, the first of which does not fit a window 600
+    /// wide: both declare the rows, and one is shown
+    Forms,
+    /// A part that is kept as it was while the rows are the same. The
+    /// rows' buttons then have no names: the toolkit's `lazy` does not keep
+    /// the state of a named widget.
+    Kept,
+    /// A pop-up of the toolkit's, which traverses what it shows again at
+    /// each step of an event
+    PopUp,
 }
 
 /// A source at the start of a row, inside the row's own menu
@@ -131,6 +154,11 @@ fn inner<'a>(inner: Inner, name: &str) -> Element<'a, Message> {
 }
 
 fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message> {
+    let button = native::button(native::space().width(30).height(20)).padding(0);
+    let button = match rows.held {
+        Held::Kept => button.into(),
+        _ => crate::popup::focus_target(format!("button-{name}"), button).into(),
+    };
     let content = native::row(vec![
         inner(rows.inner, name),
         crate::text_style::TextStyle::Interface
@@ -140,15 +168,11 @@ fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message
         Element::new(Claimer {
             content: native::space().width(40).height(20).into(),
         }),
-        crate::popup::focus_target(
-            format!("button-{name}"),
-            native::button(native::space().width(30).height(20)).padding(0),
-        )
-        .into(),
+        button,
     ])
     .width(300)
     .height(40);
-    let source = Id::new(format!("row-{name}"));
+    let source = Id::new(format!("row-{}", if rows.twins { "A" } else { name }));
     if rows.provided && name == "A" {
         return crate::window::context_root(
             source,
@@ -183,20 +207,49 @@ fn view<'w>(window: &'w WindowUi<Root>, rows: &Rows) -> Element<'w, Ev> {
         |invocation: Invocation| (invocation.entry == Entry::Pointer).then_some(Root::Other),
         native::space().width(300).height(40),
     );
-    let mut parts = vec![other];
-    parts.extend(
-        names
-            .into_iter()
-            .enumerate()
-            .map(|(place, name)| row(rows, name, place)),
-    );
-    parts.push(picked);
-    parts.push(native::space().height(260).into());
+    let state = rows.clone();
+    let shown = move || {
+        let rows = names.iter().enumerate();
+        native::column(rows.map(|(place, name)| row(&state, name, place))).into()
+    };
+    let parts = vec![
+        other,
+        held(rows, shown),
+        picked,
+        native::space().height(260).into(),
+    ];
     window
         .mount(native::column(parts), panels(window, rows), |message| {
             message
         })
         .into()
+}
+
+/// The rows that `shown` makes, held as `rows` says
+fn held(
+    rows: &Rows,
+    shown: impl Fn() -> Element<'static, Message> + Clone + 'static,
+) -> Element<'static, Message> {
+    use crate::layout::{Level, Stage, child, stages};
+    match rows.held {
+        Held::Column => shown(),
+        Held::Forms => {
+            let wide = shown.clone();
+            let wide = child(move |_| {
+                let beside = native::space().width(500);
+                native::row(vec![wide(), beside.into()]).into()
+            });
+            stages(vec![
+                Stage::new(Level::Preferred, wide),
+                Stage::new(Level::Strong, child(move |_| shown())),
+            ])
+            .into()
+        }
+        Held::Kept => native::lazy((rows.swapped, rows.twins), move |_| shown()).into(),
+        Held::PopUp => cosmic::widget::popover(native::space().width(300).height(80))
+            .popup(shown())
+            .into(),
+    }
 }
 
 /// A marker that takes a right press for its surface's menu, telling the
@@ -238,6 +291,8 @@ struct App {
     cursor: mouse::Cursor,
     app: Vec<Message>,
     actions: Vec<WindowAction<Root>>,
+    /// The window's size
+    size: Size,
 }
 
 const SIZE: Size = Size::new(600.0, 500.0);
@@ -253,6 +308,7 @@ impl App {
             cursor: mouse::Cursor::Unavailable,
             app: Vec::new(),
             actions: Vec::new(),
+            size: SIZE,
         };
         app.frame();
         app
@@ -263,7 +319,7 @@ impl App {
         {
             let root = view(&self.window, &self.rows);
             let cache = self.cache.take().unwrap_or_default();
-            let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
+            let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
             for event in events {
                 let _ = ui.update(
                     std::slice::from_ref(event),
@@ -329,7 +385,7 @@ impl App {
     fn operate(&mut self, operation: &mut dyn Operation) {
         let root = view(&self.window, &self.rows);
         let cache = self.cache.take().unwrap_or_default();
-        let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
+        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
         ui.operate(&self.renderer, operation);
         self.cache = Some(ui.into_cache());
     }
@@ -347,6 +403,18 @@ impl App {
 
     fn declared(&self) -> Option<Declared> {
         self.window.declared().cloned()
+    }
+
+    /// The sources that share an identity, as the window reports them, and
+    /// nothing else is reported
+    fn shared(&self) -> Vec<Id> {
+        let mistakes = self.window.menu_mistakes().into_iter();
+        mistakes
+            .map(|mistake| match mistake {
+                MenuMistake::SharedIdentity { source } => source,
+                foreign => panic!("{foreign:?}"),
+            })
+            .collect()
     }
 
     fn is_closed(&self) -> bool {
@@ -493,7 +561,7 @@ fn an_empty_menu_lets_the_menu_round_it_open() {
     });
     app.press(inside_b(&app), mouse::Button::Right);
     assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
-    assert!(app.window.foreign_menus().is_empty(), "and it is no fault");
+    assert_eq!(app.window.menu_mistakes(), [], "and it is no mistake");
 }
 
 /// A menu declared in a message type the window was not told of cannot be
@@ -503,16 +571,25 @@ fn an_empty_menu_lets_the_menu_round_it_open() {
 fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
     for inner in [Inner::Foreign, Inner::ForeignButton] {
         let mut app = App::new(Rows::default());
-        assert!(app.window.foreign_menus().is_empty());
+        assert_eq!(app.window.menu_mistakes(), []);
         app.rows.inner = inner;
         app.frame();
-        let foreign = app.window.foreign_menus();
-        let sources: Vec<_> = foreign.iter().map(|menu| menu.source.clone()).collect();
-        assert_eq!(sources, [Id::new("inner-A"), Id::new("inner-B")]);
-        for menu in &foreign {
-            assert!(menu.declared.ends_with("Inside"), "{menu:?}");
-            assert!(menu.taken.ends_with("Message"), "{menu:?}");
+        let mistakes = app.window.menu_mistakes();
+        let mut sources = Vec::new();
+        for mistake in mistakes {
+            let MenuMistake::ForeignMessages {
+                source,
+                declared,
+                taken,
+            } = mistake
+            else {
+                panic!("{mistake:?}");
+            };
+            assert!(declared.ends_with("Inside"), "{declared}");
+            assert!(taken.ends_with("Message"), "{taken}");
+            sources.push(source);
         }
+        assert_eq!(sources, [Id::new("inner-A"), Id::new("inner-B")]);
         if inner == Inner::Foreign {
             app.press(inside_b(&app), mouse::Button::Right);
             assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
@@ -523,7 +600,58 @@ fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
         assert!(app.app.is_empty());
         app.rows.inner = Inner::None;
         app.frame();
-        assert!(app.window.foreign_menus().is_empty(), "the view is mended");
+        assert_eq!(app.window.menu_mistakes(), [], "the view is mended");
+    }
+}
+
+/// Two rows that declare a menu under one identity are reported, from the
+/// view in which they come to share it to the view in which they do not
+#[test]
+fn two_sources_that_share_an_identity_are_reported() {
+    for held in [Held::Column, Held::Forms, Held::Kept, Held::PopUp] {
+        let mut app = App::new(Rows {
+            held,
+            twins: true,
+            ..Rows::default()
+        });
+        assert_eq!(app.shared(), [Id::new("row-A")], "{held:?}");
+        app.rows.twins = false;
+        app.frame();
+        assert_eq!(app.shared(), [], "{held:?}");
+        app.rows.twins = true;
+        app.frame();
+        assert_eq!(app.shared(), [Id::new("row-A")], "later, {held:?}");
+    }
+}
+
+/// One source is never two, however often it is laid out, traversed or
+/// made: while its menu opens, is open and closes again, while the window
+/// goes from one form of the view to another, and when it moves in the view
+#[test]
+fn one_source_is_not_reported_however_it_is_shown() {
+    for held in [Held::Column, Held::Forms, Held::Kept, Held::PopUp] {
+        let mut app = App::new(Rows {
+            held,
+            ..Rows::default()
+        });
+        app.focus(Id::new("button-B"));
+        assert_eq!(app.shared(), [], "shown, {held:?}");
+        app.press(row_bounds(&app, "B").center(), mouse::Button::Right);
+        // A menu does not open from what a pop-up of the toolkit's holds
+        assert_eq!(app.is_closed(), held == Held::PopUp, "{held:?}");
+        assert_eq!(app.shared(), [], "its menu open, {held:?}");
+        app.size = Size::new(1000.0, 500.0);
+        app.frame();
+        assert_eq!(app.shared(), [], "in a wider window, {held:?}");
+        app.rows.swapped = true;
+        app.frame();
+        assert_eq!(app.shared(), [], "moved, {held:?}");
+        app.key(keyboard::key::Named::Escape, keyboard::Modifiers::empty());
+        assert!(app.is_closed());
+        assert_eq!(app.shared(), [], "its menu closed, {held:?}");
+        app.size = SIZE;
+        app.frame();
+        assert_eq!(app.shared(), [], "in a narrower window, {held:?}");
     }
 }
 
