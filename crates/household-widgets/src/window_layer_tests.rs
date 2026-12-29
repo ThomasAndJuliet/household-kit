@@ -275,8 +275,11 @@ fn a_press_on_a_dialog_closes_a_menu_of_the_view_or_opens_the_dialogs() {
         let further = in_row - Vector::new(15.0, 0.0);
         window.press(&view(shown), further, mouse::Button::Right);
         assert_eq!(open(&window), Some(Id::new("dialog")), "{tip:?}");
+        // The row does not start at the window's corner, and the card is at
+        // the pointer to the pixel, not at that place in the window's corner
         let card = window.menu_card().expect("it is open there");
-        assert!((card.x - further.x).abs() < 8.0, "{tip:?}: {card:?}");
+        assert_eq!(card.x, further.x, "{tip:?}: {card:?}");
+        assert!((card.y - further.y).abs() <= 1.0, "{tip:?}: {card:?}");
     }
 }
 

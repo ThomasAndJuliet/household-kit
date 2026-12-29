@@ -195,8 +195,22 @@ fn panels<'a>(window: &'a WindowUi<Root>, rows: &Rows) -> Vec<Panel<'a, Ev>> {
     }
 }
 
+/// Where in its row the control is that asks for a menu: not at its corner, so
+/// that a menu placed from the row is not one placed from the control
+const IN_ROW: Vector = Vector::new(12.0, 8.0);
+
 /// A button named `dots-{name}` that asks for a menu, and does not know of any
 fn asking<'a, M: 'a>(rows: &Rows, name: &str) -> Element<'a, M> {
+    let padding = cosmic::iced::Padding {
+        top: IN_ROW.y,
+        left: IN_ROW.x,
+        ..cosmic::iced::Padding::ZERO
+    };
+    let control = control_asking(rows, name);
+    native::container(control).padding(padding).into()
+}
+
+fn control_asking<'a, M: 'a>(rows: &Rows, name: &str) -> Element<'a, M> {
     let button = native::button(native::space().width(40).height(20))
         .padding(0)
         .on_press(Toggle);
@@ -785,8 +799,7 @@ fn a_right_press_opens_the_rows_menu_at_the_pointer_in_place_of_an_open_menu() {
 
 /// The middle of the control at the start of the row `name`
 fn asks_at(app: &App, name: &str) -> Point {
-    let row = row_bounds(app, name);
-    Point::new(row.x + 20.0, row.y + 10.0)
+    row_bounds(app, name).position() + IN_ROW + Vector::new(20.0, 10.0)
 }
 
 fn source_of(app: &App) -> Option<Id> {
@@ -809,11 +822,8 @@ fn a_control_opens_and_closes_the_menu_of_the_row_it_is_in() {
         app.press(control, mouse::Button::Left);
         assert_eq!(source_of(&app), Some(Id::new("row-A")), "{held:?}");
         let card = app.card();
-        assert!(
-            // The window's edge keeps it 8 px off
-            (card.x - row.x).abs() <= 8.0 && (card.y - (row.y + 20.0)).abs() <= 8.0,
-            "{held:?}: {card:?} is at the control of {row:?}"
-        );
+        let below = row.position() + IN_ROW + Vector::new(0.0, 20.0);
+        assert_eq!(card.position(), below, "{held:?}: at the control's corner");
         app.press(control, mouse::Button::Left);
         assert!(app.is_closed(), "{held:?}: its second press closes it");
         if held != Held::Kept {
@@ -920,6 +930,39 @@ fn a_control_is_answered_by_the_nearest_source_that_has_a_menu() {
     });
     app.press(asks_at(&app, "A"), mouse::Button::Left);
     assert!(app.is_closed(), "no source has a menu");
+}
+
+/// A right press and the press of a control find the nearest source that has a
+/// menu in two ways: the one as the event comes back out through the sources,
+/// the other as the window is traversed. At one spot they find the same,
+/// whatever source lies between that has none to open.
+#[test]
+fn a_right_press_and_a_controls_find_the_same_source() {
+    for held in Held::ALL {
+        for inner in [Inner::None, Inner::Empty, Inner::Foreign, Inner::Own] {
+            let mut app = App::new(Rows {
+                held,
+                inner,
+                asks: true,
+                ..Rows::default()
+            });
+            let at = asks_at(&app, "B");
+            let found = [mouse::Button::Left, mouse::Button::Right].map(|button| {
+                app.press(at, button);
+                let source = source_of(&app);
+                app.key(keyboard::key::Named::Escape, keyboard::Modifiers::default());
+                assert!(app.is_closed(), "{held:?} {inner:?}");
+                source
+            });
+            let nearest = if inner == Inner::Own {
+                "inner-B"
+            } else {
+                "row-B"
+            };
+            let nearest = Some(Id::new(nearest));
+            assert_eq!(found, [nearest.clone(), nearest], "{held:?} {inner:?}");
+        }
+    }
 }
 
 /// The menu of a control goes where the control goes, in the first view in
@@ -1485,8 +1528,11 @@ fn a_press_in_a_pop_up_is_not_for_what_the_pop_up_covers() {
     }
 }
 
-/// Tab closes a menu and moves on from what opened it. Where a pop-up takes
-/// the Tab, the focus is where the pop-up puts it, and stays there.
+/// Tab closes a menu, and the control that opened it has the focus before
+/// anything else has the key: with nothing here to take the key it stays there,
+/// and a window's own Tab moves on from it. A pop-up that takes the Tab puts
+/// the focus where it says, and there it stays: it is not given back to the
+/// control as the menu closes.
 #[test]
 fn tab_out_of_a_menu_goes_where_the_pop_up_that_takes_it_says() {
     for (takes_tab, focused) in [(false, "dots-B"), (true, "button-A")] {

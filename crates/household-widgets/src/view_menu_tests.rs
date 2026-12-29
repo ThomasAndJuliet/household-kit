@@ -132,9 +132,13 @@ fn is_open(window: &Mounted, path: &str, word: &str) -> bool {
 const LEFT: mouse::Button = mouse::Button::Left;
 const RIGHT: mouse::Button = mouse::Button::Right;
 
+/// Whether `card` hangs from the control `under`: its top on the control's
+/// bottom edge, and their left edges on one line, or their right edges where
+/// there is no room for that
 fn starts_at(card: Rectangle, under: Rectangle) -> bool {
-    (card.y - (under.y + under.height)).abs() <= 8.0 && card.x <= under.x + 1.0
-        || (card.x - under.x).abs() <= 8.0 && (card.y - under.y - under.height).abs() <= 8.0
+    let on_one = |a: f32, b: f32| (a - b).abs() <= 0.5;
+    on_one(card.y, under.y + under.height)
+        && (on_one(card.x, under.x) || on_one(card.x + card.width, under.x + under.width))
 }
 
 // A right press anywhere on a part opens the menu of the nearest thing that
@@ -663,6 +667,8 @@ fn the_menu_key_opens_the_rows_menu_at_the_focused_control() {
     assert_eq!(window.focused(&view), Some(paper));
     window.key(&view, Named::ContextMenu);
     assert!(is_open(&window, "list/Kelp", "menu"));
+    let card = window.menu_card().expect("the menu is shown");
+    assert!(starts_at(card, paper), "{card:?} under {paper:?}");
     window.key(&view, Named::Escape);
     assert_eq!(window.focused(&view), Some(paper));
 }
