@@ -805,12 +805,12 @@ pub(super) fn in_list<'a, Message: 'a>(
 /// What a part's tip says now ([`IntoPart::tooltip`]): words, or nothing.
 ///
 /// It is made from a text (`&str`, `String`, `Cow<str>`) or from an
-/// `Option` of one, and `None` is "nothing now". Nothing now is a tip all
-/// the same: the part was told a tip and is rendered as a part with one,
-/// whatever the tip says at the moment, so the tree of widgets has one
-/// shape whether the words are there or not, and what is inside the part
-/// keeps its state as they come and go. A part that was told no tip has
-/// no value of this type at all.
+/// `Option` of one, and `None` is "nothing now", as a text with nothing in it
+/// is. Nothing now is a tip all the same: the part was told a tip and is
+/// rendered as a part with one, whatever the tip says at the moment, so the
+/// tree of widgets has one shape whether the words are there or not, and what
+/// is inside the part keeps its state as they come and go. A part that was told
+/// no tip has no value of this type at all.
 ///
 /// The words are plain text: the card shows them wrapped, in the
 /// interface's style, and nothing in them is read as markup.
@@ -818,12 +818,18 @@ pub(super) fn in_list<'a, Message: 'a>(
 pub struct TipText(Option<Rc<str>>);
 
 impl TipText {
+    /// These words, or nothing now where there are none in the text.
+    fn of(words: &str) -> Self {
+        Self((!words.is_empty()).then(|| Rc::from(words)))
+    }
+
     /// These words, each on a line of its own, without those that are not there:
     /// nothing now where none is. It is for a component that has something to
     /// say beside what the view says ([`Leaf::tip`](super::Leaf::tip)).
     pub fn lines<'w>(words: impl IntoIterator<Item = Option<&'w str>>) -> Self {
-        let lines: Vec<&str> = words.into_iter().flatten().collect();
-        Self::from((!lines.is_empty()).then(|| lines.join("\n")))
+        let there = words.into_iter().flatten().filter(|line| !line.is_empty());
+        let lines: Vec<&str> = there.collect();
+        Self::of(&lines.join("\n"))
     }
 
     /// The words it says now.
@@ -834,19 +840,19 @@ impl TipText {
 
 impl From<&str> for TipText {
     fn from(words: &str) -> Self {
-        Self(Some(Rc::from(words)))
+        Self::of(words)
     }
 }
 
 impl From<String> for TipText {
     fn from(words: String) -> Self {
-        Self(Some(Rc::from(words)))
+        Self::of(&words)
     }
 }
 
 impl From<std::borrow::Cow<'_, str>> for TipText {
     fn from(words: std::borrow::Cow<'_, str>) -> Self {
-        Self(Some(Rc::from(words.as_ref())))
+        Self::of(&words)
     }
 }
 

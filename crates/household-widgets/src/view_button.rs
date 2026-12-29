@@ -113,8 +113,8 @@ impl<Message> ActionButton<Message> {
     }
 
     /// It cannot be pressed now, for `reason`, which its tip says. The reason
-    /// is a text, or an `Option` of one: with `None` nothing is in the way, and
-    /// the button is as it was.
+    /// is a text, or an `Option` of one: with `None`, or a text with nothing in
+    /// it, nothing is in the way, and the button is as it was.
     pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
         self.reason = reason.into().words().map(str::to_owned);
         self

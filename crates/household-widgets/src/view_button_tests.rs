@@ -191,6 +191,32 @@ fn an_icon_sends_its_message_and_says_its_name() {
     }
 }
 
+// A reason with nothing in it is no reason: the button is as it was, and is
+// pressed.
+#[test]
+fn an_empty_reason_is_none() {
+    let label = |reason: Option<&'static str>| {
+        let button = ActionButton::secondary("Remove", 1_u8);
+        button.disabled(reason).into()
+    };
+    let icon = |reason: Option<&'static str>| {
+        let button = IconButton::new(pin(), "Remove", 1_u8);
+        button.disabled(reason).into()
+    };
+    type Make<'a> = &'a dyn Fn(Option<&'static str>) -> Part<'static, u8>;
+    let views: [Make<'_>; 2] = [&label, &icon];
+    for button in views {
+        for (reason, is_pressed) in [(None, true), (Some(""), true), (Some("Not now"), false)] {
+            let view = || alone(button(reason)).into();
+            let mut window = Mounted::new(ROOM);
+            window.frame(&view, Instant::now());
+            let at = cosmic::iced::Point::new(13.0, 13.0);
+            let sent = window.press(&view, at, mouse::Button::Left);
+            assert_eq!(!sent.is_empty(), is_pressed, "{reason:?}");
+        }
+    }
+}
+
 // A toggle that is on is on the muted accent, to the corners' curve; one that
 // is off is on nothing.
 #[test]

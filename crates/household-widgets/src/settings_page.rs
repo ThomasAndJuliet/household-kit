@@ -307,10 +307,10 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
                     .highlighted(page.state.opened_at.clone())
             })
             .collect();
-        let shows_nothing =
-            filter.is_taken_up() && !sections.iter().any(SettingsSection::shows_something);
-        let nothing =
-            shows_nothing.then(|| Label::new(page.words.no_match.as_str()).named("nothing"));
+        // What says that nothing is left, while nothing is.
+        let is_something_left = sections.iter().any(SettingsSection::shows_something);
+        let nothing = (filter.is_taken_up() && !is_something_left)
+            .then(|| Label::new(page.words.no_match.as_str()).named("nothing"));
         let entries: Vec<_> = sections.iter().map(|section| page.entry(section)).collect();
         let search = page.search(&filter, &sections);
         let cards = page.cards(sections);
@@ -334,7 +334,7 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
             column(Kind::GroupSeparate, all)
         };
         let or_nothing = |columns: Part<'a, Message>| {
-            if shows_nothing {
+            if nothing.is_some() {
                 with_nothing(columns)
             } else {
                 columns
