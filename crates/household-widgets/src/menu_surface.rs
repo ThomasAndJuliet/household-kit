@@ -335,17 +335,21 @@ impl<M: Clone + 'static> MenuSurface<M> {
 
     /// A dropdown's list: [`Self::choice_rows`], with the same themed icon
     /// gap as the trigger, in a card that prefers what its rows need to
-    /// show their words whole, and `trigger_width` where that is more. So
-    /// the list is as wide as its trigger and never so narrow that an
-    /// option wraps. What a row needs is measured through the rows
+    /// show their words whole, and the width of its source, the trigger,
+    /// where that is more. So the list is as wide as its trigger and never
+    /// so narrow that an option wraps, wherever the window has the room: at
+    /// the window's edge the card takes the room there is. The trigger's
+    /// width is that of its whole box in the window, asked each time the
+    /// card is laid out, so the list follows a trigger that changes while
+    /// it is open. What a row needs is measured through the rows
     /// themselves, as they are drawn: each label in its style (the chosen
     /// one emphasised), the icon column every row has when any row has an
     /// icon, the row that reveals the rest. The trigger cannot say it: it
     /// measures each option alone, in the one style of the closed dropdown.
-    pub fn dropdown_rows(self, trigger_width: f32) -> Self {
+    pub fn dropdown_rows(self) -> Self {
         let mut surface = self.choice_rows();
         surface.row_gap = crate::dropdown::icon_gap();
-        surface.preferred_width = Some(Preferred::AtLeast(trigger_width));
+        surface.preferred_width = Some(Preferred::AtLeastSource);
         surface
     }
 
@@ -358,7 +362,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
     /// column comes out of the rows. Inline descendants inherit their
     /// parent's allocation rather than negotiating a second width; separate
     /// submenu cards retain this policy. A dropdown's list does not use
-    /// it: [`Self::dropdown_rows`] takes the trigger's width.
+    /// it: [`Self::dropdown_rows`] is no narrower than its trigger.
     pub fn preferred_width(mut self, width: f32) -> Self {
         self.preferred_width = Some(Preferred::Exactly(width));
         self
@@ -389,6 +393,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
             presentation: self.presentation,
             whole_row_choices: self.whole_row_choices,
             row_gap: self.row_gap,
+            source: source.clone(),
             preferred_width: self.preferred_width,
             hover: self.hover.clone(),
             disclosure: self.disclosure.clone(),
@@ -487,6 +492,8 @@ struct Content<M> {
     presentation: Presentation,
     whole_row_choices: bool,
     row_gap: f32,
+    /// What the whole menu is opened from: the root card's source
+    source: Id,
     preferred_width: Option<Preferred>,
     hover: Option<Hover<M>>,
     disclosure: Option<Disclosure<M>>,
@@ -662,6 +669,20 @@ impl<M: Clone + 'static> Content<M> {
             .fold(0.0, f32::max)
     }
 
+    /// What the card is no narrower than, whatever its rows need: the box
+    /// of the menu's source as the window has it now, where the card is to
+    /// be as wide ([`Preferred::AtLeastSource`]), and nothing otherwise
+    fn least_width(&self) -> f32 {
+        match self.preferred_width {
+            Some(Preferred::AtLeastSource) => self
+                .owner
+                .resolve()
+                .and_then(|anchors| anchors.source_width(&self.source))
+                .unwrap_or(0.0),
+            Some(Preferred::Exactly(_)) | None => 0.0,
+        }
+    }
+
     /// The scrollbar's column, as the card that fits counts it in its
     /// width. Revealing rows can make a card scroll, and the card must then
     /// be as wide as it was (rule 8b), so a card that can reveal rows
@@ -694,7 +715,7 @@ impl<M: Clone + 'static> Content<M> {
         let can_reveal = self.can_reveal(embedded);
         let counted_column = Self::counted_column(can_reveal);
         let scrolling = self.clone();
-        let preferred_width = self.preferred_width;
+        let (card, scrolling_card) = (self.clone(), self.clone());
         let variants = Rc::new(self.probe_variants(can_reveal));
         let scroll_minimum = variants.clone();
         let scroll_variants = variants.clone();
@@ -707,13 +728,7 @@ impl<M: Clone + 'static> Content<M> {
                         PresentationRequest::default(),
                         move |_| {
                             let child = layout::child(move |_| normal.view(false, embedded));
-                            let child = measured(
-                                child,
-                                preferred_width,
-                                variants,
-                                embedded,
-                                counted_column,
-                            );
+                            let child = measured(child, card, variants, embedded, counted_column);
                             crate::popup_surface::reserve_shadow(child)
                         },
                     )
@@ -744,7 +759,7 @@ impl<M: Clone + 'static> Content<M> {
                             );
                             let child = measured(
                                 child,
-                                preferred_width,
+                                scrolling_card,
                                 scroll_variants,
                                 embedded,
                                 SCROLLBAR,
@@ -1114,25 +1129,26 @@ impl<M: Clone + 'static> Content<M> {
 enum Preferred {
     /// This width, whatever the rows need
     Exactly(f32),
-    /// What the rows need to show their words whole, and this where that
-    /// is more
-    AtLeast(f32),
+    /// What the rows need to show their words whole, and the width of the
+    /// menu's source where that is more
+    AtLeastSource,
 }
 
 /// The column a scrolling menu's scrollbar takes beside its rows
 const SCROLLBAR: f32 = crate::scroll::SCROLLBAR_WIDTH;
 
-/// `child`, the card of the menu whose forms are `variants`, with its
+/// `child`, the card of `content`, whose forms are `variants`, with its
 /// widths declared: the one place a card's widths are said. The card
 /// itself fills what it is given and says no width of its own.
 ///
 /// What the kit measures is rounded up to whole pixels, so that taking the
 /// card's insets off again never offers a row a fraction less than its
 /// text: the least and the preferred width the rows give, and the width of
-/// a card that is no narrower than something ([`Preferred::AtLeast`]),
-/// which is measured from the rows too. A card that is given no width
-/// prefers what its rows need and nothing more. A width a caller gives
-/// exactly ([`Preferred::Exactly`]) is kept as given.
+/// a card that is no narrower than its source
+/// ([`Preferred::AtLeastSource`]), which is measured from the rows too. A
+/// card that is given no width prefers what its rows need and nothing
+/// more. A width a caller gives exactly ([`Preferred::Exactly`]) is kept
+/// as given.
 ///
 /// `beside` is what every measured width counts beside what the rows need:
 /// nothing, or the scrollbar's column. In the card that scrolls the
@@ -1141,7 +1157,7 @@ const SCROLLBAR: f32 = crate::scroll::SCROLLBAR_WIDTH;
 /// ([`Content::counted_column`]).
 fn measured<'a, M: Clone + 'static>(
     child: layout::Child<'a, M>,
-    preferred: Option<Preferred>,
+    content: Content<M>,
     variants: Rc<Vec<Content<M>>>,
     embedded: usize,
     beside: f32,
@@ -1154,14 +1170,13 @@ fn measured<'a, M: Clone + 'static>(
         .minimum_width_with(move |level, renderer, _| {
             beside + Content::probed_width(&narrow, embedded, true, level, renderer)
         });
-    let at_least = match preferred {
-        None => 0.0,
-        Some(Preferred::AtLeast(width)) => width,
-        Some(Preferred::Exactly(width)) => return child.round_width_up().preferred_width(width),
-    };
+    if let Some(Preferred::Exactly(width)) = content.preferred_width {
+        return child.round_width_up().preferred_width(width);
+    }
     child
         .preferred_width_with(move |level, renderer, _| {
-            at_least.max(beside + Content::probed_width(&wanted, embedded, false, level, renderer))
+            let rows = beside + Content::probed_width(&wanted, embedded, false, level, renderer);
+            rows.max(content.least_width())
         })
         .round_width_up()
 }
@@ -1662,6 +1677,7 @@ mod presentation_tests {
             presentation: Presentation::default(),
             whole_row_choices: true,
             row_gap: RowSlots::default().gap,
+            source: Id::new("source"),
             preferred_width: None,
             hover: None,
             disclosure: None,
@@ -1747,6 +1763,7 @@ mod presentation_tests {
             presentation: Presentation::default(),
             whole_row_choices: false,
             row_gap: RowSlots::default().gap,
+            source: Id::new("source"),
             preferred_width: None,
             hover: None,
             disclosure: None,

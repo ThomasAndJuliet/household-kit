@@ -342,8 +342,9 @@ menu branch on the next press. Window deactivation cancels the transient chain,
 information and pending timers. Native input children receive editing keys first.
 
 `menu_surface::MenuSurface` adapts resolved menu metadata into these components.
-A dropdown's list is `dropdown_rows(width)`, given its trigger's width: the card is as wide as the trigger or as its own rows
-need, whichever is more, and sets no `preferred_width`.
+A dropdown's list is `dropdown_rows()`: the card is as wide as its source, the
+trigger, is drawn, or as its own rows need, whichever is more, where the window
+has the room. It sets no `preferred_width`.
 Its optional `preferred_width` sets a shared family's visible-card preference,
 with an instance override made by supplying another value. The enclosing app
 composition chooses the family; the adapter contains no domain-specific family

@@ -197,13 +197,22 @@ pub(crate) fn opened(
     anchors: &Anchors,
     surface: MenuSurface<u8>,
 ) -> crate::popup::Host<'static, u8> {
+    opened_from(anchors, surface, 1.0)
+}
+
+/// [`opened`], from a trigger `width` wide
+fn opened_from(
+    anchors: &Anchors,
+    surface: MenuSurface<u8>,
+    width: f32,
+) -> crate::popup::Host<'static, u8> {
     let panels = surface
         .root_candidates(vec![AnchorCandidate::new(
             Side::Below,
             Alignment::StartBounded,
         )])
         .panels(Id::new("evidence-menu"), vec![], |_| 0u8, |message| message);
-    let trigger = anchors.trigger("evidence-menu", widget::space().width(1).height(1));
+    let trigger = anchors.trigger("evidence-menu", widget::space().width(width).height(1));
     let base = widget::container(trigger)
         .padding([4, 12])
         .width(Length::Fill)
@@ -489,12 +498,8 @@ fn type_list(anchors: &Anchors) -> crate::popup::Host<'static, u8> {
     let labels = ["Never", "After five minutes", "After an hour"];
     let choice = crate::dropdown::dropdown("evidence-times", labels, Some(1), |i| i as u8);
     let width = choice.preferred_width();
-    opened(
-        anchors,
-        MenuSurface::new(choice.list().menu, icon, anchors.clone(), "type".into())
-            .dropdown_rows(width)
-            .initial_target(Some(1)),
-    )
+    let list = MenuSurface::new(choice.list().menu, icon, anchors.clone(), "type".into());
+    opened_from(anchors, list.dropdown_rows().initial_target(Some(1)), width)
 }
 
 /// The root of the window a menu bar is drawn in: one for each of its menus

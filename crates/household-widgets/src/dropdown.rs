@@ -11,7 +11,7 @@
 //! [`menu_button`](crate::window::menu_button) declares its menu, and the
 //! window draws it ([`MenuPlace::Choices`](crate::window::MenuPlace)): as
 //! whole rows, with the selected value in a grey fill and emphasised text,
-//! no narrower than the trigger, the keyboard's target on the selected
+//! no narrower than the trigger is drawn, the keyboard's target on the selected
 //! option. The list's messages are the dropdown's own, `on(i)` for option
 //! `i`, so the view it is in must be in the type the window's mount takes
 //! ([`WindowUi::mount`](crate::window::WindowUi::mount)).
@@ -61,7 +61,6 @@ use cosmic::iced::widget::pick_list::{Catalog, Status};
 use cosmic::iced::{Event, Length, Rectangle, Size, alignment};
 use cosmic::widget::{self, icon};
 use cosmic::{Renderer, Theme};
-use std::rc::Rc;
 
 /// The style of the closed dropdown's text: the design's for a dropdown.
 const TEXT: TextStyle = TextStyle::Interface;
@@ -72,37 +71,21 @@ fn icon_size() -> f32 {
     f32::from(TEXT.letter_sized())
 }
 
-/// How wide a dropdown's trigger is: the width its application gave it, or
-/// what it needs to show any of its choices whole. The second is a
-/// measurement of text, so it is not a number: it is the choices' words
+/// What a dropdown's trigger needs to show any of its choices whole. That
+/// is a measurement of text, so it is not a number: it is the choices' words
 /// (and which of them has an icon), measured when the width is asked, as
 /// text is set then. A dropdown kept while the interface size changes or a
 /// font arrives is therefore as wide as its choices need afterwards.
-///
-/// Not right yet: a dropdown given a length that is not fixed (one that
-/// fills its row) declares what its choices need, since what the trigger
-/// is given is not known where the list is declared, so its list can be
-/// narrower than its trigger. The window knows the trigger's box while the
-/// list is open, and could give the list that width.
-#[derive(Clone, Debug)]
-pub(crate) enum TriggerWidth {
-    Given(f32),
-    Widest(Rc<[(String, bool)]>),
-}
+struct Widest(Vec<(String, bool)>);
 
-impl TriggerWidth {
-    pub(crate) fn now(&self) -> f32 {
-        match self {
-            Self::Given(width) => *width,
-            Self::Widest(choices) => {
-                let leading = leading_width();
-                choice_width(
-                    choices
-                        .iter()
-                        .map(|(label, icon)| (label.as_str(), if *icon { leading } else { 0.0 })),
-                )
-            }
-        }
+impl Widest {
+    fn now(&self) -> f32 {
+        let leading = leading_width();
+        choice_width(
+            self.0
+                .iter()
+                .map(|(label, icon)| (label.as_str(), if *icon { leading } else { 0.0 })),
+        )
     }
 }
 
@@ -213,23 +196,13 @@ impl<'a, M> Dropdown<'a, M> {
     }
 
     /// What the trigger needs to show any of the choices
-    fn widest(&self) -> TriggerWidth {
-        TriggerWidth::Widest(
+    fn widest(&self) -> Widest {
+        Widest(
             self.choices
                 .iter()
                 .map(|choice| (choice.option.label.clone(), choice.icon.is_some()))
                 .collect(),
         )
-    }
-
-    /// The trigger's width: the application's, or what the choices need,
-    /// which is measured when the trigger is laid out and when the list
-    /// asks, and not here
-    fn trigger_width(&self) -> TriggerWidth {
-        match self.width {
-            Some(Length::Fixed(fixed)) => TriggerWidth::Given(fixed),
-            _ => self.widest(),
-        }
     }
 
     /// The list, as the dropdown declares it to its window: every choice,
@@ -257,7 +230,6 @@ impl<'a, M> Dropdown<'a, M> {
                 None => visible,
             },
             rows: Rows::Choices {
-                width: self.trigger_width(),
                 selected: self.selected,
             },
         }
@@ -353,7 +325,7 @@ enum FaceWidth {
     Given(Length),
     /// What its dropdown's choices need, whatever its value, which is the
     /// default of a dropdown: asked each time the face is laid out
-    Choices(TriggerWidth),
+    Choices(Widest),
 }
 
 struct FaceParts {

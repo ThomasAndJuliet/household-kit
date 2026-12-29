@@ -23,7 +23,6 @@
 //! of the app's, whose cards the app provides.
 
 use super::{Context, Entry, Internal, Root, Toggle, current, queue};
-use crate::dropdown::TriggerWidth;
 use crate::forward::InChild;
 use crate::menu::Menu;
 use crate::popup::FocusProbe;
@@ -84,9 +83,6 @@ pub(crate) enum Rows {
     Actions,
     /// The choices of a dropdown
     Choices {
-        /// How wide the dropdown's trigger is, which the list is no
-        /// narrower than
-        width: TriggerWidth,
         /// The chosen row, which the keyboard's target starts on
         selected: Option<usize>,
     },

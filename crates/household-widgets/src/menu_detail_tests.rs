@@ -446,17 +446,21 @@ fn a_cards_width_is_whole_pixels() {
     for size in crate::view::InterfaceSize::ALL {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
         assert_ne!(crate::menu::LABEL.width_of(LABEL).fract(), 0.0);
+        // The menu's source, wider than its rows and not a whole number
+        let anchors = Anchors::default();
+        let source = Rectangle::with_size(Size::new(640.5, 32.0));
+        anchors.record(Id::new("source"), source, source, true);
         let surface = || {
             MenuSurface::new(
                 Menu::new().item(MenuItem::new(LABEL, ())),
                 icon,
-                Anchors::default(),
+                anchors.clone(),
                 "whole".into(),
             )
         };
         for (kind, surface) in [
             ("a menu", surface()),
-            ("a dropdown's list", surface().dropdown_rows(40.5)),
+            ("a dropdown's list", surface().dropdown_rows()),
         ] {
             let mut stages = surface
                 .panels(Id::new("source"), vec![], |_| (), |_| ())

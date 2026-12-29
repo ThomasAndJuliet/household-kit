@@ -339,20 +339,6 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         Some(self.context.declaration::<V>()?.menu.clone())
     }
 
-    /// The cards of the open declared menu, as the root last had them, for a
-    /// test of what the window builds
-    #[cfg(test)]
-    pub(crate) fn declared_panels_for_tests<V: Clone + 'static>(
-        &self,
-    ) -> Vec<Panel<'static, UiEvent<R, V>>> {
-        match (&self.chain, self.declared()) {
-            (Some(chain), Some(declared)) => {
-                self.declared_panels(chain, declared, |message: V| message)
-            }
-            _ => Vec::new(),
-        }
-    }
-
     /// The window's registry, for queries (what is visible, open or hovered).
     /// Declarations reach it through the window root, not through this.
     pub fn anchors(&self) -> &Anchors {
@@ -462,8 +448,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
             source.clone(),
             match &declaration.rows {
                 Rows::Actions => MenuPlace::Invocation(declared.invocation()),
-                Rows::Choices { width, selected } => MenuPlace::Choices {
-                    width: width.now(),
+                Rows::Choices { selected } => MenuPlace::Choices {
                     selected: *selected,
                 },
             },
@@ -486,10 +471,10 @@ pub enum MenuPlace {
     /// room below. Its exclusive choices keep their radio marks. It is as
     /// wide as [`Menu::width`] says.
     Invocation(Invocation),
-    /// A dropdown's list: below its trigger, or above it, and no narrower
-    /// than `width`, the trigger's. The keyboard's target starts on the
-    /// `selected` row.
-    Choices { width: f32, selected: Option<usize> },
+    /// A dropdown's list: below its source, the trigger, or above it, and
+    /// no narrower than it. The keyboard's target starts on the `selected`
+    /// row.
+    Choices { selected: Option<usize> },
 }
 
 impl<R: 'static> Session<R> {
@@ -540,9 +525,7 @@ impl<R: Clone + 'static> Session<R> {
             MenuPlace::Invocation(invocation) => surface
                 .root_region(invocation.region)
                 .preferred_width(own_width),
-            MenuPlace::Choices { width, selected } => {
-                surface.dropdown_rows(width).initial_target(selected)
-            }
+            MenuPlace::Choices { selected } => surface.dropdown_rows().initial_target(selected),
         };
         surface.panels(source, self.path.clone(), self.on_path(false), |message| {
             message

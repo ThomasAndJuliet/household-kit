@@ -313,6 +313,13 @@ impl Anchors {
             .get(&SourceKey::of(id))
             .map(|source| source.bounds)
     }
+    /// How wide the source is, whatever part of it is in view: None while
+    /// none is.
+    pub(crate) fn source_width(&self, id: &Id) -> Option<f32> {
+        let registry = self.0.borrow();
+        let source = registry.visible.get(&SourceKey::of(id))?;
+        Some(source.full.width)
+    }
     /// `region`, given relative to the source's top-left corner, where it
     /// is visible: a context menu's pointer or focused control. None when
     /// that part of the source is clipped out of view.
@@ -697,7 +704,7 @@ impl Anchors {
         })
     }
     #[cfg(test)]
-    fn record(&self, id: Id, bounds: Rectangle, viewport: Rectangle, trigger: bool) {
+    pub(crate) fn record(&self, id: Id, bounds: Rectangle, viewport: Rectangle, trigger: bool) {
         self.record_content(id, bounds, viewport, (trigger, false), None);
     }
     fn record_content(

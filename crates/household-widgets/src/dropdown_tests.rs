@@ -5,7 +5,6 @@
 //! explains itself. The same list can reveal additional choices in place.
 
 use super::*;
-use crate::layout::Level;
 use crate::menu::Row;
 use crate::menu_surface::{more_key, row_id, row_key};
 use crate::popup::{FocusProbe, Panel};
@@ -66,6 +65,10 @@ struct Picker {
     labels: Option<&'static [&'static str]>,
     /// The first option alone has an icon
     first_icon: bool,
+    /// The dropdown fills its row
+    fills: bool,
+    /// The dropdown is in a scroller this wide, which shows part of it
+    scroller: Option<f32>,
 }
 
 impl Picker {
@@ -132,11 +135,19 @@ fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> El
     if let Some(width) = picker.width {
         sizes = sizes.width(width);
     }
+    if picker.fills {
+        sizes = sizes.width(Length::Fill);
+    }
+    let mut sizes: Element<'w, Message> = sizes.into();
+    if let Some(width) = picker.scroller {
+        sizes = native::scrollable(sizes).horizontal().width(width).into();
+    }
     let content: Element<'w, Message> = native::column(vec![
         native::row(vec![
             menu,
             native::space().width(picker.gap()).into(),
-            sizes.into(),
+            sizes,
+            native::space().width(20).into(),
         ])
         .align_y(cosmic::iced::Alignment::Center)
         .into(),
@@ -327,6 +338,16 @@ impl App {
         )
     }
 
+    /// The width of the open list: its card, without the shadow round it
+    fn list_width(&self) -> f32 {
+        let shadow = crate::popup_surface::shadow_padding();
+        let surfaces = self.window.anchors().surfaces();
+        let [list] = surfaces.as_slice() else {
+            panic!("the list alone is open: {surfaces:?}");
+        };
+        list.width - shadow.left - shadow.right
+    }
+
     fn is_dropdown_open(&self) -> bool {
         self.window.declared().is_some()
     }
@@ -355,7 +376,7 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
     let list = app.window.anchors().surfaces();
     let width = trigger_width(&options(&["Small", "Medium", "Large"]));
     assert!(
-        list[0].width >= width - 1.0,
+        app.list_width() >= width,
         "the list is at least as wide as its trigger: {list:?} {width}"
     );
 }
@@ -624,15 +645,6 @@ fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
     assert_eq!(messages, [Toggle]);
 }
 
-/// The width of its trigger and the chosen row, as a dropdown declares them
-/// with its list
-fn declared(dropdown: &Dropdown<'_, Message>) -> (f32, Option<usize>) {
-    match dropdown.list().rows {
-        Rows::Choices { width, selected } => (width.now(), selected),
-        Rows::Actions => panic!("a dropdown's rows are choices"),
-    }
-}
-
 #[test]
 fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     let mut app = App::new();
@@ -653,27 +665,54 @@ fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
             .iter()
             .all(|row| { matches!(row, Row::Item(item) if item.icon.is_some()) })
     );
-    let sizes = |selected| {
-        (0..3).fold(
-            dropdown(
-                "sizes",
-                ["Small", "Medium", "Large"],
-                Some(selected),
-                Message::Size,
-            ),
-            |sizes, index| sizes.option_icon(index, icon("view-list-symbolic")),
-        )
-    };
-    assert_eq!(declared(&sizes(0)), (widest, Some(0)));
+    assert!(app.list_width() >= widest);
     app.click(app.option("Medium").center());
     assert_eq!(app.app, [Message::Size(1)]);
     assert_eq!(app.visible(&source).unwrap().width, widest);
 
+    // Room for the wider trigger's list and its shadow beside it
+    app.size.width = 600.0;
     app.picker.width = Some(128.0);
     app.frame();
     app.click(app.trigger());
     assert_eq!(app.visible(&source).unwrap().width, 128.0);
-    assert_eq!(declared(&sizes(1).width(128.0)), (128.0, Some(1)));
+    assert!(app.list_width() >= 128.0);
+}
+
+/// The list is as wide as its trigger is drawn, where its rows need less:
+/// a dropdown that fills its row is as wide as the window gives it, and its
+/// open list follows it when the window is resized
+#[test]
+fn the_list_follows_a_trigger_that_fills_its_row() {
+    let mut app = App::new();
+    app.picker.labels = Some(&["On", "Off"]);
+    app.picker.fills = true;
+    app.frame();
+    app.click(app.trigger());
+    let mut seen = Vec::new();
+    for width in [500.0, 800.0, 400.0] {
+        app.size.width = width;
+        app.frame();
+        assert!(app.is_dropdown_open(), "in a window {width} wide");
+        let trigger = app.visible(&Id::new("sizes")).unwrap().width;
+        assert_eq!(app.list_width(), trigger, "in a window {width} wide");
+        seen.push(trigger);
+    }
+    assert_eq!(seen, [400.0, 700.0, 300.0]);
+}
+
+/// It is the trigger's whole box that the list is as wide as, and not the
+/// part of it in view
+#[test]
+fn the_list_is_as_wide_as_a_trigger_that_is_partly_in_view() {
+    let mut app = App::new();
+    app.picker.labels = Some(&["On", "Off"]);
+    app.picker.width = Some(300.0);
+    app.picker.scroller = Some(120.0);
+    app.frame();
+    app.click(app.trigger());
+    assert_eq!(app.visible(&Id::new("sizes")).unwrap().width, 120.0);
+    assert_eq!(app.list_width(), 300.0);
 }
 
 #[test]
@@ -862,11 +901,6 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
     let at_fourteen = sizes().preferred_width();
     let mut kept: Element<'_, Message> = sizes().into();
-    // The list it declares, made at 14 too and asked its width at 18
-    let Rows::Choices { width: list, .. } = sizes().list().rows else {
-        panic!("a dropdown's rows are choices");
-    };
-    assert_eq!(list.now(), at_fourteen);
     drop(made);
     let _later = WithInterfaceSize::set(InterfaceSize::Eighteen);
     let wanted = sizes().preferred_width();
@@ -878,7 +912,6 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
         &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
     );
     assert_eq!(node.size().width, wanted);
-    assert_eq!(list.now(), wanted, "the list it declared");
 }
 
 // What the face draws, without pixels: the value's words in the Interface
@@ -1167,6 +1200,7 @@ fn revealing_a_rest_that_has_to_scroll_changes_no_cards_width() {
         app.picker.reveal = Some(3);
         assert_whole_in_the_list(&mut app, &TWENTY[..3], 0, &case);
         let (first, more) = (app.option(TWENTY[0]), app.more());
+        let collapsed = app.list_width();
         assert_eq!(first.width, more.width, "{case}");
         app.click(more.center());
         assert!(app.visible_more().is_none(), "{case}");
@@ -1182,18 +1216,9 @@ fn revealing_a_rest_that_has_to_scroll_changes_no_cards_width() {
             first.width - crate::scroll::SCROLLBAR_WIDTH,
             "and give the scrollbar its column, {case}"
         );
-        // The card itself: the form that fits and the form that scrolls
-        // prefer one width
-        let mut stages = app
-            .window
-            .declared_panels_for_tests::<Message>()
-            .remove(0)
-            .stages;
-        let scrolls = stages.remove(1).content;
-        let fits = stages.remove(0).content;
         assert_eq!(
-            fits.query(Level::Preferred, &app.renderer).preferred.width,
-            scrolls.query(Level::Mild, &app.renderer).preferred.width,
+            app.list_width(),
+            collapsed,
             "the card is as wide in both forms, {case}"
         );
     }
