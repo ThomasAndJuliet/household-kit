@@ -1225,10 +1225,10 @@ fn a_disabled_switch_does_nothing() {
     assert!(window.focused().is_empty(), "no stop");
 }
 
-/// Disabled, a switch forgets its focus and its begun press: enabled again
-/// it has neither
+/// Disabled, a switch forgets a press that has begun, and it is over when the
+/// switch is enabled again. The focus it had it keeps
 #[test]
-fn a_switch_disabled_and_enabled_again_has_no_focus_and_no_press() {
+fn a_switch_disabled_and_enabled_again_has_its_focus_and_no_press() {
     let mut window = one(false);
     let on_and_off = |window: &mut Window| {
         window.show(|| named("one", false, false).into());
@@ -1238,7 +1238,7 @@ fn a_switch_disabled_and_enabled_again_has_no_focus_and_no_press() {
     window.tab();
     assert_eq!(window.focused(), [true]);
     on_and_off(&mut window);
-    assert_eq!(window.focused(), [false]);
+    assert_eq!(window.focused(), [true]);
     window.press();
     on_and_off(&mut window);
     assert!(window.release().messages.is_empty());
