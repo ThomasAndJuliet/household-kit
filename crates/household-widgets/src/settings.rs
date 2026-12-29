@@ -985,10 +985,11 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Mess
             .heading(heading.marking(&section.words))
             .framed(Kind::SettingsCard, "card")
             .highlighted(section.highlighted)
-            .items(
+            .items_where(
                 section.items,
                 |item| item.id.clone(),
-                |item| (!item.is_hidden).then(|| item.holds.into_part(item.belongs, has_a_chain)),
+                |item| !item.is_hidden,
+                move |item| item.holds.into_part(item.belongs, has_a_chain),
             )
     }
 }

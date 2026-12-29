@@ -102,19 +102,17 @@ impl App {
             Group::new(Kind::SettingsSection, *wood)
                 .heading(Label::new(*wood))
                 .framed(Kind::SettingsCard, "card")
-                .items(
+                .items_where(
                     trees,
                     |(tree, _)| *tree,
+                    |(tree, _)| !self.hidden.contains(tree),
                     |(tree, words)| {
-                        let shown = !self.hidden.contains(tree);
-                        shown.then(|| {
-                            let words = Label::new(format!("{tree} ").repeat(*words));
-                            let holds: Part<'_, Message> = match self.holds {
-                                Holds::Strip => sideways(block(3000.0, 10.0)).named("strip"),
-                                Holds::TextBox => TextBox.named("text"),
-                            };
-                            column(Kind::GroupRelated, [words.into(), holds])
-                        })
+                        let words = Label::new(format!("{tree} ").repeat(*words));
+                        let holds: Part<'_, Message> = match self.holds {
+                            Holds::Strip => sideways(block(3000.0, 10.0)).named("strip"),
+                            Holds::TextBox => TextBox.named("text"),
+                        };
+                        column(Kind::GroupRelated, [words.into(), holds])
                     },
                 )
         }))
@@ -916,9 +914,9 @@ fn the_mistakes_of_a_list_are_reported() {
     let state = ListState::new();
     let trees = |state: &ListState, trees: &[(&'static str, f32)]| {
         list(state, Message::Trees).groups([Group::new(Kind::SettingsSection, "wood").items(
-            trees,
+            trees.to_vec(),
             |(tree, _)| *tree,
-            |(_, width)| block(*width, 20.0).into_part(),
+            |(_, width)| block(width, 20.0),
         )])
     };
     let alone = ColumnWidth::between(measures::ALONE, measures::TREES);
@@ -954,10 +952,11 @@ fn the_mistakes_of_a_list_are_reported() {
     // Also where one of the two is hidden, or both are.
     let hiding = |hidden: &'static [usize]| {
         let trees = [(0, "elm"), (1, "pine"), (2, "pine")];
-        let wood = Group::new(Kind::SettingsSection, "wood").items(
+        let wood = Group::new(Kind::SettingsSection, "wood").items_where(
             trees,
             |(_, tree)| *tree,
-            |(at, _)| (!hidden.contains(&at)).then(|| block(40.0, 20.0).into_part()),
+            |(at, _)| !hidden.contains(at),
+            |_| block(40.0, 20.0),
         );
         one(list(&state, Message::Trees).groups([wood]))
     };
@@ -966,7 +965,7 @@ fn the_mistakes_of_a_list_are_reported() {
     assert_eq!(hiding(&[1, 2]), at("trees"));
     let woods = ["hill", "hill"].map(|wood| {
         let tree = |_: &()| "pine";
-        Group::new(Kind::SettingsSection, wood).items([(); 0], tree, |()| None)
+        Group::new(Kind::SettingsSection, wood).items([(); 0], tree, |()| block(1.0, 1.0))
     });
     let ids = one(list(&state, Message::Trees).groups(woods));
     assert_eq!(ids, at("trees"), "a group's id");
@@ -977,8 +976,12 @@ fn the_mistakes_of_a_list_are_reported() {
             |tree| *tree,
             |_| block(40.0, 20.0).into_part(),
         );
-        let shore =
-            Group::new(Kind::SettingsSection, "shore").items(["willow"], |tree| *tree, |_| None);
+        let shore = Group::new(Kind::SettingsSection, "shore").items_where(
+            ["willow"],
+            |tree| *tree,
+            |_| false,
+            |_| block(40.0, 20.0),
+        );
         let trees = list(&state, Message::Trees).groups([hill, shore]);
         let trees = trees.in_two_columns(id, alone).named("trees");
         found(stages([] as [Part<'_, Message>; 0], trees))
@@ -1051,9 +1054,9 @@ fn a_list_in_a_list_is_reported_and_kept_apart() {
             .items(
                 ["elm", "harbour", "pine"],
                 |tree| *tree,
-                |tree| match tree {
-                    "harbour" => Some(harbour.clone()),
-                    _ => Some(block()),
+                move |tree| match tree {
+                    "harbour" => harbour.clone(),
+                    _ => block(),
                 },
             );
         let outer = list(&outer, Message::Trees).groups([wood]);
@@ -1123,9 +1126,9 @@ fn only_an_item_of_the_list_that_is_shown_is_gone_to() {
             .items(
                 ["willow", "gone", "cedar"],
                 |tree| *tree,
-                |tree| match tree {
-                    "gone" => Some(gone.clone()),
-                    _ => Some(block(40.0, 300.0).into_part()),
+                move |tree| match tree {
+                    "gone" => gone.clone(),
+                    _ => block(40.0, 300.0).into_part(),
                 },
             );
         let trees = list(outer, Message::Trees).groups([hill, shore]);

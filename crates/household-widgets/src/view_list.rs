@@ -48,11 +48,12 @@
 //!             Group::new(Kind::SettingsSection, wood.name)
 //!                 .heading(Label::new(wood.name))
 //!                 .framed(Kind::SettingsCard, "card")
-//!                 .items(
+//!                 .items_where(
 //!                     &wood.trees,
 //!                     |tree| **tree,
-//!                     // An item that is not shown now is given as none.
-//!                     |tree| tree.contains(&self.filter).then(|| Label::new(*tree).into_part()),
+//!                     // Whether it is shown now.
+//!                     |tree| tree.contains(&self.filter),
+//!                     |tree| Label::new(*tree),
 //!                 )
 //!         }));
 //!         let column = ColumnWidth::between(measures::LABEL, measures::LABEL);
@@ -73,7 +74,8 @@
 //!
 //! # Hidden items
 //!
-//! An item that a filter hides is given all the same, as `None`, and so is a
+//! An item that a filter hides is given all the same, and said to be hidden
+//! ([`Group::items_where`]), and so is a
 //! group with nothing to show, which is then hidden whole. The list knows
 //! where such an item stands among the others, so the reader's place is kept
 //! while it is hidden: the next item shown stands for it.
@@ -232,7 +234,7 @@ impl<'a, Message: 'a> List<'a, Message> {
             .into_iter()
             .map(|group| {
                 ids.push(group.id.clone());
-                keys.extend(group.items.iter().map(|(key, _)| key.clone()));
+                keys.extend(group.items.iter().map(|given| given.key.clone()));
                 group.into_part(self.list.number)
             })
             .collect();
@@ -331,7 +333,14 @@ pub struct Group<'a, Message> {
     heading: Option<Part<'a, Message>>,
     frame: Option<(Kind, Name)>,
     highlighted: Option<Name>,
-    items: Vec<(Name, Option<Part<'a, Message>>)>,
+    items: Vec<Given<'a, Message>>,
+}
+
+/// An item as its group was given it.
+struct Given<'a, Message> {
+    key: Name,
+    /// What makes its part, or none while it is hidden.
+    make: Option<Box<dyn FnOnce() -> Part<'a, Message> + 'a>>,
 }
 
 impl<'a, Message: 'a> Group<'a, Message> {
@@ -371,22 +380,41 @@ impl<'a, Message: 'a> Group<'a, Message> {
     }
 
     /// With an item for each of `values`: its `key`, and the `part` that shows
-    /// it, or none while it is hidden. Said again, the items go after those
-    /// there are.
+    /// it. Said again, the items go after those there are.
     ///
     /// An item is as wide as its column. Its part's name is the one it was
     /// given, or else the key. The key is what the item keeps its state by,
     /// so it is made from the thing (a setting's id) and not from its place.
-    pub fn items<T, K: Into<Name>, P: Into<Option<Part<'a, Message>>>>(
+    ///
+    /// `part` is called for the items that are shown.
+    pub fn items<T: 'a, K: Into<Name>, P: Into<Part<'a, Message>>>(
+        self,
+        values: impl IntoIterator<Item = T>,
+        key: impl Fn(&T) -> K,
+        part: impl Fn(T) -> P + 'a,
+    ) -> Self {
+        self.items_where(values, key, |_| true, part)
+    }
+
+    /// [`items`](Self::items), of which those are shown that `shown` says and the
+    /// others are hidden. A filter hides an item so, and does not leave it out:
+    /// the list then knows where it stands among the others.
+    pub fn items_where<T: 'a, K: Into<Name>, P: Into<Part<'a, Message>>>(
         mut self,
         values: impl IntoIterator<Item = T>,
         key: impl Fn(&T) -> K,
-        part: impl Fn(T) -> P,
+        shown: impl Fn(&T) -> bool,
+        part: impl Fn(T) -> P + 'a,
     ) -> Self {
-        let made = values
-            .into_iter()
-            .map(|value| (key(&value).into(), part(value).into()));
-        self.items.extend(made);
+        let part = Rc::new(part);
+        let given = values.into_iter().map(|value| Given {
+            key: key(&value).into(),
+            make: shown(&value).then(|| {
+                let part = part.clone();
+                Box::new(move || part(value).into()) as Box<dyn FnOnce() -> _ + 'a>
+            }),
+        });
+        self.items.extend(given);
         self
     }
 
@@ -394,10 +422,14 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// item.
     fn into_part(self, list: u64) -> Option<Part<'a, Message>> {
         let id = self.id.clone();
-        self.items.iter().any(|(_, part)| part.is_some()).then(|| {
-            let part = self.arranged(|part, key| in_list(part, InList::Item(ItemOf { list, key })));
-            in_list(part, InList::Group(id))
-        })
+        self.items
+            .iter()
+            .any(|given| given.make.is_some())
+            .then(|| {
+                let part =
+                    self.arranged(|part, key| in_list(part, InList::Item(ItemOf { list, key })));
+                in_list(part, InList::Group(id))
+            })
     }
 
     /// The group as a part by itself, in no list: a panel's. Each item keeps
@@ -415,7 +447,7 @@ impl<'a, Message: 'a> Group<'a, Message> {
     ) -> Part<'a, Message> {
         let shown = self.items.into_iter();
         let items: Vec<_> = shown
-            .filter_map(|(key, part)| Some(item(part?.grows(), key)))
+            .filter_map(|given| Some(item(given.make?().grows(), given.key)))
             .collect();
         let items = match self.frame {
             Some(_) if items.is_empty() => items,

@@ -12,7 +12,7 @@ fn listed(state: &ListState) -> Listed<'static, ()> {
     let hill = Group::new(Kind::SettingsSection, "hill").items(
         ["pine", "elm", "larch"],
         |tree| *tree,
-        |tree| Some(Label::new(tree).into_part()),
+        Label::new,
     );
     let list = view::list(state, |_| ()).groups([hill]);
     let scroller = list.in_one_column(ColumnWidth::up_to(measures::LABEL));
