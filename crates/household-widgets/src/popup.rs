@@ -45,6 +45,9 @@ pub struct FocusTarget<Message> {
     pub id: Id,
     pub activate: Option<Message>,
     pub open: Option<Message>,
+    /// The control shows itself that it has the focus
+    /// ([`shows_its_focus`](Self::shows_its_focus))
+    shows_focus: bool,
 }
 impl<Message> FocusTarget<Message> {
     pub fn new(id: impl Into<Id>) -> Self {
@@ -52,7 +55,16 @@ impl<Message> FocusTarget<Message> {
             id: id.into(),
             activate: None,
             open: None,
+            shows_focus: false,
         }
+    }
+    /// The control shows whenever it has the focus, as a text box does by its
+    /// caret. A row shows it only once a key has moved the focus there. So a
+    /// panel that begins at this target gives it the focus also where the
+    /// pointer opened the panel ([`Panel::focus_first`]).
+    pub fn shows_its_focus(mut self) -> Self {
+        self.shows_focus = true;
+        self
     }
     pub fn activate(mut self, message: Message) -> Self {
         self.activate = Some(message);
@@ -189,8 +201,9 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     }
     /// The keyboard goes to the first opted-in target: as this panel session
     /// opens, where a key opened it, and else as Down is pressed. A panel the
-    /// pointer opened gives no target the focus, as nothing would show it and
-    /// Enter would choose it all the same.
+    /// pointer opened gives a row no focus, as nothing would show it and Enter
+    /// would choose it all the same. A target that
+    /// [shows its focus itself](FocusTarget::shows_its_focus) has it either way.
     pub fn focus_first(mut self) -> Self {
         self.focus_first = true;
         self
@@ -687,7 +700,8 @@ struct PanelState {
     /// The keyboard moved to the target, rather than the pointer
     keyboard_target: bool,
     /// The panel has just opened. Once it has a place, its initial target has
-    /// the focus where a key opened it, and else nothing in the chain has
+    /// the focus where a key opened it or the target shows its focus itself,
+    /// and else nothing in the chain has
     initial_focus: bool,
     /// That target's information follows, as the panel was opened from the
     /// keyboard
@@ -1172,6 +1186,15 @@ impl<Message> Level<'_, '_, Message> {
     fn has_target(&self, id: &Id) -> bool {
         self.panel.targets.iter().any(|target| &target.id == id)
     }
+    /// The target that is seen to be the one a key acts on: the keyboard has
+    /// moved there, or it has the focus and shows that itself
+    fn seen_target(&self) -> Option<&FocusTarget<Message>> {
+        let current = self.held.navigation.current()?;
+        let at = self.panel.targets.iter().position(|it| &it.id == current)?;
+        let target = self.panel.targets.get(at)?;
+        let shows = target.shows_focus && self.held.focused == Some(at);
+        (self.held.keyboard_target || shows).then_some(target)
+    }
 }
 
 struct Chain<'b, 'a, Message> {
@@ -1287,7 +1310,8 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             .find_map(|level| level.panel.targets.get(level.held.focused?))
             .map(|target| target.id.clone());
         let mut initial = None;
-        let mut opened_by_pointer = false;
+        // A panel has opened whose first target would not show the focus
+        let mut unseen = false;
         let mut information_entry = None;
         for card in cards {
             for level in self.shown_by(card.index, card.span) {
@@ -1295,18 +1319,18 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                     continue;
                 }
                 level.held.initial_focus = false;
-                if !level.held.keyboard_target {
-                    opened_by_pointer = true;
-                    continue;
-                }
-                let informs = std::mem::take(&mut level.held.entry_information);
                 let targets = &level.panel.targets;
-                if let Some(target) = level
+                let first = level
                     .panel
                     .initial_target
                     .and_then(|index| targets.get(index))
-                    .or_else(|| targets.first())
-                {
+                    .or_else(|| targets.first());
+                if !level.held.keyboard_target && !first.is_some_and(|it| it.shows_focus) {
+                    unseen = true;
+                    continue;
+                }
+                let informs = std::mem::take(&mut level.held.entry_information);
+                if let Some(target) = first {
                     initial = Some(target.id.clone());
                     if informs {
                         information_entry = Some(target.id.clone());
@@ -1320,7 +1344,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             .zip(before)
             .any(|(level, before)| level.held.card != *before);
         // A focus on what nobody is takes it from every card
-        let nobody = opened_by_pointer.then(Id::unique);
+        let nobody = unseen.then(Id::unique);
         let Some(target) = initial
             .or(pending)
             .or(nobody)
@@ -1983,15 +2007,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             shell.invalidate_layout();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         } else {
-            // A key acts on a row that is seen to be the target
-            let target = self
-                .levels
-                .get(deepest)
-                .filter(|last| last.held.keyboard_target)
-                .and_then(|last| {
-                    let current = last.held.navigation.current()?;
-                    last.panel.targets.iter().find(|entry| &entry.id == current)
-                });
+            let target = self.levels.get(deepest).and_then(Level::seen_target);
             let action = match key {
                 Named::Enter => target.and_then(|target| target.activate.as_ref()),
                 Named::ArrowRight => target

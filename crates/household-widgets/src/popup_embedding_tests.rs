@@ -59,7 +59,7 @@ fn fixture(anchors: &Anchors) -> Host<'static, Message> {
     .source("embedded-folder")
     .beside_previous_surface()
     .key(2)
-    .focus_targets(vec![FocusTarget::new("embedded-editor")])
+    .focus_targets(vec![FocusTarget::new("embedded-editor").shows_its_focus()])
     .focus_first();
     host(base)
         .anchors(anchors.clone())
@@ -95,14 +95,11 @@ fn native_editor_selection_survives_beside_inline_beside_without_view_rebuild() 
             )
             .expect("chain");
         let node = overlay.as_overlay_mut().layout(&renderer, wide);
-        let editor = Id::new("embedded-editor");
-        let mut focus = operation::focusable::focus::<()>(editor.clone());
-        let mut select = operation::text_input::select_all::<()>(editor);
-        for operation in [&mut focus as &mut dyn Operation, &mut select] {
-            overlay
-                .as_overlay_mut()
-                .operate(Layout::new(&node), &renderer, operation);
-        }
+        overlay.as_overlay_mut().operate(
+            Layout::new(&node),
+            &renderer,
+            &mut operation::text_input::select_all::<()>(Id::new("embedded-editor")),
+        );
     }
     assert_eq!(anchors.surfaces().len(), 2);
     for size in [narrow, wide] {

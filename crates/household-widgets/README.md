@@ -388,7 +388,10 @@ move-back-inside-window operation. A non-fitting surface reports failure;
 scrolling must be a declared representation.
 
 Panel children get input before menu navigation. `FocusTarget` opts native
-focusable IDs into navigation without examining child widget types. The app
+focusable IDs into navigation without examining child widget types. A target
+that shows whenever it has the focus, as a text box does by its caret, says so
+with `.shows_its_focus()`: a panel that begins at it gives it the focus also
+where the pointer opened the panel, and a row gets it only from a key. The app
 handles dismiss/close messages and supplies stable panel keys: retain a key
 across resize, change it when replacing a panel with a different menu.
 

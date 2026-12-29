@@ -347,7 +347,7 @@ fn a_text_field_in_a_panel_over_a_pop_up_goes_on_across_a_rebuild() {
             .chain(vec![
                 Panel::new(attachment, vec![Stage::new(Level::Preferred, field)])
                     .source("source")
-                    .focus_targets(vec![FocusTarget::new(Id::new("field"))])
+                    .focus_targets(vec![FocusTarget::new(Id::new("field")).shows_its_focus()])
                     .focus_first(),
             ])
             .into()
@@ -370,11 +370,9 @@ fn a_text_field_in_a_panel_over_a_pop_up_goes_on_across_a_rebuild() {
         let key = keyboard::Key::Character(letter.into());
         pressed(key, Some(letter))
     };
-    let named = |key| pressed(keyboard::Key::Named(key), None);
-    // No key has opened the panel, and Down gives the field the focus
-    let (down, left) = (named(key::Named::ArrowDown), named(key::Named::ArrowLeft));
+    let left = pressed(keyboard::Key::Named(key::Named::ArrowLeft), None);
     // The last goes before the k, where the caret has been moved to
-    for event in [down, letter("o"), letter("k"), left, letter("a")] {
+    for event in [letter("o"), letter("k"), left, letter("a")] {
         let mut sent = Vec::new();
         let mut ui = UserInterface::build(view(&words), WINDOW, cache, &mut renderer);
         let _ = ui.update(
@@ -439,4 +437,48 @@ fn a_host_without_a_window_tells_a_trigger_that_its_menu_is_open() {
         assert_eq!(shown.get(), Some(state));
         cache = ui.into_cache();
     }
+}
+
+/// Enter does what a text box's target says, also where the pointer opened the
+/// panel: the box shows that it is what the key acts on
+#[test]
+fn enter_acts_on_a_text_box_in_a_panel_the_pointer_opened() {
+    use cosmic::iced::keyboard::key;
+    let mut renderer = renderer();
+    let anchors = Anchors::default();
+    let source = anchors.trigger("source", native::space().width(40).height(20));
+    let field = child(|_| {
+        native::text_input("", "oak")
+            .id(Id::new("field"))
+            .width(120)
+            .on_input(|_| Message::Expand)
+            .into()
+    });
+    let target = FocusTarget::new(Id::new("field")).shows_its_focus();
+    let below = Attachment::below(Rectangle::default());
+    let panel = Panel::new(below, vec![Stage::new(Level::Preferred, field)])
+        .source("source")
+        .focus_targets(vec![target.activate(Message::Choose)])
+        .focus_first();
+    let host = host(source).anchors(anchors.clone()).chain(vec![panel]);
+    let cache = user_interface::Cache::new();
+    let mut ui = UserInterface::build(host, WINDOW, cache, &mut renderer);
+    let enter = keyboard::Key::Named(key::Named::Enter);
+    let mut sent = Vec::new();
+    ui.update(
+        &[Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: enter.clone(),
+            key: enter,
+            modifiers: keyboard::Modifiers::default(),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            text: None,
+            repeat: false,
+        })],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut cosmic::iced::advanced::clipboard::Null,
+        &mut sent,
+    );
+    assert_eq!(sent, [Message::Choose]);
 }
