@@ -22,49 +22,21 @@
 //! and nothing acts on it.
 //!
 //! What a switch remembers between views is in its [`State`], in iced's
-//! tree: a press that has begun, the keyboard's focus, where the pointer
-//! was, and the knob's slide. iced hands it on from one view to the next by
-//! the widget's place; the [`Id`] the switch makes for itself is handed on
-//! with it (`id` and `set_id`), and by that the focus, the accessibility
-//! node and an accessibility request name this switch and no other.
+//! tree: its press and the keyboard's focus, where the pointer was, and the
+//! knob's slide. iced hands it on from one view to the next by the widget's
+//! place; the [`Id`] the switch makes for itself is handed on with it (`id`
+//! and `set_id`), and by that the focus, the accessibility node and an
+//! accessibility request name this switch and no other.
 //!
 //! # What it does
+//!
+//! It is pressed as every control is, and [`Press`] says when it acts. To
+//! act is to publish `message(!on)`. Its own are these:
 //!
 //! | What happens | Enabled | Disabled |
 //! |---|---|---|
 //! | the pointer is over the target | the pointer cursor, the hovered fill | the ordinary cursor, the disabled fill |
-//! | the left button or a finger goes down on it | an earlier press by the same pointer is over and a new one has begun, captured; the keyboard's focus is dropped | nothing |
-//! | the same, anywhere else | an earlier press by the same pointer is over; the keyboard's focus is dropped | nothing |
-//! | the same, on it or elsewhere, while another pointer's press stands | that press is left as it is and none begins; the keyboard's focus is dropped | nothing |
-//! | what began the press comes up: the button, or that finger | if the pointer is still over it: the message, captured. The press is over either way | nothing |
-//! | that finger is lost, or the pointer leaves the window | the press is over, with no message | nothing |
-//! | Space or Enter, with the focus and no modifier | the message, captured; a repeat is captured and does nothing | cannot have the focus |
-//! | Tab and the other focus operations | a stop | no stop |
-//! | an accessibility Click for its own `Id` | the message | nothing |
-//! | the window itself loses the keyboard, or has it back, while the switch has the focus | a frame: the outline does not show while the keyboard is elsewhere | |
-//! | any of these, already captured by another widget | no message, and no press begins; an earlier press still ends, and the focus is still dropped | nothing |
-//!
-//! Why some of these are as they are:
-//!
-//! - *A release counts only where the press began.* Otherwise a drag that
-//!   happens to end over a switch would turn it. A finger that comes down on
-//!   a switch and then scrolls the page never comes up as far as the switch
-//!   is told: the scrolling region says the finger is lost. If that did not
-//!   end the press, the next drag to end here would turn the switch.
-//! - *A press is ended by what began it, and by nothing else's press*
-//!   ([`Press`]). The mouse is one pointer and each finger is another. A
-//!   second finger may come down and be lifted while the first holds the
-//!   switch, and the first one's lift still turns it.
-//! - *A new press by the same pointer ends the earlier one.* A release can be
-//!   kept from the switch altogether, by a widget that lies over it and
-//!   captures it. But a pointer that goes down again has come up.
-//! - *A repeat is captured.* A key held down is this switch's key until it is
-//!   let go. If the repeats were passed on, the application would hear a
-//!   Space nobody meant for it.
-//! - *A switch that is disabled forgets its focus and its press*, in `diff`,
-//!   where it first learns that it has no message. It is no longer a stop, so
-//!   no focus operation could take the focus from it, and both would be back
-//!   when it is enabled again.
+//! | the outline comes or goes, with the focus or with the window's keyboard | a frame | |
 //!
 //! # The slide
 //!
@@ -92,27 +64,27 @@
 //!
 //! The outline and the slide go by two different facts about the window.
 //! The outline shows where a key will go, so it goes by *the window itself
-//! has the keyboard* ([`TargetState`]). The slide is motion for the eye, so
-//! it goes by *the window is in front* (the frame policy's
-//! [`Presence`](crate::frames::Presence)). They part while a pop-up of the
-//! window has the keyboard: the window is in front and a knob slides, and
-//! no key goes to the switch, so there is no outline.
+//! has the keyboard* ([`TargetState`](crate::keyboard_target::TargetState)).
+//! The slide is motion for the eye, so it goes by *the window is in front*
+//! (the frame policy's [`Presence`](crate::frames::Presence)). They part
+//! while a pop-up of the window has the keyboard: the window is in front and
+//! a knob slides, and no key goes to the switch, so there is no outline.
 
 use std::time::{Duration, Instant};
 
-use cosmic::iced::advanced::widget::operation::Focusable as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
 use cosmic::iced::advanced::{layout, mouse, renderer};
+use cosmic::iced::window;
 use cosmic::iced::{Border, Color, Event, Length, Point, Rectangle, Size};
-use cosmic::iced::{touch, window};
 use cosmic::widget::list::{self, ListButton};
 use cosmic::widget::settings::item::Item;
 use cosmic::{Element, Renderer, Theme};
 use household_tones::{Srgb, Srgba, muted_accent, on_muted, over};
 
 use crate::frames::{self, Kind};
-use crate::keyboard_target::{self, Activation, TargetState};
+use crate::keyboard_target;
+use crate::press::{Heard, Press};
 use crate::spacing::{SPACE_XS, toggle_height};
 use crate::text_style::TextStyle;
 
@@ -233,56 +205,12 @@ impl<'a, M: 'static> From<Toggler<'a, M>> for Element<'a, M> {
 
 /// What a switch remembers from one view to the next
 struct State {
-    /// The press that began on it and is not over
-    press: Option<Press>,
-    /// The keyboard's focus, and whether it shows
-    focus: TargetState,
+    /// Being pressed, and the keyboard's focus
+    press: Press,
     /// The pointer was over it at the last event: only to know when that
     /// changes, and a frame is due. What is drawn goes by the pointer itself
     hovered: bool,
     slide: Slide,
-}
-
-/// The pointer that is pressing the switch: the mouse, or one finger.
-///
-/// A press is ended by what began it, and by nothing else's press. A new
-/// press by the same pointer ends the earlier one and may begin a new one; a
-/// press by another pointer, wherever it is, leaves the earlier press as it
-/// is and begins none of its own while that one stands
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Press {
-    /// The mouse's left button
-    Mouse,
-    Finger(touch::Finger),
-}
-
-impl Press {
-    /// The press `event` begins, wherever it is
-    fn begun_by(event: &Event) -> Option<Self> {
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Self::Mouse),
-            Event::Touch(touch::Event::FingerPressed { id, .. }) => Some(Self::Finger(*id)),
-            _ => None,
-        }
-    }
-
-    /// The press `event` is the release of
-    fn released_by(event: &Event) -> Option<Self> {
-        match event {
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Self::Mouse),
-            Event::Touch(touch::Event::FingerLifted { id, .. }) => Some(Self::Finger(*id)),
-            _ => None,
-        }
-    }
-
-    /// Whether `event` ends this press with no release
-    fn is_lost_by(self, event: &Event) -> bool {
-        match event {
-            Event::Mouse(mouse::Event::CursorLeft) => true,
-            Event::Touch(touch::Event::FingerLost { id, .. }) => self == Self::Finger(*id),
-            _ => false,
-        }
-    }
 }
 
 /// Where the knob is, and how it gets there.
@@ -424,8 +352,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
 
     fn state(&self) -> tree::State {
         tree::State::new(State {
-            press: None,
-            focus: TargetState::default(),
+            press: Press::default(),
             hovered: false,
             slide: Slide::at_rest(self.on),
         })
@@ -444,9 +371,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
             None => tree.children.clear(),
         }
         if !self.is_enabled() {
-            let state = tree.state.downcast_mut::<State>();
-            state.press = None;
-            state.focus.unfocus();
+            tree.state.downcast_mut::<State>().press.let_go();
         }
     }
 
@@ -502,10 +427,8 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        if self.is_enabled() {
-            let focus = &mut tree.state.downcast_mut::<State>().focus;
-            operation.focusable(Some(&self.id), layout.bounds(), focus);
-        }
+        let press = &mut tree.state.downcast_mut::<State>().press;
+        press.operate(self.is_enabled(), &self.id, layout.bounds(), operation);
         if let (Some(label), Some(tree), Some(layout)) = (
             &mut self.label,
             tree.children.first_mut(),
@@ -532,61 +455,24 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         let state = tree.state.downcast_mut::<State>();
         let over = cursor.is_over(layout.bounds());
 
-        // Another widget may have captured the event. Then it is not the
-        // switch's to act on; what it says of the pointer, the window and
-        // the time is as true as ever
-        let free = !shell.is_event_captured();
-
         // What the application has changed since the last event
         let new_value = state.slide.turn(self.on);
 
-        state.focus.hear(event);
-
-        if let Some(message) = &self.on_toggle {
-            if let Some(press) = Press::begun_by(event) {
-                state.focus.unfocus();
-                if state.press.is_none_or(|earlier| earlier == press) {
-                    state.press = (over && free).then_some(press);
-                    if state.press.is_some() {
-                        shell.capture_event();
-                    }
-                }
-            }
-            if let Some(press) = Press::released_by(event)
-                && state.press == Some(press)
-            {
-                state.press = None;
-                if over && free {
-                    shell.publish(message(!self.on));
-                    shell.capture_event();
-                }
-            }
-            if state.press.is_some_and(|press| press.is_lost_by(event)) {
-                state.press = None;
-            }
-            if let Some(key) = keyboard_target::activation(event)
-                && state.focus.is_focused()
-                && free
-            {
-                if key == Activation::Pressed {
-                    shell.publish(message(!self.on));
-                }
-                shell.capture_event();
-            }
-            #[cfg(feature = "a11y")]
-            if let Event::A11y(id, request) = event
-                && *id == self.id
-                && request.action == iced_accessibility::accesskit::Action::Click
-                && free
-            {
-                shell.publish(message(!self.on));
-                shell.capture_event();
-            }
+        let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
+        let enabled = self.is_enabled();
+        let heard = (state.press).hear(event, bounds, cursor, enabled, free, &self.id);
+        if heard == Heard::Acted
+            && let Some(message) = &self.on_toggle
+        {
+            shell.publish(message(!self.on));
+        }
+        if heard != Heard::Passed {
+            shell.capture_event();
         }
         // A disabled switch has no hovered look
-        let new_hover = self.is_enabled() && over != state.hovered;
+        let new_hover = enabled && over != state.hovered;
         state.hovered = over;
-        let new_outline = state.focus.take_redraw();
+        let new_outline = state.press.outline_changed();
 
         // The frames it asks for. In a frame, the slide's next one, and what
         // changed is drawn in this one; otherwise one for what changed. A
@@ -679,7 +565,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
             },
             paint.knob,
         );
-        if state.focus.shows() {
+        if state.press.outlined() {
             // A fill that shows what is under it is no fill to choose the
             // strokes by
             let solid = (paint.track.a >= 1.0).then_some(paint.track);
