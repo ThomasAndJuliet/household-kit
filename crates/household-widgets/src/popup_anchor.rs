@@ -100,9 +100,8 @@ struct Registry {
 }
 
 /// What the traversal of one layer of a window recorded: the window's view,
-/// or what stands over the layer under it. While a chain is open, the layer
-/// it stands over is the last, and has also what is traversed after the
-/// chain stands: the chain's own cards, and what is beside them.
+/// or what stands over the layer under it. An open chain stands over the last,
+/// which has also what is traversed after that: the chain's own cards.
 #[derive(Clone, Default)]
 struct Layer {
     /// The sources in it, in view or not
@@ -707,10 +706,6 @@ impl Anchors {
             registry.under.truncate(under);
         }
     }
-    /// Whether the source is in the layer traversed last
-    pub(crate) fn in_last_layer(&self, id: &Id) -> bool {
-        self.0.borrow().layer.present.contains(&SourceKey::of(id))
-    }
     /// The sources whose menus are open
     pub(crate) fn set_open(&self, open: impl IntoIterator<Item = Id>) {
         let open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
@@ -800,33 +795,37 @@ impl Anchors {
     /// source, the open one included: right-clicking again opens the menu
     /// where the pointer is now.
     ///
-    /// What a pop-up covers has no part in it: of the layers that have been
-    /// traversed the chain stands over the last, and the press is met there.
+    /// The controls that count are those of the layer that the open source is
+    /// in, and of the layers over it, be they a dialog or a tooltip. What lies
+    /// under that layer it covers.
     pub(crate) fn trigger_at(
         &self,
         point: cosmic::iced::Point,
         open: Option<&Id>,
         context: bool,
     ) -> bool {
-        let layer = &self.0.borrow().layer;
+        let registry = self.0.borrow();
+        let open = open.map(SourceKey::of);
+        let covered = |layer: &&Layer| open.as_ref().is_some_and(|it| !layer.present.contains(it));
+        let layers = registry.under.iter().chain([&registry.layer]);
+        let layers = layers.skip_while(covered);
         if context
-            && layer
-                .visible
-                .values()
+            && layers
+                .clone()
+                .flat_map(|layer| layer.visible.values())
                 .any(|source| source.context && source.bounds.contains(point))
         {
             return true;
         }
         // What the controls at the point open: a declared menu by a control
         // inside its source, a root of the app's by the trigger itself
-        let declared = layer
-            .controls
-            .values()
+        let declared = layers
+            .clone()
+            .flat_map(|layer| layer.controls.values())
             .filter(|control| control.seen.is_some_and(|seen| seen.contains(point)))
             .map(|control| SourceKey::of(&control.source));
-        let provided = layer
-            .visible
-            .iter()
+        let provided = layers
+            .flat_map(|layer| &layer.visible)
             .filter(|(_, source)| source.trigger && source.bounds.contains(point))
             .map(|(id, _)| id.clone());
         let opened: Vec<_> = declared.chain(provided).collect();
@@ -834,7 +833,7 @@ impl Anchors {
         // Otherwise the control's native pressed state could survive the
         // close rebuild and reopen the menu on release using the new view's
         // opening callback.
-        let own = open.is_some_and(|open| opened.contains(&SourceKey::of(open)));
+        let own = open.as_ref().is_some_and(|open| opened.contains(open));
         !opened.is_empty() && !own
     }
     #[cfg(test)]
@@ -1153,31 +1152,42 @@ mod registry_tests {
     }
 
     /// A layer traversed again drops what it and those above it recorded, and
-    /// nothing of those under it. A press is for the last layer's sources.
+    /// nothing of those under it. A press beside an open menu is for the
+    /// controls of the layer its source is in and of those over it, and not
+    /// for what that layer covers.
     #[test]
     fn a_layer_traversed_again_begins_anew_with_all_above_it() {
+        const NAMES: [&str; 3] = ["view", "dialog", "over it"];
         let anchors = Anchors::default();
-        let bounds = Rectangle::with_size(Size::new(40.0, 20.0));
-        let layer = |under: usize, name: &'static str| {
-            anchors.begin_layer(under);
-            anchors.record(Id::new(name), bounds, bounds, true);
+        let window = Rectangle::with_size(Size::new(300.0, 200.0));
+        let place = |of: usize| Point::new(50.0 * of as f32, 0.0);
+        let record = |of: usize| {
+            let bounds = Rectangle::new(place(of), Size::new(40.0, 20.0));
+            anchors.record(Id::new(NAMES[of]), bounds, window, true);
         };
-        let shown = || ["view", "dialog", "over it"].map(|name| anchors.present(&Id::new(name)));
-        let pressed = |name| {
-            let at = Point::new(10.0, 10.0);
-            anchors.trigger_at(at, Some(&Id::new(name)), false)
+        let layer = |under: usize| {
+            anchors.begin_layer(under);
+            record(under);
+        };
+        let shown = || NAMES.map(|name| anchors.present(&Id::new(name)));
+        // Whether a press on each control switches from the menu of `open`
+        let switches = |open: &'static str| {
+            [0, 1, 2].map(|of| {
+                let at = place(of) + Vector::new(10.0, 10.0);
+                anchors.trigger_at(at, Some(&Id::new(open)), false)
+            })
         };
         anchors.begin([]);
-        anchors.record(Id::new("view"), bounds, bounds, true);
-        layer(1, "dialog");
-        layer(2, "over it");
+        record(0);
+        layer(1);
+        layer(2);
         assert_eq!((shown(), anchors.layers()), ([true; 3], 3));
-        assert!(!pressed("over it"), "its own control, and no other's");
-        assert!(anchors.in_last_layer(&Id::new("over it")));
-        assert!(!anchors.in_last_layer(&Id::new("dialog")));
-        layer(1, "dialog");
+        assert_eq!(switches("view"), [false, true, true]);
+        assert_eq!(switches("dialog"), [false, false, true]);
+        assert_eq!(switches("over it"), [false; 3]);
+        layer(1);
         assert_eq!((shown(), anchors.layers()), ([true, true, false], 2));
-        assert!(!pressed("dialog"));
+        assert_eq!(switches("view"), [false, true, false]);
         anchors.begin([]);
         assert_eq!((shown(), anchors.layers()), ([false; 3], 1));
     }

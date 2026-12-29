@@ -303,14 +303,6 @@ impl<'a, Message> Open<'a, Message> {
             .into_iter()
             .chain(met.filter_map(|panel| panel.source.as_ref()))
     }
-    /// What its root panel hangs from, where that is a source
-    fn root_source(&self) -> Option<&Id> {
-        match self {
-            Self::None => None,
-            Self::Asked { source, .. } => source.as_ref(),
-            Self::Met(panels) => panels.first()?.source.as_ref(),
-        }
-    }
 }
 
 pub struct Host<'a, Message> {
@@ -881,17 +873,16 @@ impl<'a, Message: Clone + 'a> From<Host<'a, Message>> for Element<'a, Message> {
 /// What a window shows lies in layers: its view, the pop-ups over the view (a
 /// dialog of the toolkit's), what those show over themselves, and so on. A
 /// layer is laid out, and then traversed for what it shows over itself, and
-/// the traversal puts its sources in the registry. So the chain goes up from
-/// layer to layer ([`Under`]) until the one that holds its source has been
-/// traversed, and stands directly over that one. By then the source has said
-/// what its menu is and where it is, and the panels can be made
-/// ([`Self::meet`]). A menu opened in a dialog is therefore above the dialog,
-/// and has an event before it.
+/// the traversal puts its sources in the registry. The chain goes up from
+/// layer to layer ([`Under`]) and stands over the last, wherever its source
+/// is: an open menu is over everything the window shows. It is drawn over all
+/// of it, and has each event first; what it takes goes no further.
 ///
-/// With no menu open the way up is the same, and ends over the last layer
-/// with nothing to put there. Either way it is at its end that what the window
-/// shows information about is looked over ([`Anchors::set_surfaces`]): only
-/// there have all the sources said that they are there, a dialog's too.
+/// By then every source has said that it is there, what its menu is and where
+/// it is. So the panels are made at the end of the way up ([`Self::meet`]),
+/// and what the window shows information about is looked over there too
+/// ([`Anchors::set_surfaces`]), also where no menu is open and there is
+/// nothing to put over the last layer.
 struct OpenChain<'b, 'a, Message> {
     open: &'b mut Open<'a, Message>,
     state: &'b mut State,
@@ -913,46 +904,31 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
             ..*self
         }
     }
-    /// What is over the layer just traversed: `shown`, which that layer shows
-    /// itself, and the chain, over it or further up. Where no layer has the
-    /// source the chain is over the last, and its root panel finds no place;
-    /// a chain that hangs from no source is over the view.
+    /// What is over the layer just traversed: `shown`, the layer that it shows
+    /// over itself, with the chain further up; or where it shows none, the
+    /// chain.
     fn over(
         mut self,
         shown: Option<overlay::Element<'b, Message, Theme, Renderer>>,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        let here = match self.open.root_source() {
-            Some(source) => self.anchors.in_last_layer(source),
-            None => self.open.is_some(),
-        };
-        let shown = match shown {
-            Some(layer) if !here => {
-                return Some(overlay::Element::new(Box::new(Under {
-                    layer,
-                    under: self.anchors.layers(),
-                    chain: self,
-                })));
-            }
-            shown => shown,
-        };
-        self.meet();
-        if !self.open.is_some() {
-            self.anchors.set_surfaces(Vec::new());
-            return shown;
+        if let Some(layer) = shown {
+            return Some(overlay::Element::new(Box::new(Under {
+                layer,
+                under: self.anchors.layers(),
+                chain: self,
+            })));
         }
-        let chain = self.stand();
-        Some(match shown {
-            // Native Tooltip returns a full-window Group around its bubble.
-            // Its index (1) places that entire group after Chain (0.5), so
-            // unrelated hover explanations can paint above the menu.
-            Some(shown) => overlay::Group::with_children(vec![shown, chain]).overlay(),
-            None => chain,
-        })
+        self.meet();
+        if self.open.is_some() {
+            return Some(self.stand());
+        }
+        self.anchors.set_surfaces(Vec::new());
+        None
     }
     /// Meet the chain's panels, once for each time the view is built: ask for
     /// them, and bring what is kept of each ([`State::panels`]) in line with
-    /// them. A panel is made from what its source declares now, since the
-    /// source has been laid out by the time the chain is over its layer.
+    /// them. A panel is made from what its source declares now, since every
+    /// layer has been laid out by the time the chain is over the last.
     fn meet(&mut self) {
         *self.open = match std::mem::take(self.open) {
             Open::Asked { panels, .. } => Open::Met(panels()),
@@ -1008,7 +984,7 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
             state.chain.reported_no_fit = None;
         }
     }
-    /// The chain over the layer just traversed, its panels met
+    /// The chain over the last layer, its panels met
     fn stand(self) -> overlay::Element<'b, Message, Theme, Renderer> {
         let sources = self.open.sources().chain(self.open_sources);
         self.anchors.set_open(sources.cloned());
@@ -1039,8 +1015,7 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     }
 }
 
-/// A layer that does not hold the open chain's source: itself, with the
-/// chain among what is over it
+/// A layer over the window's view: itself, with the chain further up
 struct Under<'b, 'a, Message> {
     layer: overlay::Element<'b, Message, Theme, Renderer>,
     /// How many layers are under it
