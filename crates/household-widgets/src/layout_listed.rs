@@ -482,3 +482,7 @@ fn each_part<'a, Message: 'a>(
         Structure::Forms(forms) => each_part(forms.select(level), level, path, visit),
     }
 }
+
+#[cfg(test)]
+#[path = "layout_listed_tests.rs"]
+mod tests;

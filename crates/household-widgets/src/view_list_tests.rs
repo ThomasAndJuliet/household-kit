@@ -545,6 +545,106 @@ fn a_new_scroller_is_put_where_the_reader_was() {
     assert!(window.seen("willow").abs() <= 1.0);
 }
 
+// The view begins in the middle of an item, and does so in every stage that has
+// as much of it.
+#[test]
+fn a_place_in_the_middle_of_an_item_stays_through_a_change_of_stage() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("larch", Reveal::Start);
+    window.frame();
+    let to = window.top() + 40.0;
+    window.scroll_list(to);
+    for room in [ONE, WHOLE, TWO, ONE] {
+        window.resize(room);
+        assert!((window.seen("larch") + 40.0).abs() <= 1.0, "{room:?}");
+    }
+    window.resize_with_no_new_view(&[WHOLE]);
+    assert!((window.seen("larch") + 40.0).abs() <= 1.0);
+}
+
+// Scrolled to its very end, the list is there again after stages that end
+// elsewhere.
+#[test]
+fn the_very_end_is_the_place_as_any_other() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.scroll_list(1.0e6);
+    window.frame();
+    let end = window.top();
+    assert!(end > 200.0 && end < 1.0e5, "{end}");
+    for room in [WHOLE, TWO, WHOLE] {
+        window.resize(room);
+        window.resize(ONE);
+        assert_eq!(window.top(), end, "after {room:?}");
+    }
+    window.resize_with_no_new_view(&[WHOLE, TWO, ONE]);
+    assert_eq!(window.top(), end);
+}
+
+// The nearest way brings an item just into view: from above its end to the
+// bottom of the view, from below its start to the top, and one in view not at
+// all.
+#[test]
+fn the_nearest_way_moves_no_more_than_it_must() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    let mut go = |tree| {
+        window.app.trees.reveal(tree, Reveal::Nearest);
+        window.frame();
+        (window.top(), window.seen(tree))
+    };
+    let (top, oak) = go("oak");
+    assert!(top > 0.0 && oak > 100.0, "{top} {oak}");
+    assert_eq!(go("oak"), (top, oak));
+    let (up, pine) = go("pine");
+    assert!(up < top && pine.abs() <= 1.0, "{up} {pine}");
+}
+
+// What a view would show in another room is asked, which only measures: the
+// reader is not there. A scroll that was not read yet is still read among what
+// is on the screen.
+#[test]
+fn a_view_that_is_only_measured_moves_no_reader() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("willow", Reveal::Start);
+    window.frame();
+    let willow = window.top();
+    window.app.trees.reveal("elm", Reveal::Start);
+    window.frame();
+    window.scroll_list(willow);
+    let measured = window.app.view().shown(&window.renderer, WHOLE).stage();
+    assert_eq!(measured, Some(2));
+    window.resize(TWO);
+    window.resize(WHOLE);
+    assert!(window.seen("willow").abs() <= 1.0);
+}
+
+// In a dialog, which the toolkit lays out apart from the window's view, a list
+// keeps its reader and its items' state as it does anywhere.
+#[test]
+fn a_list_in_a_dialog_keeps_its_place_and_its_items() {
+    let state = ListState::new();
+    let view = || super::kept_tests::shown(true, woods(&state));
+    let mut window = Mounted::new(ONE);
+    let mut scrolled = |room: Size, to: Option<(usize, Vector)>| {
+        window.resize(room);
+        window.frame(&view, Instant::now());
+        let mut read = Scrolls {
+            to,
+            found: Vec::new(),
+        };
+        window.operate(&view, &mut read);
+        read.found
+    };
+    // The strips of pine and willow, and then the list.
+    scrolled(ONE, Some((1, Vector::new(70.0, 0.0))));
+    scrolled(ONE, Some((2, Vector::new(0.0, 1100.0))));
+    let there = scrolled(ONE, None);
+    assert_eq!((there[1].x, there[2].y), (70.0, 1100.0));
+    let beside = scrolled(TWO, None);
+    assert_eq!(beside[1].x, 70.0);
+    assert!(beside[2].y > 100.0 && beside[2].y < 900.0, "{beside:?}");
+    assert_eq!(scrolled(ONE, None), there);
+}
+
 // The wheel moves the list, and what it brought to the top stays there.
 #[test]
 fn the_wheel_moves_the_reader() {
@@ -591,26 +691,33 @@ fn a_scroll_is_told_with_its_own_event() {
     assert_eq!(sent, [0, 0, 1]);
 }
 
+/// A view that borrows nothing: two woods of one tree, each a strip 900 high,
+/// in two columns or in one.
+fn woods(state: &ListState) -> View<'static, Message> {
+    let woods = [("hill", "pine"), ("shore", "willow")].map(|(wood, tree)| {
+        Group::new(Kind::SettingsSection, wood).items(
+            [tree],
+            |tree| *tree,
+            |_| sideways(block(3000.0, 900.0)).named("strip"),
+        )
+    });
+    let woods = list(state, Message::Trees).groups(woods);
+    let beside = ColumnWidth::between(measures::BESIDE, measures::TREES);
+    let alone = ColumnWidth::up_to(measures::TREES);
+    stages(
+        [woods.in_two_columns("shore", beside).named("woods")],
+        woods.in_one_column(alone).named("woods"),
+    )
+}
+
 // An application that takes in nothing of what a list sends is told each change
 // once, however many frames follow.
 #[test]
 fn an_application_that_does_not_listen_is_told_once() {
     let mut deaf = ListState::new();
-    let view = |state: &ListState| {
-        let woods = [("hill", "pine"), ("shore", "willow")].map(|(wood, tree)| {
-            Group::new(Kind::SettingsSection, wood).items(
-                [tree],
-                |tree| *tree,
-                |_| block(40.0, 900.0).into_part(),
-            )
-        });
-        let trees = list(state, Message::Trees).groups(woods);
-        let trees = trees.in_one_column(ColumnWidth::up_to(measures::TREES));
-        stages([] as [Part<'_, Message>; 0], trees.named("trees"))
-    };
     let mut window = Mounted::new(ONE);
     let mut frames = |state: &ListState| {
-        let shown = || view(state).into();
+        let shown = || woods(state).into();
         let mut sent = 0;
         for _ in 0..3 {
             sent += window.frame(&shown, Instant::now()).len();

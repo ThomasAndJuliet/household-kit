@@ -27,7 +27,7 @@ const ROOM: Size = Size::new(600.0, 480.0);
 const TEXT: &str = "tide";
 
 /// `view` as the window's own, or in a dialog at the window's corner
-fn shown<M: Clone + 'static>(
+pub(super) fn shown<M: Clone + 'static>(
     dialog: bool,
     view: impl Into<Element<'static, M>>,
 ) -> Element<'static, M> {
