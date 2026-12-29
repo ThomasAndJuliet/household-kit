@@ -231,10 +231,14 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             scrolled.view.height,
             most,
         );
-        self.probe(children, layout, renderer, Some(top));
-        // What it says after it was moved, which it may have rounded.
-        if let Some(moved) = self.probe(children, layout, renderer, None) {
-            scrolled = moved;
+        // The scrollable says in whole pixels how far it is scrolled, and is
+        // scrolled by parts of one. Where it says already what it must, it is
+        // left alone, so that a slow scroll adds up over many layouts.
+        if scrolled.top != top.round() {
+            self.probe(children, layout, renderer, Some(top));
+            if let Some(moved) = self.probe(children, layout, renderer, None) {
+                scrolled = moved;
+            }
         }
         last.0 = Some(LastLayout {
             scrolled,

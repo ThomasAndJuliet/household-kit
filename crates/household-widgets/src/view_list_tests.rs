@@ -561,6 +561,23 @@ fn the_wheel_moves_the_reader() {
     assert_eq!(window.top(), top);
 }
 
+// A slow scroll goes by less than a pixel for each event, and after each the
+// view is built and laid out again. It adds up.
+#[test]
+fn a_slow_scroll_is_not_undone_by_the_layouts_between() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("elm", Reveal::Start);
+    window.frame();
+    let top = window.top();
+    for _ in 0..10 {
+        window.send(Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -0.4 },
+        }));
+    }
+    let by = window.top() - top;
+    assert!((3.0..=5.0).contains(&by), "{by}");
+}
+
 // A search hides the longest items, then every item of the second column, then
 // all there are. In rooms of every width the stage is the same, and so is the
 // width of each column.
