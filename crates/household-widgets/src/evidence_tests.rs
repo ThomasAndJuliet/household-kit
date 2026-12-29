@@ -498,7 +498,7 @@ fn type_list(anchors: &Anchors) -> crate::popup::Host<'static, u8> {
     let labels = ["Never", "After five minutes", "After an hour"];
     let choice = crate::dropdown::dropdown("evidence-times", labels, Some(1), |i| i as u8);
     let width = choice.preferred_width();
-    let list = MenuSurface::new(choice.list().menu, icon, anchors.clone(), "type".into());
+    let list = MenuSurface::new(choice.list(), icon, anchors.clone(), "type".into());
     opened_from(anchors, list.dropdown_rows().initial_target(Some(1)), width)
 }
 

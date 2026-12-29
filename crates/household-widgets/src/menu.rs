@@ -398,7 +398,7 @@ impl<M> Menu<M> {
     /// An estimate of the width this menu and all its submenus need, made
     /// from the words alone, before anything is laid out: no narrower than
     /// [`MENU_MIN_WIDTH`]. It is the width of a right-click menu and of a
-    /// button's ([`MenuPlace::Invocation`](crate::window::MenuPlace)), and it
+    /// button's ([`MenuPlace`](crate::window::MenuPlace)), and it
     /// is for what must have a width before the rows exist: the text box's
     /// menu, which is still the toolkit's pop-up ([`crate::text_menu`]), and
     /// an application that wants several menus one width. The card of any

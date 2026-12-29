@@ -11,8 +11,9 @@
 //! ([`ViewMenus`]). A press on it asks the window to open it, and the window
 //! builds the cards of the open menu from what its source gave it in the
 //! same view. So the menu always shows, and does, what its source declares
-//! now, and the app has nothing to do for it but say, where it mounts the window, how a declared message
-//! becomes one of the window's ([`WindowUi::mount`](super::WindowUi::mount)).
+//! now, and the app has nothing to do for it but say, where it mounts the
+//! window, how a declared message becomes one of the window's
+//! ([`WindowUi::mount`](super::WindowUi::mount)).
 //!
 //! A source has an identity, and its open menu belongs to that identity: if
 //! the row moves, its menu moves with it, and if the row goes, its menu
@@ -22,10 +23,10 @@
 //! can tell, from its own state at the moment of the press. It opens a root
 //! of the app's, whose cards the app provides.
 
-use super::{Context, Entry, Internal, Root, Toggle, current, queue};
+use super::{Context, Entry, Internal, MenuPlace, Queued, Root, Toggle, current, queue, window};
 use crate::forward::InChild;
 use crate::menu::Menu;
-use crate::popup::FocusProbe;
+use crate::popup::{FocusProbe, MenuPress};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
@@ -34,59 +35,64 @@ use std::any::{Any, TypeId, type_name};
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
-/// Where a menu was asked for, relative to its source's top-left corner,
-/// and how.
+/// Where a right-click menu was asked for, relative to its source's top-left
+/// corner, and how.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Invocation {
-    /// The pointer's point, or the control focused when a key asked; None
-    /// for the whole source (a button's menu)
-    pub region: Option<Rectangle>,
+    /// The pointer's point, or the control focused when a key asked
+    pub region: Rectangle,
     pub entry: Entry,
 }
 
-/// The open menu of a source that declares it: which source, and where on
-/// it the menu was asked for.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Declared {
-    source: Id,
-    invocation: Invocation,
+/// The menu open now that a source declares
+#[derive(Clone, Copy, Debug)]
+pub struct Declared<'w> {
+    pub(super) opened: &'w Opened,
+    pub(super) entry: Entry,
 }
 
-impl Declared {
+impl<'w> Declared<'w> {
     /// The source, whose identity is that of what the menu acts on: a
     /// row's, a card's
-    pub fn source(&self) -> &Id {
-        &self.source
+    pub fn source(&self) -> &'w Id {
+        &self.opened.source
     }
-    pub fn invocation(&self) -> Invocation {
-        self.invocation
-    }
-}
-
-/// What a source declares to its window: a menu, and what its rows are.
-pub(crate) struct Declaration<M> {
-    pub(crate) menu: Menu<M>,
-    pub(crate) rows: Rows,
-}
-
-impl<M: 'static> Declaration<M> {
-    /// Whether there is a menu here for the window to open: not while the
-    /// menu is empty, nor where its messages are of a type the window does
-    /// not take
-    pub(super) fn opens_in(&self, context: &Context) -> bool {
-        !self.menu.is_empty() && context.takes::<M>()
+    pub fn entry(&self) -> Entry {
+        self.entry
     }
 }
 
-/// What the rows of a declared menu are
-pub(crate) enum Rows {
-    /// Actions, as in a right-click menu or a button's
-    Actions,
-    /// The choices of a dropdown
-    Choices {
-        /// The chosen row, which the keyboard's target starts on
+/// Which source's menu a chain is, and where its root card opens
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Opened {
+    pub(super) source: Id,
+    pub(super) place: MenuPlace,
+}
+
+/// How the menu of a source is opened, with the content that is the source.
+/// From this follow where the menu's root card stands, which of the source's
+/// presses are for the menu, and who asks for it.
+pub(crate) enum Opens<'a, M> {
+    /// By a right press on the content, or a menu key inside it, where that
+    /// was
+    Within(Element<'a, M>),
+    /// By this control's own press, below it
+    From(Element<'a, Toggle>),
+    /// By the press of a dropdown's trigger, below it, as a list of choices
+    /// of which `selected` is the present one
+    Choosing {
+        trigger: Element<'a, Toggle>,
         selected: Option<usize>,
     },
+}
+
+/// `menu` as the window opens it, or None where there is none to open: while
+/// it is empty, and where its messages are of a type the window does not take
+pub(super) fn opens_in<'m, M: 'static>(
+    menu: &'m Rc<Menu<M>>,
+    context: &Context,
+) -> Option<&'m Rc<Menu<M>>> {
+    (!menu.is_empty() && context.takes::<M>()).then_some(menu)
 }
 
 /// The menus of one view: what each of its sources has declared.
@@ -97,7 +103,7 @@ pub(crate) enum Rows {
 /// kept it as it was. And a layout that only measures
 /// ([`crate::layout::is_speculative`]) can be told apart, and declares
 /// nothing. All that the window wants of a declared menu is found here: what
-/// the open one holds ([`Context::declaration`]), and what is wrong with any
+/// the open one holds ([`Context::open_menu`]), and what is wrong with any
 /// ([`Context::menu_mistakes`]). The next view begins with none.
 #[derive(Default)]
 pub(super) struct ViewMenus {
@@ -114,8 +120,8 @@ struct SourceMenu {
     /// The widget, for as long as it exists
     widget: Weak<Shown>,
     messages: MessageType,
-    /// A [`Declaration`] in the type `messages`
-    declaration: Rc<dyn Any>,
+    /// A [`Menu`] in the type `messages`
+    menu: Rc<dyn Any>,
 }
 
 /// What the tree keeps of a [`Declarer`], and so what tells one source from
@@ -180,17 +186,12 @@ impl Context {
     /// `widget`, and declares this. In place of what the same widget
     /// declared before in this view, which is dropped as in
     /// [`Self::view_begins`].
-    pub(super) fn declare<M: 'static>(
-        &self,
-        source: &Id,
-        widget: &Rc<Shown>,
-        declaration: &Rc<Declaration<M>>,
-    ) {
+    pub(super) fn declare<M: 'static>(&self, source: &Id, widget: &Rc<Shown>, menu: &Rc<Menu<M>>) {
         let declared = SourceMenu {
             source: source.clone(),
             widget: Rc::downgrade(widget),
             messages: MessageType::of::<M>(),
-            declaration: declaration.clone(),
+            menu: menu.clone(),
         };
         let before = {
             let sources = &mut self.menus.borrow_mut().sources;
@@ -208,16 +209,17 @@ impl Context {
         };
         drop(before);
     }
-    /// What `source` declares in this view, where that is in the type `V`:
-    /// the last to have been laid out, where two widgets are the source
-    pub(super) fn declaration<V: 'static>(&self, source: &Id) -> Option<Rc<Declaration<V>>> {
-        let declaration = {
+    /// The menu that `source` declares in this view, if there is one to
+    /// open ([`opens_in`]) and it is in the type `V`: that of the last to
+    /// have been laid out, where two widgets are the source
+    pub(super) fn open_menu<V: 'static>(&self, source: &Id) -> Option<Rc<Menu<V>>> {
+        let menu = {
             let menus = self.menus.borrow();
             let mut latest = menus.sources.iter().rev();
             let declared = latest.find(|declared| declared.source == *source)?;
-            declared.declaration.clone()
+            declared.menu.clone()
         };
-        declaration.downcast().ok()
+        opens_in(&menu.downcast().ok()?, self).cloned()
     }
     /// Whether the window opens menus whose messages are `M`
     fn takes<M: 'static>(&self) -> bool {
@@ -261,19 +263,18 @@ impl Context {
     }
 }
 
-/// A source asked for its menu: what the window opens, in no type of the
-/// app's, so that a component that declares a menu names none.
+/// A source asked for its menu: what the window opens
 pub(super) struct Asked {
-    declared: Declared,
-    /// Asked by its button, which closes the menu it has open
+    opened: Opened,
+    entry: Entry,
+    /// Asked by its control, which closes the menu it has open
     toggle: bool,
 }
 
 impl Asked {
     /// What it asks, as an action of a window whose own roots are `R`
     pub(super) fn into_action<R>(self) -> Internal<R> {
-        let entry = self.declared.invocation.entry;
-        let root = Root::Declared(self.declared);
+        let (root, entry) = (Root::Declared(self.opened), self.entry);
         if self.toggle {
             Internal::Toggle { root, entry }
         } else {
@@ -292,29 +293,17 @@ impl Asked {
 /// from the thing itself: a row's key, a file's path, a message's number in
 /// its conversation. It must be the same each time the view is built, and no
 /// other source in the window may declare a menu under it: two that do are
-/// reported ([`MenuMistake::SharedIdentity`]). An open
-/// menu stays with its source, whatever it then declares. So an identity made
-/// from a *place* (the third row) is wrong: when a row above goes, the open
-/// menu passes to the next row, and acts on it. One made afresh for each view
-/// (`Id::unique()`) is wrong too: the menu closes at the next view.
+/// reported ([`MenuMistake::SharedIdentity`]). An open menu stays with its
+/// source, whatever it then declares. So an identity made from a *place* (the
+/// third row) is wrong: when a row above goes, the open menu passes to the
+/// next row, and acts on it. One made afresh for each view (`Id::unique()`)
+/// is wrong too: the menu closes at the next view.
 pub fn context_menu<'a, M: 'static>(
     source: impl Into<Id>,
     menu: Menu<M>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    let source = source.into();
-    let opens = !menu.is_empty();
-    let content = crate::popup::declared_source(source.clone(), content.into(), false, opens);
-    let declaration = Declaration {
-        menu,
-        rows: Rows::Actions,
-    };
-    Element::new(Declarer {
-        source,
-        declaration: Rc::new(declaration),
-        context: true,
-        content,
-    })
+    declare(source.into(), menu, Opens::Within(content.into()))
 }
 
 /// A button whose press opens `menu` in the window's one chain, below it,
@@ -329,63 +318,51 @@ pub fn menu_button<'a, M: 'static>(
     menu: Menu<M>,
     content: impl Into<Element<'a, Toggle>>,
 ) -> Element<'a, M> {
-    let declaration = Declaration {
-        menu,
-        rows: Rows::Actions,
-    };
-    declaring_button(source.into(), declaration, content.into())
+    declare(source.into(), menu, Opens::From(content.into()))
 }
 
-/// A control whose press opens what it declares: a button's menu, or a
-/// dropdown's list
-pub(crate) fn declaring_button<'a, M: 'static>(
+/// The source `source`, which declares `menu`, opened as `opens` says
+pub(crate) fn declare<'a, M: 'static>(
     source: Id,
-    declaration: Declaration<M>,
-    content: Element<'a, Toggle>,
+    menu: Menu<M>,
+    opens: Opens<'a, M>,
 ) -> Element<'a, M> {
-    let declaration = Rc::new(declaration);
-    let opens = !declaration.menu.is_empty();
-    let on_toggle = {
-        let (source, declaration) = (source.clone(), declaration.clone());
-        Rc::new(move |entry| {
-            let invocation = Invocation {
-                region: None,
-                entry,
-            };
-            ask(&source, &declaration, invocation, true);
-        })
+    let menu = Rc::new(menu);
+    let control = |content, place| {
+        let (menu, opened) = (
+            menu.clone(),
+            Opened {
+                source: source.clone(),
+                place,
+            },
+        );
+        let on_toggle = Rc::new(move |entry| {
+            if let Some(context) = window()
+                && opens_in(&menu, &context).is_some()
+            {
+                context.queue(Queued::Declared(Asked {
+                    opened: opened.clone(),
+                    entry,
+                    toggle: true,
+                }));
+            }
+        });
+        Element::new(super::Opener { on_toggle, content })
     };
-    let opener = Element::new(super::Opener { on_toggle, content });
-    let content = crate::popup::declared_source(source.clone(), opener, opens, false);
+    let (content, press) = match opens {
+        Opens::Within(content) => (content, MenuPress::Right),
+        Opens::From(content) => (control(content, MenuPlace::Below), MenuPress::Left),
+        Opens::Choosing { trigger, selected } => {
+            let place = MenuPlace::Choices { selected };
+            (control(trigger, place), MenuPress::Left)
+        }
+    };
     Element::new(Declarer {
         source,
-        declaration,
-        context: false,
+        menu,
+        press,
         content,
     })
-}
-
-/// Ask the window for the menu `source` declares, if it declares one.
-fn ask<M: 'static>(
-    source: &Id,
-    declaration: &Rc<Declaration<M>>,
-    invocation: Invocation,
-    toggle: bool,
-) {
-    let Some(context) = current() else {
-        debug_assert!(false, "a declared menu outside any window root");
-        return;
-    };
-    if !declaration.opens_in(&context) {
-        return;
-    }
-    context.queue.borrow_mut().push(Box::new(Asked {
-        declared: Declared {
-            source: source.clone(),
-            invocation,
-        },
-        toggle,
-    }));
 }
 
 /// `content` as the source `source` of a context menu the app provides: a
@@ -401,8 +378,9 @@ pub fn context_root<'a, M: 'a, R: Clone + 'static>(
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
     Element::new(Rooted {
+        source: source.into(),
         root: Box::new(root),
-        content: crate::popup::declared_source(source.into(), content.into(), false, true),
+        content: content.into(),
     })
 }
 
@@ -428,9 +406,10 @@ pub fn first_menu<'a, M: 'a, R: Clone + 'static>(
 /// The widget of a source that declares its menu
 struct Declarer<'a, M> {
     source: Id,
-    declaration: Rc<Declaration<M>>,
-    /// A right-click menu, rather than a button's
-    context: bool,
+    menu: Rc<Menu<M>>,
+    /// The press that opens it: a right press on the content, which this
+    /// widget looks for, or the content's own
+    press: MenuPress,
     content: Element<'a, M>,
 }
 
@@ -449,10 +428,10 @@ fn context_invocation<M>(
     match event {
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
             cursor.position_over(bounds).map(|at| Invocation {
-                region: Some(Rectangle::new(
+                region: Rectangle::new(
                     cosmic::iced::Point::new(at.x - bounds.x, at.y - bounds.y),
                     Size::new(1.0, 1.0),
-                )),
+                ),
                 entry: Entry::Pointer,
             })
         }
@@ -462,11 +441,11 @@ fn context_invocation<M>(
                 .as_widget_mut()
                 .operate_in(children, layout, renderer, &mut probe);
             probe.focused_bounds().map(|focused| Invocation {
-                region: Some(Rectangle {
+                region: Rectangle {
                     x: focused.x - bounds.x,
                     y: focused.y - bounds.y,
                     ..focused
-                }),
+                },
                 entry: Entry::Keyboard,
             })
         }
@@ -475,12 +454,13 @@ fn context_invocation<M>(
 }
 
 struct Rooted<'a, M, R> {
+    source: Id,
     root: Box<dyn Fn(Invocation) -> Option<R> + 'a>,
     content: Element<'a, M>,
 }
 
 impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -523,6 +503,28 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
             shell.capture_event();
         }
     }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let Some(context) = window() {
+            let bounds = layout.bounds() + translation;
+            context
+                .anchors
+                .record_menu(&self.source, bounds, viewport, Some(MenuPress::Right));
+        }
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 /// The Menu key, or Shift+F10
@@ -539,7 +541,7 @@ fn asks_for_menu(event: &Event) -> bool {
 }
 
 impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(M, Theme, Renderer; children, diff, size, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Rc<Shown>>()
     }
@@ -556,7 +558,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
             && let Some(context) = current()
         {
             let widget = tree.state.downcast_ref::<Rc<Shown>>();
-            context.declare(&self.source, widget, &self.declaration);
+            context.declare(&self.source, widget, &self.menu);
         }
         self.content
             .as_widget_mut()
@@ -583,12 +585,13 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
             shell,
             viewport,
         );
-        // Where this declares no menu, a press, and a claim on it, are for
+        // Where there is no menu to open, a press, and a claim on it, are for
         // the menu round this one
-        let opens = current().is_some_and(|context| self.declaration.opens_in(&context));
-        if !self.context || !opens {
+        let Some(context) = current().filter(|context| {
+            self.press == MenuPress::Right && opens_in(&self.menu, context).is_some()
+        }) else {
             return;
-        }
+        };
         // What lies inside has first refusal: a row's own menu, a text
         // box's, an editor's keys; but a press a target inside claimed is
         // this menu's
@@ -603,10 +606,45 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
             cursor,
             renderer,
         );
-        if let Some(invocation) = invocation {
-            ask(&self.source, &self.declaration, invocation, false);
+        if let Some(Invocation { region, entry }) = invocation {
+            context.queue(Queued::Declared(Asked {
+                opened: Opened {
+                    source: self.source.clone(),
+                    place: MenuPlace::At(region),
+                },
+                entry,
+                toggle: false,
+            }));
             shell.capture_event();
         }
+    }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let Some(context) = window() {
+            // A source with no menu to open is one of the window's still, but
+            // no press on it is for a menu of its own
+            let opens = opens_in(&self.menu, &context).is_some();
+            let bounds = layout.bounds() + translation;
+            context.anchors.record_menu(
+                &self.source,
+                bounds,
+                viewport,
+                opens.then_some(self.press),
+            );
+        }
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

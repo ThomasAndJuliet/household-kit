@@ -51,7 +51,7 @@
 use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::TextStyle;
-use crate::window::{Declaration, Rows, Toggle, declaring_button};
+use crate::window::{Opens, Toggle, declare};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{
@@ -205,11 +205,11 @@ impl<'a, M> Dropdown<'a, M> {
         )
     }
 
-    /// The list, as the dropdown declares it to its window: every choice,
+    /// The list that the dropdown declares to its window: every choice,
     /// those held back ([`Self::reveal_after`]) behind the menu's own "show
     /// the rest" row ([`Row::More`](crate::menu::Row::More)), the last of its
     /// rows.
-    pub(crate) fn list(&self) -> Declaration<M> {
+    pub(crate) fn list(&self) -> Menu<M> {
         let reveal = self
             .reveal
             .as_ref()
@@ -224,14 +224,9 @@ impl<'a, M> Dropdown<'a, M> {
                 visible = visible.item(item);
             }
         }
-        Declaration {
-            menu: match reveal {
-                Some((_, label)) => visible.more(label.clone(), hidden),
-                None => visible,
-            },
-            rows: Rows::Choices {
-                selected: self.selected,
-            },
+        match reveal {
+            Some((_, label)) => visible.more(label.clone(), hidden),
+            None => visible,
         }
     }
 
@@ -290,8 +285,9 @@ impl<'a, M: Clone + 'static> From<Dropdown<'a, M>> for Element<'a, M> {
         }
         let face = Face::new(label, leading, width, Some(Toggle));
         let trigger = trigger(face, trigger_id(&dropdown.name));
-        let list = dropdown.list();
-        declaring_button(widget::Id::new(dropdown.name), list, trigger)
+        let (list, selected) = (dropdown.list(), dropdown.selected);
+        let opens = Opens::Choosing { trigger, selected };
+        declare(widget::Id::new(dropdown.name), list, opens)
     }
 }
 

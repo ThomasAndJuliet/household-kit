@@ -61,7 +61,7 @@ pub struct WindowAction<R>(Internal<R>);
 #[derive(Clone, Debug, PartialEq)]
 enum Root<R> {
     /// One that a source declares: the owner builds it
-    Declared(Declared),
+    Declared(Opened),
     /// One of the application's, which it provides
     Application(R),
 }
@@ -71,7 +71,7 @@ impl<R: PartialEq> Root<R> {
     /// source has one menu, wherever on it that was asked for.
     fn closes(&self, open: &Self) -> bool {
         match (self, open) {
-            (Self::Declared(asked), Self::Declared(open)) => asked.source() == open.source(),
+            (Self::Declared(asked), Self::Declared(open)) => asked.source == open.source,
             _ => self == open,
         }
     }
@@ -316,9 +316,13 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
 
     /// The menu open now that a source declares, if one is: for a view that
     /// draws the source of an open menu differently.
-    pub fn declared(&self) -> Option<&Declared> {
-        match &self.chain.as_ref()?.root {
-            Root::Declared(declared) => Some(declared),
+    pub fn declared(&self) -> Option<Declared<'_>> {
+        let chain = self.chain.as_ref()?;
+        match &chain.root {
+            Root::Declared(opened) => Some(Declared {
+                opened,
+                entry: chain.entry,
+            }),
             Root::Application(_) => None,
         }
     }
@@ -338,7 +342,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn declared_menu_for_tests<V: Clone + 'static>(&self) -> Option<Menu<V>> {
         let source = self.declared()?.source();
-        Some(self.context.declaration::<V>(source)?.menu.clone())
+        Some(self.context.open_menu::<V>(source)?.as_ref().clone())
     }
 
     /// The window's registry, for queries (what is visible, open or hovered).
@@ -381,7 +385,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
             };
             let panels = match &chain.root {
                 Root::Application(_) => provided,
-                Root::Declared(declared) => self.declared_panels(chain, declared, lift),
+                Root::Declared(opened) => self.declared_panels(chain, opened, lift),
             };
             panels
                 .into_iter()
@@ -392,13 +396,16 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         let session = self.chain.as_ref().map_or(0, |chain| chain.session);
         let binding = Binding {
             context: self.context.clone(),
-            publish: Rc::new(|queued: Box<dyn Any>| {
-                let action = queued.downcast::<Internal<R>>().or_else(|queued| {
-                    let asked = queued.downcast::<Asked>()?;
-                    Ok::<_, Box<dyn Any>>(Box::new(asked.into_action()))
-                });
-                debug_assert!(action.is_ok(), "a window action for another root type");
-                Some(UiEvent::Internal(WindowAction(*action.ok()?)))
+            publish: Rc::new(|queued| {
+                let action = match queued {
+                    Queued::Declared(asked) => asked.into_action(),
+                    Queued::Application(action) => {
+                        let action = action.downcast::<Internal<R>>();
+                        debug_assert!(action.is_ok(), "a window action for another root type");
+                        *action.ok()?
+                    }
+                };
+                Some(UiEvent::Internal(WindowAction(action)))
             }),
             activation: Some((event(Internal::Activated { session }), is_application)),
             chain_without_panels: self
@@ -429,31 +436,26 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     }
 
     /// The panels of the menu that is open from a source, made of what the
-    /// source declares now: none where it declares nothing any more, and the
-    /// menu closes.
+    /// source declares now: none where it has no menu to open any more, and
+    /// the menu closes.
     fn declared_panels<'a, V: Clone + 'static, M: Clone + 'static>(
         &self,
         chain: &Session<R>,
-        declared: &Declared,
+        opened: &Opened,
         lift: impl Fn(V) -> M,
     ) -> Vec<Panel<'a, UiEvent<R, M>>> {
-        let source = declared.source();
-        let declaration = self.context.declaration::<V>(source);
-        let Some(declaration) = declaration.filter(|menu| menu.opens_in(&self.context)) else {
+        let Opened { source, place } = opened;
+        let Some(menu) = self.context.open_menu::<V>(source) else {
             return Vec::new();
         };
-        let menu = declaration.menu.clone();
         chain.menu_panels(
             self.find_icon,
-            menu.map(|message| UiEvent::Application(lift(message))),
+            menu.as_ref()
+                .clone()
+                .map(|message| UiEvent::Application(lift(message))),
             format!("declared-{source:?}"),
             source.clone(),
-            match &declaration.rows {
-                Rows::Actions => MenuPlace::Invocation(declared.invocation()),
-                Rows::Choices { selected } => MenuPlace::Choices {
-                    selected: *selected,
-                },
-            },
+            *place,
         )
     }
 }
@@ -468,11 +470,14 @@ pub enum MenuPlace {
     /// width (a menu of a family that has one), and as wide as its rows need
     /// where it does not.
     Beside { side: Side, width: Option<f32> },
-    /// Where it was asked for: at the pointer, at the focused control, or
-    /// below the whole source (a button's menu), above it where there is no
-    /// room below. Its exclusive choices keep their radio marks. It is as
-    /// wide as [`Menu::width`] says.
-    Invocation(Invocation),
+    /// At this region of the source, relative to its top-left corner: the
+    /// pointer's point, or the focused control ([`Invocation::region`]). A
+    /// right-click menu. Its exclusive choices keep their radio marks, and
+    /// it is as wide as [`Menu::width`] says.
+    At(Rectangle),
+    /// Below the whole source, or above it where there is no room below: a
+    /// button's menu, and otherwise as [`Self::At`]
+    Below,
     /// A dropdown's list: below its source, the trigger, or above it, and
     /// no narrower than it. The keyboard's target starts on the `selected`
     /// row.
@@ -524,9 +529,8 @@ impl<R: Clone + 'static> Session<R> {
                     None => surface,
                 }
             }
-            MenuPlace::Invocation(invocation) => surface
-                .root_region(invocation.region)
-                .preferred_width(own_width),
+            MenuPlace::At(region) => surface.root_region(Some(region)).preferred_width(own_width),
+            MenuPlace::Below => surface.preferred_width(own_width),
             MenuPlace::Choices { selected } => surface.dropdown_rows().initial_target(selected),
         };
         surface.panels(source, self.path.clone(), self.on_path(false), |message| {
@@ -646,9 +650,19 @@ impl<'a, R: Clone + 'static, M: Clone + 'a> From<Mount<'a, R, M>> for Element<'a
 
 // --- The current window -----------------------------------------------------
 
-type Queue = Rc<RefCell<Vec<Box<dyn Any>>>>;
+/// What a deep widget asks of its window, whose type of roots it does not
+/// name
+enum Queued {
+    /// To open, or close, the menu that a source declares
+    Declared(Asked),
+    /// An [`Internal`] of the window's root type, made by a widget that was
+    /// given one of the app's roots
+    Application(Box<dyn Any>),
+}
+
+type Queue = Rc<RefCell<Vec<Queued>>>;
 /// How a root turns a queued action into its message
-type Publish<'a, Message> = Rc<dyn Fn(Box<dyn Any>) -> Option<Message> + 'a>;
+type Publish<'a, Message> = Rc<dyn Fn(Queued) -> Option<Message> + 'a>;
 /// What a root publishes before an activation, and which messages are ones
 pub(crate) type Activation<Message> = (Message, fn(&Message) -> bool);
 
@@ -688,6 +702,9 @@ impl Drop for Scope {
 }
 
 impl Context {
+    fn queue(&self, asked: Queued) {
+        self.queue.borrow_mut().push(asked);
+    }
     pub(crate) fn enter(&self) -> Scope {
         CURRENT.with(|stack| stack.borrow_mut().push(self.clone()));
         Scope(())
@@ -696,6 +713,16 @@ impl Context {
 
 fn current() -> Option<Context> {
     CURRENT.with(|stack| stack.borrow().last().cloned())
+}
+
+/// The current window, for a declaration that must be in one
+fn window() -> Option<Context> {
+    let context = current();
+    debug_assert!(
+        context.is_some(),
+        "a window declaration traversed outside any window root"
+    );
+    context
 }
 
 /// The current window's frame state, for `crate::frames`
@@ -713,7 +740,7 @@ pub(crate) fn queue_open<R: 'static>(root: R, entry: Entry) {
 
 fn queue<R: 'static>(action: Internal<R>) {
     match current() {
-        Some(context) => context.queue.borrow_mut().push(Box::new(action)),
+        Some(context) => context.queue(Queued::Application(Box::new(action))),
         None => debug_assert!(false, "a window trigger outside any window root"),
     }
 }
@@ -772,14 +799,7 @@ impl Owner {
             #[cfg(test)]
             Self::Anchors(anchors) => Some(anchors.clone()),
             Self::WindowIfAny => current().map(|context| context.anchors),
-            Self::Window => {
-                let context = current();
-                debug_assert!(
-                    context.is_some(),
-                    "a window declaration traversed outside any window root"
-                );
-                context.map(|context| context.anchors)
-            }
+            Self::Window => window().map(|context| context.anchors),
         }
     }
 }
@@ -832,7 +852,7 @@ impl<'a, Message: 'a> Binding<'a, Message> {
             Some(opener) => {
                 // The opener clones the app's root: with nothing borrowed
                 let opening = opener();
-                self.context.queue.borrow_mut().push(opening);
+                self.context.queue(Queued::Application(opening));
                 true
             }
             None => false,
@@ -856,7 +876,7 @@ impl<'a, Message: 'a> Binding<'a, Message> {
 
 fn flush<Message>(
     context: &Context,
-    publish: &dyn Fn(Box<dyn Any>) -> Option<Message>,
+    publish: &dyn Fn(Queued) -> Option<Message>,
     shell: &mut Shell<'_, Message>,
 ) {
     let queued: Vec<_> = context.queue.borrow_mut().drain(..).collect();
@@ -1250,11 +1270,11 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
 
 #[path = "window_declared.rs"]
 mod declared;
-use declared::Asked;
-pub(crate) use declared::{Declaration, Rows, declaring_button};
+use declared::{Asked, Opened};
 pub use declared::{
     Declared, Invocation, MenuMistake, context_menu, context_root, first_menu, menu_button,
 };
+pub(crate) use declared::{Opens, declare};
 
 #[cfg(test)]
 #[path = "window_fixture.rs"]

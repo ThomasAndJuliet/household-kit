@@ -426,10 +426,7 @@ fn the_keyboard_opens_navigates_and_chooses() {
     app.focus(trigger_id("sizes"));
     app.named(Named::Enter);
     assert!(app.is_dropdown_open(), "Enter opens the list");
-    assert_eq!(
-        app.window.declared().unwrap().invocation().entry,
-        Entry::Keyboard
-    );
+    assert_eq!(app.window.declared().unwrap().entry(), Entry::Keyboard);
     assert_eq!(
         app.focused(),
         Some(app.option_id("Medium")),
@@ -722,7 +719,7 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.picker.reveal = Some(1);
     app.frame();
     app.click(app.trigger());
-    let open = app.window.declared().cloned();
+    let open = app.window.declared().map(|open| open.source().clone());
     assert!(app.visible_option("Medium").is_none());
     let list = app.declared_list();
     let [Row::Item(_), Row::More(label, hidden)] = list.rows() else {
@@ -743,7 +740,10 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.frame();
     assert!(app.visible_option("Medium").is_none());
     app.click(disclosure);
-    assert_eq!(app.window.declared().cloned(), open);
+    assert_eq!(
+        app.window.declared().map(|open| open.source().clone()),
+        open
+    );
     assert_eq!(app.window.anchors().surfaces().len(), 1);
     assert!(app.visible_more().is_none());
     assert!(app.option("Small").y < app.option("Medium").y);

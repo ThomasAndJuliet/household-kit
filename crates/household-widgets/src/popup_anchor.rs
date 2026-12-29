@@ -137,6 +137,15 @@ impl SourceKey {
     }
 }
 
+/// The press on a source that opens its menu
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuPress {
+    /// Its own press, as a control's
+    Left,
+    /// A right press anywhere on it
+    Right,
+}
+
 #[derive(Clone, Copy)]
 struct Source {
     bounds: Rectangle,
@@ -662,14 +671,27 @@ impl Anchors {
     }
     #[cfg(test)]
     pub(crate) fn record(&self, id: Id, bounds: Rectangle, viewport: Rectangle, trigger: bool) {
-        self.record_content(id, bounds, viewport, (trigger, false), None);
+        let press = trigger.then_some(MenuPress::Left);
+        self.record_content(id, bounds, viewport, press, None);
+    }
+    /// The source `id` of a menu, and which press on it, if any, opens the
+    /// menu. The content of such a source (a whole conversation, say) is not
+    /// walked for what it draws, as that of a source of information is.
+    pub(crate) fn record_menu(
+        &self,
+        id: &Id,
+        bounds: Rectangle,
+        viewport: &Rectangle,
+        opens: Option<MenuPress>,
+    ) {
+        self.record_content(id.clone(), bounds, *viewport, opens, None);
     }
     fn record_content(
         &self,
         id: Id,
         bounds: Rectangle,
         viewport: Rectangle,
-        (trigger, context): (bool, bool),
+        opens: Option<MenuPress>,
         content: Option<Rectangle>,
     ) {
         self.0.borrow_mut().present.insert(SourceKey::of(&id));
@@ -681,8 +703,10 @@ impl Anchors {
             let mut registry = self.0.borrow_mut();
             let key = SourceKey::of(&id);
             let earlier = registry.visible.get(&key);
-            let trigger = trigger || earlier.is_some_and(|source| source.trigger);
-            let context = context || earlier.is_some_and(|source| source.context);
+            let trigger =
+                opens == Some(MenuPress::Left) || earlier.is_some_and(|source| source.trigger);
+            let context =
+                opens == Some(MenuPress::Right) || earlier.is_some_and(|source| source.context);
             let full = full_bounds;
             // A source that draws no information of its own (a menu's)
             // keeps what another source of the same id found
@@ -758,29 +782,7 @@ pub(crate) fn source<'a, Message: 'a>(
         content,
         owner,
         trigger,
-        context: false,
-        probe: true,
         information,
-    })
-}
-
-/// The source `id` of a menu: a click `trigger`, or a `context` menu's.
-pub(crate) fn declared_source<'a, Message: 'a>(
-    id: Id,
-    content: Element<'a, Message>,
-    trigger: bool,
-    context: bool,
-) -> Element<'a, Message> {
-    Element::new(SourceWidget {
-        id: Ident::new(id),
-        retained: None,
-        at: None,
-        content,
-        owner: Owner::Window,
-        trigger,
-        context,
-        probe: false,
-        information: None,
     })
 }
 
@@ -802,8 +804,6 @@ pub(crate) fn retained_source<'a, Message: 'a>(
         content,
         owner,
         trigger: false,
-        context: false,
-        probe: true,
         information: None,
     })
 }
@@ -822,11 +822,6 @@ struct SourceWidget<'a, Message> {
     content: Element<'a, Message>,
     owner: Owner,
     trigger: bool,
-    context: bool,
-    /// Look for the content it draws, for information anchored to it; a
-    /// declared menu's source (a whole conversation, say) has none of its
-    /// own, and is not walked for it on every traversal
-    probe: bool,
     information: Option<(crate::layout::SourceId, u64)>,
 }
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Message> {
@@ -891,7 +886,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
         let id = self.id.get();
         // The content drawn inside the source, for information cards; a
         // point source (`at`) is already exact
-        let content = (self.at.is_none() && self.probe).then(|| {
+        let content = self.at.is_none().then(|| {
             let mut probe = ContentProbe::default();
             self.content.as_widget_mut().operate_in(
                 &mut tree.children,
@@ -909,7 +904,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
             id.clone(),
             bounds,
             *viewport,
-            (self.trigger, self.context),
+            self.trigger.then_some(MenuPress::Left),
             content.flatten(),
         );
         if let Some((source, revision)) = self.information {

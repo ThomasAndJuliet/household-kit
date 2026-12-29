@@ -175,7 +175,7 @@ fn panels<'a>(window: &'a WindowUi<Root>, rows: &Rows) -> Vec<Panel<'a, Ev>> {
             row_menu(rows, "A", 0).map(UiEvent::Application),
             "provided",
             Id::new("row-A"),
-            MenuPlace::Invocation(*invocation),
+            MenuPlace::At(invocation.region),
         ),
     }
 }
@@ -546,8 +546,8 @@ impl App {
         probe.focused_bounds()
     }
 
-    fn declared(&self) -> Option<Declared> {
-        self.window.declared().cloned()
+    fn declared(&self) -> Option<Declared<'_>> {
+        self.window.declared()
     }
 
     /// The sources that share an identity, as the window reports them, and
@@ -629,7 +629,7 @@ fn a_right_press_opens_the_rows_menu_at_the_pointer_in_place_of_an_open_menu() {
         .declared()
         .expect("one right press opens the row's menu");
     assert_eq!(declared.source(), &Id::new("row-A"));
-    assert_eq!(declared.invocation().entry, Entry::Pointer);
+    assert_eq!(declared.entry(), Entry::Pointer);
     let surfaces = app.surfaces();
     assert_eq!(surfaces.len(), 1, "one chain in the window: {surfaces:?}");
     // Its card's top-left corner is the pointer (the surface is its paint
@@ -1010,7 +1010,10 @@ fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
             app.press(inside_b(&app), mouse::Button::Right);
             assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
         } else {
-            app.press(inside_b(&app), mouse::Button::Left);
+            // Nor does it count as a control whose press would switch menus
+            let at = inside_b(&app);
+            assert!(!app.window.anchors().trigger_at(at, None, false));
+            app.press(at, mouse::Button::Left);
             assert!(app.is_closed());
         }
         assert!(app.app.is_empty());
@@ -1139,7 +1142,7 @@ fn shift_f10_opens_the_menu_of_the_focused_control_at_it() {
         .declared()
         .expect("Shift+F10 opens the focused row's menu");
     assert_eq!(declared.source(), &Id::new("row-B"));
-    assert_eq!(declared.invocation().entry, Entry::Keyboard);
+    assert_eq!(declared.entry(), Entry::Keyboard);
     let surfaces = app.surfaces();
     assert!(
         // The surfaces are paint boxes, their shadow round the card
@@ -1228,11 +1231,8 @@ fn a_declaration_that_is_replaced_is_dropped_with_nothing_borrowed() {
     let widget = Rc::default();
     let declare = || {
         let message = ComesBack(context.clone(), ended.clone());
-        let declaration = Declaration {
-            menu: Menu::new().item(MenuItem::new("Copy", message)),
-            rows: declared::Rows::Actions,
-        };
-        context.declare(&Id::new("row"), &widget, &Rc::new(declaration));
+        let menu = Menu::new().item(MenuItem::new("Copy", message));
+        context.declare(&Id::new("row"), &widget, &Rc::new(menu));
     };
     context.view_begins::<ComesBack>();
     declare();
@@ -1250,11 +1250,7 @@ fn an_identity_is_shared_by_two_widgets_that_both_exist() {
     let context = Context::default();
     let source = Id::new("row");
     let declare = |widget: &Rc<declared::Shown>| {
-        let declaration = Declaration {
-            menu: Menu::<Message>::new(),
-            rows: declared::Rows::Actions,
-        };
-        context.declare(&source, widget, &Rc::new(declaration));
+        context.declare(&source, widget, &Rc::new(Menu::<Message>::new()));
     };
     context.view_begins::<Message>();
     let first = Rc::default();
