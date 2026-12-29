@@ -5,8 +5,8 @@
 //! else: the components, which are values (below); the parts a view is made
 //! of, with the words a view says about them (`view_part.rs`: containers,
 //! scrollers, names, tips and stages); and the kit's own components
-//! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`]). A view goes to iced as a [`View`], made by
-//! [`stages`].
+//! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`], [`NavigationEntry`]).
+//! A view goes to iced as a [`View`], made by [`stages`].
 //!
 //! # A leaf is a value and one function
 //!
@@ -169,6 +169,9 @@ pub use marks::SearchWords;
 mod menu_button;
 pub use measure::{Extent, High, LogicalPixels, Measure, Wide, measures};
 pub use menu_button::MenuButton;
+#[path = "view_navigation_entry.rs"]
+mod navigation_entry;
+pub use navigation_entry::NavigationEntry;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;
@@ -516,6 +519,9 @@ mod marks_tests;
 #[cfg(test)]
 #[path = "view_menu_tests.rs"]
 mod menu_tests;
+#[cfg(test)]
+#[path = "view_navigation_entry_tests.rs"]
+mod navigation_entry_tests;
 #[cfg(test)]
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;

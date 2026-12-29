@@ -254,12 +254,10 @@
 //! - the helper text under a short text box, which the toolkit's input
 //!   sets at 10 on 14 (`short_text_box.rs`, `Field::helper_text`).
 //!
-//! **Weights.** `navigation_style.rs` tells its callers to write the
-//! toolkit's `font::semibold()`, and not a style, for their labels. The
-//! words a content box's source marks strong (`**so**`) are in the scale's
-//! semibold (`content_inline.rs`, `strong`), and code so marked is in the
-//! `Monospace` style's own weight (there, `look`); a bold letter in a
-//! formula is the maths font's own, and no weight of a text.
+//! **Weights.** The words a content box's source marks strong (`**so**`)
+//! are in the scale's semibold (`content_inline.rs`, `strong`), and code so
+//! marked is in the `Monospace` style's own weight (there, `look`); a bold
+//! letter in a formula is the maths font's own, and no weight of a text.
 //!
 //! **Heights that do not follow the line.** A text box's own menu
 //! (`text_menu.rs`) is libcosmic's pop-up, whose rows are libcosmic's

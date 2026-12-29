@@ -29,7 +29,9 @@ enum State {
 }
 
 /// Native button class. Hover is supplied by the button, never inferred from
-/// selection or cached separately. Labels should use `cosmic::font::semibold()`.
+/// selection or cached separately. An entry's words are in the
+/// `InterfaceEmphasised` style (`text_style`), current or not, so that being
+/// current moves nothing.
 fn button_style(prominence: Prominence, current: bool, fallback_focus: bool) -> theme::Button {
     let style = move |state: State, focused: bool, theme: &theme::Theme| {
         let c = theme.cosmic();
@@ -146,6 +148,12 @@ impl<'a, M: Clone + 'a> NavigationButton<'a, M> {
     }
     pub fn width(mut self, width: impl Into<cosmic::iced::Length>) -> Self {
         self.inner = self.inner.width(width);
+        self
+    }
+    /// A height of its own, with the content in the middle of it, in place
+    /// of the content's and its padding's.
+    pub fn height(mut self, height: impl Into<cosmic::iced::Length>) -> Self {
+        self.inner = (self.inner.height(height)).align_y(cosmic::iced::Alignment::Center);
         self
     }
 }
