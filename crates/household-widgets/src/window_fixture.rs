@@ -22,6 +22,7 @@ use super::*;
 use crate::popup::{FrozenClock, INFORMATION_DELAY};
 use cosmic::iced::Point;
 use cosmic::iced::advanced::renderer::Headless;
+use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::window as native_window;
 use std::time::Instant;
@@ -249,6 +250,36 @@ impl Mounted {
             width: surface.width - shadow.left - shadow.right,
             height: surface.height - shadow.top - shadow.bottom,
         })
+    }
+
+    /// Give the keyboard's focus to the control whose box is `at`, as Tab does
+    /// on its way through a view, and say the box that has it then. A press by
+    /// pointer does not move the focus.
+    pub(crate) fn focus_at<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        at: Rectangle,
+    ) -> Option<Rectangle> {
+        struct Focus(Rectangle);
+        impl Operation for Focus {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn focusable(
+                &mut self,
+                _: Option<&Id>,
+                bounds: Rectangle,
+                state: &mut dyn operation::Focusable,
+            ) {
+                if bounds == self.0 {
+                    state.focus();
+                } else {
+                    state.unfocus();
+                }
+            }
+        }
+        self.operate(view, &mut Focus(at));
+        self.focused(view)
     }
 
     /// The box of the control that has the keyboard's focus.

@@ -3,7 +3,6 @@
 //! The header of a page (`view_page_header.rs`): its height, its parts, and
 //! the way back in a window.
 
-use super::navigation_entry_tests::focus;
 use super::part_tests::{boxes_in, named};
 use super::*;
 use crate::spacing::control_height;
@@ -110,7 +109,7 @@ fn the_way_back_is_a_button_with_its_name_in_its_tip() {
     assert_eq!(window.press(&view, button, mouse::Button::Left), [7]);
     let square = Size::new(control_height(), control_height());
     let whole = Rectangle::new(Point::new(12.0, 12.0), square);
-    assert_eq!(focus(&mut window, &view, whole), Some(whole));
+    assert_eq!(window.focus_at(&view, whole), Some(whole));
     assert_eq!(window.key(&view, Named::Enter), [7]);
     for (at, says) in [(title, false), (button, true)] {
         window.point(&view, at);

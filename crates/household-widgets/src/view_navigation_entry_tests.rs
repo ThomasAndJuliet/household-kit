@@ -10,7 +10,6 @@ use crate::spacing::{SPACE_XS, SPACE_XXS, SPACE_XXXS, control_height, toggle_hei
 use crate::test_renderer::renderer;
 use crate::text_style::tests::WithInterfaceSize;
 use crate::window::fixture::Mounted;
-use cosmic::iced::advanced::widget::{Id, Operation, operation};
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::{Point, Rectangle, Size, mouse};
 use cosmic::widget::icon;
@@ -139,36 +138,6 @@ fn list(current: u8) -> impl Fn() -> Element<'static, u8> {
     }
 }
 
-/// Gives the keyboard's focus to the control whose box is `at`, as Tab does on
-/// its way through a view, and says the box that has it then. A press by
-/// pointer does not move the focus.
-pub(super) fn focus(
-    window: &mut Mounted,
-    view: &dyn Fn() -> Element<'static, u8>,
-    at: Rectangle,
-) -> Option<Rectangle> {
-    struct Focus(Rectangle);
-    impl Operation for Focus {
-        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-            operate(self);
-        }
-        fn focusable(
-            &mut self,
-            _: Option<&Id>,
-            bounds: Rectangle,
-            state: &mut dyn operation::Focusable,
-        ) {
-            if bounds == self.0 {
-                state.focus();
-            } else {
-                state.unfocus();
-            }
-        }
-    }
-    window.operate(view, &mut Focus(at));
-    window.focused(view)
-}
-
 /// The box of the entry of number `at` in [`list`].
 fn entry_box(at: usize) -> Rectangle {
     Rectangle {
@@ -197,7 +166,7 @@ fn an_entry_is_pressed_by_pointer_and_by_key() {
         // Its far end, where there are no words
         let end = Point::new(entry.width - 4.0, entry.center_y());
         assert_eq!(window.press(&view, end, mouse::Button::Left), [message]);
-        assert_eq!(focus(&mut window, &view, entry), Some(entry));
+        assert_eq!(window.focus_at(&view, entry), Some(entry));
         assert_eq!(window.key(&view, Named::Enter), [message]);
     }
 }
@@ -215,7 +184,7 @@ fn a_disabled_entry_sends_nothing_and_says_why() {
         window.press(&view, disabled.center(), mouse::Button::Left),
         Vec::<u8>::new()
     );
-    assert_eq!(focus(&mut window, &view, disabled), Some(disabled));
+    assert_eq!(window.focus_at(&view, disabled), Some(disabled));
     assert_eq!(window.key(&view, Named::Enter), Vec::<u8>::new());
     for (at, says) in [(0, false), (1, false), (2, true)] {
         window.point(&view, entry_box(at).center());
