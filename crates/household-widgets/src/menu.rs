@@ -400,7 +400,7 @@ impl<M> Menu<M> {
     /// [`MENU_MIN_WIDTH`]. It is the width of a right-click menu and of a
     /// button's ([`MenuPlace`](crate::window::MenuPlace)), and it
     /// is for what must have a width before the rows exist: the text box's
-    /// menu, which is still the toolkit's pop-up ([`crate::text_menu`]), and
+    /// menu, which is still the toolkit's pop-up ([`crate::text_menu()`]), and
     /// an application that wants several menus one width. The card of any
     /// other menu is as wide as its rows are measured to need
     /// ([`crate::menu_surface`], `measured`).
