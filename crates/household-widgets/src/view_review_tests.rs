@@ -522,7 +522,7 @@ fn section_of(
             if *is_row {
                 section.rows([(*name, SettingRow::new("Setting", stateful()))])
             } else {
-                section.part(*name, stateful())
+                section.part(*name, ["part"], stateful())
             }
         },
     );

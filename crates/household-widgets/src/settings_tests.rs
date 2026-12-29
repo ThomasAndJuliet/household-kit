@@ -392,7 +392,7 @@ fn section() -> Part<'static, ()> {
             ),
             ("density", SettingRow::new("Density", block(275.0, 26.0))),
         ])
-        .part("about", block(100.0, 60.0).named("inside"))
+        .part("about", ["Version"], block(100.0, 60.0).named("inside"))
         .into()
 }
 
@@ -535,7 +535,11 @@ fn an_items_box_is_the_cards_width_whatever_it_holds() {
         assert_eq!((inside.x, inside.width), (inset.left, 100.0), "in {width}");
     }
     let centred: Part<'static, ()> = SettingsSection::new("s", "S")
-        .part("about", block(100.0, 60.0).named("inside").centred())
+        .part(
+            "about",
+            ["Version"],
+            block(100.0, 60.0).named("inside").centred(),
+        )
         .into();
     let found = boxes_in(&centred, 400.0, 2000.0);
     let item = named(&found, "s/card/about");
@@ -897,4 +901,34 @@ fn a_search_is_marked_in_the_heading_and_in_the_rows() {
             assert!(!row_changes(y), "{y}, {reset}");
         }
     }
+}
+
+// A section is made in one way, whether it is a part by itself or a group of a
+// list: the same names, and the same boxes.
+#[test]
+fn a_section_in_a_list_is_the_section_by_itself() {
+    use crate::view::{ColumnWidth, ListState, list, measures};
+    let section = || {
+        SettingsSection::new("appearance", "Appearance")
+            .rows([
+                ("theme", SettingRow::new("Theme", block(71.0, 26.0))),
+                ("density", SettingRow::new("Density", block(275.0, 26.0))),
+            ])
+            .part("about", ["Version"], block(100.0, 60.0).named("inside"))
+    };
+    let alone = boxes_in(&section().into(), 240.0, 2000.0);
+    let state = ListState::new();
+    let listed = list(&state, |_| ())
+        .groups([section().into()])
+        .in_one_column(ColumnWidth::up_to(measures::SEARCH))
+        .into_part();
+    let listed: Vec<_> = boxes_in(&listed, 240.0, 2000.0)
+        .into_iter()
+        .filter_map(|(path, bounds)| {
+            let (_, path) = path.split_once("column-1/")?;
+            Some((path.to_owned(), bounds))
+        })
+        .collect();
+    assert!(alone.len() > 5);
+    assert_eq!(listed, alone);
 }

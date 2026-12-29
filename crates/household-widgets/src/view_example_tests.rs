@@ -437,9 +437,9 @@ impl App {
     fn list(&self) -> List<'_, Message> {
         list(&self.cards, Message::Cards).groups(self.sections.iter().map(|section| {
             Group::new(Kind::SettingsSection, section.name.clone())
-                .heading(crate::settings::heading(
+                .heading(Text::new(
+                    TextStyle::SectionHeading,
                     section.heading.as_str(),
-                    &SearchWords::default(),
                 ))
                 .framed(Kind::SettingsCard, "card")
                 .items(

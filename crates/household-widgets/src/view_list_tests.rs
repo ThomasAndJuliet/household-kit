@@ -1163,3 +1163,32 @@ fn no_two_items_are_kept_under_one_key() {
     // The strip `b` in the item `a`, and an item `a/b`.
     assert_ne!(format!("{}/b", kept(&here, "a")), kept(&here, "a/b"));
 }
+
+// What a page adds under the columns is in the list's scroller, under two of
+// them as under one.
+#[test]
+fn a_line_under_two_columns_scrolls_with_them() {
+    let app = App::new(Holds::Strip);
+    let beside = ColumnWidth::between(measures::BESIDE, measures::TREES);
+    for (columns, number) in [(beside.in_two("shore"), 2), (beside.into(), 1)] {
+        let page = app.list().in_a_page(columns, |columns| {
+            let line = Label::new("Every tree there is").named("line");
+            column(Kind::GroupSeparate, [columns, line])
+        });
+        let found = super::part_tests::part_boxes(
+            &page.grows().named("page"),
+            Level::Preferred,
+            &renderer(),
+            Size::new(760.0, 200.0),
+        );
+        let of = |path: &str| super::part_tests::named(&found, path);
+        let columns = found.iter().filter(|(path, _)| {
+            path.rsplit('/')
+                .next()
+                .is_some_and(|name| name.starts_with("column-"))
+        });
+        assert_eq!(columns.count(), number);
+        assert!(of("page/line").y > of("page/columns").height);
+        assert_eq!(of("page").height, 200.0);
+    }
+}

@@ -22,7 +22,7 @@
 //!             ),
 //!             ("thicken-text", SettingRow::new("Thicken text", thicken)),
 //!         ])
-//!         .part("about", Label::new("Version 1.0"))
+//!         .part("about", ["Version"], Label::new("Version 1.0"))
 //!         .into()
 //! }
 //! ```
@@ -63,8 +63,8 @@
 
 use crate::spacing::Kind;
 use crate::view::{
-    Extent, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name, Part, SearchWords, Text, TextStyle,
-    Value, column, frame, line, measures, own_root, row, sideways,
+    Extent, Group, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name, Part, SearchWords, Text,
+    TextStyle, Value, column, frame, line, measures, own_root, row, sideways,
 };
 use cosmic::widget::icon;
 use cosmic::{Element, widget};
@@ -434,11 +434,12 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
 /// An item is a setting's row ([`rows`](Self::rows)) or any other part
 /// ([`part`](Self::part)), in the order they are given.
 ///
-/// The section is a part named by its id (`.into()`), and holds its card,
-/// named `card`, which holds each item under the item's own name. Every
-/// item has the card's row kind: a row lays its stages out in it, and any
-/// other part is framed in it, so every item has the same edge from the
-/// card. A section with no items is its heading alone.
+/// It is a group of a list ([`Group`]), as it is on a Settings page, or a part
+/// by itself, as it is in a panel: `.into()` makes either. In both it is named
+/// by its id, and holds its card, named `card`, which holds each item under the
+/// item's own name. Every item has the card's row kind: a row lays its stages
+/// out in it, and any other part is framed in it, so every item has the same
+/// edge from the card. A section by itself with no items is its heading alone.
 ///
 /// **An item's box is the card's width**, whatever the item holds: every
 /// item is told to grow, and is made in the card's row kind, whose inset
@@ -451,15 +452,44 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
 /// box, the place a link scrolls to or a mark at its edge, is the same for
 /// every item.
 ///
-/// **An item keeps its state by its name**, whatever it holds: when the
+/// **An item keeps its state by its id**, whatever it holds: when the
 /// items before it come and go, it is given back what was in it (the
 /// module's documentation, "Names").
 pub struct SettingsSection<'a, Message> {
     id: Name,
     heading: Cow<'a, str>,
-    items: Vec<Part<'a, Message>>,
+    icon: Option<icon::Handle>,
+    items: Vec<Item<'a, Message>>,
     words: SearchWords,
     highlighted: Option<Name>,
+}
+
+/// An item of a section, which is known by its id.
+struct Item<'a, Message> {
+    id: Name,
+    holds: Holds<'a, Message>,
+}
+
+/// What an item is.
+enum Holds<'a, Message> {
+    /// A setting, which says itself what it is found by.
+    Row(Box<SettingRow<'a, Message>>),
+    /// Any other part, and the words it is found by.
+    Other {
+        #[expect(dead_code, reason = "the page's filter, which comes next, reads it")]
+        found_by: Vec<Cow<'a, str>>,
+        part: Box<Part<'a, Message>>,
+    },
+}
+
+impl<'a, Message: 'static> Holds<'a, Message> {
+    /// The item's part, in the card's row kind.
+    fn into_part(self) -> Part<'a, Message> {
+        match self {
+            Self::Row(row) => row.in_place(Place::Card),
+            Self::Other { part, .. } => frame(Kind::SettingRow, *part),
+        }
+    }
 }
 
 impl<'a, Message: 'static> SettingsSection<'a, Message> {
@@ -470,10 +500,17 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
         Self {
             id: id.into(),
             heading: heading.into(),
+            icon: None,
             items: Vec::new(),
             words: SearchWords::default(),
             highlighted: None,
         }
+    }
+
+    /// With `icon` on its entry in a page's navigation.
+    pub fn icon(mut self, icon: impl Into<icon::Handle>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     /// With `words` marked in its heading: the words of the search that found
@@ -494,59 +531,59 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     }
 
     /// With each of `rows` as the next item, each named by its setting:
-    /// the name given with it.
+    /// the id given with it.
     pub fn rows<N: Into<Name>>(
         mut self,
         rows: impl IntoIterator<Item = (N, SettingRow<'a, Message>)>,
     ) -> Self {
-        for (name, row) in rows {
-            self = self.item(name, row.in_place(Place::Card));
-        }
+        self.items.extend(rows.into_iter().map(|(id, row)| Item {
+            id: id.into(),
+            holds: Holds::Row(Box::new(row)),
+        }));
         self
     }
 
-    /// With `part` as the next item, named `name`: a part that is not a
-    /// setting's row, framed in the card's row kind.
-    pub fn part(self, name: impl Into<Name>, part: impl Into<Part<'a, Message>>) -> Self {
-        self.item(name, frame(Kind::SettingRow, part))
-    }
-
-    /// With `part`, which is in the card's row kind, as the next item,
-    /// named `name`. The two things that are true of every item are said
-    /// here and nowhere else: it grows, so its box is the card's width,
-    /// and it is an item of the view (`view::item`), so it keeps its
-    /// state by its name (the type's documentation).
-    fn item(mut self, name: impl Into<Name>, part: Part<'a, Message>) -> Self {
-        self.items.push(crate::view::item(part.grows(), name));
+    /// With `part` as the next item, named `id`: a part that is not a
+    /// setting's row. A search finds it by `found_by` and the section's
+    /// heading: with no words, by the heading alone. Nothing is marked in it.
+    pub fn part<W: Into<Cow<'a, str>>>(
+        mut self,
+        id: impl Into<Name>,
+        found_by: impl IntoIterator<Item = W>,
+        part: impl Into<Part<'a, Message>>,
+    ) -> Self {
+        self.items.push(Item {
+            id: id.into(),
+            holds: Holds::Other {
+                found_by: found_by.into_iter().map(Into::into).collect(),
+                part: Box::new(part.into()),
+            },
+        });
         self
     }
 }
 
+/// The section as a group of a list, its items under their own ids as keys.
+impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Message> {
+    fn from(section: SettingsSection<'a, Message>) -> Self {
+        let heading = Text::new(TextStyle::SectionHeading, section.heading);
+        Group::new(Kind::SettingsSection, section.id)
+            .heading(heading.marking(&section.words))
+            .framed(Kind::SettingsCard, "card")
+            .highlighted(section.highlighted)
+            .items(
+                section.items,
+                |item| item.id.clone(),
+                |item| item.holds.into_part(),
+            )
+    }
+}
+
+/// The section as a part by itself.
 impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Message> {
     fn from(section: SettingsSection<'a, Message>) -> Self {
-        let heading = heading(section.heading, &section.words);
-        let parts = if section.items.is_empty() {
-            vec![heading]
-        } else {
-            vec![
-                heading,
-                column(Kind::SettingsCard, section.items)
-                    .highlighting(section.highlighted)
-                    .named("card"),
-            ]
-        };
-        column(Kind::SettingsSection, parts).named(section.id)
+        Group::from(section).alone()
     }
-}
-
-/// The heading of a section, over its card, with `words` marked in it.
-pub(crate) fn heading<'a, Message: 'a>(
-    text: impl Into<Cow<'a, str>>,
-    words: &SearchWords,
-) -> Part<'a, Message> {
-    Text::new(TextStyle::SectionHeading, text)
-        .marking(words)
-        .into_part()
 }
 
 #[cfg(test)]

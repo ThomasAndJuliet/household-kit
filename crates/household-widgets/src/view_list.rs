@@ -86,7 +86,7 @@
 //! keeps its room for the same reason; one that was given no group is not
 //! there.
 
-use super::part::in_list;
+use super::part::{in_list, item};
 use super::{Extent, column, row_top_aligned, scroller};
 use super::{High, IntoPart, Kind, Leaf, Level, Measure, Name, Part, Scroller, Value, Wide, Width};
 use cosmic::Element;
@@ -240,10 +240,11 @@ impl<'a, Message: 'a> List<'a, Message> {
         self.in_a_page(width, |columns| columns)
     }
 
-    /// The list in one column in the part that `page` makes round it, all of it
-    /// in the list's scroller. It is for a page that scrolls whole, in a room
-    /// too low for the list to have a scroller of its own: the reader's place
-    /// is kept in it as in the other arrangements.
+    /// The list, its columns as `columns` says, in the part that `page` makes
+    /// round them, all of it in the list's scroller. It is for what scrolls
+    /// with the list and is no item of it: a line under the columns, or a whole
+    /// page, in a room too low for the list to have a scroller of its own. The
+    /// reader's place is kept in it as in the other arrangements.
     ///
     /// ```
     /// use household_widgets::view::{
@@ -261,11 +262,18 @@ impl<'a, Message: 'a> List<'a, Message> {
     /// ([`Mistake::ListNotInItsPage`](super::Mistake::ListNotInItsPage)).
     pub fn in_a_page(
         &self,
-        width: ColumnWidth,
+        columns: impl Into<Columns>,
         page: impl FnOnce(Part<'a, Message>) -> Part<'a, Message>,
     ) -> Scroller<'a, Message, High> {
-        let columns = self.columns([self.parts.as_slice(), &[]], width);
-        scroller(page(columns)).of_list(self.list.clone())
+        let Columns { second, width } = columns.into();
+        let begins = |second: &Name| self.list.groups.iter().position(|id| id == second);
+        let at = second.as_ref().and_then(begins);
+        let (first, rest) = self.parts.split_at(at.unwrap_or(self.parts.len()));
+        let list = ScrolledList {
+            second,
+            ..self.list.clone()
+        };
+        scroller(page(self.columns([first, rest], width))).of_list(list)
     }
 
     /// The list in two columns beside one another, in a scroller. The second
@@ -278,14 +286,7 @@ impl<'a, Message: 'a> List<'a, Message> {
         second: impl Into<Name>,
         width: ColumnWidth,
     ) -> Scroller<'a, Message, High> {
-        let second = second.into();
-        let at = self.list.groups.iter().position(|id| *id == second);
-        let (first, rest) = self.parts.split_at(at.unwrap_or(self.parts.len()));
-        let list = ScrolledList {
-            second: Some(second),
-            ..self.list.clone()
-        };
-        scroller(self.columns([first, rest], width)).of_list(list)
+        self.in_a_page(width.in_two(second), |columns| columns)
     }
 
     /// These groups in their columns: one that is given no group is not there.
@@ -321,6 +322,7 @@ pub struct Group<'a, Message> {
     id: Name,
     heading: Option<Part<'a, Message>>,
     frame: Option<(Kind, Name)>,
+    highlighted: Option<Name>,
     items: Vec<(Name, Option<Part<'a, Message>>)>,
 }
 
@@ -333,6 +335,7 @@ impl<'a, Message: 'a> Group<'a, Message> {
             id: id.into(),
             heading: None,
             frame: None,
+            highlighted: None,
             items: Vec::new(),
         }
     }
@@ -347,6 +350,15 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// name: a card.
     pub fn framed(mut self, kind: Kind, name: impl Into<Name>) -> Self {
         self.frame = Some((kind, name.into()));
+        self
+    }
+
+    /// With the item named `name` highlighted by the frame of the items, or
+    /// none ([`framed`](Self::framed), in a kind that paints a surface). An item
+    /// is named by its key unless its part has a name. A name that no item has
+    /// highlights nothing.
+    pub fn highlighted(mut self, name: Option<Name>) -> Self {
+        self.highlighted = name;
         self
     }
 
@@ -373,22 +385,57 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// The group's part in the list of this number, or none where it shows no
     /// item.
     fn into_part(self, list: u64) -> Option<Part<'a, Message>> {
-        let items: Vec<_> = self
-            .items
-            .into_iter()
-            .filter_map(|(key, part)| {
-                Some(in_list(part?.grows(), InList::Item(ItemOf { list, key })))
-            })
+        let id = self.id.clone();
+        self.items.iter().any(|(_, part)| part.is_some()).then(|| {
+            let part = self.arranged(|part, key| in_list(part, InList::Item(ItemOf { list, key })));
+            in_list(part, InList::Group(id))
+        })
+    }
+
+    /// The group as a part by itself, in no list: a panel's. Each item keeps
+    /// what is in it by its key, among the others of the group. A group that
+    /// shows no item is its heading alone.
+    pub(crate) fn alone(self) -> Part<'a, Message> {
+        self.arranged(item)
+    }
+
+    /// The heading, and under it the items that are shown, each made an item
+    /// by `item`, which is given its key.
+    fn arranged(
+        self,
+        item: impl Fn(Part<'a, Message>, Name) -> Part<'a, Message>,
+    ) -> Part<'a, Message> {
+        let shown = self.items.into_iter();
+        let items: Vec<_> = shown
+            .filter_map(|(key, part)| Some(item(part?.grows(), key)))
             .collect();
-        if items.is_empty() {
-            return None;
-        }
         let items = match self.frame {
-            Some((kind, name)) => vec![column(kind, items).named(name)],
+            Some(_) if items.is_empty() => items,
+            Some((kind, name)) => {
+                let framed = column(kind, items).highlighting(self.highlighted);
+                vec![framed.named(name)]
+            }
             None => items,
         };
-        let part = column(self.kind, self.heading.into_iter().chain(items));
-        Some(in_list(part.named(self.id.clone()), InList::Group(self.id)))
+        column(self.kind, self.heading.into_iter().chain(items)).named(self.id)
+    }
+}
+
+/// How a list's columns stand: one, or two beside one another. One is said by
+/// its width alone ([`ColumnWidth`]).
+#[derive(Clone, Debug)]
+pub struct Columns {
+    /// The group the second begins at, where there are two.
+    second: Option<Name>,
+    width: ColumnWidth,
+}
+
+impl From<ColumnWidth> for Columns {
+    fn from(width: ColumnWidth) -> Self {
+        Self {
+            second: None,
+            width,
+        }
     }
 }
 
@@ -418,6 +465,15 @@ impl ColumnWidth {
     /// become, and of two columns in a narrow room one can be the narrower.
     pub fn up_to(most: Measure) -> Self {
         Self { least: None, most }
+    }
+
+    /// Two columns, each of this width, of which the second begins at the group
+    /// `second` ([`List::in_two_columns`]).
+    pub fn in_two(self, second: impl Into<Name>) -> Columns {
+        Columns {
+            second: Some(second.into()),
+            width: self,
+        }
     }
 
     /// `part` as wide as this says, in the middle of what is left.
