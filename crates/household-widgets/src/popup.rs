@@ -432,7 +432,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         {
             let (content, zero) = (&mut self.content, Vector::ZERO);
             move_focus(content, base, layout, renderer, viewport, zero, |shown| {
-                state.focus_after(shown, &self.anchors)
+                state.focus_after(state.active_source.as_ref(), shown, &self.anchors)
             });
         }
         // Only keys need the focus. A protected input (an embedded page
@@ -557,6 +557,8 @@ struct State {
     /// panels, from [`Self::hold`]
     panels: Vec<PanelState>,
     chain: ChainState,
+    /// What the root panel of the open chain hangs from. A chain that has
+    /// closed leaves none, whatever closed it.
     active_source: Option<Id>,
     /// The control that asked for the chain, where one did
     control: Option<Id>,
@@ -566,12 +568,12 @@ struct State {
 }
 
 /// The open chain has the keyboard's focus
-#[derive(Clone, Copy)]
 enum FocusMove {
     /// A chain has opened: take the focus, and keep what had it
     Take,
-    /// The chain has closed: give it back ([`State::focus_after`])
-    GiveBack,
+    /// The chain that hung from this source has closed: give it back
+    /// ([`State::focus_after`])
+    GiveBack(Option<Id>),
 }
 
 impl State {
@@ -580,11 +582,16 @@ impl State {
     fn hold(&mut self, count: usize) {
         self.panels.resize_with(count, PanelState::default);
     }
-    /// What has the focus once the chain has closed: the control that asked
-    /// for it, or its source, where that is in view and among what can have
-    /// the focus (`shown`), and otherwise whatever had it before.
-    fn focus_after(&self, shown: &FocusProbe, anchors: &Anchors) -> Option<Id> {
-        let source = self.active_source.as_ref();
+    /// What has the focus once the chain that hangs from `source` has closed:
+    /// the control that asked for it, or the source, where that is in view and
+    /// among what can have the focus (`shown`), and otherwise whatever had it
+    /// before.
+    fn focus_after(
+        &self,
+        source: Option<&Id>,
+        shown: &FocusProbe,
+        anchors: &Anchors,
+    ) -> Option<Id> {
         let source = source.filter(|source| anchors.visible(source).is_some());
         let control = source
             .zip(self.control.as_ref())
@@ -689,7 +696,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         }
         if state.open && !open {
             let left = std::mem::take(&mut state.chain.left_by_tab);
-            state.focus = (!left).then_some(FocusMove::GiveBack);
+            let source = state.active_source.take();
+            state.focus = (!left).then_some(FocusMove::GiveBack(source));
         }
         state.open = open;
         if let Open::Asked { control, .. } = &self.open {
@@ -814,16 +822,12 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         // pop-up over it
         if let Some(focus) = state.focus.take() {
             begin();
-            let target = |shown: &FocusProbe| match focus {
+            let target = |shown: &FocusProbe| match &focus {
                 FocusMove::Take => {
                     state.return_focus.clone_from(&shown.focused);
                     Some(Id::unique())
                 }
-                FocusMove::GiveBack => {
-                    let target = state.focus_after(shown, &anchors);
-                    state.active_source = None;
-                    target
-                }
+                FocusMove::GiveBack(source) => state.focus_after(source.as_ref(), shown, &anchors),
             };
             move_focus(
                 content,

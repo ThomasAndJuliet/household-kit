@@ -1512,6 +1512,27 @@ fn tab_out_of_a_menu_goes_where_the_pop_up_that_takes_it_says() {
     }
 }
 
+/// What a menu that Tab closed was opened from has no part in what comes
+/// after. Here the next menu asked for is of a row that is gone in the next
+/// view: it closes with nothing shown, and nothing of the first has the focus.
+#[test]
+fn a_menu_left_by_tab_has_no_part_in_the_focus_after_the_next() {
+    let mut app = App::new(Rows {
+        asks: true,
+        ..Rows::default()
+    });
+    app.press(asks_at(&app, "B"), mouse::Button::Left);
+    app.key(keyboard::key::Named::Tab, keyboard::Modifiers::default());
+    assert!(app.is_closed());
+    app.point(asks_at(&app, "A"));
+    app.send(&CLICK);
+    assert_eq!(source_of(&app), Some(Id::new("row-A")));
+    app.rows.without_a = true;
+    app.frame();
+    assert!(app.is_closed());
+    assert_ne!(app.focused(), Some(Id::new("dots-B")));
+}
+
 /// A right press that opens another menu in place of the open one is no reason
 /// to forget what had the focus before the first: a row cannot have it, so
 /// that control has it again once the second closes.
