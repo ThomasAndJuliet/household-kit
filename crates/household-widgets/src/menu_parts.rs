@@ -105,7 +105,7 @@ pub fn row_style(
 /// ([`TextStyle::underlined`](crate::text_style::TextStyle::underlined)).
 pub fn tertiary_row_style(contour: RowContour) -> cosmic::theme::style::iced::Button {
     cosmic::theme::style::iced::Button::Custom(Box::new(move |theme, status| {
-        use crate::button::State;
+        use crate::button::{Ink, State};
         use widget::button::{Catalog, Status};
         let mut style = Catalog::style(theme, &cosmic::theme::style::iced::Button::Text, status);
         let paint = crate::button::tertiary_paint(
@@ -120,7 +120,7 @@ pub fn tertiary_row_style(contour: RowContour) -> cosmic::theme::style::iced::Bu
         style.border.radius = contour.radius(theme);
         style.border_radius = contour.radius(theme);
         style.background = paint.background.map(Into::into);
-        if let Some(text) = paint.text {
+        if let Ink::Colour(text) = paint.text {
             style.text_color = text;
         }
         style.icon_color = Some(style.text_color);

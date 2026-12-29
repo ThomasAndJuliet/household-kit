@@ -1060,14 +1060,15 @@ pub fn reported_anchor<'a, M: 'a>(
 /// A control that opens the window's chain for `root`, or closes it when it
 /// is the open one; opening it replaces any other chain in the window. Its
 /// content publishes [`Toggle`] where it would otherwise publish the
-/// opening message. Give the content's focusable control the same `id`, so
-/// that focus returns to it when the chain closes, and give `id` as the
-/// source of the root's cards ([`ChainRequest::menu_panels`]).
+/// opening message. Give the content's button the same `id`, so that the focus
+/// finds it when a key has closed the chain, and give `id` as the source of the
+/// root's cards ([`ChainRequest::menu_panels`]).
 pub fn trigger<'a, M: 'a, R: Clone + 'static>(
     id: impl Into<Id>,
     root: R,
     content: impl Into<Element<'a, Toggle>>,
 ) -> Element<'a, M> {
+    let id = id.into();
     let opens = Rc::new(move |entry| {
         queue(Internal::Toggle {
             root: Root::Application(root.clone()),
@@ -1075,10 +1076,10 @@ pub fn trigger<'a, M: 'a, R: Clone + 'static>(
         });
     });
     let opener = Element::new(Opener {
-        opens: OpenerOf::Root(opens),
+        opens: OpenerOf::Root(id.clone(), opens),
         content: content.into(),
     });
-    crate::popup::source(Owner::Window, id.into(), opener, true, None)
+    crate::popup::source(Owner::Window, id, opener, true, None)
 }
 
 /// Information attached to `source`; see [`crate::hover_card::hover`].
@@ -1142,19 +1143,23 @@ pub fn focus_regions<'a, M: Clone + 'a>(
 
 // --- Triggers ---------------------------------------------------------------
 
+/// How a menu opened by `event` is entered. Who clicks through assistive
+/// technology works by keys
 fn entry_of(event: &Event) -> Entry {
-    if matches!(event, Event::Keyboard(_)) {
-        Entry::Keyboard
-    } else {
-        Entry::Pointer
+    match event {
+        Event::Keyboard(_) => Entry::Keyboard,
+        #[cfg(feature = "a11y")]
+        Event::A11y(..) => Entry::Keyboard,
+        _ => Entry::Pointer,
     }
 }
 
 /// What the [`Toggle`] of an [`Opener`]'s content opens, or closes
 #[derive(Clone)]
 enum OpenerOf {
-    /// A root of the app's, whose opening this queues ([`trigger`])
-    Root(Rc<dyn Fn(Entry)>),
+    /// A root of the app's, whose opening this queues; its menu hangs from
+    /// the source of this id ([`trigger`])
+    Root(Id, Rc<dyn Fn(Entry)>),
     /// The menu of the nearest source round the control that has one
     /// ([`menu_control`]). The control asks for it by the identity that the
     /// tree keeps for its widget.
@@ -1164,8 +1169,15 @@ enum OpenerOf {
 impl OpenerOf {
     fn toggle(&self, entry: Entry) {
         match self {
-            Self::Root(opens) => opens(entry),
+            Self::Root(_, opens) => opens(entry),
             Self::Nearest(control) => declared::ask(control.get(), entry),
+        }
+    }
+    /// What the window counts among its open menus while this one's is open
+    fn id(&self) -> Id {
+        match self {
+            Self::Root(source, _) => source.clone(),
+            Self::Nearest(control) => control.get(),
         }
     }
 }
@@ -1176,7 +1188,8 @@ impl OpenerOf {
 /// One that asks for the nearest menu puts itself in the window's registry,
 /// where it meets the source that answers it. That happens as the window is
 /// traversed, which is when both are known with their places in the window,
-/// also inside a scroller.
+/// also inside a scroller. It is also when the content's button is told
+/// whether its menu is open ([`Told`]).
 struct Opener<'a> {
     opens: OpenerOf,
     content: Element<'a, Toggle>,
@@ -1186,13 +1199,13 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
     forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
         match &self.opens {
-            OpenerOf::Root(_) => tree::Tag::stateless(),
+            OpenerOf::Root(..) => tree::Tag::stateless(),
             OpenerOf::Nearest(_) => tree::Tag::of::<Id>(),
         }
     }
     fn state(&self) -> tree::State {
         match &self.opens {
-            OpenerOf::Root(_) => tree::State::None,
+            OpenerOf::Root(..) => tree::State::None,
             OpenerOf::Nearest(control) => tree::State::new(control.get()),
         }
     }
@@ -1239,22 +1252,26 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        if let OpenerOf::Nearest(control) = &self.opens
-            && let Some(context) = window()
-        {
-            let mut inside = crate::popup::FocusProbe::default();
+        if let Some(context) = window() {
+            let id = self.opens.id();
+            let mut told = Told {
+                open: context.anchors.is_open(&id),
+                focus: None,
+            };
             self.content.as_widget_mut().operate_in(
                 &mut tree.children,
                 layout,
                 renderer,
-                &mut inside,
+                &mut told,
             );
-            context.anchors.record_control(
-                &control.get(),
-                layout.bounds() + translation,
-                viewport,
-                inside.ids.into_iter().next(),
-            );
+            if matches!(self.opens, OpenerOf::Nearest(_)) {
+                context.anchors.record_control(
+                    &id,
+                    layout.bounds() + translation,
+                    viewport,
+                    told.focus,
+                );
+            }
         }
         let inner = self.content.as_widget_mut().overlay_in(
             &mut tree.children,
@@ -1267,6 +1284,34 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
             inner,
             opens: self.opens.clone(),
         })))
+    }
+}
+
+/// Tells the button in an [`Opener`] whether its menu is open, and finds what of
+/// it can have the focus
+struct Told {
+    open: bool,
+    focus: Option<Id>,
+}
+
+impl Operation for Told {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(menu) = state.downcast_mut::<crate::pressable::MenuOpen>() {
+            menu.0 = Some(self.open);
+        }
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        _: Rectangle,
+        _: &mut dyn cosmic::iced::advanced::widget::operation::Focusable,
+    ) {
+        if self.focus.is_none() {
+            self.focus = id.cloned();
+        }
     }
 }
 
@@ -1353,7 +1398,8 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
 ///
 /// So a row that has a right-click menu needs no second menu for its ⋮ button:
 /// the button is a `menu_control` in the row, and opens the row's menu at the
-/// button. The focus is the control's once the menu has closed.
+/// button. The control has the focus once a key has closed the menu; closed in
+/// any other way, it goes back to what had it as the menu opened.
 pub fn menu_control<'a, M: 'a>(content: impl Into<Element<'a, Toggle>>) -> Element<'a, M> {
     Element::new(Opener {
         opens: OpenerOf::Nearest(Ident::new(Id::unique())),

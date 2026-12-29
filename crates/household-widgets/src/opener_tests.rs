@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The controls that open a menu, each in a window through the native
-//! runtime: a split button's menu part and the button of a menu a part
-//! declares. Who has the focus
+//! runtime: a split button's menu part, a menu bar's title, a tab strip's
+//! overflow button and the button of a menu a part declares. Who has the focus
 //! when the menu has closed goes by how it was opened and what closed it, and
 //! is the same for all of them.
 
@@ -36,14 +36,14 @@ enum Opener {
 
 impl Opener {
     /// One of each kind
-    const KINDS: [Self; 2] = [Self::Split, Self::More];
+    const KINDS: [Self; 4] = [Self::Split, Self::File, Self::HiddenRight, Self::More];
 
     /// The control's own identity
     fn id(self) -> Id {
         match self {
             Self::Split => Id::new("split"),
-            Self::File => MenuBar::<Self>::title_id("bar", 0),
-            Self::Edit => MenuBar::<Self>::title_id("bar", 1),
+            Self::Edit => MenuBar::<Self>::title_id("bar", 0),
+            Self::File => MenuBar::<Self>::title_id("bar", 1),
             Self::HiddenLeft => TabStrip::<Message, Self>::overflow_id("strip", Overflow::Left),
             Self::HiddenRight => TabStrip::<Message, Self>::overflow_id("strip", Overflow::Right),
             Self::More => Id::new("more"),
@@ -80,6 +80,8 @@ const TABS: u64 = 8;
 struct Shown {
     /// The control that is no longer there
     gone: Option<Opener>,
+    /// The button that opens the declared menu cannot be pressed
+    disabled: bool,
     tabs: TabStripModel,
 }
 
@@ -87,12 +89,20 @@ impl Shown {
     fn new() -> Self {
         Self {
             gone: None,
+            disabled: false,
             tabs: TabStripModel::new((0..TABS).map(TabId).collect(), None),
         }
     }
 
     fn has(&self, opener: Opener) -> bool {
         self.gone != Some(opener)
+    }
+
+    /// The last of the tabs comes into view, so that none is hidden on the
+    /// right, and the declared menu's button is disabled
+    fn disable(&mut self) {
+        self.disabled = true;
+        self.tabs.choose_hidden(TabId(TABS - 1));
     }
 }
 
@@ -111,7 +121,8 @@ fn panels(window: &WindowUi<Opener>) -> Vec<Panel<'_, Ev>> {
 fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
     let open = window.chain().map(|chain| *chain.root());
     let mut lines: Vec<Element<'_, Message>> = Vec::new();
-    let titles = [("File", Opener::File), ("Edit", Opener::Edit)];
+    // A title is known by its place, so the one that goes is the last
+    let titles = [("Edit", Opener::Edit), ("File", Opener::File)];
     let titles = titles
         .into_iter()
         .filter(|(_, root)| shown.has(*root))
@@ -155,7 +166,7 @@ fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
     if shown.has(Opener::More) {
         let more = Button::tertiary("More")
             .id(Opener::More.id())
-            .on_press(Toggle);
+            .on_press_maybe((!shown.disabled).then_some(Toggle));
         lines.push(menu_button(Opener::More.source(), menu(), more));
     }
     let content: Element<'_, Message> = native::column(lines).spacing(10).into();
@@ -175,6 +186,8 @@ struct App {
     _clock: FrozenClock,
     window: WindowUi<Opener>,
     shown: Shown,
+    /// A row that is chosen disables the control its menu hangs from
+    disables: bool,
     renderer: Renderer,
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
@@ -191,6 +204,7 @@ impl App {
             _clock: FrozenClock::new(),
             window: WindowUi::new(fixture::icon),
             shown: Shown::new(),
+            disables: false,
             renderer: crate::test_renderer::renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,
@@ -218,7 +232,12 @@ impl App {
         for event in published {
             match event {
                 UiEvent::Internal(action) => self.window.apply(action),
-                UiEvent::Application(message) => self.chosen.push(message),
+                UiEvent::Application(message) => {
+                    if self.disables && matches!(message, Message::Chose(_)) {
+                        self.shown.disable();
+                    }
+                    self.chosen.push(message);
+                }
             }
         }
         result
@@ -290,6 +309,27 @@ impl App {
             let size = Size::new(SIZE.width as u32, SIZE.height as u32);
             renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
         })
+    }
+
+    /// What the control has been told of its menu
+    #[cfg(feature = "a11y")]
+    fn told(&mut self, opener: Opener) -> Option<bool> {
+        struct Open(Id, Option<bool>);
+        impl Operation for Open {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn custom(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+                if id == Some(&self.0)
+                    && let Some(menu) = state.downcast_ref::<crate::pressable::MenuOpen>()
+                {
+                    self.1 = menu.0;
+                }
+            }
+        }
+        let mut open = Open(opener.id(), None);
+        self.with(|ui, renderer, _, _| ui.operate(renderer, &mut open));
+        open.1
     }
 
     fn place(&self, opener: Opener) -> Point {
@@ -409,22 +449,53 @@ fn who_has_the_focus_when_a_menu_has_closed_goes_by_what_closed_it() {
     }
 }
 
-/// Which act closed a menu is asked of the last one alone: an arrow in the menu
-/// is no reason for the control to have the focus when the application closes it
-/// afterwards, and nor is a key once the pointer has pressed a row.
+/// Which act closed a menu is asked of the last one alone, and only in the view
+/// after it. A key pressed in the menu is no reason for the control to have the
+/// focus when the application closes the menu later, whether the menu kept the
+/// key (an arrow) or the application had it (F5); and nor is an arrow once the
+/// pointer has pressed a row.
 #[test]
 fn a_menu_the_application_closes_was_not_closed_by_the_key_before() {
     for opener in Opener::KINDS {
         let mut app = App::new();
-        app.opens(opener, Entry::Pointer);
-        app.key(Named::ArrowDown);
-        app.window.close();
-        app.frame();
-        app.is_left_with(None, &format!("{opener:?}"));
+        for key in [Named::ArrowDown, Named::F5] {
+            app.opens(opener, Entry::Pointer);
+            app.key(key);
+            app.window.close();
+            app.frame();
+            app.is_left_with(None, &format!("{opener:?} {key:?}"));
+        }
         app.opens(opener, Entry::Pointer);
         app.key(Named::ArrowDown);
         app.press(app.row("Pine"));
         app.is_left_with(None, &format!("{opener:?}"));
+    }
+}
+
+/// A control that is disabled by a row of its own menu has the focus as the
+/// menu closes, though a disabled control is no stop: the keyboard's place is
+/// not lost for what the menu did.
+#[test]
+fn a_control_that_its_own_menu_disables_has_the_focus_once_the_menu_closes() {
+    for opener in [Opener::HiddenRight, Opener::More] {
+        for entry in [Entry::Keyboard, Entry::Pointer] {
+            for by_key in [true, false] {
+                let mut app = App::new();
+                app.disables = true;
+                app.opens(opener, entry);
+                if by_key {
+                    app.key(Named::ArrowDown);
+                    app.key(Named::Enter);
+                } else {
+                    app.press(app.row("Pine"));
+                }
+                let expected = by_key || entry == Entry::Keyboard;
+                let how = format!("{opener:?} {entry:?} {by_key}");
+                app.is_left_with(expected.then(|| opener.id()), &how);
+                let stops = app.stops().ids;
+                assert!(!stops.contains(&opener.id()), "{how}: it is disabled");
+            }
+        }
     }
 }
 
@@ -461,5 +532,34 @@ fn a_menu_opened_in_place_of_another_closes_to_its_own_control() {
                 }
             }
         }
+    }
+}
+
+/// An assistive click opens the menu as a key does, on its first row, and the
+/// control knows whether its menu is open, which its node says.
+#[cfg(feature = "a11y")]
+#[test]
+fn an_assistive_click_opens_a_menu_on_its_first_row() {
+    use iced_accessibility::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    for opener in Opener::KINDS {
+        let mut app = App::new();
+        assert_eq!(app.told(opener), Some(false), "{opener:?}");
+        app.send(Event::A11y(
+            opener.id(),
+            ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: NodeId(0),
+                data: None,
+            },
+        ));
+        app.frame();
+        assert_eq!(app.open(), Some(opener));
+        for other in Opener::KINDS {
+            assert_eq!(app.told(other), Some(other == opener), "{opener:?}");
+        }
+        app.key(Named::Enter);
+        assert_eq!(app.chosen, [Message::Chose("Pine")], "{opener:?}");
+        assert_eq!(app.told(opener), Some(false), "{opener:?}");
     }
 }

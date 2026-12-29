@@ -134,7 +134,7 @@ use cosmic::{Element, Renderer, Theme, theme};
 use household_tones::Srgb;
 
 use crate::forward::InChild;
-pub use crate::pressable::{Paint, State, Stroke};
+pub use crate::pressable::{Ink, Paint, State, Stroke};
 use crate::pressable::{Pressable, Said, Standing};
 use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
 use crate::text_style::TextStyle;
@@ -283,8 +283,8 @@ pub fn paint(
         return Paint {
             background: colour(style.background),
             overlay: colour(style.overlay),
-            text: style.text_color,
-            icon: style.icon_color,
+            text: style.text_color.map_or(Ink::HolderWords, Ink::Colour),
+            icon: style.icon_color.map_or(Ink::HolderIcons, Ink::Colour),
             border: None,
             corners: cosmic.radius_xl(),
         };
@@ -319,8 +319,8 @@ pub fn paint(
         return Paint {
             background: Some(background),
             overlay: None,
-            text: Some(text),
-            icon: Some(text),
+            text: Ink::Colour(text),
+            icon: Ink::Colour(text),
             border: None,
             corners: cosmic.radius_xl(),
         };
@@ -343,8 +343,8 @@ pub fn paint(
     Paint {
         background,
         overlay: None,
-        text: Some(text),
-        icon: Some(text),
+        text: Ink::Colour(text),
+        icon: Ink::Colour(text),
         border: (look == ButtonLook::Secondary).then_some(Stroke {
             color: text,
             width: SECONDARY_BORDER,
@@ -371,8 +371,8 @@ fn muted_paint(state: State, theme: &Theme) -> Paint {
     Paint {
         background: Some(fill),
         overlay: wash,
-        text: Some(on),
-        icon: Some(on),
+        text: Ink::Colour(on),
+        icon: Ink::Colour(on),
         border: None,
         corners: cosmic.radius_xl(),
     }
@@ -401,8 +401,8 @@ fn icon_style(state: State, theme: &Theme) -> widget::button::Style {
 /// libcosmic's own button `class` with its focus ring left off. libcosmic
 /// draws focus as a 1 px accent line round the button, *outside* it, which
 /// breaks the border rule (module documentation); a widget that draws the
-/// household's keyboard-target outline itself (a menu row's contour, a menu
-/// bar's title) uses this so that nothing else is drawn
+/// household's keyboard-target outline itself (a menu row's contour) uses this
+/// so that nothing else is drawn
 pub(crate) fn unringed(class: theme::Button) -> theme::Button {
     use cosmic::widget::button::Catalog;
     let class = std::rc::Rc::new(class);
@@ -483,6 +483,7 @@ pub struct Button<'a, M> {
     /// Whether it is chosen, where it was told
     selected: Option<bool>,
     on_press: Option<M>,
+    offered: Option<Box<dyn Fn() -> bool + 'a>>,
     id: Option<widget::Id>,
     width: Length,
     start: bool,
@@ -508,6 +509,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             compact: false,
             selected: None,
             on_press: None,
+            offered: None,
             id: None,
             width: Length::Shrink,
             start: false,
@@ -591,6 +593,15 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
 
     pub fn on_press_maybe(mut self, message: Option<M>) -> Self {
         self.on_press = message;
+        self
+    }
+
+    /// The button is disabled while `offered` says no, which is asked at each
+    /// event and each frame: for a holder that knows only by its layout
+    /// whether there is anything to press the button for
+    /// ([`crate::tab_strip`]'s overflow buttons)
+    pub(crate) fn offered_while(mut self, offered: impl Fn() -> bool + 'a) -> Self {
+        self.offered = Some(Box::new(offered));
         self
     }
 
@@ -821,6 +832,9 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
                 standing: self.selected.map_or(Standing::Plain, Standing::Chosen),
                 reason: None,
             });
+        if let Some(offered) = self.offered {
+            button = button.offered_while(offered);
+        }
         if let Some(id) = self.id {
             button = button.id(id);
         }

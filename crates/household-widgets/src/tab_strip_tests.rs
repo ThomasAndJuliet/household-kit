@@ -710,6 +710,26 @@ fn closing_through_the_close_control_publishes_the_close() {
     );
 }
 
+/// The keyboard reaches a tab's close button after the tab, and Enter on it
+/// closes that tab
+#[test]
+fn a_tabs_close_button_is_a_stop_of_its_own() {
+    use crate::popup::FocusProbe;
+    use cosmic::iced::advanced::widget::operation::focusable;
+    use cosmic::iced::keyboard::{Key, key::Named};
+    let mut app = App::new(3, 900.0);
+    let tab = |tab| TabStrip::<Message, Root>::tab_id(NS, TabId(tab));
+    let close = TabStrip::<Message, Root>::close_id(NS, TabId(1));
+    let mut stops = FocusProbe::default();
+    app.operate(&mut stops);
+    let at = stops.ids.iter().position(|id| *id == tab(1));
+    let at = at.expect("the tab is a stop");
+    assert_eq!(stops.ids[at + 1..at + 3], [close.clone(), tab(2)]);
+    app.operate(&mut focusable::focus::<()>(close));
+    app.press_key(Key::Named(Named::Enter));
+    assert_eq!(app.model.order(), [TabId(0), TabId(2)]);
+}
+
 #[test]
 fn tabs_keep_the_tab_bars_measures_equal_widths_and_no_maximum() {
     // COSMIC's tab bar (libcosmic `tab_bar`, as Terminal sets it up): the

@@ -97,6 +97,9 @@ impl Press {
         id: &Id,
     ) -> Heard {
         self.focus.hear(event);
+        if !enabled {
+            self.let_go();
+        }
         let over = cursor.is_over(bounds);
         if let Some(pointer) = Pointer::down(event) {
             self.focus.unfocus();
@@ -136,15 +139,16 @@ impl Press {
     }
 
     /// Hands `operation` the keyboard's focus of the control `id`, whose box
-    /// is `bounds`, where the control is a stop
+    /// is `bounds`, where the control is a `stop`: while it is enabled, or
+    /// has the focus already
     pub(crate) fn operate(
         &mut self,
-        enabled: bool,
+        stop: bool,
         id: &Id,
         bounds: Rectangle,
         operation: &mut dyn Operation,
     ) {
-        if enabled || self.focus.is_focused() {
+        if stop || self.focus.is_focused() {
             operation.focusable(Some(id), bounds, &mut self.focus);
         }
     }
@@ -161,7 +165,8 @@ impl Press {
     }
 
     /// The control is disabled: no press stands on it, now or when it is
-    /// enabled again. For its `diff`, where it first learns of it
+    /// enabled again. For its `diff` too, since it can be disabled and
+    /// enabled again with no event between
     pub(crate) fn let_go(&mut self) {
         self.pointer = None;
     }

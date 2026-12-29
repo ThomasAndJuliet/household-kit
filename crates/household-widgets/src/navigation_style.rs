@@ -8,7 +8,7 @@
 //! keyboard's outline inside the entry's own edge, are every button's
 //! (`pressable.rs`).
 
-use crate::button::{Paint, State};
+use crate::button::{Ink, Paint, State};
 use crate::pressable::{Pressable, Said, Standing};
 use cosmic::iced::{Alignment, Color, Length, Padding};
 use cosmic::{Element, Theme};
@@ -48,8 +48,8 @@ pub fn paint(prominence: Prominence, current: bool, state: State, theme: &Theme)
             (current || hovered).then_some(wash)
         },
         overlay: (prominent && hovered).then_some(wash),
-        text: Some(ink),
-        icon: Some(ink),
+        text: Ink::Colour(ink),
+        icon: Ink::Colour(ink),
         border: None,
         corners: c.radius_s(),
     }

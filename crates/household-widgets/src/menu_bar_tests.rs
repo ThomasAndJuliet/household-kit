@@ -522,6 +522,18 @@ fn the_arrows_work_in_a_menu_the_pointer_opened() {
     assert!(app.window.chain().unwrap().path().is_empty());
     let recent = crate::menu_surface::row_id("File", &[], row_key("Recent", true, 0));
     assert_eq!(app.focused(), Some(recent));
+    // Nor has a menu that a key opened, once the pointer opens its submenu
+    app.named(Named::Escape);
+    app.named(Named::Escape);
+    app.focus(MenuBar::<Root>::title_id(NS, 0));
+    app.named(Named::Enter);
+    assert!(target(&mut app).is_some());
+    app.rest(app.row(Root::File, "Recent").center());
+    assert_eq!(app.window.chain().unwrap().path().len(), 1);
+    assert_eq!(target(&mut app), None);
+    app.named(Named::Enter);
+    assert!(app.app.is_empty());
+    app.named(Named::Escape);
     // A submenu that the pointer closes too leaves no target
     app.named(Named::Escape);
     app.click_at(app.title(0).center());
@@ -713,24 +725,17 @@ impl Widget<(), Theme, Renderer> for Probe {
     }
 }
 
-/// Bug A (Terminal's UI pass): a title's text was drawn in the body-text
-/// colour once its class was made unringed. It is the colour the plain
-/// `MenuRoot` class gives it: the header's (the renderer's icon colour)
+/// A title's words are in the colour the header gives its controls' icons, as
+/// libcosmic's own menu title draws them
 #[test]
-fn a_title_keeps_the_header_colour_of_the_plain_menu_root_class() {
+fn a_titles_words_are_in_the_colour_of_the_headers_icons() {
     use cosmic::iced::Color;
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    let drawn = |class: cosmic::theme::Button, tint: bool| {
+    let drawn = |button: &dyn Fn(Element<'static, ()>) -> Element<'static, ()>| {
         let seen = std::rc::Rc::new(std::cell::Cell::new(None));
-        let probe: Element<'static, ()> = Element::new(Probe(seen.clone()));
-        let probe = if tint { header_coloured(probe) } else { probe };
-        let button: Element<'static, ()> = cosmic::widget::button::custom(probe)
-            .class(class)
-            .on_press(())
-            .into();
         let mut renderer = renderer();
         let mut ui = UserInterface::build(
-            button,
+            button(Element::new(Probe(seen.clone()))),
             Size::new(60.0, 40.0),
             Cache::default(),
             &mut renderer,
@@ -748,27 +753,18 @@ fn a_title_keeps_the_header_colour_of_the_plain_menu_root_class() {
         );
         seen.get()
     };
-    let plain = drawn(cosmic::theme::Button::MenuRoot, false);
-    assert_eq!(
-        plain,
-        Some(Color::from_rgb(0.9, 0.1, 0.2)),
-        "libcosmic's own"
-    );
-    assert_eq!(
-        drawn(
-            crate::button::unringed(cosmic::theme::Button::MenuRoot),
-            true
-        ),
-        plain
-    );
-    // And without the tint the unringed class would lose it
-    assert_ne!(
-        drawn(
-            crate::button::unringed(cosmic::theme::Button::MenuRoot),
-            false
-        ),
-        plain
-    );
+    let title = drawn(&|words| {
+        let paint = |state, theme: &Theme| title_paint(false, state, theme);
+        Element::new(Pressable::new(words, paint).on_press_maybe(Some(())))
+    });
+    assert_eq!(title, Some(Color::from_rgb(0.9, 0.1, 0.2)));
+    let libcosmics = drawn(&|words| {
+        cosmic::widget::button::custom(words)
+            .class(cosmic::theme::Button::MenuRoot)
+            .on_press(())
+            .into()
+    });
+    assert_eq!(title, libcosmics);
 }
 
 /// The window narrowed past the bar's threshold while a menu and its

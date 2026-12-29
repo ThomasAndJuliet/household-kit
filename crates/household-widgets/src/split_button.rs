@@ -76,7 +76,7 @@
 //! # let _ = button;
 //! ```
 
-use crate::button::{Button, ButtonLook, State, Stroke, part_corners};
+use crate::button::{Button, ButtonLook, Ink, State, Stroke, part_corners};
 use crate::tooltip::Tip;
 use crate::window::Toggle;
 use cosmic::iced::advanced::widget::{Operation, Tree};
@@ -475,10 +475,9 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
         let (colour, width, inset) = if let Some(border) = rest.border {
             (border.color, border.width, 0.0)
         } else {
-            let colour = if let Some(on) = rest.text.filter(|_| look.filled()) {
-                on
-            } else {
-                crate::look::disabled_text(theme)
+            let colour = match rest.text {
+                Ink::Colour(on) if look.filled() => on,
+                _ => crate::look::disabled_text(theme),
             };
             (colour, 1.0, crate::spacing::SPACE_XS / 2.0)
         };

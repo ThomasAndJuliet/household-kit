@@ -266,8 +266,15 @@ fn sheet<'a>(key: u64, title: &'a str) -> Part<'a, Message> {
 A press asks for a menu, and the nearest thing round it that has one answers.
 So the ⋮ says of no menu: it opens the row's. A right press on the dropdown
 opens the row's too, since a dropdown answers its own press alone. The second
-press on a control closes its menu, and the control has the focus when the menu
-has closed.
+press on a control closes its menu.
+
+Who has the keyboard's focus when a menu has closed goes by what closed it, and
+is the same for every control that opens one. After a key (Escape, or Enter on a
+row) it is the control. After anything else (a press on a row or outside, the
+wheel, the application) it is what had the focus as the menu opened; a press on
+a control drops the focus, so after a menu worked with the pointer alone it is
+nothing. A menu that the pointer opened has no row for its target until an
+arrow gives it one.
 
 The menu is known by the part's name path, so name the part from the thing's
 key. A menu that has nothing in it now is the empty menu, `Menu::new()`, and is

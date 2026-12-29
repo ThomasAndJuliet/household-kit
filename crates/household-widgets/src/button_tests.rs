@@ -349,7 +349,7 @@ fn the_menus_more_row_washes_on_hover_as_a_tertiary_does() {
         hovered.background.map(Background::Color)
     );
     assert!(style(Status::Pressed).background.is_some());
-    assert_eq!(Some(style(Status::Active).text_color), hovered.text);
+    assert_eq!(Ink::Colour(style(Status::Active).text_color), hovered.text);
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn a_selected_icon_is_the_muted_accent_and_a_fill_hook_replaces_the_theme() {
     let (muted, on) = crate::muted_colours(&theme);
     let selected = paint(ButtonLook::Icon, true, None, State::Rest, &theme);
     assert_eq!(selected.background, Some(muted));
-    assert_eq!(selected.text, Some(on));
+    assert_eq!(selected.text, Ink::Colour(on));
     let fill = FillColours {
         base: Color::from_rgb(0.2, 0.3, 0.4),
         hovered: Color::from_rgb(0.3, 0.3, 0.4),
@@ -369,7 +369,7 @@ fn a_selected_icon_is_the_muted_accent_and_a_fill_hook_replaces_the_theme() {
     assert_eq!(at(State::Rest).background, Some(fill.base));
     assert_eq!(at(State::Hovered).background, Some(fill.hovered));
     assert_eq!(at(State::Pressed).background, Some(fill.pressed));
-    assert_eq!(at(State::Rest).text, Some(Color::WHITE));
+    assert_eq!(at(State::Rest).text, Ink::Colour(Color::WHITE));
 }
 
 #[test]
@@ -816,7 +816,7 @@ fn a_selected_labelled_look_is_the_muted_accent_and_the_same_size() {
     for look in LABELLED {
         let selected = paint(look, true, None, State::Rest, &theme);
         assert_eq!(selected.background, Some(muted), "{look:?}");
-        assert_eq!(selected.text, Some(on), "{look:?}");
+        assert_eq!(selected.text, Ink::Colour(on), "{look:?}");
         assert_eq!(
             selected.border.is_some(),
             look == ButtonLook::Secondary,
@@ -906,7 +906,8 @@ fn plain_is_the_icon_looks_paint_with_a_body_text_label_in_the_same_box() {
         "the icon button's wash"
     );
     // Not the accent
-    assert_ne!(rest.text, Some(theme.cosmic().accent_text_color().into()));
+    let accent = theme.cosmic().accent_text_color().into();
+    assert_ne!(rest.text, Ink::Colour(accent));
     // The same box: a control high, `SPACE_S` at each side of the content
     let node = layout_of(
         Button::<()>::new(ButtonLook::Plain, "\u{00d7}4")

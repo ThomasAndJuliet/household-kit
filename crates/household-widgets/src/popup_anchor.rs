@@ -713,7 +713,8 @@ impl Anchors {
             registry.under.truncate(under);
         }
     }
-    /// The sources whose menus are open
+    /// The sources whose menus are open, and the control that asked for the
+    /// chain they are in
     pub(crate) fn set_open(&self, open: impl IntoIterator<Item = Id>) {
         let open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
         self.0.borrow_mut().open = open;

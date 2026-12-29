@@ -85,16 +85,37 @@ pub struct Paint {
     pub background: Option<Color>,
     /// A wash laid over the fill (a selected Icon's hover and press)
     pub overlay: Option<Color>,
-    /// The words' colour; `None` leaves the one the button is drawn in
-    pub text: Option<Color>,
-    /// The symbolic icons' colour; `None` leaves the one the button is
-    /// drawn in
-    pub icon: Option<Color>,
+    /// The words' colour
+    pub text: Ink,
+    /// The symbolic icons' colour
+    pub icon: Ink,
     /// A border drawn inside the box (Secondary's)
     pub border: Option<Stroke>,
     /// The radii of the box's corners: top left, top right, bottom right,
     /// bottom left
     pub corners: [f32; 4],
+}
+
+/// What the words or the symbolic icons of a button are drawn in. What holds a
+/// button draws words in one colour and icons in another, and a paint does not
+/// know them: a window's header fades both while the window is behind others
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ink {
+    /// The colour of the holder's words
+    HolderWords,
+    /// The colour of the holder's icons
+    HolderIcons,
+    Colour(Color),
+}
+
+impl Ink {
+    fn colour(self, holder: &renderer::Style) -> Color {
+        match self {
+            Self::HolderWords => holder.text_color,
+            Self::HolderIcons => holder.icon_color,
+            Self::Colour(colour) => colour,
+        }
+    }
 }
 
 /// A border: its colour, and how far in from the box's edge it reaches
@@ -157,6 +178,9 @@ pub(crate) struct Pressable<'a, M> {
     /// What the pointer's going down on it publishes. With neither message
     /// it is disabled
     on_down: Option<M>,
+    /// Asked at each event and each frame: while it says no, the button is
+    /// disabled
+    offered: Option<Box<dyn Fn() -> bool + 'a>>,
     padding: Padding,
     width: Length,
     height: Length,
@@ -175,6 +199,7 @@ impl<'a, M> Pressable<'a, M> {
             look: Box::new(look),
             message: None,
             on_down: None,
+            offered: None,
             padding: Padding::ZERO,
             width: Length::Shrink,
             height: Length::Shrink,
@@ -196,6 +221,13 @@ impl<'a, M> Pressable<'a, M> {
 
     pub(crate) fn on_press_down_maybe(mut self, message: Option<M>) -> Self {
         self.on_down = message;
+        self
+    }
+
+    /// The button is disabled while `offered` says no: for one whose holder
+    /// knows only by its layout whether there is anything to press it for
+    pub(crate) fn offered_while(mut self, offered: impl Fn() -> bool + 'a) -> Self {
+        self.offered = Some(Box::new(offered));
         self
     }
 
@@ -233,8 +265,13 @@ impl<'a, M> Pressable<'a, M> {
         self
     }
 
-    fn is_enabled(&self) -> bool {
+    /// Whether a press of it means anything
+    fn has_a_use(&self) -> bool {
         self.message.is_some() || self.on_down.is_some()
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.has_a_use() && self.offered.as_ref().is_none_or(|offered| offered())
     }
 
     /// The state it is in while the pointer is `over` it or is not
@@ -254,10 +291,17 @@ impl<'a, M> Pressable<'a, M> {
 /// What it remembers from one view to the next
 struct Kept {
     press: Press,
+    menu: MenuOpen,
     /// Its state at the last event: only to know when that changes, and a
     /// frame is due. What is drawn goes by what is so then
     shown: State,
 }
+
+/// Whether the menu a button opens is open, or `None` where it opens none. What
+/// makes a button an opener tells it, as the window is traversed: each button
+/// hands this to every operation ([`Operation::custom`])
+#[derive(Default)]
+pub(crate) struct MenuOpen(pub(crate) Option<bool>);
 
 /// Whether the button in `tree`, the tree of an element that holds one
 /// button, shows the keyboard's outline
@@ -292,12 +336,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
     fn state(&self) -> tree::State {
         let press = Press::default();
         let shown = self.state_now(&press, false);
-        tree::State::new(Kept { press, shown })
+        let menu = MenuOpen::default();
+        tree::State::new(Kept { press, menu, shown })
     }
 
     fn diff(&mut self, tree: &mut Tree) {
         tree.diff_children(std::slice::from_mut(&mut self.content));
-        if !self.is_enabled() {
+        // What its holder offers is known once the holder is laid out, and
+        // the next event asks
+        if !self.has_a_use() {
             tree.state.downcast_mut::<Kept>().press.let_go();
         }
     }
@@ -328,7 +375,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         )
     }
 
-    /// The button is a stop, then what is in it
+    /// The button is a stop, then what is in it. One whose menu is open is a
+    /// stop though it is disabled: a row of the menu may disable what the menu
+    /// hangs from, and the focus comes back to it as the menu closes
     fn operate(
         &mut self,
         tree: &mut Tree,
@@ -336,8 +385,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let press = &mut tree.state.downcast_mut::<Kept>().press;
-        press.operate(self.is_enabled(), &self.id, layout.bounds(), operation);
+        let kept = tree.state.downcast_mut::<Kept>();
+        let bounds = layout.bounds();
+        operation.custom(Some(&self.id), bounds, &mut kept.menu);
+        let stop = self.is_enabled() || kept.menu.0 == Some(true);
+        kept.press.operate(stop, &self.id, bounds, operation);
         if let Some(inside) = content_in(layout) {
             operation.traverse(&mut |operation| {
                 let content = self.content.as_widget_mut();
@@ -405,7 +457,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         // One that is only taken hold of keeps the ordinary pointer
-        if self.message.is_some() && cursor.is_over(layout.bounds()) {
+        if self.message.is_some() && self.is_enabled() && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -444,8 +496,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         }
         if let Some(inside) = content_in(layout) {
             let style = renderer::Style {
-                text_color: paint.text.unwrap_or(style.text_color),
-                icon_color: paint.icon.unwrap_or(style.icon_color),
+                text_color: paint.text.colour(style),
+                icon_color: paint.icon.colour(style),
                 ..*style
             };
             let content = self.content.as_widget();
@@ -524,7 +576,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
         }
-        if self.message.is_some() {
+        if let Some(open) = tree.state.downcast_ref::<Kept>().menu.0 {
+            node.set_expanded(open);
+        }
+        if self.message.is_some() && self.is_enabled() {
             node.add_action(Action::Click);
         }
         if !self.is_enabled() {

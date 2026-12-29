@@ -9,12 +9,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use cosmic::iced::advanced::widget::Tree;
+use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, mouse, touch};
 use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::button::{Button, ButtonLook};
+use crate::forward::InChild;
 use crate::navigation_style::{NavigationButton, Prominence};
 use crate::switch_tests::{Flip, Heard, Window, alone, enter, key, space};
 use crate::toggler;
@@ -449,6 +450,61 @@ fn an_entry_can_send_a_message_as_the_pointer_goes_down() {
     assert_eq!(click(&mut window, at), [("held", true), ("pressed", true)]);
 }
 
+/// Holds a button and knows by its layout whether there is a use for it
+struct Holder {
+    content: Element<'static, Flip>,
+    useful: bool,
+    offers: Rc<Cell<bool>>,
+}
+
+impl Widget<Flip, Theme, Renderer> for Holder {
+    forward_widget!(Flip, Theme, Renderer; children, diff, size, draw, update, operate);
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.offers.set(self.useful);
+        let content = self.content.as_widget_mut();
+        content.layout_in(&mut tree.children, renderer, limits)
+    }
+}
+
+/// A button that its holder offers only at times is disabled in between, and
+/// forgets a press then. As the view is built again the holder has not laid it
+/// out yet, and what it says then ends no press
+#[test]
+fn a_button_is_pressed_only_while_its_holder_offers_it() {
+    let useful = Rc::new(Cell::new(true));
+    let view = {
+        let useful = useful.clone();
+        move || {
+            let offers = Rc::new(Cell::new(false));
+            let offered = offers.clone();
+            Element::new(Holder {
+                content: button("pine", true)
+                    .offered_while(move || offered.get())
+                    .into(),
+                useful: useful.get(),
+                offers,
+            })
+        }
+    };
+    let mut window = Window::new(view);
+    let at = Point::new(20.0, 16.0);
+    assert_eq!(click(&mut window, at), [("pine", true)]);
+
+    window.press();
+    useful.set(false);
+    window.move_to(at);
+    useful.set(true);
+    assert!(release(&mut window).messages.is_empty(), "forgotten");
+
+    useful.set(false);
+    assert!(click(&mut window, at).is_empty(), "disabled");
+}
+
 #[cfg(feature = "a11y")]
 mod accessibility {
     use super::*;
@@ -569,6 +625,40 @@ mod accessibility {
         for chosen in [false, true] {
             let node = only(button("pine", true).selected(chosen));
             assert_eq!(node.node().toggled(), Some(Toggled::from(chosen)));
+        }
+    }
+
+    /// A button that opens a menu says whether the menu is open, and any other
+    /// says nothing of one
+    #[test]
+    fn a_button_that_opens_a_menu_says_whether_it_is_open() {
+        use crate::pressable::MenuOpen;
+        struct Tell(bool);
+        impl Operation for Tell {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn custom(
+                &mut self,
+                _: Option<&widget::Id>,
+                _: Rectangle,
+                state: &mut dyn std::any::Any,
+            ) {
+                if let Some(menu) = state.downcast_mut::<MenuOpen>() {
+                    menu.0 = Some(self.0);
+                }
+            }
+        }
+        let mut view = View::new(button("pine", true));
+        assert_eq!(view.nodes()[0].node().is_expanded(), None);
+        for open in [true, false] {
+            view.element.as_widget_mut().operate(
+                &mut view.tree,
+                Layout::new(&view.node),
+                &renderer(),
+                &mut Tell(open),
+            );
+            assert_eq!(view.nodes()[0].node().is_expanded(), Some(open));
         }
     }
 

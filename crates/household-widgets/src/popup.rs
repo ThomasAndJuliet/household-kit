@@ -579,8 +579,19 @@ enum FocusMove {
     /// A key has closed the chain that hung from this source: give it to what
     /// opened the chain ([`State::opener`])
     ToOpener(Option<Id>),
-    /// The chain has closed in another way: give it back to what had it
-    GiveBack,
+    /// The chain that hung from this source has closed in another way: give it
+    /// back to what had it
+    GiveBack(Option<Id>),
+}
+
+impl FocusMove {
+    /// The source of the chain that has closed
+    fn closed(&self) -> Option<&Id> {
+        match self {
+            Self::Take => None,
+            Self::ToOpener(source) | Self::GiveBack(source) => source.as_ref(),
+        }
+    }
 }
 
 impl State {
@@ -648,7 +659,7 @@ fn focus_when_closed(act: Option<Act>, source: Option<Id>) -> Option<FocusMove> 
     match act {
         Some(Act::Key) => Some(FocusMove::ToOpener(source)),
         Some(Act::Left) => None,
-        None => Some(FocusMove::GiveBack),
+        None => Some(FocusMove::GiveBack(source)),
     }
 }
 
@@ -847,21 +858,27 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let base = tree.children.first_mut()?;
         let state = tree.state.downcast_mut::<State>();
         let anchors = self.anchors.clone();
-        let opened: Vec<Id> = self.open.sources().cloned().collect();
-        let begin = || anchors.begin(opened.iter().chain(&self.open_sources).cloned());
+        // The open menus' sources, and the control that asked for the chain
+        let mut opened: Vec<Id> = self.open.sources().cloned().collect();
+        opened.extend(state.control.clone().filter(|_| self.open.is_some()));
+        opened.extend_from_slice(&self.open_sources);
         let content = &mut self.content;
         // The menu owns the keyboard's focus while it is open, and gives it
         // back when it closes: to something in the window's view, or in a
         // pop-up over it
         if let Some(focus) = state.focus.take() {
-            begin();
+            // What opened a chain that has just closed still counts as open
+            // here, and so can have the focus though the menu's own row has
+            // disabled it
+            let closed = focus.closed().into_iter().chain(&state.control);
+            anchors.begin(opened.iter().chain(closed).cloned());
             let target = |shown: &FocusProbe| match &focus {
                 FocusMove::Take => {
                     state.return_focus.clone_from(&shown.focused);
                     Some(Id::unique())
                 }
                 FocusMove::ToOpener(source) => state.opener(source.as_ref(), shown, &anchors),
-                FocusMove::GiveBack => state.return_focus.clone(),
+                FocusMove::GiveBack(_) => state.return_focus.clone(),
             };
             move_focus(
                 content,
@@ -876,7 +893,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         if let Some(window) = &self.window {
             window.begin();
         }
-        begin();
+        anchors.begin(opened);
         let shown = content
             .as_widget_mut()
             .overlay(base, layout, renderer, viewport, translation);
@@ -1039,7 +1056,8 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     /// The chain over the last layer, its panels met
     fn stand(self) -> overlay::Element<'b, Message, Theme, Renderer> {
         let sources = self.open.sources().chain(self.open_sources);
-        self.anchors.set_open(sources.cloned());
+        self.anchors
+            .set_open(sources.chain(&self.state.control).cloned());
         let levels = self
             .open
             .panels_mut()

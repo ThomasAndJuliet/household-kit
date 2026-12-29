@@ -41,6 +41,7 @@ use crate::button::Button;
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
 use crate::menu::{Menu, MenuItem};
+use crate::pressable::{Ink, Paint, Pressable, Said, State as PressState};
 use crate::spacing::Kind;
 use crate::text_style::TextStyle;
 use crate::tooltip::Tip;
@@ -392,6 +393,11 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
         Id::new(format!("{namespace}:tab:{}", tab.0))
     }
 
+    /// The id of a tab's own close button
+    fn close_id(namespace: &str, tab: TabId) -> Id {
+        Id::new(format!("{namespace}:tab-close:{}", tab.0))
+    }
+
     /// The id of an overflow button: its menu's root panel anchors at it
     pub fn overflow_id(namespace: &str, side: Overflow) -> Id {
         Id::new(format!("{namespace}:tab-overflow:{side:?}"))
@@ -488,32 +494,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                     parts.push(control(tab.id, close));
                     least += width + gap;
                 } else {
-                    let mut button = widget::button::icon(
-                        widget::icon::from_name("window-close-symbolic").handle(),
-                    )
-                    .icon_size(icon_size)
-                    .padding(0)
-                    .on_press(close);
-                    {
-                        // The control is in its tab's content colour, as its
-                        // icon is
-                        let colour = line_colour;
-                        let style = move |theme: &Theme| {
-                            let colour = content_colour(theme, selected, colour);
-                            widget::button::Style {
-                                icon_color: Some(colour),
-                                text_color: Some(colour),
-                                ..widget::button::Style::new()
-                            }
-                        };
-                        button = button.class(cosmic::theme::Button::Custom {
-                            active: Box::new(move |_, theme| style(theme)),
-                            disabled: Box::new(move |theme| style(theme)),
-                            hovered: Box::new(move |_, theme| style(theme)),
-                            pressed: Box::new(move |_, theme| style(theme)),
-                        });
-                    }
-                    parts.push(button.into());
+                    parts.push(close_button(Self::close_id(&ns, tab.id), icon_size, close));
                     least += f32::from(icon_size) + gap;
                 }
                 end = close_end;
@@ -567,41 +548,36 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             selects.push(tab.on_select);
             elements.push(element);
         }
-        let on_button = |side: Overflow, root: R| -> (Element<'a, M>, Element<'a, M>) {
-            let (name, tip) = if side == Overflow::Left {
-                ("go-previous-symbolic", "Tabs hidden on the left")
-            } else {
-                ("go-next-symbolic", "Tabs hidden on the right")
-            };
-            // The shared button's Icon look: a control-high square, as every
-            // control is tall, its name in a tooltip
-            fn button<'b, N: Clone + 'static>(
-                name: &str,
-                tip: &'static str,
-                press: Option<N>,
-            ) -> Element<'b, N> {
-                Button::icon(
-                    widget::icon::icon(widget::icon::from_name(name).handle()),
-                    tip,
-                    Tip::text(tip),
-                )
-                .on_press_maybe(press)
-                .into()
-            }
-            let id = Self::overflow_id(&ns, side);
-            let on = trigger(
-                id.clone(),
-                root,
-                crate::popup::focus_target(id.clone(), button(name, tip, Some(Toggle)))
-                    .on_activate(Toggle),
-            );
-            let off: Element<'a, M> = button(name, tip, None);
-            (on, off)
-        };
-        let (left_on, left_off) = on_button(Overflow::Left, self.roots.0);
-        let (right_on, right_off) = on_button(Overflow::Right, self.roots.1);
         let count = elements.len();
-        elements.extend([left_on, left_off, right_on, right_off]);
+        // The shared button's Icon look: a control-high square, as every
+        // control is tall, its name in a tooltip. Which tabs are hidden is
+        // known only by the strip's layout, so that is where the button learns
+        // whether there is anything to open
+        let overflow = |side: Overflow, root: R| -> Element<'a, M> {
+            let (icon, name) = match side {
+                Overflow::Left => ("go-previous-symbolic", "Tabs hidden on the left"),
+                Overflow::Right => ("go-next-symbolic", "Tabs hidden on the right"),
+            };
+            let id = Self::overflow_id(&ns, side);
+            let shown = self.model.shown.clone();
+            let button = Button::icon(
+                widget::icon::icon(widget::icon::from_name(icon).handle()),
+                name,
+                Tip::text(name),
+            )
+            .id(id.clone())
+            .on_press(Toggle)
+            .offered_while(move || match side {
+                Overflow::Left => shown.get().0 > 0,
+                Overflow::Right => shown.get().1 < count,
+            });
+            trigger(id, root, button)
+        };
+        let (left, right) = self.roots;
+        elements.extend([
+            overflow(Overflow::Left, left),
+            overflow(Overflow::Right, right),
+        ]);
         let focus_ids: Vec<Id> = ids.iter().map(|tab| Self::tab_id(&ns, *tab)).collect();
         let editor = self
             .editor
@@ -633,7 +609,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
 // --- The strip widget -------------------------------------------------------
 
 struct Strip<'a, M> {
-    /// The tabs, then left-on, left-off, right-on, right-off
+    /// The tabs, then the left and the right overflow button
     children: Vec<Element<'a, M>>,
     count: usize,
     /// The least width each tab is given
@@ -665,16 +641,6 @@ struct Press {
 }
 
 impl<M> Strip<'_, M> {
-    fn buttons(&self, state: &State) -> (usize, usize) {
-        // Indices of the active left and right buttons among the children
-        let (left, right) = self.hidden_counts(state);
-        let base = self.count;
-        (
-            base + usize::from(left == 0),
-            base + 2 + usize::from(right >= self.count),
-        )
-    }
-
     fn hidden_counts(&self, state: &State) -> (usize, usize) {
         geometry::hidden(&state.spans, state.offset, state.lane.1)
     }
@@ -744,9 +710,9 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             nodes.push(node);
         }
         let total = start;
-        // The four buttons: two are shown, by what is hidden
+        // The overflow buttons: both stand where the tabs overflow
         let mut button_nodes = Vec::new();
-        for index in self.count..self.count + 4 {
+        for index in self.count..self.children.len() {
             button_nodes.push(self.children[index].as_widget_mut().layout(
                 &mut tree.children[index],
                 renderer,
@@ -794,19 +760,14 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         if !crate::layout::is_speculative() {
             self.shown.set((left, right));
         }
-        let (on_left, on_right) = (
-            self.count + usize::from(left == 0),
-            self.count + 2 + usize::from(right >= self.count),
-        );
         let offset = state.offset;
         let mut children = Vec::new();
         for (node, (start, _)) in nodes.into_iter().zip(&spans) {
             children.push(node.move_to(Point::new(lane_start - offset + start, 0.0)));
         }
         for (index, node) in button_nodes.into_iter().enumerate() {
-            let active = self.count + index == on_left || self.count + index == on_right;
-            let node = if overflow && active {
-                let x = if index < 2 {
+            let node = if overflow {
+                let x = if index == 0 {
                     0.0
                 } else {
                     lane_start + lane_width
@@ -872,7 +833,6 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         );
         let clipped = lane.intersection(viewport).unwrap_or_default();
         let overflowing = self.overflowing(tree.state.downcast_ref::<State>());
-        let (left_on, right_on) = self.buttons(tree.state.downcast_ref::<State>());
         let masked = |cursor: mouse::Cursor, region: Rectangle| match cursor.position() {
             Some(at) if region.contains(at) => cursor,
             _ => mouse::Cursor::Unavailable,
@@ -886,7 +846,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         {
             let (cursor, viewport) = if index < self.count {
                 (masked(cursor, clipped), &clipped)
-            } else if overflowing && (index == left_on || index == right_on) {
+            } else if overflowing {
                 (cursor, viewport)
             } else {
                 continue;
@@ -1048,20 +1008,11 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             );
         }
         if self.overflowing(state) {
-            let (left, right) = self.buttons(state);
-            for index in [left, right] {
-                let Some(layout) = layout.children().nth(index) else {
-                    continue;
-                };
-                self.children[index].as_widget().draw(
-                    &tree.children[index],
-                    renderer,
-                    theme,
-                    style,
-                    layout,
-                    cursor,
-                    viewport,
-                );
+            let buttons = self.children.iter().zip(&tree.children);
+            for ((button, tree), layout) in buttons.zip(layout.children()).skip(self.count) {
+                button
+                    .as_widget()
+                    .draw(tree, renderer, theme, style, layout, cursor, viewport);
             }
         }
     }
@@ -1078,16 +1029,13 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         if state.press.as_ref().is_some_and(|press| press.dragging) {
             return mouse::Interaction::Grabbing;
         }
-        let (left, right) = self.buttons(state);
         let overflowing = self.overflowing(state);
         self.children
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
             .enumerate()
-            .filter(|(index, _)| {
-                *index < self.count || (overflowing && (*index == left || *index == right))
-            })
+            .filter(|(index, _)| *index < self.count || overflowing)
             .map(|(_, ((child, tree), layout))| {
                 child
                     .as_widget()
@@ -1106,7 +1054,6 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
         let state = tree.state.downcast_ref::<State>();
-        let (left, right) = self.buttons(state);
         let overflowing = self.overflowing(state);
         let count = self.count;
         let overlays: Vec<_> = self
@@ -1115,9 +1062,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             .zip(&mut tree.children)
             .zip(layout.children())
             .enumerate()
-            .filter(|(index, _)| {
-                *index < count || (overflowing && (*index == left || *index == right))
-            })
+            .filter(|(index, _)| *index < count || overflowing)
             .filter_map(|(_, ((child, state), layout))| {
                 child
                     .as_widget_mut()
@@ -1129,6 +1074,29 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
 }
 
 // --- A tab's parts ----------------------------------------------------------
+
+/// A tab's own close button: the icon alone, in the tab's words' colour and as
+/// large as the tab's own icon, with no fill in any state
+fn close_button<'a, M: Clone + 'a>(id: Id, size: u16, close: M) -> Element<'a, M> {
+    let icon = widget::icon::icon(widget::icon::from_name("window-close-symbolic").handle());
+    let look = |_: PressState, theme: &Theme| Paint {
+        background: None,
+        overlay: None,
+        text: Ink::HolderWords,
+        icon: Ink::HolderWords,
+        border: None,
+        corners: theme.cosmic().radius_s(),
+    };
+    Element::new(
+        Pressable::new(icon.size(size).into(), look)
+            .id(id)
+            .on_press_maybe(Some(close))
+            .said(Said {
+                name: Some("Close".into()),
+                ..Said::default()
+            }),
+    )
+}
 
 /// What a tab's icon and close control are drawn in: its colour for the
 /// selected tab, the container's text for the others, as COSMIC's tab bar
