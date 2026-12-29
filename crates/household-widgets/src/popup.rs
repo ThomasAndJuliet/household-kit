@@ -850,24 +850,19 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let shown = content
             .as_widget_mut()
             .overlay(base, layout, renderer, viewport, translation);
-        let overlay = if self.open.is_some() {
-            let chain = OpenChain {
-                open: &mut self.open,
-                state,
-                dismiss: self.dismiss.as_ref(),
-                close: self.close.as_deref(),
-                no_fit: self.no_fit.as_deref(),
-                window: self.window.as_ref(),
-                viewport: *viewport,
-                translation,
-                anchors: &self.anchors,
-                open_sources: &self.open_sources,
-            };
-            chain.over(shown)
-        } else {
-            self.anchors.set_surfaces(Vec::new());
-            shown
+        let chain = OpenChain {
+            open: &mut self.open,
+            state,
+            dismiss: self.dismiss.as_ref(),
+            close: self.close.as_deref(),
+            no_fit: self.no_fit.as_deref(),
+            window: self.window.as_ref(),
+            viewport: *viewport,
+            translation,
+            anchors: &self.anchors,
+            open_sources: &self.open_sources,
         };
+        let overlay = chain.over(shown);
         match &self.window {
             Some(window) => overlay.map(|overlay| window.scope_overlay(overlay)),
             None => overlay,
@@ -892,6 +887,11 @@ impl<'a, Message: Clone + 'a> From<Host<'a, Message>> for Element<'a, Message> {
 /// what its menu is and where it is, and the panels can be made
 /// ([`Self::meet`]). A menu opened in a dialog is therefore above the dialog,
 /// and has an event before it.
+///
+/// With no menu open the way up is the same, and ends over the last layer
+/// with nothing to put there. Either way it is at its end that what the window
+/// shows information about is looked over ([`Anchors::set_surfaces`]): only
+/// there have all the sources said that they are there, a dialog's too.
 struct OpenChain<'b, 'a, Message> {
     open: &'b mut Open<'a, Message>,
     state: &'b mut State,
@@ -915,15 +915,16 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     }
     /// What is over the layer just traversed: `shown`, which that layer shows
     /// itself, and the chain, over it or further up. Where no layer has the
-    /// source the chain is over the last, and its root panel finds no place.
+    /// source the chain is over the last, and its root panel finds no place;
+    /// a chain that hangs from no source is over the view.
     fn over(
         mut self,
         shown: Option<overlay::Element<'b, Message, Theme, Renderer>>,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        let here = self
-            .open
-            .root_source()
-            .is_none_or(|source| self.anchors.in_last_layer(source));
+        let here = match self.open.root_source() {
+            Some(source) => self.anchors.in_last_layer(source),
+            None => self.open.is_some(),
+        };
         let shown = match shown {
             Some(layer) if !here => {
                 return Some(overlay::Element::new(Box::new(Under {

@@ -7,6 +7,7 @@
 
 use super::fixture::Mounted;
 use super::*;
+use crate::layout::{Alignment, AnchorCandidate, PresentationRequest, Side};
 use crate::menu::{Menu, MenuItem};
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::widget as native;
@@ -190,4 +191,48 @@ fn escape_closes_the_menu_and_leaves_the_dialog() {
     assert_eq!(open(&window), None);
     ask(&mut window, shown, CORNER + Vector::new(0.0, 10.0));
     assert_eq!(open(&window), Some(Id::new("dialog")), "it is there still");
+}
+
+/// A tip on something in a dialog shows as one in the view does, with no menu
+/// open, and is let go when the dialog closes under the pointer
+#[test]
+fn a_tip_in_a_dialog_shows_while_no_menu_is_open() {
+    let view = |dialog: bool, tipped: &'static str| {
+        move || -> Element<'static, String> {
+            let below = AnchorCandidate::new(Side::Below, Alignment::StartBounded);
+            let box_of = |name: &'static str| -> Element<'static, String> {
+                let target = native::space().width(300).height(40);
+                if name != tipped {
+                    return target.into();
+                }
+                let normal = PresentationRequest::default();
+                let words = "Tide tables".to_owned();
+                let words = crate::hover_card::text_box(words, normal, normal);
+                let words = words.expect("a normal tip is always there");
+                crate::window::hover_box(name, target, words, vec![below])
+            };
+            let whole = native::space().width(Length::Fill).height(Length::Fill);
+            let mut over = popover(whole).position(popover::Position::Point(CORNER));
+            if dialog {
+                over = over.popup(box_of("dialog"));
+            }
+            native::stack(vec![box_of("view"), over.into()]).into()
+        }
+    };
+    for (tipped, corner) in [("view", Point::ORIGIN), ("dialog", CORNER)] {
+        let mut window = Mounted::new(ROOM);
+        let there = view(true, tipped);
+        window.frame(&there, Instant::now());
+        window.point(&there, corner + Vector::new(50.0, 10.0));
+        assert_eq!(window.hovered(), Some(Id::new(tipped)));
+        window.wait(&there);
+        window.frame(&there, Instant::now());
+        let informing = window.informing().expect("the tip is shown");
+        assert_eq!(informing.position(), corner, "{tipped}");
+    }
+    let mut window = Mounted::new(ROOM);
+    window.frame(&view(true, "dialog"), Instant::now());
+    window.point(&view(true, "dialog"), CORNER + Vector::new(50.0, 10.0));
+    window.frame(&view(false, "dialog"), Instant::now());
+    assert_eq!(window.hovered(), None, "what it was on is gone");
 }
