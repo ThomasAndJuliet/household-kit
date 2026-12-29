@@ -125,13 +125,9 @@
 //! - the widths this module keeps itself ([`TextStyle::width_of`]), the
 //!   width of one character among them, which a length in text units is
 //!   counted in (`view_measure.rs`);
-//! - the state of a segmented control and of a short text box
-//!   (`segmented_control.rs`, `settle`; `short_text_box.rs`, `set_in`),
-//!   which hold paragraphs the toolkit has shaped, and with them the number
-//!   they were shaped under.
-//!
-//! One does not, the paragraphs the toolkit keeps for the tabs (the list
-//! below, "Measurements kept under something else").
+//! - the state of a short text box (`short_text_box.rs`, `set_in`), which
+//!   holds paragraphs the toolkit has shaped, and with them the number they
+//!   were shaped under.
 //!
 //! The toolkit's own default text size is not the interface size. It is
 //! fixed when the renderer is made, and it is what a text that names no
@@ -196,9 +192,9 @@
 //!   kit makes one only in this module, and a component that draws its text
 //!   itself fills its own in from that one (`dropdown.rs`);
 //! - the spans of a rich text;
-//! - the size, line and font that a text input, an editor, a segmented
-//!   button or a dropdown of the toolkit's is given by its own methods (each
-//!   is in this list or is given a style's values where it is built);
+//! - the size, line and font that a text input, an editor or a dropdown of
+//!   the toolkit's is given by its own methods (each is in this list or is
+//!   given a style's values where it is built);
 //! - the words the toolkit sets itself in its other widgets: its text
 //!   buttons, its settings items, an input's helper text.
 //!
@@ -291,24 +287,6 @@
 //! baseline by a part of the size that is not a whole pixel, so it may
 //! fall between two rows of pixels. The label of a Tertiary button is one line
 //! and draws its own (`button.rs`), in the same place.
-//!
-//! **Measurements kept under something else:**
-//!
-//! - The toolkit's segmented button, which the segmented control is
-//!   drawn by, keeps the paragraphs of its labels in its state,
-//!   under each label and its font and not under its size or its line: a
-//!   label is not shaped again when only the size changes. The segmented
-//!   control works round it (`segmented_control.rs`): when what text is
-//!   set in changes it shows that state the bar twice, first in a font
-//!   the bar is not drawn in and then as it is, so each label's font is
-//!   another both times and each paragraph is shaped again, while the
-//!   rest of the state, the keyboard focus with it, is kept. That lasts
-//!   until the segmented control is the kit's own on iced: nothing is to
-//!   be changed in the toolkit for it, and nothing else is built on it. A
-//!   test of the toolkit's own control
-//!   (`the_toolkit_keeps_a_labels_paragraph_through_a_change_of_size`)
-//!   fails if a move of the libcosmic pin brings a toolkit that shapes the
-//!   labels again, and says that the work-round can go sooner.
 //!
 //! **The test fonts** are put in place where this module is asked for a
 //! font ([`interface_font`], [`monospace_font`]), and also, for itself,

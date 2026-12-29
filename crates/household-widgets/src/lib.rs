@@ -39,7 +39,7 @@
 //! - [`outlined_list`]: rows in a form field with empty content and an error outline.
 //! - [`scroll_list`]: a scrollable list of boxes, optionally virtualised,
 //!   keeping the reader's place.
-//! - [`segmented_control`]: native single-choice controls in the household style.
+//! - [`segmented_control`]: a choice of a few, all shown, as joined parts in one bar.
 //! - [`tab_strip`]: the user-content tab strip (tabs the user opens and
 //!   closes), distinct from the fixed-section [`tabs`].
 //! - [`busy`]: the busy mark, libcosmic's spinner and indeterminate bar

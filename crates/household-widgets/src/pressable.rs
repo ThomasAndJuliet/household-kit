@@ -180,7 +180,6 @@ pub(crate) enum Standing {
     /// It is one of a few of which one at most is chosen, and is that one or
     /// is not: a radio button to assistive technology, and not a button. What
     /// holds them all says that they are one group
-    #[cfg_attr(not(test), expect(dead_code, reason = "the segmented control, next"))]
     OneOf(bool),
 }
 

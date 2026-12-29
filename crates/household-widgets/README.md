@@ -87,7 +87,7 @@ applications written before `view`. A new view is written with `view`.
 ### Form controls
 
 - `Dropdown::new(labels, selected, on)` opens its list in the window's one menu chain (Menus, below). The caller supplies the choices, the selected index, and the selection message; nothing else in the app has to do with its list. In a view it is a component like any other, named as every part is; in a native view it is made an element, and given a name there (`.element(name)`). Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
-- `segmented_control` uses libcosmic's native single-selection control with the household muted accent and a semibold label on the selected part. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. Hovering a choice shows its reason. Alt+H on the focused bar shows the reasons for its unavailable choices. A form can pass a common segment width to line up multiple controls.
+- `segmented_control` is a choice of a few, all of them shown: joined parts in one bar, of which the chosen one has the household muted accent and a semibold label. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. The bar is one stop of Tab; the arrows, Home and End go along its parts, and Space or Enter chooses the one reached. Hovering a choice shows its reason, and so does reaching it by the arrows, at once on Alt+H. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
 The shared tooltip functions own the 320 px wrap limit, the bubble's padding, bounded
@@ -165,9 +165,9 @@ use the controls' mild alternatives. Pass a prepared `layout::Child` to
 `Field::new`, and attach help or validation beneath it with `.supporting()`.
 Editable controls keep their value and native widget ID in the caller.
 
-Wrap the native `segmented_control::view` in `layout::child` to use it as
+Wrap `segmented_control::view` in `layout::child` to use it as
 a field. The wrapper can give it a narrower width floor at the mild level
-if the bar's native text ellipsis is appropriate at that width. Set the
+if a label cut with an ellipsis is appropriate at that width. Set the
 floor for the form's choices and expected labels.
 
 ```rust,ignore
