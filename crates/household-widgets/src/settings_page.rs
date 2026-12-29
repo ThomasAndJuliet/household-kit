@@ -227,7 +227,8 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
             &self.state.search,
             self.words.search.as_str(),
             move |action| send(Action(Done::Search(action))),
-        );
+        )
+        .id(self.state.search_id.clone());
         let is_on = filter.changed_only.is_some();
         let changed = || sections.iter().flat_map(SettingsSection::changed).collect();
         let turn = Action(Done::ChangedOnly((!is_on).then(changed)));

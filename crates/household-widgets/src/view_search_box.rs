@@ -8,6 +8,7 @@ use crate::ShortTextBox;
 use crate::layout::Level;
 use crate::short_text_box::{self, Action};
 use cosmic::Element;
+use cosmic::widget::Id;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -63,8 +64,16 @@ impl<'a, Message, P> SearchBox<'a, Message, P> {
                 typed,
                 placeholder: placeholder.into(),
                 on_action: Unmeasured(Rc::new(on_action)),
+                id: Unmeasured(None),
             },
         }
+    }
+
+    /// Known to the toolkit's operations by `id`, so that an application can
+    /// put the focus in it (`cosmic::widget::text_input::focus`).
+    pub fn id(mut self, id: Id) -> Self {
+        self.field.id = Unmeasured(Some(id));
+        self
     }
 }
 
@@ -86,6 +95,7 @@ struct Field<'a, Message, P> {
     typed: &'a ShortTextBox<P>,
     placeholder: Cow<'a, str>,
     on_action: Unmeasured<OnAction<'a, Message>>,
+    id: Unmeasured<Option<Id>>,
 }
 
 /// What makes the message for an action.
@@ -98,6 +108,10 @@ impl<'a, Message: Clone + 'static, P: Clone> Leaf<'a, Message> for Field<'a, Mes
             send(action)
         })
         .own_width(measures::SEARCH.pixels());
+        let field = match &self.id.0 {
+            Some(id) => field.id(id.clone()),
+            None => field,
+        };
         // Nothing to clear, no button for it
         if self.typed.is_empty() {
             field.into()

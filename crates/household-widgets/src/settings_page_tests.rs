@@ -15,8 +15,12 @@ use cosmic::iced::advanced::renderer::{self, Headless};
 use cosmic::iced::advanced::widget::operation::Scrollable;
 use cosmic::iced::advanced::widget::{Id, Operation};
 use cosmic::iced::event::Status;
+use cosmic::iced::futures::executor;
 use cosmic::iced::keyboard::{self, key};
-use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+use cosmic::iced::runtime::{
+    self,
+    user_interface::{Cache, UserInterface},
+};
 use cosmic::iced::{Event, Point, Rectangle, Size, Vector, mouse, window};
 use cosmic::{Element, Renderer, Theme, widget};
 use std::time::{Duration, Instant};
@@ -506,6 +510,20 @@ impl Window {
         assert_eq!(self.app.state.search.value(), letters);
     }
 
+    /// Run the task that puts the focus in the search, as an application's
+    /// runtime does.
+    fn focus_search(&mut self) {
+        let task = self.app.state.focus_search::<Message>();
+        let actions = runtime::task::into_stream(task).expect("the task does something");
+        for action in executor::block_on_stream(actions) {
+            let runtime::Action::Widget(mut operation) = action else {
+                panic!("the task does something else: {action:?}");
+            };
+            self.with_ui(|ui, renderer, _, _| ui.operate(renderer, operation.as_mut()));
+        }
+        self.frame();
+    }
+
     /// Whether the item `id` is drawn otherwise than it is with no highlight on
     /// the page, in the room at its left.
     fn highlights(&mut self, id: &str) -> bool {
@@ -774,6 +792,31 @@ fn an_entry_pressed_lets_go_of_the_highlight_and_keeps_the_filter() {
     assert!(window.scrolled() > 0.0);
     assert!(window.down("s3").abs() < 1.0);
     assert_eq!(window.items(), found, "the filter is as it was");
+}
+
+// The application's Ctrl+F: what is typed next goes in the search box, in
+// place of what was there, whatever had the focus and in every stage.
+#[test]
+fn the_focus_is_put_in_the_search() {
+    for room in ROOMS {
+        let mut window = Window::new(App::new(), room);
+        window.focus_search();
+        window.type_in("gate");
+        assert_eq!(window.app.state.search.value(), "gate", "{room:?}");
+        window.focus_search();
+        window.type_in("elm");
+        assert_eq!(window.app.state.search.value(), "elm", "{room:?}");
+        // The focus is let go, the reader goes on, and it is asked for again
+        window.app.state.open_at("d2");
+        window.frame();
+        window.escape();
+        window.type_in("x");
+        assert_eq!(window.app.state.search.value(), "", "{room:?}");
+        window.focus_search();
+        window.type_in("p");
+        assert_eq!(window.app.state.search.value(), "p", "{room:?}");
+        assert_eq!(window.scrolled(), 0.0, "{room:?}");
+    }
 }
 
 // Escape in the box empties it where something is typed, as its clear button

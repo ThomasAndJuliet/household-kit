@@ -5,7 +5,8 @@
 //!
 //! The state is four things: what is typed in the search box, which settings were
 //! changed when only those were asked for, the item a link opened the page at,
-//! and the state of the page's list. Where the reader is and which sections are being
+//! and the state of the page's list. Beside them is the id its search box is
+//! known by, which never changes. Where the reader is and which sections are being
 //! read are the list's to know ([`ListState`]), and are not kept here again.
 //!
 //! The filter ([`Filter`]) is worked out from the first two each time it is
@@ -31,6 +32,8 @@ use super::filter::Filter;
 use crate::ShortTextBox;
 use crate::short_text_box;
 use crate::view::{ListAction, ListState, Name, Reveal, SearchWords};
+use cosmic::iced::Task;
+use cosmic::widget::{Id, text_input};
 use std::sync::Arc;
 
 /// The state of a Settings page. An application keeps one, gives it to
@@ -39,6 +42,7 @@ use std::sync::Arc;
 /// no filter, it is made anew.
 ///
 /// ```
+/// use cosmic::iced::Task;
 /// use household_widgets::settings::{Action, State};
 ///
 /// struct App {
@@ -50,20 +54,26 @@ use std::sync::Arc;
 ///     OpenSettings,
 ///     /// A link, somewhere else in the application, to one setting.
 ///     OpenTheme,
+///     /// Ctrl+F was pressed while the page is shown.
+///     Find,
 /// }
 ///
 /// impl App {
-///     fn update(&mut self, message: Message) {
+///     fn update(&mut self, message: Message) -> Task<Message> {
 ///         match message {
 ///             Message::Settings(action) => self.settings.update(action),
 ///             Message::OpenSettings => self.settings = State::new(),
 ///             Message::OpenTheme => self.settings.open_at("theme"),
+///             Message::Find => return self.settings.focus_search(),
 ///         }
+///         Task::none()
 ///     }
 /// }
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct State {
+    /// What the page's search box is known by.
+    pub(super) search_id: Id,
     /// What is typed in the search box, with its history.
     pub(super) search: ShortTextBox,
     /// While "Show changed only" is on, the settings that were changed when it
@@ -92,10 +102,31 @@ pub(super) enum Done {
     List(ListAction),
 }
 
+impl Default for State {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl State {
     /// A page that opens at its top, with no filter.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            search_id: Id::unique(),
+            search: ShortTextBox::new(),
+            changed_only: None,
+            opened_at: None,
+            list: ListState::new(),
+        }
+    }
+
+    /// Put the focus in the search box, with what is typed there selected, for
+    /// an application's Ctrl+F. The box is a widget of the toolkit's, which is
+    /// given the focus by a task alone, so the application runs this one; the
+    /// page has to be shown.
+    pub fn focus_search<T: Send + 'static>(&self) -> Task<T> {
+        let id = &self.search_id;
+        text_input::focus(id.clone()).chain(text_input::select_all(id.clone()))
     }
 
     /// Take in what the page sent. The page moves in its next layout, so there
