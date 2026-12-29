@@ -169,6 +169,8 @@ mod listed;
 mod navigation;
 #[path = "layout_scroller.rs"]
 mod scroller;
+#[path = "layout_told.rs"]
+pub(crate) mod told;
 #[path = "layout_unseen.rs"]
 mod unseen;
 pub use frame::framed_child;
@@ -723,6 +725,11 @@ struct Note<'a, Message> {
     /// reads it, so the part's box is the same. Where the part is rendered,
     /// what is held for it is wrapped, seen or not (`Child::held`, step 7).
     unseen: Option<bool>,
+    /// What the control in the part is called, where the view said it
+    /// (`view::IntoPart::called`). Planning never reads it. Where the part is
+    /// rendered, what is held for it says it to assistive technology
+    /// (`Child::held`, step 5).
+    called: Option<Rc<str>>,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
     /// read for the mistakes of a view alone (`Child::menu_mistakes`).
@@ -775,6 +782,7 @@ impl<Message> Default for Note<'_, Message> {
             menu: None,
             opens: None,
             unseen: None,
+            called: None,
             opens_already: false,
             asks: false,
             words: crate::view::Words::default(),
@@ -802,6 +810,7 @@ impl<Message> Clone for Note<'_, Message> {
             menu: self.menu.clone(),
             opens: self.opens.clone(),
             unseen: self.unseen,
+            called: self.called.clone(),
             opens_already: self.opens_already,
             asks: self.asks,
             words: self.words,
@@ -1017,6 +1026,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// tip is.
     pub(crate) fn unseen(mut self, unseen: bool) -> Self {
         self.part.note_mut().unseen = Some(unseen);
+        self
+    }
+
+    /// Say what the control in this part is called (`view::IntoPart::called`),
+    /// kept as a tip is.
+    pub(crate) fn called(mut self, words: Rc<str>) -> Self {
+        self.part.note_mut().called = Some(words);
         self
     }
 
@@ -1779,7 +1795,9 @@ trait Commit<'a, Message> {
     ///    decorator is held as the decoration, a native widget, round a
     ///    placing widget of the part's size that holds step 3's thing at
     ///    its corner; any other part is step 3's thing itself.
-    /// 5. A part with a tip (`Child::tooltip`) is a source of the window's
+    /// 5. A part whose control was given a name (`Child::called`) says it to
+    ///    assistive technology: step 4's thing is wrapped (`told::Told`), and
+    ///    is the same in every other way. Then a part with a tip (`Child::tooltip`) is a source of the window's
     ///    one information card: step 4's thing is wrapped as one
     ///    (`crate::hover_card::tip`), the same whether the tip says words
     ///    now or nothing. The source is the part's box, so a leaf's bare
@@ -1998,10 +2016,14 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     .publishing(own)
             }
         };
-        // 5. A tip. The source goes round the whole of what is held for
+        // 5. A name for the control in it, and a tip. The source goes round the whole of what is held for
         // the part, the decoration too, so the pointer anywhere on the
         // part's box is on it; and inside the keeper of step 8, so an item
         // is still matched by its name.
+        let held = match &note.called {
+            Some(words) => held.called(words.clone()),
+            None => held,
+        };
         let held = match &note.tip {
             Some(tip) => held.made_a_source(rendering.faults(), |whole| {
                 crate::hover_card::tip(whole, tip.words(), None)

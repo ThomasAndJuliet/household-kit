@@ -1467,3 +1467,46 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
     );
     println!("the caret found: {}", Face::<Toggle>::caret().is_some());
 }
+
+// Assistive technology is told a box that opens a list and the value it shows,
+// and one that is locked is disabled. A click it asks for is a press, once, on
+// the one it asks it of.
+#[cfg(feature = "a11y")]
+#[test]
+fn assistive_technology_is_told_the_value_and_can_open_the_list() {
+    use iced_accessibility::accesskit::{Action, ActionRequest, HasPopup, NodeId, Role, TreeId};
+    let node = layout::Node::new(Size::new(120.0, control_height()));
+    for opens in [true, false] {
+        let width = FaceWidth::Given(Length::Fill);
+        let mut face = Face::new("Lined".to_owned(), None, width, opens.then_some(1_u8));
+        let mut tree = Tree::empty();
+        let (at, unseen) = (Layout::new(&node), mouse::Cursor::Unavailable);
+        let told = face.a11y_nodes(at, &tree, unseen);
+        let said = told.root()[0].node();
+        assert_eq!(said.role(), Role::ComboBox);
+        assert_eq!(said.value(), Some("Lined"));
+        assert_eq!(said.has_popup(), Some(HasPopup::Listbox));
+        assert_eq!(said.is_disabled(), !opens);
+        assert_eq!(said.supports_action(Action::Click), opens);
+        for (id, is_its_own) in [(face.id.clone(), true), (widget::Id::unique(), false)] {
+            let request = ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: NodeId(0),
+                data: None,
+            };
+            let mut sent = Vec::new();
+            face.update(
+                &mut tree,
+                &Event::A11y(id, request),
+                at,
+                unseen,
+                &crate::test_renderer::renderer(),
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut sent),
+                &Rectangle::INFINITE,
+            );
+            assert_eq!(sent.len(), usize::from(opens && is_its_own));
+        }
+    }
+}

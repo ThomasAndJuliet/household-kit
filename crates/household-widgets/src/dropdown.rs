@@ -403,6 +403,8 @@ fn trigger<'a>(face: Face, id: widget::Id) -> Element<'a, Toggle> {
 /// The closed dropdown: the theme's pick-list paint, as libcosmic draws its
 /// own dropdown's trigger, around a text of the kit's type scale
 pub struct Face<M = Toggle> {
+    /// What assistive technology knows it by
+    id: widget::Id,
     /// The value shown: its words. Their type is the style's, asked when
     /// the face is laid out and drawn
     label: String,
@@ -437,11 +439,27 @@ impl<M> Face<M> {
         on_press: Option<M>,
     ) -> Self {
         Self {
+            // The toolkit keeps an unnamed widget's identity while it stands
+            id: widget::Id::unique(),
             label,
             leading,
             width,
             on_press,
         }
+    }
+
+    /// Whether assistive technology asks for the list in `event`
+    #[cfg(feature = "a11y")]
+    fn is_asked_to_open(&self, event: &Event) -> bool {
+        use iced_accessibility::accesskit::Action;
+        matches!(event, Event::A11y(id, request)
+            if *id == self.id && request.action == Action::Click)
+    }
+
+    /// Without the feature the toolkit sends no such event
+    #[cfg(not(feature = "a11y"))]
+    fn is_asked_to_open(&self, _: &Event) -> bool {
+        false
     }
 
     /// The width the face asks for: its dropdown's choices' as text is set
@@ -554,6 +572,14 @@ impl<M> Face<M> {
 }
 
 impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
+    fn id(&self) -> Option<widget::Id> {
+        Some(self.id.clone())
+    }
+
+    fn set_id(&mut self, id: widget::Id) {
+        self.id = id;
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width(), Length::Shrink)
     }
@@ -589,12 +615,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
         shell: &mut Shell<'_, M>,
         _viewport: &Rectangle,
     ) {
+        let is_pressed = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+        ) && cursor.is_over(layout.bounds());
         if let Some(message) = &self.on_press
-            && matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            )
-            && cursor.is_over(layout.bounds())
+            && (is_pressed || self.is_asked_to_open(event))
         {
             shell.publish(message.clone());
             shell.capture_event();
@@ -686,6 +712,34 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             return;
         }
         renderer.fill_text(self.drawn(label.size()), label.position(), color, *viewport);
+    }
+
+    /// A box that opens a list, and the value it shows. What it is called
+    /// stands beside it, and the view says it (`view::IntoPart::called`)
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        _tree: &Tree,
+        _cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{Action, HasPopup, Node, Rect, Role};
+        let bounds = layout.bounds();
+        let mut node = Node::new(Role::ComboBox);
+        node.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        node.set_value(self.label.clone());
+        node.set_has_popup(HasPopup::Listbox);
+        if self.on_press.is_some() {
+            node.add_action(Action::Click);
+        } else {
+            node.set_disabled();
+        }
+        iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }
 }
 

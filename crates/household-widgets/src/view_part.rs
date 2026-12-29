@@ -877,6 +877,30 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
         part
     }
 
+    /// This part, whose control is called `words` to assistive technology. It is
+    /// for a control with no words of its own, a [`Switch`](super::Switch), a
+    /// [`Dropdown`](super::Dropdown) or a slider, which what stands beside it
+    /// names on the screen. Every control in the part that has no name takes
+    /// this one, and one that has keeps its own. Nothing is shown of it.
+    ///
+    /// The control of a setting's row is called by the setting's title
+    /// already ([`SettingRow`](crate::settings::SettingRow)).
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, Switch, row};
+    ///
+    /// fn bell<'a>(rings: bool) -> Part<'a, bool> {
+    ///     let words = "Ring the bell at high tide";
+    ///     let switch = Switch::new(rings, !rings).called(words);
+    ///     row(Kind::GroupRelated, [Label::new(words).into(), switch])
+    /// }
+    /// ```
+    fn called(self, words: impl Into<Rc<str>>) -> Part<'a, Message> {
+        let mut part = self.into_part();
+        part.child = part.child.called(words.into());
+        part
+    }
+
     /// This part with a menu of its own: the menu of the thing it shows. A
     /// right press on the part opens it at the pointer, the Menu key and
     /// Shift+F10 at the control in the part that has the focus, and the press

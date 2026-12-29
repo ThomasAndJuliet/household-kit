@@ -73,6 +73,7 @@ use crate::view::{
 use cosmic::widget::icon;
 use cosmic::{Element, widget};
 use std::borrow::Cow;
+use std::rc::Rc;
 
 #[path = "settings_filter.rs"]
 mod filter;
@@ -212,6 +213,9 @@ impl Place {
 /// stage 4 the line scrolls as one. While the setting follows the shared value
 /// the button is unseen and keeps its room, so a turn of the chain moves
 /// nothing: not a line of the label, not the stage.
+///
+/// **Its control is called by its title** to assistive technology, where it has
+/// no name of its own ([`IntoPart::called`]).
 ///
 /// **It has one menu**, where it was told [`menu`](Self::menu),
 /// [`changed`](Self::changed) or [`shared`](Self::shared): the application's
@@ -483,6 +487,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// the row against its drawing in a panel.
     pub(crate) fn in_place(self, place: Place) -> Part<'a, Message> {
         let kind = place.kind();
+        let title: Rc<str> = Rc::from(&*self.title);
         // The label says how it shares width itself, as every text that
         // wraps does (`Width::wrapping_text`): the row adds no word.
         let label = Self::label(
@@ -513,7 +518,10 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         };
         // The preview keeps its own width, whatever part it is: a text
         // that wraps would else be widened and squeezed with the label.
-        let (control, preview) = (self.control, self.preview.map(IntoPart::fixed));
+        let preview = self.preview.map(IntoPart::fixed);
+        // Assistive technology is told of the control what names it on the
+        // screen: the label beside it.
+        let control = self.control.called(title);
         let whole = || control.clone().named("control");
         // What may stand beside the label, the line that needs more room first:
         // the control, and with it the chain and its button (the type's

@@ -164,8 +164,8 @@ pub(super) fn part_boxes<'a, M: 'a>(
 }
 
 /// The named boxes of `part`, alone in a room `width` by `height`.
-pub(crate) fn boxes_in(
-    part: &Part<'static, ()>,
+pub(crate) fn boxes_in<M: 'static>(
+    part: &Part<'static, M>,
     width: f32,
     height: f32,
 ) -> Vec<(String, Rectangle)> {
@@ -179,6 +179,25 @@ pub(crate) fn boxes_in(
 
 fn boxes(part: &Part<'static, ()>, width: f32) -> Vec<(String, Rectangle)> {
     boxes_in(part, width, 2000.0)
+}
+
+/// What assistive technology is told of `part`, alone in a room.
+#[cfg(feature = "a11y")]
+pub(crate) fn told<M: Clone + 'static>(
+    part: &Part<'static, M>,
+    room: Size,
+) -> Vec<iced_accessibility::accesskit::Node> {
+    use cosmic::iced::advanced::{Layout, layout, mouse, widget::Tree};
+    let mut view: Element<'static, M> = stages(Vec::<Part<'static, M>>::new(), part.clone()).into();
+    let mut tree = Tree::new(&view);
+    tree.diff(&mut view);
+    let limits = layout::Limits::new(Size::ZERO, room);
+    let _window = crate::window::Context::default().enter();
+    let node = view.as_widget_mut().layout(&mut tree, &renderer(), &limits);
+    let told = (view.as_widget()).a11y_nodes(Layout::new(&node), &tree, mouse::Cursor::Unavailable);
+    (told.root().iter().chain(told.children()))
+        .map(|node| node.node().clone())
+        .collect()
 }
 
 /// The box called `name`.

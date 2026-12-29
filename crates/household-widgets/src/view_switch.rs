@@ -14,7 +14,9 @@ use cosmic::Element;
 /// **It is its track and nothing else**: a toggle high and twice as wide
 /// (52 by 26 at an interface size of 14), fixed, so it is never squeezed
 /// and never widened. It has no label of its own. What names it stands
-/// beside it in the view: in a setting's row, the row's label.
+/// beside it in the view: in a setting's row, the row's label, which the row
+/// tells assistive technology too. Elsewhere the view says it
+/// ([`IntoPart::called`](super::IntoPart::called)).
 ///
 /// **It does not turn itself.** A press sends the message it was given,
 /// the application takes it, and the next view says `on` with the other
