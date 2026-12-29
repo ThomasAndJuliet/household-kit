@@ -22,9 +22,10 @@
 //! the five frames the specification draws of it, and the setting row
 //! with the six that draw it as it is at rest, in a card and in a panel,
 //! the four that draw it with a preview, and those that draw it changed,
-//! highlighted and searched (`State`). The specification also draws the row
-//! unlinked; no test compares that, since the kit's row has none of the parts
-//! it adds (a second control and a chain).
+//! highlighted, searched and set for this application only (`State`).
+//!
+//! The specification draws the page with no setting that several applications
+//! share. [`linked`] is the page with some, for what is not compared with it.
 
 use super::part_tests::{block, named};
 use super::*;
@@ -40,6 +41,8 @@ enum Message {
     /// A switch that is pressed asks for its setting, by the setting's number
     /// on the page, to be on or off.
     Set(usize, bool),
+    /// The setting of this number takes the shared value from now, or does not.
+    Follows(usize, bool),
     /// What is done on the page itself.
     Settings(Action),
 }
@@ -118,6 +121,9 @@ struct App {
     /// The page's title, as drawn.
     title: String,
     sections: Vec<Section>,
+    /// The settings that have a shared value, by their numbers, and whether each
+    /// follows it. The drawn page has none.
+    links: Vec<(usize, bool)>,
 }
 
 /// The rooms the specification draws the page's five stages in.
@@ -219,6 +225,7 @@ impl App {
             },
             title: words("settings-view/title"),
             sections,
+            links: Vec::new(),
         }
     }
 
@@ -288,8 +295,16 @@ impl App {
     /// A setting's row, to be put in a card.
     fn row<'a>(&self, setting: &'a Setting) -> SettingRow<'a, Message> {
         let row = SettingRow::new(setting.title.as_str(), setting.control.part(setting.id));
-        match &setting.description {
+        let row = match &setting.description {
             Some(description) => row.description(description.as_str()),
+            None => row,
+        };
+        match self.links.iter().find(|(id, _)| *id == setting.id) {
+            Some((id, follows)) => row.shared(
+                *follows,
+                Message::Follows(*id, !follows),
+                &crate::settings::shared_tests::shared_words(),
+            ),
             None => row,
         }
     }
@@ -302,6 +317,42 @@ fn settings_page() -> spec::Page {
 
 fn app() -> App {
     App::drawn(&settings_page())
+}
+
+/// The page with settings that several applications share: in its first card one
+/// that follows the shared value and one of this application's own, and in its
+/// last card one row alone.
+fn linked() -> App {
+    let mut app = app();
+    let id = |section: Option<&Section>, row: usize| -> usize {
+        let section = section.expect("the section is drawn");
+        assert!(section.rows.len() > row + 1, "a row of it has no link");
+        section.rows[row].id
+    };
+    let (first, last) = (app.sections.first(), app.sections.last());
+    app.links = vec![
+        (id(first, 0), true),
+        (id(first, 1), false),
+        (id(last, 0), true),
+    ];
+    app
+}
+
+// Turning every link of the page moves nothing on it, in any of its stages.
+#[test]
+fn a_turn_of_the_pages_links_moves_nothing() {
+    let (before, mut after) = (linked(), linked());
+    for (_, follows) in &mut after.links {
+        *follows = !*follows;
+    }
+    for room in ROOMS {
+        let shown = |app: &App| {
+            let view = app.settings();
+            let shown = view.shown(&renderer(), room);
+            (shown.stage(), shown.boxes())
+        };
+        assert_eq!(shown(&before), shown(&after), "{room:?}");
+    }
 }
 
 // The example's words are the drawn ones: each section's heading, and
@@ -539,25 +590,26 @@ fn columns_of_cards_at_the_card_measure_are_centred_in_what_is_left() {
 #[test]
 fn the_settings_page_has_no_problems() {
     let renderer = renderer();
-    let app = app();
-    for room in [
-        Size::new(1600.0, 900.0),
-        Size::new(1100.0, 860.0),
-        Size::new(700.0, 800.0),
-        Size::new(700.0, 240.0),
-        Size::new(400.0, 180.0),
-        // The least window, in which the last stage is exactly as wide
-        // as it can be made. Its scroller scrolls down, so its width is
-        // its content's and no floor of its own.
-        Size::new(360.0, 180.0),
-    ] {
-        let found: Vec<_> = app
-            .settings()
-            .problems(&renderer, room)
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        assert!(found.is_empty(), "in {room:?}: {found:#?}");
+    for app in [app(), linked()] {
+        for room in [
+            Size::new(1600.0, 900.0),
+            Size::new(1100.0, 860.0),
+            Size::new(700.0, 800.0),
+            Size::new(700.0, 240.0),
+            Size::new(400.0, 180.0),
+            // The least window, in which the last stage is exactly as wide
+            // as it can be made. Its scroller scrolls down, so its width is
+            // its content's and no floor of its own.
+            Size::new(360.0, 180.0),
+        ] {
+            let found: Vec<_> = app
+                .settings()
+                .problems(&renderer, room)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            assert!(found.is_empty(), "in {room:?}: {found:#?}");
+        }
     }
 }
 
@@ -819,6 +871,63 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
     let shown = view.shown(&renderer(), frame.room);
     let stand_in = ["setting-row/control".to_owned()];
     report(frame, &stand_in, &spec::compare(&shown, frame));
+}
+
+/// The row of a setting that is this application's own against the frame that
+/// draws its `stage` (from 1): "Use shared", the control and the chain. Its
+/// stages are drawn as the kit has them but for two departures, on purpose:
+///
+/// 1. Under the label the control is first, and "Use shared" last, where the
+///    drawing has it first: the control stands where the label begins, whether
+///    the button is seen or not.
+/// 2. The line that scrolls in the last stage has no name, where the drawing
+///    calls it `strip`: the three parts have one path in every stage.
+fn the_shared_row_against_its_frame(stage: usize) {
+    const ROOMS: [Size; 3] = [
+        Size::new(520.0, 76.0),
+        Size::new(340.0, 98.0),
+        Size::new(240.0, 116.0),
+    ];
+    let page = settings_page();
+    let number = stage.to_string();
+    let with = [
+        ("Stage", &*number),
+        ("Place", "Card"),
+        ("State", "Unlinked"),
+    ];
+    let frame = page.frame(Some("setting-row"), ROOMS[stage - 1], &with);
+    let mut frame = frame.expect("the row's frame").clone();
+    // The second departure
+    frame.parts.retain(|part| part.path != "setting-row/strip");
+    for part in &mut frame.parts {
+        part.path = part.path.replace("/strip/", "/");
+    }
+    // The first
+    if stage > 1 {
+        let mut left = Kind::SettingRow.inset().left;
+        for name in ["control", "chain", "use-shared"] {
+            let path = format!("setting-row/{name}");
+            let part = frame.parts.iter_mut().find(|part| part.path == path);
+            let part = part.expect("it is drawn");
+            part.bounds.x = left;
+            left += part.bounds.width + Kind::GroupSeparate.gap();
+        }
+    }
+    let control = frame.part("setting-row/control").expect("it is drawn");
+    let size = control.bounds.size();
+    let label = label(&frame, "setting-row/label");
+    let row = SettingRow::new(label.title, block(size.width, size.height))
+        .description(label.description.expect("it is drawn"))
+        .shared(
+            false,
+            Message::Follows(0, true),
+            &crate::settings::shared_tests::shared_words(),
+        );
+    let row = row.in_place(crate::settings::Place::Card);
+    let view: View<'_, Message> = stages(Vec::<Part<'_, Message>>::new(), row.named("setting-row"));
+    let shown = view.shown(&renderer(), frame.room);
+    let stand_in = ["setting-row/control".to_owned()];
+    report(&frame, &stand_in, &spec::compare(&shown, &frame));
 }
 
 /// The row a link went to, or a search found, against the frame that draws
@@ -1093,6 +1202,13 @@ fn a_searched_settings_row_is_as_its_two_stages_are_drawn() {
 }
 
 #[test]
+fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_two_departures() {
+    for stage in [1, 2, 3] {
+        the_shared_row_against_its_frame(stage);
+    }
+}
+
+#[test]
 fn the_setting_row_in_a_panel_is_as_its_first_stage_is_drawn() {
     the_row_against_its_frame(1, "Panel");
 }
@@ -1170,6 +1286,10 @@ fn render_the_settings_example() {
             room,
         );
     }
+    let app = linked();
+    let room = ROOMS[1];
+    let name = format!("settings-linked-{}x{}", room.width, room.height);
+    shoot(dir, &name, &mut || app.settings().into(), room);
     let rows = || -> Element<'_, Message> {
         let control = |id| Switch::new(id == 1, Message::Set(id, id != 1));
         let section: Part<'_, Message> = SettingsSection::new("rows", "Setting rows")
