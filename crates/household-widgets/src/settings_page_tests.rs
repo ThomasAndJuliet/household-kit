@@ -1162,10 +1162,38 @@ fn a_link_to_a_setting_that_is_not_there_moves_nothing() {
     }
 }
 
+// Where the page scrolls whole its switch scrolls with it, and stays under the
+// pointer that turns it: the page is not moved while the cards begin in sight or
+// below it. From further down it goes back to where they begin, and no further.
+#[test]
+fn show_changed_only_moves_the_page_no_more_than_it_must() {
+    let mut app = App::new();
+    app.on = every_item();
+    let mut window = Window::new(app, ROOMS[4]);
+    let switch = "settings-view/search/changed";
+    let cards = "settings-view/settings/cards";
+    let above = window.seen(switch).y - 4.0;
+    assert!(above > 0.0);
+    window.wheel(above);
+    assert_eq!(window.scrolled(), above);
+    for is_on in [true, false] {
+        let before = window.seen(switch);
+        window.changed_only();
+        assert_eq!(window.app.state.changed_only.is_some(), is_on);
+        assert_eq!(window.seen(switch), before);
+    }
+    window.wheel(1000.0);
+    assert!(window.seen(cards).y < 0.0);
+    let turned = Action(Done::ChangedOnly(Some(Default::default())));
+    window.app.state.update(turned);
+    window.frame();
+    assert_eq!(window.seen(cards).y, 0.0);
+}
+
 // Results are read from the first, and nothing in them is highlighted; to let
 // the filter go leaves the reader where they are.
 #[test]
-fn a_filter_goes_to_the_top_and_lets_go_of_the_highlight() {
+fn a_filter_goes_to_the_first_result_and_lets_go_of_the_highlight() {
     for room in ROOMS {
         for by_search in [true, false] {
             let mut app = App::new();
@@ -1186,7 +1214,13 @@ fn a_filter_goes_to_the_top_and_lets_go_of_the_highlight() {
                     .update(Action(Done::ChangedOnly(Some(Default::default()))));
             }
             window.frame();
-            assert_eq!(window.scrolled(), 0.0, "{room:?}");
+            let is_whole = window.stage() == Some(4);
+            let top = if is_whole && !by_search {
+                named(&window.boxes(), "settings-view/settings/cards").y
+            } else {
+                0.0
+            };
+            assert_eq!(window.scrolled(), top, "{room:?}");
             assert_eq!(window.app.state.opened_at, None);
             // The reader goes on to a row, and lets the filter go.
             window.wheel(150.0);

@@ -18,9 +18,11 @@
 //! the first. The page knows which settings are changed while it makes its view,
 //! so the message of the switch brings them.
 //!
-//! **Where the reader is taken.** Results are read from the first, so a filter
-//! that is taken up, or whose words change, takes the reader to the top of the
-//! page. A filter that is let go leaves the reader where they are. A link lets
+//! **Where the reader is taken.** Results are read from the first. A search whose
+//! words change takes the reader to the top of the page, as the box that is typed
+//! in has to be seen. "Show changed only" goes to where the cards begin, and
+//! nowhere while that is in sight or below it: so where the page scrolls whole,
+//! its switch stays under the pointer. A filter that is let go leaves the reader where they are. A link lets
 //! go of the filter, as it may go to what the filter hides; an entry of the
 //! navigation keeps it, as its section has something to show.
 //!
@@ -138,13 +140,15 @@ impl State {
                 self.search.perform(action);
                 let words = self.filter().words;
                 if words != before && !words.is_empty() {
-                    self.read_results();
+                    self.opened_at = None;
+                    self.list.to_top();
                 }
             }
             Done::ChangedOnly(changed) => {
                 self.changed_only = changed;
                 if self.changed_only.is_some() {
-                    self.read_results();
+                    self.opened_at = None;
+                    self.list.to_start();
                 }
             }
             Done::ReadSection(id) => self.read_section(id),
@@ -184,12 +188,6 @@ impl State {
     fn read_section(&mut self, id: Name) {
         self.opened_at = None;
         self.list.reveal_group(id);
-    }
-
-    /// The reader is given other results: they are read from the first.
-    fn read_results(&mut self) {
-        self.opened_at = None;
-        self.list.to_top();
     }
 
     /// Every item is shown again. The search is emptied as its clear button

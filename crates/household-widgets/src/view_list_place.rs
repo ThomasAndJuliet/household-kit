@@ -168,6 +168,9 @@ impl Default for Place {
 pub(crate) enum Jump {
     /// To the very top, what is above the list included.
     Top,
+    /// To where the list begins, from anywhere below that; from above it
+    /// nowhere.
+    Start,
     /// To the group of this id, brought to the top of the view.
     Group(Name),
     /// To the item of this key.
@@ -242,7 +245,7 @@ impl Reader {
         let top = self.top_of_place().clamp(0.0, most);
         // What is not in the list, or is hidden in it, cannot be brought into
         // view, and the jump is over.
-        let target = self.jump.take().and_then(|jump| self.target_of(jump));
+        let target = (self.jump.take()).and_then(|jump| self.target_of(jump, top));
         let Some((reach, place, reveal)) = target else {
             return top;
         };
@@ -262,10 +265,15 @@ impl Reader {
     }
 
     /// Where that to which `jump` goes stands, the place of a view that begins
-    /// at its top, and how it is brought into view. None where it is not shown.
-    fn target_of(&self, jump: Jump) -> Option<(Range<f32>, Place, Reveal)> {
+    /// at its top, and how it is brought into view, for a reader whose view
+    /// begins at `top`. None where it is not shown, or there is nowhere to go.
+    fn target_of(&self, jump: Jump, top: f32) -> Option<(Range<f32>, Place, Reveal)> {
         match jump {
             Jump::Top => Some((0.0..0.0, Place::Head(0.0), Reveal::Start)),
+            Jump::Start => {
+                let start = self.boxes.start().filter(|start| *start < top)?;
+                Some((start..start, self.boxes.place_at(start), Reveal::Start))
+            }
             Jump::Item(key, reveal) => {
                 let reach = self.boxes.of(&key)?.reach.clone();
                 let place = Place::At {

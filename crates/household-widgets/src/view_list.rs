@@ -159,6 +159,14 @@ impl ListState {
         self.go_to(Jump::Top);
     }
 
+    /// Bring the beginning of the list into view, in its next layout, moving
+    /// only where the view begins below it. So in a page that scrolls whole
+    /// ([`List::in_a_page`]) nothing moves while what is above the list is in
+    /// view, such as the control that asked for this.
+    pub fn to_start(&mut self) {
+        self.go_to(Jump::Start);
+    }
+
     fn go_to(&mut self, jump: Jump) {
         self.reader.borrow_mut().go_to(jump);
     }

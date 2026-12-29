@@ -216,6 +216,26 @@ fn a_reader_above_the_list_stays_there() {
     assert_eq!(lay(&mut reader, 300.0), 0.0);
 }
 
+// To where the list begins the reader goes from below it, and from above it
+// nowhere: also where the first items are hidden, or there is nothing to go to.
+#[test]
+fn a_jump_to_the_start_goes_only_up() {
+    let mut reader = Reader::default();
+    let mut lay = |moved: f32, shown: &[&'static str]| {
+        let boxes = Rc::new(boxes_under(200.0, shown, 100.0));
+        reader.laid_out(names(&TREES), boxes.clone(), 100.0, 10_000.0);
+        reader.moved_to(moved);
+        reader.go_to(Jump::Start);
+        reader.laid_out(names(&TREES), boxes, 100.0, 10_000.0)
+    };
+    for shown in [&TREES[..], &TREES[2..]] {
+        for (moved, to) in [(0.0, 0.0), (60.0, 60.0), (200.0, 200.0), (450.0, 200.0)] {
+            assert_eq!(lay(moved, shown), to, "{moved}");
+        }
+    }
+    assert_eq!(lay(60.0, &[]), 60.0);
+}
+
 // Gone to what is at the very top, the reader stays at the very top when
 // something comes above it.
 #[test]
