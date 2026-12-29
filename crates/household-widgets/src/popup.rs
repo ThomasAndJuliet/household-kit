@@ -32,7 +32,7 @@ use cosmic::{Element, Renderer, Theme, widget};
 #[path = "popup_anchor.rs"]
 mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
-pub(crate) use anchor::{Answer, Ident, retained_source, source};
+pub(crate) use anchor::{Answer, Ident, Told, retained_source, source};
 
 #[path = "popup_focus.rs"]
 mod focus;
@@ -600,6 +600,13 @@ impl State {
     fn hold(&mut self, count: usize) {
         self.panels.resize_with(count, PanelState::default);
     }
+    /// The control that asked for the chain that hangs from `source`, as the
+    /// window has it now: its widget may have been made anew since.
+    fn asked(&self, source: Option<&Id>, anchors: &Anchors) -> Option<Id> {
+        let asked = self.control.as_ref()?;
+        let now = source.and_then(|source| anchors.control_of(source, asked));
+        Some(now.map_or_else(|| asked.clone(), |control| control.id))
+    }
     /// What has the focus once a key has closed the chain that hangs from
     /// `source`: the control that asked for it, or the source, where that is in
     /// view and among what can have the focus (`shown`), and otherwise whatever
@@ -860,7 +867,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let anchors = self.anchors.clone();
         // The open menus' sources, and the control that asked for the chain
         let mut opened: Vec<Id> = self.open.sources().cloned().collect();
-        opened.extend(state.control.clone().filter(|_| self.open.is_some()));
+        if self.open.is_some() {
+            opened.extend(state.asked(opened.first(), &anchors));
+        }
         opened.extend_from_slice(&self.open_sources);
         let content = &mut self.content;
         // The menu owns the keyboard's focus while it is open, and gives it
@@ -870,8 +879,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             // What opened a chain that has just closed still counts as open
             // here, and so can have the focus though the menu's own row has
             // disabled it
-            let closed = focus.closed().into_iter().chain(&state.control);
-            anchors.begin(opened.iter().chain(closed).cloned());
+            let closed = focus.closed();
+            let asked = state.asked(closed, &anchors);
+            anchors.begin(opened.iter().chain(closed).cloned().chain(asked));
             let target = |shown: &FocusProbe| match &focus {
                 FocusMove::Take => {
                     state.return_focus.clone_from(&shown.focused);
@@ -1055,9 +1065,9 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     }
     /// The chain over the last layer, its panels met
     fn stand(self) -> overlay::Element<'b, Message, Theme, Renderer> {
+        let asked = self.state.asked(self.open.sources().next(), self.anchors);
         let sources = self.open.sources().chain(self.open_sources);
-        self.anchors
-            .set_open(sources.chain(&self.state.control).cloned());
+        self.anchors.set_open(sources.cloned().chain(asked));
         let levels = self
             .open
             .panels_mut()

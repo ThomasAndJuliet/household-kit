@@ -389,3 +389,54 @@ fn a_text_field_in_a_panel_over_a_pop_up_goes_on_across_a_rebuild() {
     }
     assert_eq!(words, "oak");
 }
+
+/// A host that no window is bound to tells the button of a trigger too
+/// whether the menu that hangs from it is open
+#[test]
+fn a_host_without_a_window_tells_a_trigger_that_its_menu_is_open() {
+    use crate::button::ButtonLook;
+    use crate::pressable::State;
+    use std::{cell::Cell, rc::Rc, time::Instant};
+    let mut renderer = renderer();
+    let anchors = Anchors::default();
+    let mut cache = user_interface::Cache::new();
+    for open in [true, false, true] {
+        let shown = Rc::new(Cell::new(None));
+        let seen = shown.clone();
+        let words = native::space().width(40).height(20).into();
+        let button = crate::pressable::Pressable::new(words, move |state, theme: &Theme| {
+            seen.set(Some(state));
+            crate::button::paint(ButtonLook::Plain, false, None, state, theme)
+        });
+        let button = Element::new(button.on_press_maybe(Some(Message::Expand)));
+        let content = child(|_| native::space().width(80).height(40).into());
+        let panels = open.then(|| {
+            Panel::new(
+                Attachment::below(Rectangle::default()),
+                vec![Stage::new(Level::Preferred, content)],
+            )
+            .source("source")
+        });
+        let host = host(anchors.trigger("source", button)).anchors(anchors.clone());
+        let host = host.chain(panels.into_iter().collect());
+        let mut ui = UserInterface::build(host, WINDOW, cache, &mut renderer);
+        ui.update(
+            &[Event::Window(cosmic::iced::window::Event::RedrawRequested(
+                Instant::now(),
+            ))],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut Vec::new(),
+        );
+        ui.draw(
+            &mut renderer,
+            &Theme::default(),
+            &renderer::Style::default(),
+            mouse::Cursor::Unavailable,
+        );
+        let state = if open { State::Pressed } else { State::Rest };
+        assert_eq!(shown.get(), Some(state));
+        cache = ui.into_cache();
+    }
+}

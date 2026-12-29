@@ -19,7 +19,8 @@
 //! [`Paint`]. The state is worked out from what is so now (whether it has a
 //! message, where the pointer is, whether a press stands on it) and is
 //! nowhere set. A press by a key has no pressed look: it is over as the key
-//! goes down.
+//! goes down. A button that opens a menu is drawn pressed while the menu is
+//! open, which the window tells it ([`MenuOpen`]).
 //!
 //! Without a message it is **disabled**: it is drawn so, and nothing acts on
 //! it.
@@ -319,12 +320,15 @@ impl<'a, M> Pressable<'a, M> {
         }
     }
 
-    /// The state it is drawn in, where `own` is the one it is in
-    fn drawn_in(&self, own: State) -> State {
-        match &self.shown_as {
-            Some(shown) if own != State::Disabled => shown().unwrap_or(own),
-            _ => own,
+    /// The state it is drawn in, where `own` is the one it is in and `menu`
+    /// says whether its menu is open
+    fn drawn_in(&self, own: State, menu: &MenuOpen) -> State {
+        if own == State::Disabled {
+            return own;
         }
+        let shown = self.shown_as.as_ref().and_then(|shown| shown());
+        let open = (menu.0 == Some(true)).then_some(State::Pressed);
+        shown.or(open).unwrap_or(own)
     }
 }
 
@@ -339,17 +343,33 @@ struct Kept {
 
 /// Whether the menu a button opens is open, or `None` where it opens none. What
 /// makes a button an opener tells it, as the window is traversed: each button
-/// hands this to every operation ([`Operation::custom`])
+/// hands this to every operation ([`Operation::custom`]).
+///
+/// It is kept here, and not asked of the window's registry of what is open,
+/// since the button cannot ask there for itself. A control that asks for the
+/// nearest menu is in the registry by another identity than its button's
+/// ([`crate::popup::Ident`]); the registry does not say that a button whose
+/// menu is closed opens one; and assistive technology's nodes are asked for
+/// where no window is at hand
 #[derive(Default)]
 pub(crate) struct MenuOpen(pub(crate) Option<bool>);
 
-/// Whether the button in `tree`, the tree of an element that holds one
-/// button, shows the keyboard's outline
-pub(crate) fn outlined(tree: &Tree) -> bool {
+/// What is kept of the button in `tree`, the tree of an element that holds one
+fn kept(tree: &Tree) -> Option<&Kept> {
     if tree.tag == tree::Tag::of::<Kept>() {
-        return tree.state.downcast_ref::<Kept>().press.outlined();
+        return Some(tree.state.downcast_ref::<Kept>());
     }
-    tree.children.iter().any(outlined)
+    tree.children.iter().find_map(kept)
+}
+
+/// Whether the button in `tree` shows the keyboard's outline
+pub(crate) fn outlined(tree: &Tree) -> bool {
+    kept(tree).is_some_and(|kept| kept.press.outlined())
+}
+
+/// Whether the menu that the button in `tree` opens is open
+pub(crate) fn menu_is_open(tree: &Tree) -> bool {
+    kept(tree).is_some_and(|kept| kept.menu.0 == Some(true))
 }
 
 /// The content's place in the button's `layout`
@@ -517,9 +537,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let Some(visible) = viewport.intersection(&bounds) else {
             return;
         };
-        let press = &tree.state.downcast_ref::<Kept>().press;
+        let Kept { press, menu, .. } = tree.state.downcast_ref::<Kept>();
         let own = self.state_now(press, cursor.is_over(bounds));
-        let paint = (self.look)(self.drawn_in(own), theme);
+        let paint = (self.look)(self.drawn_in(own, menu), theme);
         let radius = paint.corners.into();
         for colour in [paint.background, paint.overlay].into_iter().flatten() {
             renderer.fill_quad(

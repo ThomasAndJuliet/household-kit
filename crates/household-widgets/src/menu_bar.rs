@@ -13,7 +13,7 @@
 //! - a press on a title opens its menu, and a press on the open menu's title
 //!   closes it;
 //! - while one of its menus is open, the pointer moving onto another title
-//!   opens that one instead;
+//!   opens that one instead (the bar asks the window what is open);
 //! - Left and Right move to the neighbouring menus, wrapping at the ends
 //!   (the app gives each menu's root panel [`MenuBar::lateral`]);
 //! - Escape closes the innermost open menu, and the title has the focus once
@@ -33,6 +33,7 @@ use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Padding, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
+use std::rc::Rc;
 
 /// The space beside a title's words
 const TITLE_SIDES: f32 = SPACE_XS;
@@ -41,28 +42,20 @@ const TITLE_SIDES: f32 = SPACE_XS;
 pub struct MenuBar<R> {
     namespace: String,
     menus: Vec<(String, R)>,
-    open: Option<R>,
 }
 
 impl<R: Clone + PartialEq + 'static> MenuBar<R> {
     /// `menus` are the titles and the roots of the window's chain they
     /// open. A title is in the `Interface` style of the type scale
     /// ([`TextStyle`]), as a menu's rows are. Ids are made under
-    /// `namespace`, which tells apart two bars of one window.
+    /// `namespace`, which tells apart two bars of one window. Each menu's root
+    /// panel hangs from its title ([`Self::title_id`]), and by that the window
+    /// knows that the title's menu is open.
     pub fn new(namespace: impl Into<String>, menus: Vec<(String, R)>) -> Self {
         Self {
             namespace: namespace.into(),
             menus,
-            open: None,
         }
-    }
-
-    /// The root open in the window now, if any: its title is drawn open,
-    /// and the pointer reaching another title while one of this bar's menus
-    /// is open opens that title's menu.
-    pub fn open(mut self, open: Option<R>) -> Self {
-        self.open = open;
-        self
     }
 
     /// The id of the title of menu `index`: its menu's root panel anchors at it.
@@ -96,24 +89,17 @@ impl<R: Clone + PartialEq + 'static> MenuBar<R> {
 
     /// The bar's titles in a row, the form where there is room
     pub fn titles<'a, M: 'a>(&self) -> Child<'a, M> {
-        let roots: Vec<R> = self.menus.iter().map(|(_, root)| root.clone()).collect();
-        let switching = self.open.as_ref().is_some_and(|open| roots.contains(open));
+        let ids = (0..self.menus.len()).map(|index| Self::title_id(&self.namespace, index));
+        let bar: Rc<[Id]> = ids.collect();
         let children = self
             .menus
             .iter()
             .enumerate()
             .map(|(index, (label, root))| {
                 let id = Self::title_id(&self.namespace, index);
-                let open = self.open.as_ref() == Some(root);
-                let (label, root) = (label.clone(), root.clone());
+                let (label, root, bar) = (label.clone(), root.clone(), bar.clone());
                 engine::child(move |_| {
-                    let title = title(
-                        id.clone(),
-                        root.clone(),
-                        label.clone(),
-                        open,
-                        switching && !open,
-                    );
+                    let title = title(id.clone(), root.clone(), label.clone(), bar.clone());
                     // F10 opens the first menu
                     if index == 0 {
                         crate::window::first_menu(root.clone(), title)
@@ -146,17 +132,15 @@ impl<R: Clone + PartialEq + 'static> MenuBar<R> {
 }
 
 /// One title: a button a control high that opens its root's menu.
-/// `switch`: another of the bar's menus is open, and the pointer reaching this
-/// title opens this one instead
+/// `bar` is the ids of all the bar's titles
 fn title<'a, M: 'a, R: Clone + PartialEq + 'static>(
     id: Id,
     root: R,
     label: String,
-    open: bool,
-    switch: bool,
+    bar: Rc<[Id]>,
 ) -> Element<'a, M> {
     let words = TextStyle::Interface.text(label.clone()).into();
-    let button = Pressable::new(words, move |state, theme| title_paint(open, state, theme))
+    let button = Pressable::new(words, title_paint)
         .id(id.clone())
         .padding(Padding::from([0.0, TITLE_SIDES]))
         .height(Length::Fixed(control_height()))
@@ -166,17 +150,18 @@ fn title<'a, M: 'a, R: Clone + PartialEq + 'static>(
             ..Said::default()
         });
     Element::new(Title {
+        id: id.clone(),
         root: root.clone(),
-        switch,
+        bar,
         content: crate::window::trigger(id, root, Element::new(button)),
     })
 }
 
-/// A title has the hover wash under the pointer and while its menu is `open`.
-/// Its words are drawn as the header draws its controls' icons: in the accent,
-/// faded while the window is behind others
-fn title_paint(open: bool, state: State, theme: &Theme) -> Paint {
-    let washed = open || matches!(state, State::Hovered | State::Pressed);
+/// A title has the hover wash under the pointer and while it is pressed, as it
+/// is drawn while its menu is open. Its words are drawn as the header draws
+/// its controls' icons: in the accent, faded while the window is behind others
+fn title_paint(state: State, theme: &Theme) -> Paint {
+    let washed = matches!(state, State::Hovered | State::Pressed);
     Paint {
         background: washed.then(|| theme.cosmic().icon_button.hover.into()),
         overlay: None,
@@ -190,9 +175,10 @@ fn title_paint(open: bool, state: State, theme: &Theme) -> Paint {
 /// While another of its bar's menus is open, the pointer moving on to a title
 /// opens its own menu in that one's place
 struct Title<'a, M, R> {
+    id: Id,
     root: R,
-    /// Another of the bar's menus is open now
-    switch: bool,
+    /// The ids of all the bar's titles
+    bar: Rc<[Id]>,
     content: Element<'a, M>,
 }
 
@@ -209,9 +195,10 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Title<'_, M, R> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        if self.switch
-            && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
+        if matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. }))
             && cursor.is_over(layout.bounds())
+            && self.bar.iter().any(crate::window::is_open)
+            && !crate::window::is_open(&self.id)
         {
             crate::window::queue_open(self.root.clone(), Entry::Pointer);
         }

@@ -67,11 +67,17 @@ enum Message {
 
 type Ev = UiEvent<Opener, Message>;
 
-/// The menu of every control
+/// The menu of every control: two rows, one that cannot be chosen, and a
+/// submenu
 fn menu() -> Menu<Message> {
+    let mut willow = MenuItem::new("Willow", Message::Chose("Willow"));
+    willow.disabled_reason = Some("Not now".into());
+    let more = Menu::new().item(MenuItem::new("Oak", Message::Chose("Oak")));
     Menu::new()
         .item(MenuItem::new("Pine", Message::Chose("Pine")))
         .item(MenuItem::new("Elm", Message::Chose("Elm")))
+        .item(willow)
+        .folder("Others", more)
 }
 
 const TABS: u64 = 8;
@@ -118,8 +124,30 @@ fn panels(window: &WindowUi<Opener>) -> Vec<Panel<'_, Ev>> {
     request.menu_panels(menu().map(UiEvent::Application), "menu", source, below)
 }
 
+/// The button that opens the declared menu: after some words where there is
+/// room for them, and alone where there is not
+fn more_line(disabled: bool) -> Element<'static, Message> {
+    use crate::layout::{Level, Stage, child, stages};
+    let form = move |after: f32| {
+        child(move |_| {
+            let more = Button::tertiary("More")
+                .id(Opener::More.id())
+                .on_press_maybe((!disabled).then_some(Toggle));
+            let more = menu_button(Opener::More.source(), menu(), more);
+            match after > 0.0 {
+                true => native::row(vec![native::space().width(after).into(), more]).into(),
+                false => more,
+            }
+        })
+    };
+    stages(vec![
+        Stage::new(Level::Preferred, form(300.0)),
+        Stage::new(Level::Strong, form(0.0)),
+    ])
+    .into()
+}
+
 fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
-    let open = window.chain().map(|chain| *chain.root());
     let mut lines: Vec<Element<'_, Message>> = Vec::new();
     // A title is known by its place, so the one that goes is the last
     let titles = [("Edit", Opener::Edit), ("File", Opener::File)];
@@ -128,7 +156,7 @@ fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
         .filter(|(_, root)| shown.has(*root))
         .map(|(label, root)| (label.to_string(), root))
         .collect();
-    let bar = MenuBar::new("bar", titles).open(open);
+    let bar = MenuBar::new("bar", titles);
     let bar = bar.view(crate::layout::child(|_| native::space().into()));
     lines.push(native::row(vec![bar]).height(40).into());
     lines.push(
@@ -145,7 +173,6 @@ fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
             Opener::Split,
             Opener::Split.id(),
         );
-        let split = split.open(open == Some(Opener::Split));
         lines.push(split.on_press(Message::Other).into());
     }
     if shown.has(Opener::HiddenRight) {
@@ -164,10 +191,7 @@ fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
         lines.push(TabStrip::new("strip", &shown.tabs, tabs.collect(), left, right).view());
     }
     if shown.has(Opener::More) {
-        let more = Button::tertiary("More")
-            .id(Opener::More.id())
-            .on_press_maybe((!shown.disabled).then_some(Toggle));
-        lines.push(menu_button(Opener::More.source(), menu(), more));
+        lines.push(more_line(shown.disabled));
     }
     let content: Element<'_, Message> = native::column(lines).spacing(10).into();
     let content = native::container(content).width(Length::Fill);
@@ -177,6 +201,9 @@ fn view<'w>(window: &'w WindowUi<Opener>, shown: &Shown) -> Element<'w, Ev> {
 }
 
 const SIZE: Size = Size::new(500.0, 500.0);
+
+/// Too narrow for the words beside the declared menu's button
+const NARROW: Size = Size::new(260.0, 500.0);
 
 /// Where nothing is
 const OUTSIDE: Point = Point::new(490.0, 480.0);
@@ -191,7 +218,13 @@ struct App {
     renderer: Renderer,
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
+    size: Size,
     chosen: Vec<Message>,
+}
+
+/// `key` going down, with no modifier
+fn pressed(key: keyboard::Key) -> Event {
+    crate::switch_tests::key(key, keyboard::Modifiers::default(), false)
 }
 
 fn redraw() -> Event {
@@ -208,6 +241,7 @@ impl App {
             renderer: crate::test_renderer::renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,
+            size: SIZE,
             chosen: Vec::new(),
         };
         app.frame();
@@ -226,7 +260,7 @@ impl App {
         let mut published = Vec::new();
         let root = view(&self.window, &self.shown);
         let cache = self.cache.take().unwrap_or_default();
-        let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
+        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
         let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);
         self.cache = Some(ui.into_cache());
         for event in published {
@@ -243,12 +277,24 @@ impl App {
         result
     }
 
-    /// `event`, in a view of its own
-    fn send(&mut self, event: Event) {
+    /// `event`, in a view of its own. Says whether the window took it
+    fn send(&mut self, event: Event) -> bool {
+        self.send_in_one_view(&[event])[0]
+    }
+
+    /// `events` one after the other with no view built between them, as none is
+    /// while they send no message. Says of each whether the window took it
+    fn send_in_one_view(&mut self, events: &[Event]) -> Vec<bool> {
         self.with(|ui, renderer, cursor, published| {
             let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
-            let _ = ui.update(&[event], cursor, renderer, clipboard, published);
-        });
+            let taken = events.iter().map(|event| {
+                assert!(published.is_empty(), "a view is built now");
+                let event = std::slice::from_ref(event);
+                let (_, statuses) = ui.update(event, cursor, renderer, clipboard, published);
+                statuses[0] == cosmic::iced::event::Status::Captured
+            });
+            taken.collect()
+        })
     }
 
     fn frame(&mut self) {
@@ -274,12 +320,7 @@ impl App {
     }
 
     fn key(&mut self, key: Named) {
-        let none = keyboard::Modifiers::default();
-        self.send(crate::switch_tests::key(
-            keyboard::Key::Named(key),
-            none,
-            false,
-        ));
+        self.send(pressed(keyboard::Key::Named(key)));
         self.frame();
     }
 
@@ -296,7 +337,22 @@ impl App {
         probe
     }
 
+    /// What is drawn of the control alone
+    fn drawn_at(&mut self, opener: Opener) -> Vec<u8> {
+        let bounds = self.window.anchors().visible(&opener.source());
+        let bounds = bounds.unwrap_or_else(|| panic!("{opener:?} is shown"));
+        let (picture, across) = (self.drawn(), self.size.width as usize * 4);
+        let rows = bounds.y as usize..(bounds.y + bounds.height) as usize;
+        let (left, right) = (
+            bounds.x as usize * 4,
+            (bounds.x + bounds.width) as usize * 4,
+        );
+        rows.flat_map(|y| picture[y * across + left..y * across + right].to_vec())
+            .collect()
+    }
+
     fn drawn(&mut self) -> Vec<u8> {
+        let size = Size::new(self.size.width as u32, self.size.height as u32);
         self.with(|ui, renderer, cursor, _| {
             let theme = Theme::light();
             let colour = theme.cosmic().on_bg_color().into();
@@ -306,7 +362,6 @@ impl App {
                 scale_factor: 1.0,
             };
             ui.draw(renderer, &theme, &style, cursor);
-            let size = Size::new(SIZE.width as u32, SIZE.height as u32);
             renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
         })
     }
@@ -373,6 +428,15 @@ impl App {
         assert_eq!(self.open(), Some(opener), "{entry:?}");
     }
 
+    /// The window loses the keyboard to another
+    const LOST: Event = Event::Window(native_window::Event::Unfocused);
+
+    /// It has it back
+    fn back_in_front(&mut self) {
+        self.send(Event::Window(native_window::Event::Focused));
+        self.frame();
+    }
+
     /// The menu is closed and `expected` has the focus, which is seen: the
     /// window without it is another picture
     fn is_left_with(&mut self, expected: Option<Id>, how: &str) {
@@ -393,11 +457,42 @@ impl App {
 enum Close {
     Escape,
     RowByKey,
+    /// Escape in a submenu, and again in the menu
+    EscapeTwice,
+    RowOfSubmenuByKey,
     RowPressed,
     PressOutside,
+    Wheel,
     Tab,
     Application,
+    WindowLosesKeyboard,
     SourceGone,
+}
+
+impl Close {
+    const ALL: [Self; 11] = [
+        Self::Escape,
+        Self::RowByKey,
+        Self::EscapeTwice,
+        Self::RowOfSubmenuByKey,
+        Self::RowPressed,
+        Self::PressOutside,
+        Self::Wheel,
+        Self::Tab,
+        Self::Application,
+        Self::WindowLosesKeyboard,
+        Self::SourceGone,
+    ];
+
+    /// What it chooses
+    fn chooses(self) -> Option<&'static str> {
+        match self {
+            Self::RowByKey => Some("Pine"),
+            Self::RowOfSubmenuByKey => Some("Oak"),
+            Self::RowPressed => Some("Elm"),
+            _ => None,
+        }
+    }
 }
 
 /// A menu closed by a key leaves the focus with the control that opened it, so
@@ -406,44 +501,65 @@ enum Close {
 /// it, and nothing where the pointer did, since a press drops the focus.
 #[test]
 fn who_has_the_focus_when_a_menu_has_closed_goes_by_what_closed_it() {
-    use Close::{Application, Escape, PressOutside, RowByKey, RowPressed, SourceGone, Tab};
     for opener in Opener::KINDS {
         for entry in [Entry::Keyboard, Entry::Pointer] {
-            for close in [
-                Escape,
-                RowByKey,
-                RowPressed,
-                PressOutside,
-                Tab,
-                Application,
-                SourceGone,
-            ] {
+            for close in Close::ALL {
                 let mut app = App::new();
                 app.opens(opener, entry);
                 match close {
-                    Escape => app.key(Named::Escape),
-                    RowByKey => {
-                        app.key(Named::ArrowDown);
+                    Close::Escape => app.key(Named::Escape),
+                    Close::RowByKey => {
+                        app.key(Named::Home);
                         app.key(Named::Enter);
                     }
-                    RowPressed => app.press(app.row("Elm")),
-                    PressOutside => app.press(OUTSIDE),
-                    Tab => app.key(Named::Tab),
-                    Application => {
+                    Close::EscapeTwice | Close::RowOfSubmenuByKey => {
+                        app.key(Named::End);
+                        app.key(Named::ArrowRight);
+                        assert_eq!(app.window.anchors().surfaces().len(), 2, "{opener:?}");
+                        if close == Close::EscapeTwice {
+                            app.key(Named::Escape);
+                            assert_eq!(app.open(), Some(opener));
+                            app.key(Named::Escape);
+                        } else {
+                            app.key(Named::Enter);
+                        }
+                    }
+                    Close::RowPressed => app.press(app.row("Elm")),
+                    Close::PressOutside => app.press(OUTSIDE),
+                    Close::Wheel => {
+                        app.point(OUTSIDE);
+                        let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 };
+                        app.send(Event::Mouse(mouse::Event::WheelScrolled { delta }));
+                        app.frame();
+                    }
+                    Close::Tab => app.key(Named::Tab),
+                    Close::Application => {
                         app.window.close();
                         app.frame();
                     }
-                    SourceGone => {
+                    Close::WindowLosesKeyboard => {
+                        app.send(App::LOST);
+                        app.frame();
+                        app.back_in_front();
+                    }
+                    Close::SourceGone => {
                         app.shown.gone = Some(opener);
                         app.frame();
                     }
                 }
-                let by_key = matches!(close, Escape | RowByKey | Tab);
+                let by_key = matches!(
+                    close,
+                    Close::Escape
+                        | Close::RowByKey
+                        | Close::EscapeTwice
+                        | Close::RowOfSubmenuByKey
+                        | Close::Tab
+                );
                 let expected = (by_key || entry == Entry::Keyboard).then(|| opener.id());
-                let expected = expected.filter(|_| close != SourceGone);
+                let expected = expected.filter(|_| close != Close::SourceGone);
                 app.is_left_with(expected, &format!("{opener:?} {entry:?} {close:?}"));
-                let chosen = matches!(close, RowByKey | RowPressed);
-                assert_eq!(app.chosen.len(), usize::from(chosen), "{close:?}");
+                let chosen: Vec<_> = close.chooses().into_iter().map(Message::Chose).collect();
+                assert_eq!(app.chosen, chosen, "{opener:?} {entry:?} {close:?}");
             }
         }
     }
@@ -502,8 +618,12 @@ fn a_control_that_its_own_menu_disables_has_the_focus_once_the_menu_closes() {
 /// A press on one control while the menu of another is open opens its own in
 /// that one's place. A key that closes it leaves the focus with the second, and
 /// a press outside gives it back to what had it as the first opened.
+///
+/// Of the twelve pairs eleven run: the menu of the title File lies over the
+/// split button.
 #[test]
 fn a_menu_opened_in_place_of_another_closes_to_its_own_control() {
+    let mut pairs = Vec::new();
     for first in Opener::KINDS {
         for second in Opener::KINDS {
             if first == second {
@@ -513,11 +633,14 @@ fn a_menu_opened_in_place_of_another_closes_to_its_own_control() {
                 let how = format!("{first:?} {entry:?}, then {second:?}");
                 for by_key in [true, false] {
                     let mut app = App::new();
-                    // The lower control's menu does not lie over the others
                     app.opens(first, entry);
                     let at = app.place(second);
+                    // The first one's menu lies over the second control
                     if app.window.anchors().surfaces()[0].contains(at) {
                         continue;
+                    }
+                    if entry == Entry::Keyboard && by_key {
+                        pairs.push((first, second));
                     }
                     app.press(at);
                     assert_eq!(app.open(), Some(second), "{how}");
@@ -532,6 +655,51 @@ fn a_menu_opened_in_place_of_another_closes_to_its_own_control() {
                 }
             }
         }
+    }
+    assert_eq!(pairs.len(), 11, "{pairs:?}");
+    assert!(!pairs.contains(&(Opener::File, Opener::Split)));
+}
+
+/// A control is seen to have its menu open, wherever the pointer is, and looks
+/// as before once the menu has closed
+#[test]
+fn a_control_looks_open_while_its_menu_is() {
+    for opener in Opener::KINDS {
+        let mut app = App::new();
+        app.point(OUTSIDE);
+        let closed = app.drawn_at(opener);
+        app.opens(opener, Entry::Pointer);
+        app.point(OUTSIDE);
+        assert_eq!(app.stops().focused, None);
+        assert!(app.drawn_at(opener) != closed, "{opener:?}: open");
+        app.press(OUTSIDE);
+        assert_eq!(app.open(), None);
+        assert!(app.drawn_at(opener) == closed, "{opener:?}: closed");
+    }
+}
+
+/// Where the window becomes narrower while the menu is open, another form of
+/// the view makes the control's widget anew. It is still what the menu was
+/// opened by: it looks open, and has the focus once a key closes the menu
+#[test]
+fn a_control_made_anew_while_its_menu_is_open_is_still_what_opened_it() {
+    for entry in [Entry::Keyboard, Entry::Pointer] {
+        let mut app = App::new();
+        app.size = NARROW;
+        app.point(Point::ORIGIN);
+        let closed = app.drawn_at(Opener::More);
+        app.size = SIZE;
+        app.frame();
+        let wide = app.place(Opener::More);
+        app.opens(Opener::More, entry);
+        app.size = NARROW;
+        app.point(Point::ORIGIN);
+        assert!(app.place(Opener::More).x < wide.x, "another form");
+        assert_eq!(app.open(), Some(Opener::More));
+        assert!(app.drawn_at(Opener::More) != closed);
+        app.key(Named::Escape);
+        assert_eq!(app.open(), None);
+        assert_eq!(app.stops().focused, Some(Opener::More.id()));
     }
 }
 

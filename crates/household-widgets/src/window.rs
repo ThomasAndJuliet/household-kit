@@ -29,7 +29,7 @@ use crate::forward::InChild;
 use crate::layout::{Alignment, AnchorCandidate, Side};
 use crate::menu::{FindIcon, Menu};
 use crate::menu_surface::MenuSurface;
-use crate::popup::{Anchors, Ident, Panel};
+use crate::popup::{Anchors, Ident, Panel, Told};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector};
@@ -749,6 +749,12 @@ pub(crate) fn current_frames() -> Option<Rc<crate::frames::Frames>> {
     CURRENT.with(|stack| stack.borrow().last().map(|context| context.frames.clone()))
 }
 
+/// Whether a menu is open that hangs from the source `id` of the current
+/// window, or that the control `id` asked for
+pub(crate) fn is_open(id: &Id) -> bool {
+    current().is_some_and(|context| context.anchors.is_open(id))
+}
+
 /// Open `root` in the current window unless it is the one open
 pub(crate) fn queue_open<R: 'static>(root: R, entry: Entry) {
     queue(Internal::Open {
@@ -1076,7 +1082,7 @@ pub fn trigger<'a, M: 'a, R: Clone + 'static>(
         });
     });
     let opener = Element::new(Opener {
-        opens: OpenerOf::Root(id.clone(), opens),
+        opens: OpenerOf::Root(opens),
         content: content.into(),
     });
     crate::popup::source(Owner::Window, id, opener, true, None)
@@ -1157,9 +1163,8 @@ fn entry_of(event: &Event) -> Entry {
 /// What the [`Toggle`] of an [`Opener`]'s content opens, or closes
 #[derive(Clone)]
 enum OpenerOf {
-    /// A root of the app's, whose opening this queues; its menu hangs from
-    /// the source of this id ([`trigger`])
-    Root(Id, Rc<dyn Fn(Entry)>),
+    /// A root of the app's, whose opening this queues ([`trigger`])
+    Root(Rc<dyn Fn(Entry)>),
     /// The menu of the nearest source round the control that has one
     /// ([`menu_control`]). The control asks for it by the identity that the
     /// tree keeps for its widget.
@@ -1169,15 +1174,8 @@ enum OpenerOf {
 impl OpenerOf {
     fn toggle(&self, entry: Entry) {
         match self {
-            Self::Root(_, opens) => opens(entry),
+            Self::Root(opens) => opens(entry),
             Self::Nearest(control) => declared::ask(control.get(), entry),
-        }
-    }
-    /// What the window counts among its open menus while this one's is open
-    fn id(&self) -> Id {
-        match self {
-            Self::Root(source, _) => source.clone(),
-            Self::Nearest(control) => control.get(),
         }
     }
 }
@@ -1188,8 +1186,8 @@ impl OpenerOf {
 /// One that asks for the nearest menu puts itself in the window's registry,
 /// where it meets the source that answers it. That happens as the window is
 /// traversed, which is when both are known with their places in the window,
-/// also inside a scroller. It is also when the content's button is told
-/// whether its menu is open ([`Told`]).
+/// also inside a scroller. It then tells its button too whether the menu is
+/// open, as a trigger's source does ([`Told`]).
 struct Opener<'a> {
     opens: OpenerOf,
     content: Element<'a, Toggle>,
@@ -1199,13 +1197,13 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
     forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
         match &self.opens {
-            OpenerOf::Root(..) => tree::Tag::stateless(),
+            OpenerOf::Root(_) => tree::Tag::stateless(),
             OpenerOf::Nearest(_) => tree::Tag::of::<Id>(),
         }
     }
     fn state(&self) -> tree::State {
         match &self.opens {
-            OpenerOf::Root(..) => tree::State::None,
+            OpenerOf::Root(_) => tree::State::None,
             OpenerOf::Nearest(control) => tree::State::new(control.get()),
         }
     }
@@ -1252,8 +1250,10 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        if let Some(context) = window() {
-            let id = self.opens.id();
+        if let OpenerOf::Nearest(control) = &self.opens
+            && let Some(context) = window()
+        {
+            let id = control.get();
             let mut told = Told {
                 open: context.anchors.is_open(&id),
                 focus: None,
@@ -1264,14 +1264,12 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
                 renderer,
                 &mut told,
             );
-            if matches!(self.opens, OpenerOf::Nearest(_)) {
-                context.anchors.record_control(
-                    &id,
-                    layout.bounds() + translation,
-                    viewport,
-                    told.focus,
-                );
-            }
+            context.anchors.record_control(
+                &id,
+                layout.bounds() + translation,
+                viewport,
+                told.focus,
+            );
         }
         let inner = self.content.as_widget_mut().overlay_in(
             &mut tree.children,
@@ -1284,34 +1282,6 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
             inner,
             opens: self.opens.clone(),
         })))
-    }
-}
-
-/// Tells the button in an [`Opener`] whether its menu is open, and finds what of
-/// it can have the focus
-struct Told {
-    open: bool,
-    focus: Option<Id>,
-}
-
-impl Operation for Told {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
-        if let Some(menu) = state.downcast_mut::<crate::pressable::MenuOpen>() {
-            menu.0 = Some(self.open);
-        }
-    }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        _: Rectangle,
-        _: &mut dyn cosmic::iced::advanced::widget::operation::Focusable,
-    ) {
-        if self.focus.is_none() {
-            self.focus = id.cloned();
-        }
     }
 }
 

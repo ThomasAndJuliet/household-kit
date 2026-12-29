@@ -96,7 +96,6 @@ fn panels(window: &WindowUi<Root>) -> Vec<Panel<'_, Ev>> {
 }
 
 fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
-    let open = window.chain().map(|chain| *chain.root());
     let collapsed = crate::layout::child(|_| {
         crate::window::first_menu(
             Root::All,
@@ -120,7 +119,6 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
             .map(|root| (format!("{root:?}"), *root))
             .collect(),
     )
-    .open(open)
     .view(collapsed);
     let other = crate::window::trigger(
         "other",
@@ -753,10 +751,8 @@ fn a_titles_words_are_in_the_colour_of_the_headers_icons() {
         );
         seen.get()
     };
-    let title = drawn(&|words| {
-        let paint = |state, theme: &Theme| title_paint(false, state, theme);
-        Element::new(Pressable::new(words, paint).on_press_maybe(Some(())))
-    });
+    let title =
+        drawn(&|words| Element::new(Pressable::new(words, title_paint).on_press_maybe(Some(()))));
     assert_eq!(title, Some(Color::from_rgb(0.9, 0.1, 0.2)));
     let libcosmics = drawn(&|words| {
         cosmic::widget::button::custom(words)

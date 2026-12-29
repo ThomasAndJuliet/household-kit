@@ -12,7 +12,8 @@ use cosmic::Element;
 use cosmic::widget::icon;
 
 /// A button that opens a menu: the ⋮ of a row, or a button with a word and a
-/// ▾. A second press closes the menu. Once a key has closed it the button has
+/// ▾. A second press closes the menu. It is drawn pressed while the menu it
+/// opened is open. Once a key has closed it the button has
 /// the focus.
 ///
 /// **It says of no menu.** Its press asks, and the nearest part round it that

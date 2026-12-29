@@ -120,7 +120,7 @@ assistive technology a button is one node with its name, and one that is told
 `SplitButton<M, R>` joins a button's action to a menu opener in one pill of
 the same look, with a divider between the parts. The menu part is a trigger of
 the window's menu chain, so its menu opens below it; pointer on it lights the
-whole pill.
+whole pill, and the whole pill is drawn pressed while the menu is open.
 
 `spacing` holds the padding system and the one scale of space it is made of:
 six steps in pixels, `SPACE_XXXS` 4, `SPACE_XXS` 8, `SPACE_XS` 12, `SPACE_S` 16,
@@ -318,6 +318,10 @@ and a branch's arrow, which every menu of the window is drawn with.
 publishes `window::Toggle` where it would publish its press, and the window
 opens or closes the menu for it. `menu_control(button)` is the button alone,
 which opens the menu of the nearest source round it.
+
+A button that opens a menu is drawn pressed while its menu is open, and says so
+to assistive technology. The window tells it. An app says nowhere what is open:
+it gives the menu's first card the opener's identity as its source.
 
 While a menu is open the window reads it again at each view, so it shows and
 does what its source declares now. An empty menu is no menu, and a press, a

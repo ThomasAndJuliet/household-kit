@@ -671,8 +671,8 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
 
     /// The button is drawn in the state that `shown` gives, asked at each
     /// frame, whatever the pointer does, and in its own while that is `None`
-    /// (a disabled button stays disabled): the parts of
-    /// [`crate::split_button`] are lit together
+    /// (a disabled button stays disabled): the action part of
+    /// [`crate::split_button`] is lit with its menu part
     pub(crate) fn shown_as(mut self, shown: impl Fn() -> Option<State> + 'a) -> Self {
         self.shown = Some(Box::new(shown));
         self

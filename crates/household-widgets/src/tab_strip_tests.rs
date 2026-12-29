@@ -320,6 +320,26 @@ impl App {
         self.frame();
     }
 
+    /// The pixels of `area`, as the window is drawn now
+    fn drawn(&mut self, area: Rectangle) -> Vec<[u8; 4]> {
+        use cosmic::iced::advanced::renderer::{Headless, Style};
+        let root = view(&self.window, &self.model);
+        let cache = self.cache.take().unwrap_or_default();
+        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
+        let (theme, style) = (Theme::default(), Style::default());
+        ui.draw(&mut self.renderer, &theme, &style, self.cursor);
+        self.cache = Some(ui.into_cache());
+        let size = Size::new(self.size.width as u32, self.size.height as u32);
+        let shot = self.renderer.screenshot(size, 1.0, Color::BLACK);
+        let rows = shot.chunks_exact(4 * size.width as usize);
+        let rows = rows.enumerate().flat_map(|(y, row)| {
+            let across = row.as_chunks::<4>().0.iter().enumerate();
+            across.map(move |(x, pixel)| (Point::new(x as f32, y as f32), *pixel))
+        });
+        let inside = rows.filter(|(at, _)| area.contains(*at));
+        inside.map(|(_, pixel)| pixel).collect()
+    }
+
     fn press_key(&mut self, key: cosmic::iced::keyboard::Key) {
         use cosmic::iced::keyboard;
         let event = Event::Keyboard(keyboard::Event::KeyPressed {
@@ -728,6 +748,29 @@ fn a_tabs_close_button_is_a_stop_of_its_own() {
     app.operate(&mut focusable::focus::<()>(close));
     app.press_key(Key::Named(Named::Enter));
     assert_eq!(app.model.order(), [TabId(0), TabId(2)]);
+}
+
+/// The close button shows that it has the focus, and all round its icon: the
+/// tab's end is another picture in each of its quarters
+#[test]
+fn a_tabs_close_button_is_outlined_while_it_has_the_focus() {
+    use cosmic::iced::advanced::widget::operation::focusable;
+    let mut app = App::new(3, 900.0);
+    let close = TabStrip::<Message, Root>::close_id(NS, TabId(1));
+    let tab = app.tab(1).expect("the tab is shown");
+    let quarters = |app: &mut App| {
+        let side = tab.height / 2.0;
+        [(2.0, 0.0), (1.0, 0.0), (2.0, 1.0), (1.0, 1.0)].map(|(back, down)| {
+            let corner = Point::new(tab.x + tab.width - back * side, tab.y + down * side);
+            app.drawn(Rectangle::new(corner, Size::new(side, side)))
+        })
+    };
+    let without = quarters(&mut app);
+    app.operate(&mut focusable::focus::<()>(close));
+    let with = quarters(&mut app);
+    for (quarter, (without, with)) in without.iter().zip(&with).enumerate() {
+        assert!(without != with, "quarter {quarter}");
+    }
 }
 
 #[test]

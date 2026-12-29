@@ -9,7 +9,7 @@
 //! layer's traversal recorded apart ([`Layer`]).
 
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
@@ -206,6 +206,8 @@ pub(crate) struct Answer {
 /// round it that has one
 #[derive(Clone)]
 pub(crate) struct Control {
+    /// The identity it asks by
+    pub(crate) id: Id,
     /// The part of it in view
     seen: Option<Rectangle>,
     pub(crate) source: Id,
@@ -272,6 +274,34 @@ impl ContentProbe {
             Some(union) => union.union(&bounds),
             None => bounds,
         });
+    }
+}
+
+/// Tells the button of a control that opens a menu whether the menu is open,
+/// and finds what of the control can have the focus.
+///
+/// This is the one statement of it: the button goes by it for its look, for
+/// assistive technology and for whether it is a stop
+/// ([`MenuOpen`](crate::pressable::MenuOpen)), and nothing is said by the
+/// application. What makes a control an opener tells it as the window is
+/// traversed, which comes before the frame is drawn.
+pub(crate) struct Told {
+    pub(crate) open: bool,
+    pub(crate) focus: Option<Id>,
+}
+impl Operation for Told {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(menu) = state.downcast_mut::<crate::pressable::MenuOpen>() {
+            menu.0 = Some(self.open);
+        }
+    }
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, _: &mut dyn operation::Focusable) {
+        if self.focus.is_none() {
+            self.focus = id.cloned();
+        }
     }
 }
 
@@ -753,6 +783,7 @@ impl Anchors {
             ..bounds
         };
         let control = Control {
+            id: id.clone(),
             seen: bounds.intersection(viewport),
             source,
             place: place.unwrap_or(MenuPlace::At(SourceRegion::Control(at))),
@@ -1082,6 +1113,16 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
             false,
             content.flatten(),
         );
+        // A trigger is the source of the menu it opens
+        if self.trigger {
+            let (open, focus) = (anchors.is_open(&id), None);
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                &mut Told { open, focus },
+            );
+        }
         if let Some((source, revision)) = self.information {
             let mut reports = crate::layout::SourceReports::default();
             self.content.as_widget_mut().operate_in(
