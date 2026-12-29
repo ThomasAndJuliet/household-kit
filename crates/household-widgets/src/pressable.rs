@@ -49,8 +49,10 @@
 //! that shows as its viewport, and nothing cuts it there: a content that draws
 //! beyond its viewport is drawn outside the button, and is a design error.
 //!
-//! Of a button that is [`joined`](Pressable::joined) to others the holder draws
-//! the border and the outline, over all of them.
+//! What holds a button can have two words in this. Of one that is
+//! [`joined`](Pressable::joined) to others the holder draws the border and the
+//! outline, over all of them. And the holder can say which state a button is
+//! shown in ([`shown_as`](Pressable::shown_as)).
 //!
 //! # Assistive technology
 //!
@@ -170,6 +172,8 @@ pub(crate) enum Standing {
     Current(bool),
 }
 
+/// The state a holder shows a button in, while it has one to say
+type ShownAs<'a> = Box<dyn Fn() -> Option<State> + 'a>;
 type Look<'a> = Box<dyn Fn(State, &Theme) -> Paint + 'a>;
 
 /// Something that is pressed (see the module's documentation)
@@ -191,6 +195,7 @@ pub(crate) struct Pressable<'a, M> {
     align_x: Alignment,
     /// What holds it draws its border and the keyboard's outline
     joined: bool,
+    shown_as: Option<ShownAs<'a>>,
     said: Said,
 }
 
@@ -209,6 +214,7 @@ impl<'a, M> Pressable<'a, M> {
             height: Length::Shrink,
             align_x: Alignment::Start,
             joined: false,
+            shown_as: None,
             said: Said::default(),
         }
     }
@@ -264,6 +270,15 @@ impl<'a, M> Pressable<'a, M> {
         self
     }
 
+    /// It is drawn in the state that `shown` gives, whatever the pointer does,
+    /// and in its own while that is `None` (a disabled button always is). It is
+    /// asked as the button is drawn. What a press does goes by the button's own
+    /// state as ever
+    pub(crate) fn shown_as(mut self, shown: impl Fn() -> Option<State> + 'a) -> Self {
+        self.shown_as = Some(Box::new(shown));
+        self
+    }
+
     pub(crate) fn said(mut self, said: Said) -> Self {
         self.said = said;
         self
@@ -301,6 +316,14 @@ impl<'a, M> Pressable<'a, M> {
             State::Pressed
         } else {
             State::Hovered
+        }
+    }
+
+    /// The state it is drawn in, where `own` is the one it is in
+    fn drawn_in(&self, own: State) -> State {
+        match &self.shown_as {
+            Some(shown) if own != State::Disabled => shown().unwrap_or(own),
+            _ => own,
         }
     }
 }
@@ -495,7 +518,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             return;
         };
         let press = &tree.state.downcast_ref::<Kept>().press;
-        let paint = (self.look)(self.state_now(press, cursor.is_over(bounds)), theme);
+        let own = self.state_now(press, cursor.is_over(bounds));
+        let paint = (self.look)(self.drawn_in(own), theme);
         let radius = paint.corners.into();
         for colour in [paint.background, paint.overlay].into_iter().flatten() {
             renderer.fill_quad(

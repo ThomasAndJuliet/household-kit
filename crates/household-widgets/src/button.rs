@@ -491,7 +491,7 @@ pub struct Button<'a, M> {
     fill: Option<FillColours>,
     corners: Option<[f32; 4]>,
     joined: bool,
-    shown: Option<State>,
+    shown: Option<Box<dyn Fn() -> Option<State> + 'a>>,
 }
 
 impl<'a, M: Clone + 'a> Button<'a, M> {
@@ -669,11 +669,12 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// The button is drawn in `state` whatever the pointer does (a disabled
-    /// button stays disabled): a part of [`crate::split_button`] whose menu
-    /// is open is drawn pressed, as the whole button is
-    pub(crate) fn shown_as(mut self, state: Option<State>) -> Self {
-        self.shown = state;
+    /// The button is drawn in the state that `shown` gives, asked at each
+    /// frame, whatever the pointer does, and in its own while that is `None`
+    /// (a disabled button stays disabled): the parts of
+    /// [`crate::split_button`] are lit together
+    pub(crate) fn shown_as(mut self, shown: impl Fn() -> Option<State> + 'a) -> Self {
+        self.shown = Some(Box::new(shown));
         self
     }
 
@@ -804,12 +805,8 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         let (content, cut) = self.content();
         let look = self.look;
         let chosen = self.selected.unwrap_or(false);
-        let (fill, corners, shown) = (self.fill, self.corners, self.shown);
+        let (fill, corners) = (self.fill, self.corners);
         let drawn = move |state: State, theme: &Theme| {
-            let state = match state {
-                State::Disabled => state,
-                _ => shown.unwrap_or(state),
-            };
             let mut paint = paint(look, chosen, fill, state, theme);
             if let Some(corners) = corners {
                 paint.corners = corners;
@@ -834,6 +831,9 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             });
         if let Some(offered) = self.offered {
             button = button.offered_while(offered);
+        }
+        if let Some(shown) = self.shown {
+            button = button.shown_as(shown);
         }
         if let Some(id) = self.id {
             button = button.id(id);

@@ -49,9 +49,10 @@
 //! keyboard's outline of their own), so every behaviour and paint of a button
 //! is theirs. This widget lays them side by side and draws over them the
 //! border and the divider, and over those the outline of the part whose own
-//! state says that it shows one (`pressable::outlined`). It lets the action
-//! part show its hover while the pointer is on the menu part by drawing it
-//! with the pointer at its own centre.
+//! state says that it shows one (`pressable::outlined`). It says which state
+//! the parts are shown in ([`Button::shown_as`]) while the menu is open, and
+//! for the action part while the pointer is on the menu part, which it finds
+//! out as it draws.
 //!
 //! ```
 //! use household_widgets::button::ButtonLook;
@@ -84,6 +85,8 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Background, Border, Color, Event, Length, Point, Rectangle, Size, Vector};
 use cosmic::widget::{self, tooltip::Position};
 use cosmic::{Element, Renderer, Theme, theme};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// An action with a menu part at its end (see the module's documentation)
 pub struct SplitButton<'a, M, R> {
@@ -166,12 +169,15 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
     fn from(split: SplitButton<'a, M, R>) -> Self {
         let radius = theme::active().cosmic().corner_radii.radius_xl;
         let look = split.look;
-        let shown = split.open.then_some(State::Pressed);
+        let open = split.open.then_some(State::Pressed);
+        let lit = Rc::new(Cell::new(false));
+        let action_is_lit = lit.clone();
+        let action_shown = move || open.or(action_is_lit.get().then_some(State::Hovered));
         let enabled = split.on_press.is_some();
         let mut action = Button::new(look, split.label)
             .width(split.width)
             .joined(true)
-            .shown_as(shown)
+            .shown_as(action_shown)
             .corners(part_corners(0, 2, radius))
             .on_press_maybe(split.on_press);
         if let Some(icon) = split.leading {
@@ -182,7 +188,7 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
         }
         let menu: Element<'a, Toggle> = menu_part(look, split.opener_name)
             .id(split.id.clone())
-            .shown_as(shown)
+            .shown_as(move || open)
             .corners(part_corners(1, 2, radius))
             .into();
         let menu = crate::window::trigger(split.id, split.root, menu);
@@ -190,6 +196,7 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
             look,
             open: split.open,
             enabled,
+            lit,
             parts: [action.into(), menu],
         })
     }
@@ -213,6 +220,9 @@ struct Split<'a, M> {
     open: bool,
     /// Whether the action part can be pressed
     enabled: bool,
+    /// Whether the pointer is on the menu part, which lights the action part
+    /// too: set as the button is drawn, and read by the action part then
+    lit: Rc<Cell<bool>>,
     /// The action part, then the menu part
     parts: [Element<'a, M>; 2],
 }
@@ -424,21 +434,12 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
         } else {
             None
         };
-        // The pointer on the menu part lights the whole button: the action
-        // part is drawn with the pointer on it
-        let action_cursor = if over == Some(1) {
-            mouse::Cursor::Available(action.center())
-        } else {
-            cursor
-        };
-        let mut children = layout.children();
-        for (n, (part, state)) in self.parts.iter().zip(&tree.children).enumerate() {
-            let Some(part_layout) = children.next() else {
-                return;
-            };
-            let at = if n == 0 { action_cursor } else { cursor };
+        self.lit.set(over == Some(1));
+        for ((part, state), part_layout) in
+            self.parts.iter().zip(&tree.children).zip(layout.children())
+        {
             part.as_widget()
-                .draw(state, renderer, theme, style, part_layout, at, viewport);
+                .draw(state, renderer, theme, style, part_layout, cursor, viewport);
         }
         let bounds = layout.bounds();
         let radius = theme.cosmic().corner_radii.radius_xl;

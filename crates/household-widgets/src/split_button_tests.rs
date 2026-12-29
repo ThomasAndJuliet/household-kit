@@ -93,9 +93,23 @@ fn drawn_at(element: Element<'static, u8>, cursor: Option<Point>) -> Vec<[u8; 4]
 }
 
 fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color) -> Vec<[u8; 4]> {
+    // A button knows it is hovered from the move, not from the cursor at draw
+    let moved = |position| (position, mouse::Event::CursorMoved { position });
+    drawn_after(
+        element,
+        &cursor.map(moved).into_iter().collect::<Vec<_>>(),
+        ground,
+    )
+}
+
+/// `element` after `events`, each with the place of the pointer as it comes
+fn drawn_after(
+    element: Element<'static, u8>,
+    events: &[(Point, mouse::Event)],
+    ground: Color,
+) -> Vec<[u8; 4]> {
     use crate::window::{UiEvent, WindowUi};
     use cosmic::iced::advanced::renderer::Style;
-    use cosmic::iced::mouse;
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
     // In a window, as the menu part needs: its root is the window's
@@ -108,13 +122,11 @@ fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color)
         Cache::default(),
         &mut renderer,
     );
-    let cursor = cursor.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
-    if let mouse::Cursor::Available(position) = cursor {
-        // A button knows it is hovered from the move, not from the cursor at draw
+    let mut cursor = mouse::Cursor::Unavailable;
+    for (at, event) in events {
+        cursor = mouse::Cursor::Available(*at);
         let _ = ui.update(
-            &[cosmic::iced::Event::Mouse(mouse::Event::CursorMoved {
-                position,
-            })],
+            &[cosmic::iced::Event::Mouse(*event)],
             cursor,
             &mut renderer,
             &mut cosmic::iced::advanced::clipboard::Null,
@@ -132,6 +144,36 @@ fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color)
         .as_chunks::<4>()
         .0
         .to_vec()
+}
+
+/// A press that began on the action part stands while the pointer is on the menu
+/// part, and the action part is lit there as it is without the press
+#[test]
+fn a_press_held_on_the_action_part_shows_there_alone() {
+    let control = crate::spacing::control_height();
+    let grey = Color::from_rgb(0.5, 0.5, 0.5);
+    for look in LOOKS {
+        let on_menu = Point::new(
+            ordinary_width(&renderer(), look) + control / 2.0,
+            control / 2.0,
+        );
+        let on_action = Point::new(control, control / 2.0);
+        let press = [
+            (
+                on_action,
+                mouse::Event::CursorMoved {
+                    position: on_action,
+                },
+            ),
+            (on_action, mouse::Event::ButtonPressed(mouse::Button::Left)),
+        ];
+        let moved = (on_menu, mouse::Event::CursorMoved { position: on_menu });
+        let lit = drawn_at(split(look, false), Some(on_menu));
+        let held = drawn_after(split(look, false), &[press[0], press[1], moved], grey);
+        assert!(held == lit, "{look:?}");
+        let pressed = drawn_after(split(look, false), &press, grey);
+        assert!(pressed != drawn_at(split(look, false), Some(on_action)));
+    }
 }
 
 fn drawn(element: Element<'static, u8>) -> Vec<[u8; 4]> {
