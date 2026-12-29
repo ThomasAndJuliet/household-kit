@@ -17,6 +17,7 @@ use cosmic::{Element, Renderer, Theme, widget};
 use crate::button::{Button, ButtonLook};
 use crate::forward::InChild;
 use crate::navigation_style::{NavigationButton, Prominence};
+use crate::pressable::Pressable;
 use crate::switch_tests::{Flip, Heard, Window, alone, enter, key, space};
 use crate::toggler;
 
@@ -460,6 +461,63 @@ fn an_entry_can_be_taken_hold_of_and_pressed() {
     assert_eq!(enter_alone(&mut window).messages, [("pressed", true)]);
 }
 
+/// A tab of the test's own: a [`Pressable`] that acts at once, [`WIDE`] by 32
+fn at_once(name: &'static str) -> Element<'static, Flip> {
+    let words = widget::text("Reeds").into();
+    let look = |state, theme: &Theme| crate::button::paint(LOOK, false, None, state, theme);
+    Pressable::new(words, look)
+        .width(Length::Fixed(WIDE))
+        .height(Length::Fixed(32.0))
+        .on_press_maybe(Some((name, true)))
+        .at_once()
+        .into()
+}
+
+const LOOK: ButtonLook = ButtonLook::Secondary;
+
+/// What acts at once acts as the pointer or a finger goes down on it, and not
+/// once more as it comes up, there or elsewhere. The release over it is its own
+#[test]
+fn what_acts_at_once_acts_as_the_pointer_goes_down() {
+    let view = || row(vec![at_once("reed"), button("elm", true).into()]);
+    let mut window = Window::new(view);
+    for let_go_on in [on(0), on(1), AWAY] {
+        window.move_to(on(0));
+        let down = window.press();
+        assert_eq!(down.messages, [("reed", true)]);
+        assert!(down.captured && down.frame, "taken, and the pressed look");
+        window.move_to(let_go_on);
+        let up = release(&mut window);
+        assert_eq!(up.messages, [], "let go at {let_go_on:?}");
+        assert_eq!(up.captured, let_go_on == on(0));
+    }
+    let [down, up] = finger(1, on(0));
+    let [other_down, _] = finger(2, on(0));
+    assert_eq!(window.send(down).messages, [("reed", true)]);
+    assert_eq!(window.send(other_down).messages, [], "a second finger");
+    assert_eq!(window.send(up).messages, []);
+}
+
+/// By a key it is a button like any other: it is a stop, Space and Enter do
+/// what the pointer does, once however long they are held, and a press drops
+/// the focus
+#[test]
+fn what_acts_at_once_is_pressed_by_a_key_as_a_button_is() {
+    let mut window = Window::new(|| at_once("reed"));
+    for named in [space(), enter()] {
+        window.tab();
+        let heard = window.send(key(named.clone(), alone(), false));
+        assert_eq!(heard.messages, [("reed", true)], "{named:?}");
+        assert!(heard.captured);
+        let held = window.send(key(named, alone(), true));
+        assert!(held.messages.is_empty() && held.captured);
+        window.move_to(on(0));
+        window.press();
+        release(&mut window);
+        assert_eq!(window.focused(), [false]);
+    }
+}
+
 /// A button whose content is a button: what the content takes does not press
 /// the one round it, and Tab goes to the outer one and then to its content
 #[test]
@@ -650,6 +708,16 @@ mod accessibility {
         assert!(!node.node().is_disabled());
         let id = NodeId::from(node.id().clone());
         assert_eq!(view.ask(Action::Click, id), (vec![], false));
+    }
+
+    /// What acts at once offers a click, and does by it what the pointer does
+    #[test]
+    fn a_click_presses_what_acts_at_once() {
+        let mut view = View::new(at_once("reed"));
+        let node = view.nodes().remove(0);
+        assert!(node.node().supports_action(Action::Click));
+        let id = NodeId::from(node.id().clone());
+        assert_eq!(view.ask(Action::Click, id), (vec![("reed", true)], true));
     }
 
     /// The entry of a view hands on its words and its reason

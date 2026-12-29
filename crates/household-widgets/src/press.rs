@@ -11,25 +11,27 @@
 //! the control looks like meanwhile, is the control's own.
 //!
 //! The control tells it what there is to do there ([`Can`]). Most controls
-//! can be pressed, and act. One that is only taken hold of (a tab that is gone
-//! to as the pointer goes down, and dragged from there) has done all it does
-//! when the press begins. One that can do nothing is disabled.
+//! can be pressed, and act as the pointer comes up. One that acts at once (a
+//! tab, which is gone to as the pointer goes down and can be dragged from
+//! there) does by the pointer's going down what it does by a key and by a
+//! click of assistive technology. One that is only taken hold of (a handle) has
+//! done all it does when the press begins. One that can do nothing is disabled.
 //!
 //! # What it does
 //!
-//! | What happens | It can act | It can only be taken hold of | Disabled |
-//! |---|---|---|---|
-//! | the left button or a finger goes down on it | an earlier press by the same pointer is over and a new one has begun, taken; the keyboard's focus is dropped | the same | the focus is dropped |
-//! | the same, anywhere else | an earlier press by the same pointer is over; the keyboard's focus is dropped | the same | the focus is dropped |
-//! | the same, on it or elsewhere, while another pointer's press stands | that press is left as it is and none begins; the keyboard's focus is dropped | the same | |
-//! | what began the press comes up: the button, or that finger | if the pointer is still over it: it acts, and the event is taken. The press is over either way | the same, but it does not act | nothing |
-//! | the finger that began the press is lost | the press is over, and it does not act | the same | nothing |
-//! | the mouse's pointer leaves the window | the press is over, the mouse's or a finger's, and it does not act | the same | nothing |
-//! | Space or Enter, with the focus and no modifier | it acts, and the key is taken; a repeat is taken and does nothing | the key is passed on, and so is a repeat | the key is taken, and it does not act |
-//! | Tab and the other focus operations | a stop | a stop | a stop only while it has the focus |
-//! | an accessibility Click for its own `Id` | it acts, and the event is taken | it is passed on | nothing |
-//! | the window itself loses the keyboard, or has it back | the outline goes, or is back ([`TargetState`]) | the same | the same |
-//! | any of these, already taken by another widget | it does not act, and no press begins; an earlier press still ends, and the focus is still dropped | the same | the focus is still dropped |
+//! | What happens | It can act | It acts at once | It can only be taken hold of | Disabled |
+//! |---|---|---|---|---|
+//! | the left button or a finger goes down on it | an earlier press by the same pointer is over and a new one has begun, taken; the keyboard's focus is dropped | the same, and it acts | as where it can act | the focus is dropped |
+//! | the same, anywhere else | an earlier press by the same pointer is over; the keyboard's focus is dropped | the same | the same | the focus is dropped |
+//! | the same, on it or elsewhere, while another pointer's press stands | that press is left as it is and none begins; the keyboard's focus is dropped | the same, and it does not act | the same | |
+//! | what began the press comes up: the button, or that finger | if the pointer is still over it: it acts, and the event is taken. The press is over either way | the same, but it does not act | the same, but it does not act | nothing |
+//! | the finger that began the press is lost | the press is over, and it does not act | the same | the same | nothing |
+//! | the mouse's pointer leaves the window | the press is over, the mouse's or a finger's, and it does not act | the same | the same | nothing |
+//! | Space or Enter, with the focus and no modifier | it acts, and the key is taken; a repeat is taken and does nothing | the same | the key is passed on, and so is a repeat | the key is taken, and it does not act |
+//! | Tab and the other focus operations | a stop | a stop | a stop | a stop only while it has the focus, or where it is said to be one ([`operate`](Press::operate)) |
+//! | an accessibility Click for its own `Id` | it acts, and the event is taken | the same | it is passed on | nothing |
+//! | the window itself loses the keyboard, or has it back | the outline goes, or is back ([`TargetState`]) | the same | the same | the same |
+//! | any of these, already taken by another widget | it does not act, and no press begins; an earlier press still ends, and the focus is still dropped | the same | the same | the focus is still dropped |
 //!
 //! Why some of these are as they are:
 //!
@@ -48,11 +50,11 @@
 //! - *A repeat is taken.* A key held down is this control's key until it is
 //!   let go. If the repeats were passed on, the application would hear a
 //!   Space nobody meant for it.
-//! - *What is only taken hold of takes the release too.* The press was its
-//!   own from beginning to end. So a double click on such a tab is two
+//! - *What acts at once, or is only taken hold of, takes the release too.* The
+//!   press was its own from beginning to end. So a double click on a tab is two
 //!   presses of the tab, and not a double click on the strip it stands in.
-//!   A key and a Click have nothing to do there, and the application may have
-//!   a use for them.
+//!   A key and a Click have nothing to do on what is only taken hold of, and
+//!   the application may have a use for them.
 //! - *A control that is disabled while it has the focus keeps it*, and is a
 //!   stop until the focus leaves. Its own act is the usual reason that it is
 //!   disabled (a Reset with nothing more to reset), and a person who works
@@ -89,8 +91,18 @@ pub(crate) enum Can {
     Nothing,
     /// The pointer can take hold of it, and that is all
     TakeHold,
-    /// It can be pressed, and acts
+    /// It can be pressed, and acts as the pointer comes up on it
     Act,
+    /// It can be pressed, and acts as the pointer goes down on it
+    ActAtOnce,
+}
+
+impl Can {
+    /// Whether it acts at all: by the pointer, by a key, and by a click of
+    /// assistive technology
+    pub(crate) fn acts(self) -> bool {
+        matches!(self, Self::Act | Self::ActAtOnce)
+    }
 }
 
 /// What came of an event a control has heard
@@ -98,7 +110,8 @@ pub(crate) enum Can {
 pub(crate) enum Heard {
     /// It is not the control's, and goes on to other widgets
     Passed,
-    /// A press by a pointer has begun on the control, which takes it
+    /// A press by a pointer has begun on the control, which takes it and does
+    /// not act yet
     Began,
     /// It is the control's, which takes it and does nothing
     Taken,
@@ -131,7 +144,10 @@ impl Press {
             if can != Can::Nothing && self.pointer.is_none_or(|earlier| earlier == pointer) {
                 self.pointer = (over && free).then_some(pointer);
                 if self.is_down() {
-                    return Heard::Began;
+                    return match can {
+                        Can::ActAtOnce => Heard::Acted,
+                        Can::Act | Can::TakeHold | Can::Nothing => Heard::Began,
+                    };
                 }
             }
         } else if let Some(pointer) = self.pointer
@@ -141,7 +157,7 @@ impl Press {
             if over && free {
                 return match can {
                     Can::Act => Heard::Acted,
-                    Can::TakeHold | Can::Nothing => Heard::Taken,
+                    Can::ActAtOnce | Can::TakeHold | Can::Nothing => Heard::Taken,
                 };
             }
         } else if self.pointer.is_some_and(|pointer| pointer.is_lost(event)) {
@@ -151,11 +167,11 @@ impl Press {
             && free
         {
             return match (can, key) {
-                (Can::Act, Activation::Pressed) => Heard::Acted,
-                (Can::Act, Activation::Held) | (Can::Nothing, _) => Heard::Taken,
+                (Can::Act | Can::ActAtOnce, Activation::Pressed) => Heard::Acted,
+                (Can::Act | Can::ActAtOnce, Activation::Held) | (Can::Nothing, _) => Heard::Taken,
                 (Can::TakeHold, _) => Heard::Passed,
             };
-        } else if can == Can::Act && free && is_click_for(id, event) {
+        } else if can.acts() && free && is_click_for(id, event) {
             return Heard::Acted;
         }
         Heard::Passed

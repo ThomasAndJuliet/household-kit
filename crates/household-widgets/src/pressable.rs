@@ -29,11 +29,12 @@
 //!
 //! The content hears an event first, and what it takes is not the button's to
 //! act on. Then [`Press`] says whether the button acts, and to act is to
-//! publish the message. An entry that can be dragged has another message for
-//! the moment the pointer goes down on it
-//! ([`on_press_down_maybe`](Pressable::on_press_down_maybe)), and with that
-//! one alone it can be taken hold of and not pressed ([`Can`]). A frame is asked
-//! when the state or the outline is not what it was at the last event.
+//! publish the message. That is as the pointer comes up on it, or for one that
+//! acts [at once](Pressable::at_once) as the pointer goes down. An entry that
+//! can be dragged may have another message for the moment the pointer goes down
+//! on it ([`on_press_down_maybe`](Pressable::on_press_down_maybe)), and with
+//! that one alone it can be taken hold of and not pressed ([`Can`]). A frame is
+//! asked when the state or the outline is not what it was at the last event.
 //!
 //! One case shows where the state comes from the pointer and not from the
 //! press alone. A layer over the window can take the release of a press, and
@@ -187,6 +188,8 @@ pub(crate) struct Pressable<'a, M> {
     /// What the pointer's going down on it publishes. With neither message
     /// it is disabled
     on_down: Option<M>,
+    /// The pointer's going down is the press, and publishes the message
+    at_once: bool,
     /// Asked at each event and each frame: while it says no, the button is
     /// disabled
     offered: Option<Box<dyn Fn() -> bool + 'a>>,
@@ -209,6 +212,7 @@ impl<'a, M> Pressable<'a, M> {
             look: Box::new(look),
             message: None,
             on_down: None,
+            at_once: false,
             offered: None,
             padding: Padding::ZERO,
             width: Length::Shrink,
@@ -232,6 +236,18 @@ impl<'a, M> Pressable<'a, M> {
 
     pub(crate) fn on_press_down_maybe(mut self, message: Option<M>) -> Self {
         self.on_down = message;
+        self
+    }
+
+    /// It acts as the pointer goes down on it, as a tab does, which is gone to
+    /// at once and can be dragged from there. A key and assistive technology do
+    /// the same as ever: each way of pressing it publishes the one message
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the tabs and the segmented control, next")
+    )]
+    pub(crate) fn at_once(mut self) -> Self {
+        self.at_once = true;
         self
     }
 
@@ -295,7 +311,10 @@ impl<'a, M> Pressable<'a, M> {
         if !self.offered.as_ref().is_none_or(|offered| offered()) {
             Can::Nothing
         } else if self.message.is_some() {
-            Can::Act
+            match self.at_once {
+                true => Can::ActAtOnce,
+                false => Can::Act,
+            }
         } else if self.on_down.is_some() {
             Can::TakeHold
         } else {
@@ -516,7 +535,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         // One that is only taken hold of keeps the ordinary pointer
-        if self.can() == Can::Act && cursor.is_over(layout.bounds()) {
+        if self.can().acts() && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -639,7 +658,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         if let Some(open) = tree.state.downcast_ref::<Kept>().menu.0 {
             node.set_expanded(open);
         }
-        if self.can() == Can::Act {
+        if self.can().acts() {
             node.add_action(Action::Click);
         }
         if !self.is_enabled() {
