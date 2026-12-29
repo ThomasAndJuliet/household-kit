@@ -7,8 +7,11 @@
 
 use super::*;
 use crate::layout::Side;
-use crate::menu::{Menu, MenuItem};
+use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::popup::{FocusProbe, Panel};
+use crate::scroll_list::{
+    Estimate, EstimateClass, ItemSpec, ListChild, ListState, Reveal, scroll_list,
+};
 use crate::test_renderer::renderer;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -44,16 +47,30 @@ fn row_menu(rows: &Rows, name: &'static str, place: usize) -> Menu<Message> {
         ("A", Some(label)) => label.clone(),
         _ => "Copy".into(),
     };
-    [copy, "Rename".to_string()]
-        .into_iter()
-        .fold(Menu::new(), |menu, label| {
-            let chosen = Message::Chose(format!("{label} {target}"));
-            menu.item(MenuItem::new(label, chosen))
-        })
+    let item = |label: &str| {
+        MenuItem::new(
+            label.to_string(),
+            Message::Chose(format!("{label} {target}")),
+        )
+    };
+    if rows.empty {
+        return Menu::new();
+    }
+    let menu = Menu::new().item(item(&copy)).item(item("Rename"));
+    if !rows.full {
+        return menu;
+    }
+    let pinned = MenuItem {
+        mark: Some(MenuMark::Check(true)),
+        ..item("Pinned")
+    };
+    menu.item(pinned)
+        .folder("Move", Menu::new().item(item("Up")).item(item("Down")))
+        .more("Show more", Menu::new().item(item("Archive")))
 }
 
 /// The window's state as the app has it
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Hash)]
 struct Rows {
     /// The two rows in the other order
     swapped: bool,
@@ -63,6 +80,10 @@ struct Rows {
     by_place: bool,
     /// What row A's Copy says now
     label: Option<String>,
+    /// The rows' menus have become empty
+    empty: bool,
+    /// The rows' menus have a mark, a submenu and a row that shows the rest
+    full: bool,
     /// Row A's menu is provided by the app, not declared by the row
     provided: bool,
     /// What stands at the start of each row
@@ -71,11 +92,14 @@ struct Rows {
     twins: bool,
     /// What the rows are held in
     held: Held,
+    /// Beside the rows, where a form has the room for it ([`Held::Forms`]),
+    /// stands a source whose menu is of a type the window does not take
+    beside: bool,
 }
 
 /// What the rows are held in, each of which has a widget in it laid out,
 /// traversed or kept in a way of its own
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
 enum Held {
     /// The window's own column
     #[default]
@@ -87,13 +111,29 @@ enum Held {
     /// rows' buttons then have no names: the toolkit's `lazy` does not keep
     /// the state of a named widget.
     Kept,
-    /// A pop-up of the toolkit's, which traverses what it shows again at
-    /// each step of an event
+    /// A view of the kit's, whose parts are made while it is laid out, and
+    /// measured first
+    View,
+    /// The first item of a list that builds only what is near its view
+    List,
+    /// A pop-up of the toolkit's, which lays out what it shows once the
+    /// window has an event, and traverses it again at each step of one
     PopUp,
 }
 
+impl Held {
+    /// Those whose rows are part of the window's own view
+    const IN_THE_VIEW: [Self; 5] = [
+        Self::Column,
+        Self::Forms,
+        Self::Kept,
+        Self::View,
+        Self::List,
+    ];
+}
+
 /// A source at the start of a row, inside the row's own menu
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Hash)]
 enum Inner {
     #[default]
     None,
@@ -104,6 +144,10 @@ enum Inner {
     Foreign,
     /// The same of a button's menu
     ForeignButton,
+    /// A right-click menu of its own
+    Own,
+    /// A button's menu
+    Button,
 }
 
 /// The message of a component whose view is mapped into the app's
@@ -140,6 +184,10 @@ fn inner<'a>(inner: Inner, name: &str) -> Element<'a, Message> {
     let source = Id::new(format!("inner-{name}"));
     let space = || native::space().width(40).height(20);
     let menu = || Menu::new().item(MenuItem::new("Inside", Inside));
+    let own = || {
+        let chosen = Message::Chose(format!("Inside {name}"));
+        Menu::new().item(MenuItem::new("Inside", chosen))
+    };
     match inner {
         Inner::None => space().into(),
         Inner::Empty => crate::window::context_menu(source, Menu::new(), space()),
@@ -149,6 +197,12 @@ fn inner<'a>(inner: Inner, name: &str) -> Element<'a, Message> {
             let button = native::button(space()).padding(0).on_press(Toggle);
             crate::window::menu_button(source, menu(), button)
                 .map(|Inside| Message::Chose("inside".into()))
+        }
+        Inner::Own => crate::window::context_menu(source, own(), space()),
+        Inner::Button => {
+            let button = native::button(space()).padding(0).on_press(Toggle);
+            let button = crate::popup::focus_target(source.clone(), button).on_activate(Toggle);
+            crate::window::menu_button(source, own(), button)
         }
     }
 }
@@ -183,7 +237,11 @@ fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message
     crate::window::context_menu(source, row_menu(rows, name, place), content)
 }
 
-fn view<'w>(window: &'w WindowUi<Root>, rows: &Rows) -> Element<'w, Ev> {
+fn view<'w>(
+    window: &'w WindowUi<Root>,
+    rows: &Rows,
+    list: &'w ListState<usize>,
+) -> Element<'w, Ev> {
     let other = crate::window::trigger(
         "other",
         Root::Other,
@@ -214,7 +272,7 @@ fn view<'w>(window: &'w WindowUi<Root>, rows: &Rows) -> Element<'w, Ev> {
     };
     let parts = vec![
         other,
-        held(rows, shown),
+        held(rows, list, shown),
         picked,
         native::space().height(260).into(),
     ];
@@ -226,18 +284,26 @@ fn view<'w>(window: &'w WindowUi<Root>, rows: &Rows) -> Element<'w, Ev> {
 }
 
 /// The rows that `shown` makes, held as `rows` says
-fn held(
+fn held<'w>(
     rows: &Rows,
+    list: &'w ListState<usize>,
     shown: impl Fn() -> Element<'static, Message> + Clone + 'static,
-) -> Element<'static, Message> {
+) -> Element<'w, Message> {
     use crate::layout::{Level, Stage, child, stages};
     match rows.held {
         Held::Column => shown(),
         Held::Forms => {
-            let wide = shown.clone();
+            let (wide, beside) = (shown.clone(), rows.beside);
             let wide = child(move |_| {
-                let beside = native::space().width(500);
-                native::row(vec![wide(), beside.into()]).into()
+                let space = native::space().width(500);
+                let menu = Menu::new().item(MenuItem::new("Inside", Inside));
+                let beside = if beside {
+                    crate::window::context_menu(Id::new("beside"), menu, space)
+                        .map(|Inside| Message::Chose("inside".into()))
+                } else {
+                    space.into()
+                };
+                native::row(vec![wide(), beside]).into()
             });
             stages(vec![
                 Stage::new(Level::Preferred, wide),
@@ -245,10 +311,67 @@ fn held(
             ])
             .into()
         }
-        Held::Kept => native::lazy((rows.swapped, rows.twins), move |_| shown()).into(),
+        Held::Kept => native::lazy(rows.clone(), move |_| shown()).into(),
+        Held::View => {
+            let rows = ShownRows {
+                rows: rows.clone(),
+                shown,
+            };
+            let part = crate::view::column(crate::spacing::Kind::GroupSeparate, [rows.into()]);
+            crate::view::stages([] as [crate::view::Part<'_, Message>; 0], part).into()
+        }
+        Held::List => {
+            // Its revision says when what an item shows has changed
+            let revision = {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hash = DefaultHasher::new();
+                rows.hash(&mut hash);
+                hash.finish()
+            };
+            let spec = |key| ItemSpec {
+                key,
+                revision,
+                class: EstimateClass(0),
+                gap: 0.0,
+                shown: true,
+                navigable: true,
+            };
+            let list = scroll_list(list).virtualised(true).items(
+                revision,
+                100,
+                spec,
+                |_| Estimate::Fixed { ems: 5.0 },
+                |at| {
+                    ListChild::new(if at == 0 {
+                        shown()
+                    } else {
+                        native::space().width(300).height(80).into()
+                    })
+                },
+            );
+            native::container(Element::from(list)).height(100).into()
+        }
         Held::PopUp => cosmic::widget::popover(native::space().width(300).height(80))
             .popup(shown())
             .into(),
+    }
+}
+
+/// The rows as a leaf of a view: a value, whose size is kept under it
+struct ShownRows<F> {
+    rows: Rows,
+    shown: F,
+}
+
+impl<F> std::hash::Hash for ShownRows<F> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.rows.hash(state);
+    }
+}
+
+impl<F: Fn() -> Element<'static, Message>> crate::view::Leaf<'static, Message> for ShownRows<F> {
+    fn view(&self, _: crate::layout::Level) -> Element<'static, Message> {
+        (self.shown)()
     }
 }
 
@@ -286,6 +409,7 @@ impl Widget<Message, Theme, Renderer> for Claimer<'_> {
 struct App {
     window: WindowUi<Root>,
     rows: Rows,
+    list: ListState<usize>,
     renderer: Renderer,
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
@@ -297,27 +421,55 @@ struct App {
 
 const SIZE: Size = Size::new(600.0, 500.0);
 
+const CLICK: [Event; 2] = [
+    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+];
+
+fn key_pressed(key: keyboard::key::Named, modifiers: keyboard::Modifiers) -> Event {
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: keyboard::Key::Named(key),
+        key: keyboard::Key::Named(key),
+        modifiers,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        text: None,
+        repeat: false,
+    })
+}
+
+fn redraw() -> Event {
+    Event::Window(native_window::Event::RedrawRequested(Instant::now()))
+}
+
 impl App {
     fn new(rows: Rows) -> Self {
-        let renderer = renderer();
-        let mut app = Self {
+        let mut app = Self::unbuilt(rows);
+        app.frame();
+        app
+    }
+
+    /// The app before its first view
+    fn unbuilt(rows: Rows) -> Self {
+        Self {
             window: WindowUi::new(crate::window::fixture::icon),
             rows,
-            renderer,
+            list: ListState::new(),
+            renderer: renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,
             app: Vec::new(),
             actions: Vec::new(),
             size: SIZE,
-        };
-        app.frame();
-        app
+        }
     }
 
     fn send(&mut self, events: &[Event]) {
         let mut published = Vec::new();
         {
-            let root = view(&self.window, &self.rows);
+            let root = view(&self.window, &self.rows, &self.list);
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
             for event in events {
@@ -344,10 +496,13 @@ impl App {
 
     fn frame(&mut self) {
         for _ in 0..2 {
-            self.send(&[Event::Window(native_window::Event::RedrawRequested(
-                Instant::now(),
-            ))]);
+            self.redraw();
         }
+    }
+
+    /// One view, given one event that asks nothing of it
+    fn redraw(&mut self) {
+        self.send(&[redraw()]);
     }
 
     fn visible(&self, id: &Id) -> Option<Rectangle> {
@@ -368,22 +523,12 @@ impl App {
     }
 
     fn key(&mut self, key: keyboard::key::Named, modifiers: keyboard::Modifiers) {
-        self.send(&[Event::Keyboard(keyboard::Event::KeyPressed {
-            modified_key: keyboard::Key::Named(key),
-            key: keyboard::Key::Named(key),
-            modifiers,
-            physical_key: keyboard::key::Physical::Unidentified(
-                keyboard::key::NativeCode::Unidentified,
-            ),
-            location: keyboard::Location::Standard,
-            text: None,
-            repeat: false,
-        })]);
+        self.send(&[key_pressed(key, modifiers)]);
         self.frame();
     }
 
     fn operate(&mut self, operation: &mut dyn Operation) {
-        let root = view(&self.window, &self.rows);
+        let root = view(&self.window, &self.rows, &self.list);
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
         ui.operate(&self.renderer, operation);
@@ -427,16 +572,37 @@ impl App {
 
     /// The open menu's row labelled `label`
     fn menu_row(&self, label: &str) -> Rectangle {
+        let key = crate::menu_surface::row_key(label, false, 0);
+        self.menu_row_of(&[], key)
+            .unwrap_or_else(|| panic!("the menu's {label} is shown"))
+    }
+
+    /// The row `key` of the open menu's submenu at `path`
+    fn menu_row_of(&self, path: &[usize], key: usize) -> Option<Rectangle> {
         let namespace = match self.window.declared() {
             Some(declared) => format!("declared-{:?}", declared.source()),
             None => "provided".to_string(),
         };
-        self.visible(&crate::menu_surface::row_id(
-            &namespace,
-            &[],
-            crate::menu_surface::row_key(label, false, 0),
-        ))
-        .unwrap_or_else(|| panic!("the menu's {label} is shown"))
+        self.visible(&crate::menu_surface::row_id(&namespace, path, key))
+    }
+
+    /// Every text that the window draws, with its box
+    fn texts(&mut self) -> Vec<(String, Rectangle)> {
+        let mut texts = Texts::default();
+        self.operate(&mut texts);
+        texts.0
+    }
+}
+
+#[derive(Default)]
+struct Texts(Vec<(String, Rectangle)>);
+
+impl Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.push((text.to_string(), bounds));
     }
 }
 
@@ -546,6 +712,162 @@ fn the_menu_of_a_row_whose_neighbour_leaves_still_acts_on_its_own_row() {
     );
 }
 
+/// The first view built after a change is the one the next press meets: a row
+/// has arrived above, and the open menu already sends what its row, which is
+/// new in its place, sends now
+#[test]
+fn a_press_in_the_first_view_after_a_row_arrives_acts_on_the_menus_own_row() {
+    for held in Held::IN_THE_VIEW {
+        let mut app = App::new(Rows {
+            held,
+            by_place: true,
+            without_a: true,
+            ..Rows::default()
+        });
+        let row = row_bounds(&app, "B");
+        app.press(row.center(), mouse::Button::Right);
+        let copy = app.menu_row("Copy").center();
+        app.rows.without_a = false;
+        // The menu keeps to its row, which is one row further down
+        app.cursor = mouse::Cursor::Available(copy + Vector::new(0.0, row.height));
+        app.send(&CLICK);
+        let sent = [Message::Chose("Copy 1".into())];
+        assert_eq!(app.app, sent, "B is the row at 1 now, {held:?}");
+        assert!(app.is_closed());
+    }
+}
+
+/// So it is where a part comes to be kept (`lazy`) in the same view: the
+/// toolkit makes what it keeps without comparing it with what was there
+#[test]
+fn a_press_in_the_first_view_that_keeps_a_part_acts_on_the_menus_own_row() {
+    let mut app = App::new(Rows {
+        by_place: true,
+        without_a: true,
+        ..Rows::default()
+    });
+    let row = row_bounds(&app, "B");
+    app.press(row.center(), mouse::Button::Right);
+    let copy = app.menu_row("Copy").center();
+    app.rows.without_a = false;
+    app.rows.held = Held::Kept;
+    app.cursor = mouse::Cursor::Available(copy + Vector::new(0.0, row.height));
+    app.send(&CLICK);
+    assert_eq!(app.app, [Message::Chose("Copy 1".into())]);
+}
+
+/// So it is where the part that holds the source takes another form as the
+/// window is widened, and the source in it is another widget
+#[test]
+fn an_open_menu_goes_on_in_the_first_view_of_another_form() {
+    let mut app = App::new(Rows {
+        held: Held::Forms,
+        ..Rows::default()
+    });
+    app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
+    app.rows.label = Some("Copy all".into());
+    app.size = Size::new(1000.0, 500.0);
+    app.redraw();
+    assert!(app.declared().is_some(), "still open");
+    app.cursor = mouse::Cursor::Available(app.menu_row("Copy all").center());
+    app.send(&CLICK);
+    assert_eq!(app.app, [Message::Chose("Copy all A".into())]);
+}
+
+/// A window laid out again with no new view built, at another size: the
+/// form shown is another, its source is the same one, and the open menu
+/// goes on
+#[test]
+fn an_open_menu_goes_on_when_its_view_is_laid_out_again() {
+    let mut app = App::new(Rows {
+        held: Held::Forms,
+        ..Rows::default()
+    });
+    app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
+    app.cursor = mouse::Cursor::Available(app.menu_row("Rename").center());
+    let mut published = Vec::new();
+    let cache = app.cache.take().unwrap_or_default();
+    let root = view(&app.window, &app.rows, &app.list);
+    let mut ui = UserInterface::build(root, SIZE, cache, &mut app.renderer);
+    for event in std::iter::once(redraw()).chain(CLICK) {
+        ui = ui.relayout(Size::new(1000.0, 500.0), &mut app.renderer);
+        assert_eq!(app.window.menu_mistakes(), []);
+        let _ = ui.update(
+            &[event],
+            app.cursor,
+            &mut app.renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut published,
+        );
+    }
+    let sent: Vec<_> = published
+        .into_iter()
+        .filter_map(|event| match event {
+            UiEvent::Application(message) => Some(message),
+            UiEvent::Internal(_) => None,
+        })
+        .collect();
+    assert_eq!(sent, [Message::Chose("Rename A".into())]);
+}
+
+/// A source that is scrolled out of view, or that the list then does not
+/// build at all, takes its menu with it
+#[test]
+fn a_menu_closes_when_its_source_is_scrolled_away() {
+    let mut app = App::new(Rows {
+        held: Held::List,
+        ..Rows::default()
+    });
+    app.press(row_bounds(&app, "B").center(), mouse::Button::Right);
+    assert!(app.declared().is_some());
+    drop(app.list.reveal::<()>(50, Reveal::Start { margin: 0.0 }));
+    app.frame();
+    assert_eq!(app.visible(&Id::new("row-B")), None, "out of view");
+    assert!(app.is_closed());
+    assert!(app.app.is_empty());
+}
+
+/// A menu whose rows have all gone is no menu, and closes
+#[test]
+fn an_open_menu_that_becomes_empty_closes() {
+    let mut app = App::new(Rows::default());
+    app.press(row_bounds(&app, "B").center(), mouse::Button::Right);
+    assert!(app.declared().is_some());
+    app.rows.empty = true;
+    app.redraw();
+    assert!(app.is_closed());
+    assert_eq!(app.window.menu_mistakes(), []);
+}
+
+/// One right press closes the menu that is open and opens that of the
+/// source it is on
+#[test]
+fn a_right_press_on_another_source_opens_its_menu_in_place_of_the_open_one() {
+    let mut app = App::new(Rows::default());
+    let (a, b) = (row_bounds(&app, "A"), row_bounds(&app, "B"));
+    app.press(Point::new(a.x + 200.0, a.y + 5.0), mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-A"));
+    app.press(Point::new(b.x + 60.0, b.y + 5.0), mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+    assert_eq!(app.surfaces().len(), 1, "one chain in the window");
+    app.press(app.menu_row("Copy").center(), mouse::Button::Left);
+    assert_eq!(app.app, [Message::Chose("Copy B".into())]);
+}
+
+/// A window whose first view already has a menu open: its keys and its
+/// target are there from that view on
+#[test]
+fn a_menu_open_in_the_windows_first_view_takes_its_keys() {
+    let mut app = App::unbuilt(Rows::default());
+    app.window.open(Root::Other, Entry::Keyboard);
+    app.send(&[key_pressed(
+        keyboard::key::Named::Enter,
+        keyboard::Modifiers::empty(),
+    )]);
+    assert_eq!(app.app, [Message::Chose("Elsewhere".into())]);
+    assert!(app.is_closed());
+}
+
 /// The start of row B, where a source inside the row stands
 fn inside_b(app: &App) -> Point {
     let b = row_bounds(app, "B");
@@ -562,6 +884,100 @@ fn an_empty_menu_lets_the_menu_round_it_open() {
     app.press(inside_b(&app), mouse::Button::Right);
     assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
     assert_eq!(app.window.menu_mistakes(), [], "and it is no mistake");
+}
+
+/// A source with a menu of its own inside another: a press on it opens its
+/// own, and one beside it the menu round it
+#[test]
+fn a_source_inside_another_opens_its_own_menu() {
+    let mut app = App::new(Rows {
+        inner: Inner::Own,
+        ..Rows::default()
+    });
+    app.press(inside_b(&app), mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("inner-B"));
+    app.press(app.menu_row("Inside").center(), mouse::Button::Left);
+    assert_eq!(app.app, [Message::Chose("Inside B".into())]);
+    let beside = inside_b(&app) + Vector::new(80.0, 0.0);
+    app.press(beside, mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+}
+
+/// A button's menu opens below it at a press and closes at the next, and a
+/// key on the focused button opens it with its first row the keyboard's
+/// target
+#[test]
+fn a_menu_button_opens_and_closes_its_menu() {
+    let mut app = App::new(Rows {
+        inner: Inner::Button,
+        ..Rows::default()
+    });
+    let source = Id::new("inner-B");
+    let button = app.visible(&source).expect("the button is shown");
+    app.press(button.center(), mouse::Button::Left);
+    assert_eq!(app.declared().unwrap().source(), &source);
+    assert_eq!(app.surfaces().len(), 1);
+    let row = app.menu_row("Inside");
+    assert!(row.y >= button.y + button.height, "{row:?} {button:?}");
+    app.press(button.center(), mouse::Button::Left);
+    assert!(app.is_closed(), "the second press closes it");
+    app.focus(source);
+    app.key(keyboard::key::Named::Enter, keyboard::Modifiers::empty());
+    assert!(app.declared().is_some(), "opened from the keyboard");
+    assert!(app.app.is_empty());
+    app.key(keyboard::key::Named::Enter, keyboard::Modifiers::empty());
+    assert_eq!(app.app, [Message::Chose("Inside B".into())]);
+    // A right press on it is for the row's menu: it has none of that kind
+    app.press(button.center(), mouse::Button::Right);
+    assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+}
+
+/// The mistakes are there once a view is built, before it has any event: so
+/// a test of an app's view builds it once and asks
+#[test]
+fn a_view_built_once_says_its_mistakes() {
+    let mistakes = |rows: Rows| {
+        let mut app = App::unbuilt(rows);
+        let root = view(&app.window, &app.rows, &app.list);
+        let built = UserInterface::build(
+            root,
+            SIZE,
+            user_interface::Cache::default(),
+            &mut app.renderer,
+        );
+        let mistakes = app.window.menu_mistakes();
+        drop(built);
+        mistakes
+    };
+    for held in Held::IN_THE_VIEW {
+        let rows = Rows {
+            held,
+            ..Rows::default()
+        };
+        assert_eq!(mistakes(rows.clone()), [], "{held:?}");
+        let shared = mistakes(Rows {
+            twins: true,
+            ..rows.clone()
+        });
+        let source = Id::new("row-A");
+        assert_eq!(shared, [MenuMistake::SharedIdentity { source }], "{held:?}");
+        let foreign = mistakes(Rows {
+            inner: Inner::Foreign,
+            ..rows
+        });
+        let sources: Vec<_> = foreign
+            .iter()
+            .filter_map(|mistake| match mistake {
+                MenuMistake::ForeignMessages { source, .. } => Some(source.clone()),
+                MenuMistake::SharedIdentity { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            sources,
+            [Id::new("inner-A"), Id::new("inner-B")],
+            "{held:?}"
+        );
+    }
 }
 
 /// A menu declared in a message type the window was not told of cannot be
@@ -604,11 +1020,31 @@ fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
     }
 }
 
+/// A form that is only measured, to find that it does not fit, declares
+/// nothing: its mistake is one of the view once the window is wide enough
+/// for it to be shown
+#[test]
+fn a_form_that_is_only_measured_declares_nothing() {
+    let mut app = App::new(Rows {
+        held: Held::Forms,
+        beside: true,
+        ..Rows::default()
+    });
+    assert_eq!(app.window.menu_mistakes(), []);
+    app.size = Size::new(1000.0, 500.0);
+    app.redraw();
+    let mistakes = app.window.menu_mistakes();
+    let [MenuMistake::ForeignMessages { source, .. }] = mistakes.as_slice() else {
+        panic!("{mistakes:?}");
+    };
+    assert_eq!(source, &Id::new("beside"));
+}
+
 /// Two rows that declare a menu under one identity are reported, from the
 /// view in which they come to share it to the view in which they do not
 #[test]
 fn two_sources_that_share_an_identity_are_reported() {
-    for held in [Held::Column, Held::Forms, Held::Kept, Held::PopUp] {
+    for held in Held::IN_THE_VIEW.into_iter().chain([Held::PopUp]) {
         let mut app = App::new(Rows {
             held,
             twins: true,
@@ -629,7 +1065,7 @@ fn two_sources_that_share_an_identity_are_reported() {
 /// goes from one form of the view to another, and when it moves in the view
 #[test]
 fn one_source_is_not_reported_however_it_is_shown() {
-    for held in [Held::Column, Held::Forms, Held::Kept, Held::PopUp] {
+    for held in Held::IN_THE_VIEW.into_iter().chain([Held::PopUp]) {
         let mut app = App::new(Rows {
             held,
             ..Rows::default()
@@ -656,26 +1092,41 @@ fn one_source_is_not_reported_however_it_is_shown() {
 }
 
 /// There is one builder of a menu's cards: a menu that the app provides has
-/// the cards, the rows and the messages of the same menu declared
+/// the cards, the rows, the marks and the messages of the same menu
+/// declared, with a submenu open and the rest of its rows shown
 #[test]
 fn a_declared_menu_and_a_provided_one_are_the_same_cards() {
+    use crate::menu_surface::{more_key, row_key};
     let opened = |provided: bool| {
         let mut app = App::new(Rows {
             provided,
+            full: true,
             ..Rows::default()
         });
         app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
         assert_eq!(app.declared().is_some(), !provided);
         assert_eq!(app.window.chain().is_some(), provided);
-        let shown = (app.surfaces(), app.menu_row("Copy"), app.menu_row("Rename"));
-        assert_eq!(shown.0.len(), 1);
-        app.press(shown.2.center(), mouse::Button::Left);
+        let mut shown = vec![(app.surfaces(), app.texts())];
+        let rest = app.menu_row_of(&[], more_key(None, "Show more", 0));
+        app.press(rest.expect("the rest").center(), mouse::Button::Left);
+        shown.push((app.surfaces(), app.texts()));
+        let folder = row_key("Move", true, 0);
+        let row = app.menu_row_of(&[], folder).expect("the submenu's row");
+        app.press(row.center(), mouse::Button::Left);
+        shown.push((app.surfaces(), app.texts()));
+        let down = app.menu_row_of(&[folder], row_key("Down", false, 0));
+        app.press(down.expect("the submenu").center(), mouse::Button::Left);
         assert!(app.is_closed());
         (shown, app.app)
     };
     let (declared, provided) = (opened(false), opened(true));
     assert_eq!(declared, provided);
-    assert_eq!(declared.1, [Message::Chose("Rename A".into())]);
+    let (shown, sent) = declared;
+    assert_eq!(sent, [Message::Chose("Down A".into())]);
+    let says = |at: usize, label: &str| shown[at].1.iter().any(|(text, _)| text == label);
+    assert!(says(0, "Pinned") && !says(0, "Archive") && !says(0, "Down"));
+    assert!(says(1, "Archive") && !says(1, "Down"), "the rest is shown");
+    assert!(says(2, "Archive") && says(2, "Down"), "and the submenu");
 }
 
 #[test]
@@ -757,48 +1208,76 @@ fn a_provided_context_root_opens_what_the_app_says_at_the_pointer() {
     );
 }
 
-/// What a menu may hold, an app's value: its end comes back to the window
-struct ComesBack(Context, Rc<std::cell::Cell<usize>>);
+/// The message of a menu, an app's value: its end comes back to the window
+struct ComesBack(Context, Rc<Cell<usize>>);
 
 impl Drop for ComesBack {
     fn drop(&mut self) {
-        drop(self.0.open.borrow_mut());
+        drop(self.0.menus.borrow_mut());
         self.1.set(self.1.get() + 1);
     }
 }
 
-/// The declaration of the open menu holds an app's values, and is dropped
-/// with nothing borrowed: when its source declares it again, when another
-/// menu opens in its place, and when the menu has closed
+/// What a source declares holds an app's values, and is dropped with nothing
+/// borrowed: when the same widget is laid out again in the view, and when the
+/// next view begins
 #[test]
 fn a_declaration_that_is_replaced_is_dropped_with_nothing_borrowed() {
-    let mut app = App::new(Rows::default());
-    let ended = Rc::new(std::cell::Cell::new(0));
-    let keep_one = |app: &App| {
-        let context = &app.window.context;
-        let kept = ComesBack(context.clone(), ended.clone());
-        context.declare(Some(Id::new("row-A")), Some(Rc::new(kept)));
+    let context = Context::default();
+    let ended = Rc::new(Cell::new(0));
+    let widget = Rc::default();
+    let declare = || {
+        let message = ComesBack(context.clone(), ended.clone());
+        let declaration = Declaration {
+            menu: Menu::new().item(MenuItem::new("Copy", message)),
+            rows: declared::Rows::Actions,
+        };
+        context.declare(&Id::new("row"), &widget, &Rc::new(declaration));
     };
-    app.press(row_bounds(&app, "A").center(), mouse::Button::Right);
-    assert!(app.declared().is_some());
-    keep_one(&app);
-    app.frame();
-    assert_eq!(ended.get(), 1, "its source declared it again");
+    context.view_begins::<ComesBack>();
+    declare();
+    declare();
+    assert_eq!(ended.get(), 1, "laid out again");
+    context.view_begins::<ComesBack>();
+    assert_eq!(ended.get(), 2, "another view");
+}
 
-    keep_one(&app);
-    let context = &app.window.context;
-    context.declare(Some(Id::new("row-B")), None);
-    assert_eq!(ended.get(), 2, "another menu opened");
-
-    keep_one(&app);
-    app.window.close();
-    drop(view(&app.window, &app.rows));
-    assert_eq!(ended.get(), 3, "the menu had closed");
+/// Two widgets that declare a menu under one identity are a mistake while
+/// both exist. One laid out again is not two, and neither is one of which the
+/// other has taken the place.
+#[test]
+fn an_identity_is_shared_by_two_widgets_that_both_exist() {
+    let context = Context::default();
+    let source = Id::new("row");
+    let declare = |widget: &Rc<declared::Shown>| {
+        let declaration = Declaration {
+            menu: Menu::<Message>::new(),
+            rows: declared::Rows::Actions,
+        };
+        context.declare(&source, widget, &Rc::new(declaration));
+    };
+    context.view_begins::<Message>();
+    let first = Rc::default();
+    declare(&first);
+    declare(&first);
+    assert_eq!(context.menu_mistakes(), [], "laid out again");
+    let second = Rc::default();
+    declare(&second);
+    declare(&first);
+    let shared = MenuMistake::SharedIdentity {
+        source: source.clone(),
+    };
+    assert_eq!(context.menu_mistakes(), [shared], "said once");
+    drop(first);
+    assert_eq!(context.menu_mistakes(), [], "the other is gone");
+    context.view_begins::<Message>();
+    declare(&second);
+    assert_eq!(context.menu_mistakes(), [], "in the next view");
 }
 
 /// A menu bar's root, an app's value: that it is copied, and that it is
 /// dropped, both come back to the window
-struct BarRoot(Context, Rc<std::cell::Cell<usize>>);
+struct BarRoot(Context, Rc<Cell<usize>>);
 
 impl BarRoot {
     fn come_back(&self) {
@@ -826,7 +1305,7 @@ impl Drop for BarRoot {
 #[test]
 fn the_first_menus_root_is_copied_and_dropped_with_nothing_borrowed() {
     let context = Context::default();
-    let came = Rc::new(std::cell::Cell::new(0));
+    let came = Rc::new(Cell::new(0));
     let binding: Binding<'_, ()> = Binding {
         context: context.clone(),
         publish: Rc::new(|_| None),

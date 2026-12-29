@@ -7,11 +7,11 @@
 //! menu, a ⋮ button's menu, a dropdown's list. Such a menu is declared
 //! where the thing is drawn ([`context_menu`], [`menu_button`],
 //! [`Dropdown`](crate::dropdown::Dropdown)): the source holds the whole
-//! [`Menu`], and a press on it asks the window to open it. While it is open
-//! the source gives the window its menu again each time the view is built,
-//! and the window builds the menu's cards from that. So the menu always
-//! shows, and does, what its source declares now, and the app has nothing
-//! to do for it but say, where it mounts the window, how a declared message
+//! [`Menu`], and gives it to the window each time the view is laid out
+//! ([`ViewMenus`]). A press on it asks the window to open it, and the window
+//! builds the cards of the open menu from what its source gave it in the
+//! same view. So the menu always shows, and does, what its source declares
+//! now, and the app has nothing to do for it but say, where it mounts the window, how a declared message
 //! becomes one of the window's ([`WindowUi::mount`](super::WindowUi::mount)).
 //!
 //! A source has an identity, and its open menu belongs to that identity: if
@@ -30,8 +30,9 @@ use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
-use std::any::Any;
-use std::rc::Rc;
+use std::any::{Any, TypeId, type_name};
+use std::cell::Cell;
+use std::rc::{Rc, Weak};
 
 /// Where a menu was asked for, relative to its source's top-left corner,
 /// and how.
@@ -72,7 +73,7 @@ impl<M: 'static> Declaration<M> {
     /// Whether there is a menu here for the window to open: not while the
     /// menu is empty, nor where its messages are of a type the window does
     /// not take
-    fn opens_in(&self, context: &Context) -> bool {
+    pub(super) fn opens_in(&self, context: &Context) -> bool {
         !self.menu.is_empty() && context.takes::<M>()
     }
 }
@@ -86,6 +87,178 @@ pub(crate) enum Rows {
         /// The chosen row, which the keyboard's target starts on
         selected: Option<usize>,
     },
+}
+
+/// The menus of one view: what each of its sources has declared.
+///
+/// A source declares when it is laid out, and nowhere else. Each widget that
+/// a view shows is laid out before the window builds the open menu's cards,
+/// whether the toolkit has made the widget anew, brought it up to date or
+/// kept it as it was. And a layout that only measures
+/// ([`crate::layout::is_speculative`]) can be told apart, and declares
+/// nothing. All that the window wants of a declared menu is found here: what
+/// the open one holds ([`Context::declaration`]), and what is wrong with any
+/// ([`Context::menu_mistakes`]). The next view begins with none.
+#[derive(Default)]
+pub(super) struct ViewMenus {
+    /// The message type of the menus that the window opens, as the mount was
+    /// told
+    takes: Option<MessageType>,
+    /// In the order in which they were first laid out
+    sources: Vec<SourceMenu>,
+}
+
+/// What one source declared
+struct SourceMenu {
+    source: Id,
+    /// The widget, for as long as it exists
+    widget: Weak<Shown>,
+    messages: MessageType,
+    /// A [`Declaration`] in the type `messages`
+    declaration: Rc<dyn Any>,
+}
+
+/// What the tree keeps of a [`Declarer`], and so what tells one source from
+/// another of the same identity: it is this one widget's for as long as the
+/// widget exists.
+#[derive(Default)]
+pub(super) struct Shown {
+    /// The widget's place among [`ViewMenus::sources`], if it has declared in
+    /// this view: a widget laid out again takes its own place again
+    place: Cell<usize>,
+}
+
+/// The type of a menu's messages
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MessageType {
+    id: TypeId,
+    name: &'static str,
+}
+
+impl MessageType {
+    fn of<M: 'static>() -> Self {
+        Self {
+            id: TypeId::of::<M>(),
+            name: type_name::<M>(),
+        }
+    }
+}
+
+/// A mistake in a menu that a view declares
+/// ([`WindowUi::menu_mistakes`](super::WindowUi::menu_mistakes))
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuMistake {
+    /// The menu's messages are of another type than those the window takes
+    /// ([`WindowUi::mount`](super::WindowUi::mount)), so the window cannot
+    /// open it.
+    ForeignMessages {
+        /// The source that declares it
+        source: Id,
+        /// The type of its messages, by name
+        declared: &'static str,
+        /// The type the window takes, by name
+        taken: &'static str,
+    },
+    /// Two sources in the view declare a menu under this one identity. The
+    /// menu opened on one shows and does what the other declares.
+    SharedIdentity { source: Id },
+}
+
+impl Context {
+    /// A view is about to be shown, whose menus are declared in the type
+    /// `V`. What the view before it declared is dropped once the borrow is
+    /// over: it holds an app's values, and what their `Drop` does may come
+    /// back here.
+    pub(super) fn view_begins<V: 'static>(&self) {
+        let before = self.menus.replace(ViewMenus {
+            takes: Some(MessageType::of::<V>()),
+            sources: Vec::new(),
+        });
+        drop(before);
+    }
+    /// The source `source` has been laid out in the view, as the widget
+    /// `widget`, and declares this. In place of what the same widget
+    /// declared before in this view, which is dropped as in
+    /// [`Self::view_begins`].
+    pub(super) fn declare<M: 'static>(
+        &self,
+        source: &Id,
+        widget: &Rc<Shown>,
+        declaration: &Rc<Declaration<M>>,
+    ) {
+        let declared = SourceMenu {
+            source: source.clone(),
+            widget: Rc::downgrade(widget),
+            messages: MessageType::of::<M>(),
+            declaration: declaration.clone(),
+        };
+        let before = {
+            let sources = &mut self.menus.borrow_mut().sources;
+            let own = sources
+                .get_mut(widget.place.get())
+                .filter(|earlier| earlier.widget.ptr_eq(&declared.widget));
+            match own {
+                Some(earlier) => Some(std::mem::replace(earlier, declared)),
+                None => {
+                    widget.place.set(sources.len());
+                    sources.push(declared);
+                    None
+                }
+            }
+        };
+        drop(before);
+    }
+    /// What `source` declares in this view, where that is in the type `V`:
+    /// the last to have been laid out, where two widgets are the source
+    pub(super) fn declaration<V: 'static>(&self, source: &Id) -> Option<Rc<Declaration<V>>> {
+        let declaration = {
+            let menus = self.menus.borrow();
+            let mut latest = menus.sources.iter().rev();
+            let declared = latest.find(|declared| declared.source == *source)?;
+            declared.declaration.clone()
+        };
+        declaration.downcast().ok()
+    }
+    /// Whether the window opens menus whose messages are `M`
+    fn takes<M: 'static>(&self) -> bool {
+        self.menus.borrow().takes == Some(MessageType::of::<M>())
+    }
+    /// What is wrong in the menus declared in this view, in the order of
+    /// their sources.
+    ///
+    /// Two widgets share an identity only while both exist, and that is
+    /// judged here, when it is asked, and not when the second one declares:
+    /// a view laid out again can lay out a part's new form before it drops
+    /// the old one, and the source in it is then two widgets for a moment.
+    pub(super) fn menu_mistakes(&self) -> Vec<MenuMistake> {
+        let menus = self.menus.borrow();
+        let mut mistakes = Vec::new();
+        let mut found = |mistake| {
+            if !mistakes.contains(&mistake) {
+                mistakes.push(mistake);
+            }
+        };
+        for (at, declared) in menus.sources.iter().enumerate() {
+            let source = &declared.source;
+            if let Some(taken) = menus.takes
+                && taken != declared.messages
+            {
+                found(MenuMistake::ForeignMessages {
+                    source: source.clone(),
+                    declared: declared.messages.name,
+                    taken: taken.name,
+                });
+            }
+            let exists = |declared: &SourceMenu| declared.widget.strong_count() > 0;
+            let mut others = menus.sources.iter().skip(at + 1);
+            if exists(declared) && others.any(|other| other.source == *source && exists(other)) {
+                found(MenuMistake::SharedIdentity {
+                    source: source.clone(),
+                });
+            }
+        }
+        mistakes
+    }
 }
 
 /// A source asked for its menu: what the window opens, in no type of the
@@ -119,7 +292,7 @@ impl Asked {
 /// from the thing itself: a row's key, a file's path, a message's number in
 /// its conversation. It must be the same each time the view is built, and no
 /// other source in the window may declare a menu under it: two that do are
-/// reported ([`MenuMistake::SharedIdentity`](super::MenuMistake)). An open
+/// reported ([`MenuMistake::SharedIdentity`]). An open
 /// menu stays with its source, whatever it then declares. So an identity made
 /// from a *place* (the third row) is wrong: when a row above goes, the open
 /// menu passes to the next row, and acts on it. One made afresh for each view
@@ -206,7 +379,6 @@ fn ask<M: 'static>(
     if !declaration.opens_in(&context) {
         return;
     }
-    context.declare(Some(source.clone()), Some(declaration.clone()));
     context.queue.borrow_mut().push(Box::new(Asked {
         declared: Declared {
             source: source.clone(),
@@ -366,31 +538,29 @@ fn asks_for_menu(event: &Event) -> bool {
     }
 }
 
-/// What the tree keeps of a [`Declarer`]: the token that is this one
-/// widget's for as long as the tree keeps it
-struct Shown(Rc<()>);
-
 impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
-    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+    forward_widget!(M, Theme, Renderer; children, diff, size, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Shown>()
+        tree::Tag::of::<Rc<Shown>>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(Shown(Rc::new(())))
+        tree::State::new(Rc::<Shown>::default())
     }
-    fn diff(&mut self, tree: &mut Tree) {
-        // What the open menu shows and does is what its source declares
-        // now: nothing, if the menu has become empty, and it closes
-        if let Some(context) = current()
-            && context.has_open(&self.source)
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        if !crate::layout::is_speculative()
+            && let Some(context) = current()
         {
-            let opens = self.declaration.opens_in(&context);
-            context.declare(
-                Some(self.source.clone()),
-                opens.then(|| self.declaration.clone() as Rc<dyn Any>),
-            );
+            let widget = tree.state.downcast_ref::<Rc<Shown>>();
+            context.declare(&self.source, widget, &self.declaration);
         }
-        tree.diff_children(std::slice::from_mut(&mut self.content));
+        self.content
+            .as_widget_mut()
+            .layout_in(&mut tree.children, renderer, limits)
     }
     fn update(
         &mut self,
@@ -437,28 +607,6 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
             ask(&self.source, &self.declaration, invocation, false);
             shell.capture_event();
         }
-    }
-    /// The window finds its sources in this traversal, which only what is
-    /// shown has
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        if let Some(context) = current() {
-            let Shown(widget) = tree.state.downcast_ref::<Shown>();
-            context.shows_menu::<M>(&self.source, widget);
-        }
-        self.content.as_widget_mut().overlay_in(
-            &mut tree.children,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
     }
 }
 

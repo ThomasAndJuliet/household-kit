@@ -263,9 +263,11 @@ The last argument of `mount` says how a declared message becomes one of the
 window's. The views of a window are in one message type, and a menu declared in
 another, under an `Element::map`, cannot be opened.
 
-`WindowUi::menu_mistakes` lists what is wrong in the menus of the view last
-shown: one in a foreign message type, or two sources that declare a menu under
-one identity. A test of an app's view asks that the list is empty.
+`WindowUi::menu_mistakes` lists what is wrong in the menus of the present view:
+one in a foreign message type, or two sources that declare a menu under one
+identity. A source declares its menu when it is laid out, so a test of an app's
+view builds the view once (`UserInterface::build`) and asks, while it keeps what
+it built, that the list is empty.
 
 ### Compositional menus and hover cards
 

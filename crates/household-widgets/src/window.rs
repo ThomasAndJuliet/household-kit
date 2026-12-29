@@ -31,7 +31,7 @@ use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
-use std::any::{Any, TypeId, type_name};
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fmt::Debug;
@@ -323,20 +323,22 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         }
     }
 
-    /// What is wrong in the menus that the sources of the view last shown
+    /// What is wrong in the menus that the sources of the present view
     /// declare, for a test of an app's view: a view without mistakes gives an
-    /// empty list. The window finds them where it finds its sources, in what
-    /// it shows, whether or not a menu is opened: so once the view has had an
-    /// event or been drawn, and not when it has only been built.
+    /// empty list. A source declares its menu when it is laid out, whether or
+    /// not the menu is opened, so the list is there once the view is built,
+    /// before it has any event. Ask while the built interface is kept (or
+    /// its cache is): two sources share an identity only while both exist.
     pub fn menu_mistakes(&self) -> Vec<MenuMistake> {
-        self.context.anchors.menu_mistakes()
+        self.context.menu_mistakes()
     }
 
     /// For tests: the menu the open source declares now, in the message type
     /// `V` it is declared in
     #[cfg(any(test, feature = "test-support"))]
     pub fn declared_menu_for_tests<V: Clone + 'static>(&self) -> Option<Menu<V>> {
-        Some(self.context.declaration::<V>()?.menu.clone())
+        let source = self.declared()?.source();
+        Some(self.context.declaration::<V>(source)?.menu.clone())
     }
 
     /// The window's registry, for queries (what is visible, open or hovered).
@@ -372,8 +374,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
             provided.is_empty() || self.chain().is_some(),
             "panels provided for a window with no open chain of the app's"
         );
-        let open = self.declared().map(|declared| declared.source().clone());
-        self.context.view_begins(MessageType::of::<V>(), open);
+        self.context.view_begins::<V>();
         let panels = move || {
             let Some(chain) = &self.chain else {
                 return Vec::new();
@@ -436,10 +437,11 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         declared: &Declared,
         lift: impl Fn(V) -> M,
     ) -> Vec<Panel<'a, UiEvent<R, M>>> {
-        let Some(declaration) = self.context.declaration::<V>() else {
+        let source = declared.source();
+        let declaration = self.context.declaration::<V>(source);
+        let Some(declaration) = declaration.filter(|menu| menu.opens_in(&self.context)) else {
             return Vec::new();
         };
-        let source = declared.source();
         let menu = declaration.menu.clone();
         chain.menu_panels(
             self.find_icon,
@@ -655,11 +657,8 @@ pub(crate) type Activation<Message> = (Message, fn(&Message) -> bool);
 pub(crate) struct Context {
     anchors: Anchors,
     queue: Queue,
-    /// The declared menu that is open
-    open: Rc<RefCell<OpenDeclared>>,
-    /// The message type of the menus declared in the view, as the mount was
-    /// told
-    takes: Rc<Cell<Option<MessageType>>>,
+    /// The menus that the sources of the present view declare
+    menus: Rc<RefCell<declared::ViewMenus>>,
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
@@ -673,53 +672,6 @@ pub(crate) struct Context {
 /// What F10 queues: the opening of the window's first top menu
 type FirstMenu = Rc<dyn Fn() -> Box<dyn Any>>;
 
-/// The declared menu that is open: whose it is, and what its source last
-/// declared. It is kept from one view to the next, since a part of the view
-/// that has not changed may be kept as it was (`widget::lazy`), and its
-/// sources then declare nothing anew. A source that has left the view has no
-/// box in the window's registry, and its menu closes for that.
-#[derive(Default)]
-struct OpenDeclared {
-    source: Option<Id>,
-    /// A [`Declaration`] in the window's message type (`Context::takes`);
-    /// None where the source declares nothing now
-    declaration: Option<Rc<dyn Any>>,
-}
-
-/// The type of a menu's messages
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct MessageType {
-    id: TypeId,
-    name: &'static str,
-}
-
-impl MessageType {
-    fn of<M: 'static>() -> Self {
-        Self {
-            id: TypeId::of::<M>(),
-            name: type_name::<M>(),
-        }
-    }
-}
-
-/// A mistake in a menu that a view declares ([`WindowUi::menu_mistakes`])
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MenuMistake {
-    /// The menu's messages are of another type than those the window takes
-    /// ([`WindowUi::mount`]), so the window cannot open it.
-    ForeignMessages {
-        /// The source that declares it
-        source: Id,
-        /// The type of its messages, by name
-        declared: &'static str,
-        /// The type the window takes, by name
-        taken: &'static str,
-    },
-    /// Two sources in the view declare a menu under this one identity. The
-    /// menu opened on one shows and does what the other declares.
-    SharedIdentity { source: Id },
-}
-
 thread_local! {
     static CURRENT: RefCell<Vec<Context>> = const { RefCell::new(Vec::new()) };
 }
@@ -729,61 +681,13 @@ pub(crate) struct Scope(());
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        // Taken off first and dropped after, as in `Context::declare`
+        // Taken off first and dropped after: what it holds may come back here
         let left = CURRENT.with_borrow_mut(Vec::pop);
         drop(left);
     }
 }
 
 impl Context {
-    /// A view is about to be shown, whose menus are declared in the type
-    /// `takes`, while the menu of `open` is open. What was declared for any
-    /// other source is let go.
-    fn view_begins(&self, takes: MessageType, open: Option<Id>) {
-        self.takes.set(Some(takes));
-        if self.open.borrow().source != open {
-            self.declare(open, None);
-        }
-    }
-    /// `source`'s menu is the open one, and this is what it declares. What
-    /// was declared before is dropped once the borrow is over: it holds an
-    /// app's values, and what their `Drop` does may come back here.
-    fn declare(&self, source: Option<Id>, declaration: Option<Rc<dyn Any>>) {
-        let before = self.open.replace(OpenDeclared {
-            source,
-            declaration,
-        });
-        drop(before);
-    }
-    /// What the source of the open menu declares now
-    fn declaration<V: 'static>(&self) -> Option<Rc<Declaration<V>>> {
-        let declaration = self.open.borrow().declaration.clone()?;
-        declaration.downcast().ok()
-    }
-    /// Whether the open declared menu is `source`'s
-    fn has_open(&self, source: &Id) -> bool {
-        self.open.borrow().source.as_ref() == Some(source)
-    }
-    /// Whether the window opens menus whose messages are `M`
-    fn takes<M: 'static>(&self) -> bool {
-        self.takes.get() == Some(MessageType::of::<M>())
-    }
-    /// The view shows the source `source`, which declares a menu in `M` and
-    /// is known by the token `widget` ([`Anchors::declares_menu`]): find what
-    /// is wrong with it
-    fn shows_menu<M: 'static>(&self, source: &Id, widget: &Rc<()>) {
-        self.anchors.declares_menu(source, widget);
-        let declared = MessageType::of::<M>();
-        if let Some(taken) = self.takes.get()
-            && taken != declared
-        {
-            self.anchors.menu_mistake(MenuMistake::ForeignMessages {
-                source: source.clone(),
-                declared: declared.name,
-                taken: taken.name,
-            });
-        }
-    }
     pub(crate) fn enter(&self) -> Scope {
         CURRENT.with(|stack| stack.borrow_mut().push(self.clone()));
         Scope(())
@@ -1348,7 +1252,9 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
 mod declared;
 use declared::Asked;
 pub(crate) use declared::{Declaration, Rows, declaring_button};
-pub use declared::{Declared, Invocation, context_menu, context_root, first_menu, menu_button};
+pub use declared::{
+    Declared, Invocation, MenuMistake, context_menu, context_root, first_menu, menu_button,
+};
 
 #[cfg(test)]
 #[path = "window_fixture.rs"]
