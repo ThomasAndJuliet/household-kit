@@ -3911,7 +3911,7 @@ fn an_item_is_not_given_the_state_of_an_equal_item_that_went_before_it() {
 mod kit_menu {
     use super::*;
     use crate::menu::{Menu, MenuItem};
-    use crate::popup::Panel;
+    use crate::popup::{FrozenClock, Panel};
     use crate::window::{MenuPlace, Toggle, UiEvent, WindowUi};
     use cosmic::iced::widget as native;
     use cosmic::iced::window as native_window;
@@ -3980,6 +3980,8 @@ mod kit_menu {
 
     /// The page in a window of `room`, as an application runs it.
     pub(super) struct App {
+        /// The delay before information shows passes only as the test says
+        _clock: FrozenClock,
         pub(super) window: WindowUi<Opened>,
         room: Size,
         renderer: Renderer,
@@ -3990,6 +3992,7 @@ mod kit_menu {
     impl App {
         pub(super) fn new(room: Size) -> Self {
             let mut app = Self {
+                _clock: FrozenClock::new(),
                 window: WindowUi::new(crate::window::fixture::icon),
                 room,
                 renderer: renderer(),

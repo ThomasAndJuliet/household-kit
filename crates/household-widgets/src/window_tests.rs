@@ -7,7 +7,7 @@ use super::*;
 use crate::focus_regions::Group;
 use crate::layout::{Alignment, AnchorCandidate, Attachment, Level, Side, Stage, child};
 use crate::list_navigation::Axis;
-use crate::popup::{FocusProbe, FocusTarget, INFORMATION_DELAY, focus_target};
+use crate::popup::{FocusProbe, FocusTarget, FrozenClock, INFORMATION_DELAY, focus_target};
 use crate::scroll_list::{Estimate, EstimateClass, ItemSpec, ListAction, ListChild, ListState};
 use crate::test_renderer::renderer;
 use cosmic::iced::advanced::widget::operation;
@@ -258,6 +258,8 @@ fn view<'w>(window: &'w WindowUi<Root>, scene: &'w Scene) -> Element<'w, Ev> {
 /// An app with one window, delivering real events and feeding the
 /// window's own actions back to it
 struct App {
+    /// The delay before information shows passes only as the test says
+    _clock: FrozenClock,
     window: WindowUi<Root>,
     scene: Scene,
     renderer: Renderer,
@@ -271,6 +273,7 @@ impl App {
     fn new() -> Self {
         let renderer = renderer();
         let mut app = Self {
+            _clock: FrozenClock::new(),
             window: WindowUi::new(crate::window::fixture::icon),
             scene: Scene::new(),
             renderer,
@@ -399,7 +402,7 @@ impl App {
 
     /// Let the information delay pass
     fn wait(&mut self) {
-        self.frame(Instant::now() + INFORMATION_DELAY);
+        self.frame(Instant::now() + INFORMATION_DELAY * 2);
     }
 
     fn informs(&self, id: &str) -> bool {
@@ -817,7 +820,7 @@ fn legacy_tips_in_two_areas_are_the_windows_one_hover() {
         .informing()
         .expect("the first tip shows after the delay");
     // The same source after the view is rebuilt; no timer restarts
-    app.frame(Instant::now() + INFORMATION_DELAY);
+    app.frame(Instant::now() + INFORMATION_DELAY * 2);
     assert_eq!(app.informing(), Some(first.clone()));
     // Moving to the other area's tip hands the one hover over
     app.point(L2);

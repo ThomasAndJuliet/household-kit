@@ -654,7 +654,7 @@ fn render_the_sheet() {
 mod chain {
     use super::*;
     use crate::layout::{Attachment, Level, Stage, child};
-    use crate::popup::Panel;
+    use crate::popup::{FrozenClock, Panel};
     use crate::window::{UiEvent, WindowUi};
     use cosmic::iced::advanced::widget::operation;
     use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -664,6 +664,8 @@ mod chain {
     type Ev = UiEvent<u8, u8>;
 
     struct App {
+        /// The delay before information shows passes only as the test says
+        _clock: FrozenClock,
         window: WindowUi<u8>,
         renderer: cosmic::Renderer,
         cache: Option<user_interface::Cache>,
@@ -698,6 +700,7 @@ mod chain {
     impl App {
         fn new() -> Self {
             let mut app = Self {
+                _clock: FrozenClock::new(),
                 window: WindowUi::new(crate::window::fixture::icon),
                 renderer: renderer(),
                 cache: None,

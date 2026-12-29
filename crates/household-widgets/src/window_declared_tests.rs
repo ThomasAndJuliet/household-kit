@@ -8,7 +8,7 @@
 use super::*;
 use crate::layout::Side;
 use crate::menu::{Menu, MenuItem, MenuMark};
-use crate::popup::{FocusProbe, Panel};
+use crate::popup::{FocusProbe, FrozenClock, Panel};
 use crate::scroll_list::{
     Estimate, EstimateClass, ItemSpec, ListChild, ListState, Reveal, scroll_list,
 };
@@ -531,6 +531,8 @@ impl Widget<Message, Theme, Renderer> for TakesTab<'_> {
 }
 
 struct App {
+    /// The delay before information shows passes only as the test says
+    _clock: FrozenClock,
     window: WindowUi<Root>,
     rows: Rows,
     list: ListState<usize>,
@@ -578,6 +580,7 @@ impl App {
     /// The app before its first view
     fn unbuilt(rows: Rows) -> Self {
         Self {
+            _clock: FrozenClock::new(),
             window: WindowUi::new(crate::window::fixture::icon),
             rows,
             list: ListState::new(),

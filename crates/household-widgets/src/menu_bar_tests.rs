@@ -10,7 +10,7 @@
 use super::*;
 use crate::menu::{Menu, MenuItem};
 use crate::menu_surface::row_key;
-use crate::popup::{FocusProbe, Panel};
+use crate::popup::{FocusProbe, FrozenClock, Panel};
 use crate::test_renderer::renderer;
 use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::iced::advanced::widget::operation;
@@ -145,6 +145,8 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
 }
 
 struct App {
+    /// The delay before information shows passes only as the test says
+    _clock: FrozenClock,
     window: WindowUi<Root>,
     size: Size,
     renderer: Renderer,
@@ -158,6 +160,7 @@ impl App {
     fn new(width: f32) -> Self {
         let renderer = renderer();
         let mut app = Self {
+            _clock: FrozenClock::new(),
             window: WindowUi::new(crate::window::fixture::icon),
             size: Size::new(width, 400.0),
             renderer,

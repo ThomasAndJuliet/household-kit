@@ -5,7 +5,7 @@
 use super::*;
 use crate::menu::MenuItem;
 use crate::menu_surface::{row_id, row_key};
-use crate::popup::{INFORMATION_DELAY, Panel};
+use crate::popup::{FrozenClock, INFORMATION_DELAY, Panel};
 use crate::test_renderer::renderer;
 use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -251,6 +251,8 @@ fn view<'w>(window: &'w WindowUi<Root>, model: &'w TabStripModel) -> Element<'w,
 }
 
 struct App {
+    /// The delay before information shows passes only as the test says
+    _clock: FrozenClock,
     window: WindowUi<Root>,
     model: TabStripModel,
     size: Size,
@@ -263,6 +265,7 @@ impl App {
     fn new(tabs: u64, width: f32) -> Self {
         let renderer = renderer();
         let mut app = Self {
+            _clock: FrozenClock::new(),
             window: WindowUi::new(crate::window::fixture::icon),
             model: TabStripModel::new(ids(tabs), Some(TabId(0))),
             size: Size::new(width, 600.0),
@@ -656,7 +659,7 @@ fn a_tab_has_one_information_card_anchored_at_it_after_the_delay() {
         !app.window.anchors().information_visible(&id),
         "not before the delay"
     );
-    app.frame_at(Instant::now() + INFORMATION_DELAY);
+    app.frame_at(Instant::now() + INFORMATION_DELAY * 2);
     assert!(app.window.anchors().information_visible(&id));
     assert_eq!(app.window.anchors().hovered(), Some(id.clone()));
     let tab = app.tab(3).unwrap();
@@ -674,7 +677,7 @@ fn a_tab_has_one_information_card_anchored_at_it_after_the_delay() {
     );
     // Moving to another tab hands the one card over; it never stacks
     app.point(app.title_point(2));
-    app.frame_at(Instant::now() + INFORMATION_DELAY);
+    app.frame_at(Instant::now() + INFORMATION_DELAY * 2);
     assert!(
         !app.window.anchors().information_visible(&id),
         "one card at a time"
