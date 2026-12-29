@@ -319,6 +319,22 @@ impl<'a, Message: 'a> Root<'a, Message> {
             .collect()
     }
 
+    /// What is wider in each stage than the list's column it is in is said to
+    /// become (`Child::wider_than_their_columns`), with its stage's number.
+    pub(crate) fn wider_than_their_columns(
+        &self,
+        renderer: &Renderer,
+    ) -> Vec<(usize, (Names, crate::view::Mistake))> {
+        self.stages()
+            .flat_map(|(index, stage)| {
+                let found = stage
+                    .content
+                    .wider_than_their_columns(stage.level, renderer);
+                found.into_iter().map(move |found| (index, found))
+            })
+            .collect()
+    }
+
     /// The part the stage numbered `stage` does not fit for, where it has
     /// no plan: `failure` as the problem it is
     /// (`household_layout::Problem::NoPlan`), with the name path of the

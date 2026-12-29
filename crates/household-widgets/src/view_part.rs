@@ -106,6 +106,8 @@
 //!   a section of settings does for every item of its card. An item is
 //!   matched by its name among its neighbours and keeps everything in
 //!   it, where the toolkit alone would give it what stood at its place.
+//!   (An item of a [`list`](super::list()) keeps its state by its key, in
+//!   whichever column and stage it stands.)
 //! - *A menu is known by it* ("Menus", below).
 //!
 //! So a name path is one part's in a stage, and [`View::problems`] reports
@@ -301,6 +303,7 @@
 //! }
 //! ```
 
+use super::list::{InList, Scrolls};
 use super::{Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
 use crate::layout::faults::Differs;
 use crate::layout::shown::Shown;
@@ -384,6 +387,10 @@ pub struct Words {
     /// Whether it stands in the middle of width left over round it
     /// ([`IntoPart::centred`]).
     pub centred: bool,
+    /// Whether it prefers to be as wide as its cap, whatever is in it: a
+    /// column of a list is ([`Column`](super::Column)). Any other part prefers
+    /// what is in it, no wider than its cap.
+    pub prefers_its_cap: bool,
     /// What the parts in it do that it follows.
     pub inside: Inside,
 }
@@ -630,9 +637,12 @@ impl<'a, Message: 'a> Part<'a, Message> {
         } else {
             child
         };
-        // Its cap.
+        // Its cap, and whether that is what it prefers.
         let child = match words.cap {
             None => child,
+            Some(cap) if words.prefers_its_cap => {
+                child.preferred_width(cap.pixels()).cap_width(cap.pixels())
+            }
             Some(cap) => child.cap_width(cap.pixels()),
         };
         // Where it stands in width that is left over.
@@ -641,6 +651,12 @@ impl<'a, Message: 'a> Part<'a, Message> {
         } else {
             child
         }
+    }
+
+    /// This part, preferring the width it is capped at whatever is in it
+    /// ([`Words::prefers_its_cap`]).
+    pub(super) fn prefers_its_cap(self) -> Self {
+        self.said(|words| words.prefers_its_cap = true)
     }
 
     /// This part as what declares `menu`, and answers with it what `answers`
@@ -718,6 +734,17 @@ pub(crate) fn item<'a, Message: 'a>(
 ) -> Part<'a, Message> {
     let mut part = part;
     part.child = part.child.item(name.into());
+    part
+}
+
+/// `part` as what it is in a list (`view::list`). An item is one as [`item`]
+/// makes it, named by its key unless it has a name, and is kept by its key and
+/// not by its name.
+pub(super) fn in_list<'a, Message: 'a>(
+    mut part: Part<'a, Message>,
+    is: InList<'a, Message>,
+) -> Part<'a, Message> {
+    part.child = part.child.in_list(is);
     part
 }
 
@@ -1137,6 +1164,9 @@ pub struct Scroller<'a, Message, Axis> {
     floor: Option<Extent<Axis>>,
     /// The most it takes along its axis ([`Scroller::up_to`]).
     most: Option<Extent<Axis>>,
+    /// The list it scrolls, where it is a list's
+    /// ([`List::in_one_column`](super::List::in_one_column)).
+    list: Option<Scrolls<'a, Message>>,
 }
 
 /// `part` in a scroller: it takes the height it is given, from its floor
@@ -1170,6 +1200,7 @@ pub fn scroller<'a, Message: 'a>(
         content: part.into(),
         floor: None,
         most: None,
+        list: None,
     }
 }
 
@@ -1191,6 +1222,7 @@ pub fn sideways<'a, Message: 'a>(
         content: part.into(),
         floor: None,
         most: None,
+        list: None,
     }
 }
 
@@ -1235,6 +1267,33 @@ impl<'a, Message: 'a> Scroller<'a, Message, High> {
         self.most = Some(most.into());
         self
     }
+
+    /// This scroller, scrolling the part that `page` makes round what it
+    /// scrolled. It is for a page that scrolls whole with a list in it, in a
+    /// room too low for the list to have a scroller of its own: the page is in
+    /// the list's scroller, so the list still keeps the reader's place.
+    ///
+    /// ```
+    /// use household_widgets::view::{
+    ///     Column, High, IntoPart, Kind, Label, List, Scroller, column, measures,
+    /// };
+    ///
+    /// fn whole<'a, Message: 'a>(list: &List<'a, Message>) -> Scroller<'a, Message, High> {
+    ///     list.in_one_column(Column::up_to(measures::LABEL)).within(|columns| {
+    ///         column(Kind::Page, [Label::new("Trees").named("title"), columns])
+    ///     })
+    /// }
+    /// ```
+    pub fn within(mut self, page: impl FnOnce(Part<'a, Message>) -> Part<'a, Message>) -> Self {
+        self.content = page(self.content);
+        self
+    }
+
+    /// This scroller as the scroller of a list.
+    pub(super) fn of_list(mut self, list: Scrolls<'a, Message>) -> Self {
+        self.list = Some(list);
+        self
+    }
 }
 
 impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
@@ -1250,6 +1309,10 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
             Some(most) => {
                 Child::scroller_between(content, Way::Down, from, move |_, _, _| most.pixels())
             }
+        };
+        let child = match self.list {
+            None => child,
+            Some(list) => child.in_list(InList::Scroller(list)),
         };
         Part::holding(
             child,
@@ -1661,6 +1724,28 @@ pub enum Mistake {
     /// on either part can open the other's. Give the part a name of its own,
     /// or say one of the two menus alone.
     MenuOfItsHoldersName,
+    /// The part, in a list's column, can be no narrower than `needs`, where
+    /// the column is said to come down to `least`
+    /// ([`Column::between`](super::Column::between)). The column is then never
+    /// narrower than the part, and hiding the part changes that, and with it
+    /// the stage the view shows. It is found for every stage, whatever the
+    /// room, among the items that are not hidden.
+    WiderThanItsColumn {
+        /// The least width the column is said to have, in logical pixels.
+        least: f32,
+        /// The least width the part can have.
+        needs: f32,
+    },
+    /// Two parts of one list were given this part's key, or two of its groups
+    /// this part's id. A key is what an item keeps its state by and what
+    /// [`ListState::reveal`](super::ListState::reveal) finds, so the two items
+    /// have one state between them, and the first is the one that is found.
+    KeyGivenTwice,
+    /// The scroller shows a list whose [`ListState`](super::ListState) another
+    /// scroller of the stage shows too. Each of the two moves the one place,
+    /// and their items have one state between them. Give each list a state of
+    /// its own.
+    ListShownTwice,
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -1828,6 +1913,19 @@ impl std::fmt::Display for Problem {
                 "{part} has a menu, and so has what holds it, by whose name both are known: a \
                  part with no name of its own is known by its holder's"
             ),
+            Mistake::WiderThanItsColumn { least, needs } => write!(
+                formatter,
+                "{part} can be no narrower than {needs}, and its list's column is said to come \
+                 down to {least}"
+            ),
+            Mistake::KeyGivenTwice => {
+                write!(formatter, "{part} has the key of another part of its list")
+            }
+            Mistake::ListShownTwice => write!(
+                formatter,
+                "{} shows a list that another scroller shows too",
+                the("scroller")
+            ),
         }
     }
 }
@@ -1941,6 +2039,9 @@ impl<'a, Message: 'a> View<'a, Message> {
             .into_iter()
             .filter_map(|(stage, found)| said(stage, found))
             .collect();
+        let columns = self.root.wider_than_their_columns(renderer).into_iter();
+        problems
+            .extend(columns.map(|(stage, (names, mistake))| Problem::about(stage, names, mistake)));
         // The stage shown, by its plan.
         if let Some(stage) = stage_shown {
             problems.extend(
@@ -1995,6 +2096,9 @@ impl<'a, Message: 'a> View<'a, Message> {
             // What the stage shown says of menus.
             let menus = shown.menu_mistakes().into_iter();
             problems.extend(menus.map(|(names, mistake)| Problem::about(stage, names, mistake)));
+            // What it says of lists.
+            let lists = shown.list_mistakes().into_iter();
+            problems.extend(lists.map(|(names, mistake)| Problem::about(stage, names, mistake)));
             // One name path for two parts of the stage shown.
             let mut names: Vec<String> = shown.parts().into_iter().map(|part| part.path).collect();
             names.sort();

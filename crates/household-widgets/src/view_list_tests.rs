@@ -1,0 +1,725 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A list in a view that is mounted as an application's is: built, laid out by
+//! the toolkit, given events and resized, with what it sends taken in.
+
+use super::part_tests::block;
+use super::*;
+use crate::test_renderer::renderer;
+use cosmic::iced::advanced::widget::operation::{Focusable, Scrollable, TextInput};
+use cosmic::iced::advanced::widget::{Id, Operation};
+use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+use cosmic::iced::widget::scrollable::AbsoluteOffset;
+use cosmic::iced::{Event, Point, Rectangle, Vector, keyboard, mouse, window};
+use std::time::Instant;
+
+mod measures {
+    use crate::view::Measure;
+
+    /// The most a column of trees is given.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const TREES: Measure = Measure::named("TREES", 400.0);
+    /// The least width of each of two columns.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const BESIDE: Measure = Measure::named("BESIDE", 280.0);
+    /// The least width of one column.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const ALONE: Measure = Measure::named("ALONE", 240.0);
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Message {
+    Trees(ListAction),
+    /// What a text box holds once a key was typed in it.
+    Typed(String),
+}
+
+/// A text box with no id, holding `abc`: nothing but what is round it keeps
+/// its caret.
+#[derive(Clone, Value)]
+struct TextBox;
+
+impl<'a> Leaf<'a, Message> for TextBox {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        cosmic::iced::widget::text_input("", "abc")
+            .on_input(Message::Typed)
+            .width(120)
+            .into()
+    }
+}
+
+/// What a tree's item holds under its words.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// A strip 100 wide over something 3000 wide.
+    Strip,
+    TextBox,
+}
+
+/// A page of trees in four woods: a search box over a list, which has two
+/// columns, one, or is in one scroller with the search box, as the room
+/// allows.
+struct App {
+    trees: ListState,
+    /// The trees of each wood, with how many words each has.
+    woods: Vec<(&'static str, Vec<(&'static str, usize)>)>,
+    hidden: Vec<&'static str>,
+    holds: Holds,
+}
+
+/// The rooms that choose the three stages.
+const TWO: Size = Size::new(760.0, 420.0);
+const ONE: Size = Size::new(420.0, 420.0);
+const WHOLE: Size = Size::new(420.0, 120.0);
+
+impl App {
+    fn new(holds: Holds) -> Self {
+        Self {
+            trees: ListState::new(),
+            woods: vec![
+                ("hill", vec![("pine", 30), ("elm", 4), ("larch", 50)]),
+                ("dale", vec![("oak", 12), ("ash", 40)]),
+                ("shore", vec![("willow", 25), ("cedar", 8), ("rowan", 60)]),
+                ("bank", vec![("alder", 35), ("hazel", 5), ("birch", 45)]),
+            ],
+            hidden: Vec::new(),
+            holds,
+        }
+    }
+
+    fn list(&self) -> List<'_, Message> {
+        list(&self.trees, Message::Trees).groups(self.woods.iter().map(|(wood, trees)| {
+            Group::new(Kind::SettingsSection, *wood)
+                .heading(Label::new(*wood))
+                .framed(Kind::SettingsCard, "card")
+                .items(
+                    trees,
+                    |(tree, _)| *tree,
+                    |(tree, words)| {
+                        let shown = !self.hidden.contains(tree);
+                        shown.then(|| {
+                            let words = Label::new(format!("{tree} ").repeat(*words));
+                            let holds: Part<'_, Message> = match self.holds {
+                                Holds::Strip => sideways(block(3000.0, 10.0)).named("strip"),
+                                Holds::TextBox => TextBox.named("text"),
+                            };
+                            column(Kind::GroupRelated, [words.into(), holds])
+                        })
+                    },
+                )
+        }))
+    }
+
+    fn view<'a>(&'a self) -> View<'a, Message> {
+        let search: Part<'a, Message> = item(TextBox.into(), "search");
+        let list = self.list();
+        let page = |trees: Scroller<'a, Message, High>| {
+            let trees = trees.ranges_from(Extent::lines(6)).grows().named("trees");
+            column(Kind::Page, [search.clone(), trees]).named("page")
+        };
+        let beside = Column::between(measures::BESIDE, measures::TREES);
+        let alone = Column::between(measures::ALONE, measures::TREES);
+        stages(
+            [
+                page(list.in_two_columns("shore", beside)),
+                page(list.in_one_column(alone)),
+            ],
+            list.in_one_column(Column::up_to(measures::TREES))
+                .within(|columns| {
+                    column(
+                        Kind::Page,
+                        [
+                            search.clone(),
+                            column(Kind::GroupSeparate, [columns]).named("trees"),
+                        ],
+                    )
+                })
+                .named("page"),
+        )
+    }
+}
+
+type Ui<'a> = UserInterface<'a, Message, cosmic::Theme, Renderer>;
+
+/// Reads every scrollable, and first scrolls the one numbered `to.0`. A
+/// scrollable comes after those in it, so the list's is the last.
+#[derive(Default)]
+struct Scrolls {
+    to: Option<(usize, Vector)>,
+    found: Vec<Vector>,
+}
+
+impl Operation for Scrolls {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        _: Rectangle,
+        _: Rectangle,
+        at: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        if let Some((which, to)) = self.to
+            && which == self.found.len()
+        {
+            state.scroll_to(AbsoluteOffset {
+                x: Some(to.x),
+                y: Some(to.y),
+            });
+        }
+        self.found.push(at);
+    }
+}
+
+/// Gives the text box of this number the focus, and takes it from every other.
+struct Focus {
+    in_box: usize,
+    met: usize,
+}
+
+impl Operation for Focus {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if self.met == self.in_box {
+            state.focus();
+        } else {
+            state.unfocus();
+        }
+        self.met += 1;
+    }
+}
+
+/// Puts the caret of the text box of this number after its first letter. A box
+/// that is given the focus has its caret at its end, so this comes after.
+struct Caret {
+    in_box: usize,
+    met: usize,
+}
+
+impl Operation for Caret {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn text_input(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn TextInput) {
+        if self.met == self.in_box {
+            state.move_cursor_to(1);
+        }
+        self.met += 1;
+    }
+}
+
+/// `App` in a window.
+struct Window {
+    app: App,
+    room: Size,
+    renderer: Renderer,
+    cache: Option<Cache>,
+    /// Everything the view sent.
+    sent: Vec<Message>,
+}
+
+impl Window {
+    fn new(app: App, room: Size) -> Self {
+        let mut window = Self {
+            app,
+            room,
+            renderer: renderer(),
+            cache: None,
+            sent: Vec::new(),
+        };
+        window.frame();
+        window
+    }
+
+    /// The view built anew over what the last build kept, for `run`. Nothing
+    /// that `run` does reaches the application but by `send`.
+    fn with_ui<T>(&mut self, run: impl FnOnce(&mut Ui<'_>, &mut Renderer) -> T) -> T {
+        let cache = self.cache.take().unwrap_or_default();
+        let view: Element<'_, Message> = self.app.view().into();
+        let mut ui = UserInterface::build(view, self.room, cache, &mut self.renderer);
+        let out = run(&mut ui, &mut self.renderer);
+        self.cache = Some(ui.into_cache());
+        out
+    }
+
+    /// Give the view `event`, with the pointer at the middle of the window's
+    /// lower half, and the application what it sends.
+    fn send(&mut self, event: Event) -> Vec<Message> {
+        let at = Point::new(self.room.width / 2.0, self.room.height * 0.75);
+        let sent = self.with_ui(|ui, renderer| {
+            let mut sent = Vec::new();
+            let _ = ui.update(
+                &[event],
+                mouse::Cursor::Available(at),
+                renderer,
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut sent,
+            );
+            sent
+        });
+        for message in sent.clone() {
+            if let Message::Trees(action) = message {
+                self.app.trees.update(action);
+            }
+        }
+        self.sent.extend(sent.clone());
+        sent
+    }
+
+    /// The window is drawn, until the view has nothing more to say of it.
+    fn frame(&mut self) {
+        for _ in 0..4 {
+            let drawn = window::Event::RedrawRequested(Instant::now());
+            if self.send(Event::Window(drawn)).is_empty() {
+                return;
+            }
+        }
+        panic!("a view that is drawn goes on sending");
+    }
+
+    /// The window has this size now, and the application is asked for its view
+    /// after.
+    fn resize(&mut self, room: Size) {
+        self.room = room;
+        self.frame();
+    }
+
+    /// The window has these sizes one after another, and the application is
+    /// asked for no view between them: the toolkit lays out the one it has.
+    fn resize_with_no_new_view(&mut self, rooms: &[Size]) {
+        let cache = self.cache.take().unwrap_or_default();
+        let view: Element<'_, Message> = self.app.view().into();
+        let mut ui = UserInterface::build(view, self.room, cache, &mut self.renderer);
+        for room in rooms {
+            ui = ui.relayout(*room, &mut self.renderer);
+            self.room = *room;
+        }
+        self.cache = Some(ui.into_cache());
+    }
+
+    fn stage(&self) -> Option<usize> {
+        self.app.view().shown(&self.renderer, self.room).stage()
+    }
+
+    /// Every scrollable's offset.
+    fn scrolled(&mut self) -> Vec<Vector> {
+        let mut read = Scrolls::default();
+        self.with_ui(|ui, renderer| ui.operate(renderer, &mut read));
+        read.found
+    }
+
+    /// How far down the list's scroller is.
+    fn top(&mut self) -> f32 {
+        self.scrolled().last().expect("the list scrolls").y
+    }
+
+    /// Scroll the scrollable numbered `which` as an operation of the
+    /// application's does: the view is given no event, and says nothing.
+    fn scroll(&mut self, which: usize, to: Vector) {
+        let mut scroll = Scrolls {
+            to: Some((which, to)),
+            found: Vec::new(),
+        };
+        self.with_ui(|ui, renderer| ui.operate(renderer, &mut scroll));
+    }
+
+    /// Scroll the list's scroller, which comes after every strip.
+    fn scroll_list(&mut self, to: f32) {
+        let which = self.scrolled().len() - 1;
+        self.scroll(which, Vector::new(0.0, to));
+    }
+
+    /// Where the part whose last name is `name` is seen, down from the top of
+    /// the list's scroller.
+    fn seen(&mut self, name: &str) -> f32 {
+        let top = self.top();
+        let shown = self.app.view().shown(&self.renderer, self.room);
+        let boxes = shown.boxes();
+        let bounds = |found: &dyn Fn(&str) -> bool| {
+            let mut found = boxes.iter().filter(|(path, _)| found(path));
+            let (_, bounds) = found.next().expect("the part is shown");
+            *bounds
+        };
+        let last = |path: &str| path.rsplit('/').next() == Some(name);
+        let scroller = if self.room == WHOLE {
+            "page"
+        } else {
+            "page/trees"
+        };
+        bounds(&last).y - bounds(&|path| path == scroller).y - top
+    }
+
+    fn put_caret_in(&mut self, in_box: usize) {
+        let mut focus = Focus { in_box, met: 0 };
+        let mut caret = Caret { in_box, met: 0 };
+        self.with_ui(|ui, renderer| {
+            ui.operate(renderer, &mut focus);
+            ui.operate(renderer, &mut caret);
+        });
+        assert!(focus.met > in_box && focus.met == caret.met);
+    }
+
+    /// What typing `x` sends: the text of the one box that has the focus.
+    fn typed(&mut self) -> Vec<Message> {
+        let key = keyboard::Key::Character("x".into());
+        let sent = self.send(Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyX),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: Some("x".into()),
+            repeat: false,
+        }));
+        let typed = |message: &Message| matches!(message, Message::Typed(_));
+        sent.into_iter().filter(typed).collect()
+    }
+}
+
+/// How far each strip in `scrolled` is, without the list's own scroller.
+fn strips(scrolled: &[Vector]) -> Vec<f32> {
+    let strips = scrolled.split_last().map(|(_, strips)| strips);
+    strips.unwrap_or_default().iter().map(|at| at.x).collect()
+}
+
+// The rooms of these tests choose the three stages.
+#[test]
+fn the_rooms_choose_the_stages() {
+    let mut window = Window::new(App::new(Holds::TextBox), TWO);
+    for (stage, room) in [TWO, ONE, WHOLE].into_iter().enumerate() {
+        window.resize(room);
+        assert_eq!(window.stage(), Some(stage));
+        let problems = window.app.view().problems(&window.renderer, room);
+        assert_eq!(problems, [], "{room:?}");
+    }
+}
+
+// Two items' strips are at 10 and 30. The first is hidden: the one that is
+// left is at 30.
+#[test]
+fn an_item_keeps_its_state_as_its_neighbours_come_and_go() {
+    let mut window = Window::new(App::new(Holds::Strip), ONE);
+    window.scroll(0, Vector::new(10.0, 0.0));
+    window.scroll(1, Vector::new(30.0, 0.0));
+    assert_eq!(strips(&window.scrolled())[..3], [10.0, 30.0, 0.0]);
+    window.app.hidden = vec!["pine"];
+    assert_eq!(strips(&window.scrolled())[..2], [30.0, 0.0]);
+    window.app.hidden = vec!["pine", "larch"];
+    assert_eq!(strips(&window.scrolled())[..2], [30.0, 0.0]);
+}
+
+// An item is the same item in another column and in another group: willow, the
+// first of the second column, goes to the last place of the first.
+#[test]
+fn a_strip_in_an_item_follows_the_item_to_another_group_and_stage() {
+    let mut window = Window::new(App::new(Holds::Strip), TWO);
+    window.scroll(5, Vector::new(70.0, 0.0));
+    let at_willow = |window: &mut Window| {
+        let found = strips(&window.scrolled());
+        assert_eq!(
+            found.iter().filter(|at| **at != 0.0).count(),
+            1,
+            "{found:?}"
+        );
+        found[5]
+    };
+    for room in [TWO, ONE, WHOLE, TWO] {
+        window.resize(room);
+        assert_eq!(at_willow(&mut window), 70.0, "{room:?}");
+    }
+    window.resize_with_no_new_view(&[ONE, WHOLE, TWO, WHOLE]);
+    assert_eq!(at_willow(&mut window), 70.0);
+    window.resize(TWO);
+    let willow = window.app.woods[2].1.remove(0);
+    window.app.woods[1].1.push(willow);
+    assert_eq!(at_willow(&mut window), 70.0);
+}
+
+// Text being typed in the second column goes on being typed, at the caret, when
+// the two columns become one, and in the last stage.
+#[test]
+fn a_text_box_in_the_second_column_keeps_its_caret() {
+    let mut window = Window::new(App::new(Holds::TextBox), TWO);
+    // The search box, the five trees of the first column, then cedar.
+    window.put_caret_in(7);
+    let there = [Message::Typed("axbc".to_owned())];
+    for room in [TWO, ONE, WHOLE, ONE, TWO] {
+        window.resize(room);
+        assert_eq!(window.typed(), there, "{room:?}");
+        window.put_caret_in(7);
+    }
+    window.resize_with_no_new_view(&[ONE, WHOLE]);
+    assert_eq!(window.typed(), there);
+}
+
+// The same of the search box, which stands over the list in two stages and in
+// the list's scroller in the last. Its page names it alike in each.
+#[test]
+fn the_search_box_keeps_its_caret_in_the_last_stage() {
+    let mut window = Window::new(App::new(Holds::TextBox), TWO);
+    window.put_caret_in(0);
+    let there = [Message::Typed("axbc".to_owned())];
+    for room in [ONE, WHOLE, TWO, WHOLE] {
+        window.resize(room);
+        assert_eq!(window.typed(), there, "{room:?}");
+        window.put_caret_in(0);
+    }
+    window.resize_with_no_new_view(&[TWO, WHOLE, ONE]);
+    assert_eq!(window.typed(), there);
+}
+
+// The item at the top of the view is there after every change of stage, though
+// every item above it has another height, and in two columns some of them stand
+// beside it. With a new view for each size, and with none.
+#[test]
+fn the_item_being_read_stays_through_every_change_of_stage() {
+    for tree in ["oak", "willow", "cedar"] {
+        let mut window = Window::new(App::new(Holds::TextBox), ONE);
+        window.app.trees.reveal(tree, Reveal::Start);
+        window.frame();
+        assert!(window.top() > 100.0, "{tree}");
+        assert!(window.seen(tree).abs() <= 1.0, "{tree}");
+        for room in [WHOLE, ONE, WHOLE] {
+            window.resize(room);
+            assert!(window.seen(tree).abs() <= 1.0, "{tree} in {room:?}");
+        }
+        window.resize_with_no_new_view(&[TWO, ONE, WHOLE, ONE]);
+        assert!(window.seen(tree).abs() <= 1.0, "{tree}, with no new view");
+    }
+    // Larch can be at the top in two columns also.
+    let mut window = Window::new(App::new(Holds::TextBox), TWO);
+    window.app.trees.reveal("larch", Reveal::Start);
+    window.frame();
+    for room in [TWO, ONE, WHOLE, TWO] {
+        window.resize(room);
+        assert!(window.seen("larch").abs() <= 1.0, "larch in {room:?}");
+    }
+}
+
+// The scroller is moved, and the list is laid out before anything has told it
+// so: the scroll stands. So it does where the layout is another one: what was
+// scrolled to is what is read there.
+#[test]
+fn a_scroll_not_yet_reported_is_not_undone_by_a_layout() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("elm", Reveal::Start);
+    window.frame();
+    let to = window.top() + 200.0;
+    window.scroll_list(to);
+    assert_eq!(window.top(), to);
+    window.app.trees.reveal("willow", Reveal::Start);
+    window.frame();
+    let willow = window.top();
+    window.app.trees.reveal("elm", Reveal::Start);
+    window.frame();
+    window.scroll_list(willow);
+    window.resize_with_no_new_view(&[WHOLE]);
+    assert!(window.seen("willow").abs() <= 1.0);
+}
+
+// The list is not shown for a while, and its scroller is a new one when it is
+// shown again, at its top as every new one. That says nothing of the reader.
+#[test]
+fn a_new_scroller_is_put_where_the_reader_was() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("willow", Reveal::Start);
+    window.frame();
+    let top = window.top();
+    window.cache = None;
+    assert_eq!(window.top(), top);
+    window.cache = None;
+    window.resize(WHOLE);
+    assert!(window.seen("willow").abs() <= 1.0);
+}
+
+// The wheel moves the list, and what it brought to the top stays there.
+#[test]
+fn the_wheel_moves_the_reader() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -300.0 },
+    }));
+    window.frame();
+    let top = window.top();
+    assert!(top > 100.0, "{top}");
+    window.resize(WHOLE);
+    window.resize(ONE);
+    assert_eq!(window.top(), top);
+}
+
+// A search hides the longest items, then every item of the second column, then
+// all there are. In rooms of every width the stage is the same, and so is the
+// width of each column.
+#[test]
+fn a_search_changes_no_stage_and_no_columns_width() {
+    let mut app = App::new(Holds::TextBox);
+    let renderer = renderer();
+    let widths = |app: &App, room: Size| {
+        let shown = app.view().shown(&renderer, room);
+        let columns: Vec<_> = shown
+            .boxes()
+            .into_iter()
+            .filter(|(path, _)| {
+                path.rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.starts_with("column-"))
+            })
+            .map(|(path, bounds)| (path, bounds.x, bounds.width))
+            .collect();
+        (shown.stage(), columns)
+    };
+    let rooms: Vec<_> = (30..100_u8)
+        .map(|tens| Size::new(f32::from(tens) * 10.0, 420.0))
+        .collect();
+    let whole: Vec<_> = rooms.iter().map(|room| widths(&app, *room)).collect();
+    assert!(whole.iter().any(|(stage, _)| *stage == Some(0)));
+    assert!(whole.iter().any(|(stage, _)| *stage == Some(1)));
+    let trees: Vec<_> = app
+        .woods
+        .iter()
+        .flat_map(|(_, trees)| trees.iter().map(|(tree, _)| *tree))
+        .collect();
+    for hidden in [
+        &["pine", "larch", "ash", "rowan"],
+        &trees[5..],
+        &trees[..5],
+        &trees[..],
+    ] {
+        app.hidden = hidden.to_vec();
+        for (room, whole) in rooms.iter().zip(&whole) {
+            assert_eq!(widths(&app, *room), *whole, "{room:?} without {hidden:?}");
+        }
+    }
+}
+
+// A filter hides the item being read, and is cleared: the item is back where it
+// was.
+#[test]
+fn a_filter_that_is_cleared_finds_the_place() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("willow", Reveal::Start);
+    window.frame();
+    let top = window.top();
+    window.app.hidden = vec!["pine", "willow", "rowan"];
+    window.frame();
+    assert!(window.seen("cedar").abs() <= 1.0);
+    window.app.hidden = vec!["pine", "elm", "larch", "oak", "ash", "willow"];
+    window.frame();
+    window.app.hidden = Vec::new();
+    window.frame();
+    assert_eq!(window.top(), top);
+}
+
+// A jump asked before the view was ever built is made by the first layout. A
+// group comes with its heading. The application is told the groups being read,
+// one for each column, and is told only when they change.
+#[test]
+fn an_application_goes_to_a_group_and_is_told_which_is_read() {
+    let mut app = App::new(Holds::TextBox);
+    app.trees.reveal_group("dale");
+    let mut window = Window::new(app, ONE);
+    assert!(window.top() > 0.0);
+    assert!(window.seen("dale").abs() <= 1.0);
+    assert_eq!(window.app.trees.groups_in_view(), ["dale".into()]);
+    assert_eq!(window.sent.len(), 1);
+    window.frame();
+    assert_eq!(window.sent.len(), 1, "nothing changed");
+    window.app.trees.reveal("elm", Reveal::Start);
+    window.frame();
+    assert_eq!(window.app.trees.groups_in_view(), ["hill".into()]);
+    window.resize(TWO);
+    assert_eq!(window.app.trees.groups_in_view().len(), 2);
+    // Scrolled with the wheel, the message goes with the event itself.
+    window.resize(ONE);
+    window.sent.clear();
+    window.send(Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -5000.0 },
+    }));
+    window.frame();
+    assert_eq!(window.app.trees.groups_in_view(), ["bank".into()]);
+    assert!(!window.sent.is_empty());
+}
+
+// What a list can say wrongly is reported: an item that does not fit its
+// column, a key or an id given twice, and a state that two lists show.
+#[test]
+fn the_mistakes_of_a_list_are_reported() {
+    let renderer = renderer();
+    let room = Size::new(800.0, 600.0);
+    let state = ListState::new();
+    let trees = |state: &ListState, trees: &[(&'static str, f32)]| {
+        list(state, Message::Trees).groups([Group::new(Kind::SettingsSection, "wood").items(
+            trees,
+            |(tree, _)| *tree,
+            |(_, width)| block(*width, 20.0).into_part(),
+        )])
+    };
+    let alone = Column::between(measures::ALONE, measures::TREES);
+    let found = |view: View<'_, Message>| {
+        let found = view.problems(&renderer, room).into_iter();
+        found
+            .map(|problem| (problem.part, problem.mistake))
+            .collect::<Vec<_>>()
+    };
+    let one = |list: List<'_, Message>| {
+        let trees = list.in_one_column(alone).named("trees");
+        found(stages([] as [Part<'_, Message>; 0], trees))
+    };
+    assert_eq!(one(trees(&state, &[("pine", 240.0)])), []);
+    assert_eq!(
+        one(trees(&state, &[("pine", 240.0), ("elm", 260.0)])),
+        [(
+            "trees/columns/column-1/wood/elm".to_owned(),
+            Mistake::WiderThanItsColumn {
+                least: 240.0,
+                needs: 260.0
+            }
+        )]
+    );
+    let again = one(trees(&state, &[("pine", 40.0), ("pine", 40.0)]));
+    assert!(
+        again.contains(&(
+            "trees/columns/column-1/wood/pine".to_owned(),
+            Mistake::KeyGivenTwice
+        )),
+        "{again:?}"
+    );
+    let two = |second: &ListState| {
+        let pine = [("pine", 40.0)];
+        let list = |state, name: &'static str| trees(state, &pine).in_one_column(alone).named(name);
+        found(stages(
+            [] as [Part<'_, Message>; 0],
+            row(
+                Kind::GroupSeparate,
+                [list(&state, "left"), list(second, "right")],
+            ),
+        ))
+    };
+    assert_eq!(two(&ListState::new()), []);
+    assert_eq!(two(&state), [("right".to_owned(), Mistake::ListShownTwice)]);
+}
+
+// An item is kept under what no other item and nothing in one can be taken for.
+#[test]
+fn no_two_items_are_kept_under_one_key() {
+    let (here, there) = (ListState::new(), ListState::new());
+    let kept = |state: &ListState, key: &'static str| {
+        list::ItemOf::for_test(state, key.into()).kept_under()
+    };
+    assert_ne!(kept(&here, "pine"), kept(&there, "pine"));
+    // The strip `b` in the item `a`, and an item `a/b`.
+    assert_ne!(format!("{}/b", kept(&here, "a")), kept(&here, "a/b"));
+}

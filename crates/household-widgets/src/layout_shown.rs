@@ -234,6 +234,13 @@ impl<'a, Message: 'a> Shown<'a, Message> {
             .unwrap_or_default()
     }
 
+    /// What the stage shown says wrongly of lists (`Child::list_mistakes`).
+    pub(crate) fn list_mistakes(&self) -> Vec<(Names, crate::view::Mistake)> {
+        let laid = self.laid_out.as_ref();
+        laid.map(|laid| laid.part.list_mistakes(laid.level, &laid.plan))
+            .unwrap_or_default()
+    }
+
     /// How each fault of the stage shown differs ([`Shown::faults`]), with
     /// what its part is called: the fault carries the path to its node in
     /// the plan, and the path is turned into names (`Child::names_at`).

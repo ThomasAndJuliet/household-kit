@@ -25,16 +25,19 @@
 //!   the outermost thing held for it (`Child::held`, step 6). It is kept
 //!   among the parts of one holder and in each stage of the view that has
 //!   it at the same name path. An item that moves to another holder has
-//!   another name path there and starts afresh.
+//!   another name path there and starts afresh, unless it is an item of a
+//!   list (`crate::view::list`): that one is known by its list and its key,
+//!   and keeps its state in whichever column, group and stage it stands.
 //!
-//! The key is made where the part is rendered (`Rendering::key_of`): the
-//! view's key, which says which view this is among the views of its
-//! window (`root::Root`), then `/`, then the part's name path from the
-//! stage's root. So the same part in another stage has the same key, and
-//! the same view shown twice has two. Two parts of one view that are
-//! given the same name path would be given one state between them; a
-//! view's names are told apart by their holders' names, so that is two
-//! siblings of one name, which is a mistake in the view.
+//! The key is made where the part is rendered (`Rendering::key_of`).
+//! For a part in no list it is the view's key, which says which view
+//! this is among the views of its window (`root::Root`), then `/`, then
+//! the part's name path from the stage's root. So the same part in
+//! another stage has the same key, and the same view shown twice has
+//! two. Two parts of one view that are given the same name path would
+//! be given one state between them; a view's names are told apart by
+//! their holders' names, so that is two siblings of one name, which is
+//! a mistake in the view.
 use super::*;
 
 /// A view whose state is kept by a name and not by its place in the tree

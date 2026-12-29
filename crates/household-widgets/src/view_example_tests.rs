@@ -3,8 +3,9 @@
 //! A whole Settings page written as an application writes a view, laid
 //! out and compared with the drawn one.
 //!
-//! The page's sections and rows are the kit's Settings components
-//! (`crate::settings`), and a setting whose control is a switch has the
+//! The page's cards are a list (`view::list`), whose groups are the
+//! sections, with the kit's headings and rows (`crate::settings`). A setting
+//! whose control is a switch has the
 //! kit's switch (`Switch`). The components the page needs and the kit does
 //! not have as parts of a view (a dropdown, a set of choices, a search
 //! box, a checkbox, a header, the sections list, the chips) are stand-ins
@@ -69,10 +70,12 @@ fn cards_floor() -> Extent<High> {
 }
 
 /// What the page sends: a switch that is pressed asks for its setting,
-/// by the setting's number on the page, to be on or off.
+/// by the setting's number on the page, to be on or off; and the list of
+/// cards says what it has to say to its state.
 #[derive(Clone, Debug, PartialEq)]
 enum Message {
     Set(usize, bool),
+    Cards(ListAction),
 }
 
 /// A stand-in for the page's header, which is not built: nothing drawn,
@@ -99,7 +102,7 @@ impl<'a, M: 'a> Leaf<'a, M> for HeaderStandIn {
 /// How the cards are set out. A column of cards has one of three floors,
 /// by where it is: 480 each for two, 660 for one beside the sections list,
 /// and none of its own under the chips, where it is squeezed as far as its
-/// rows are.
+/// rows are, and a row's last stage comes down to the label floor.
 #[derive(Clone, Copy, PartialEq)]
 enum Columns {
     /// Two beside the sections list.
@@ -195,6 +198,8 @@ struct Drawn {
 }
 
 struct App {
+    /// The state of the list of cards.
+    cards: ListState,
     sections: Vec<Section>,
     drawn: Drawn,
 }
@@ -295,6 +300,7 @@ impl App {
         }
         let sections_at = "settings-view/settings/sections";
         Self {
+            cards: ListState::new(),
             sections,
             drawn: Drawn {
                 title: size(first, "settings-view/title").height,
@@ -409,10 +415,12 @@ impl App {
         )
         .named("search");
         let sections = Sections(drawn);
+        // One list for every stage, so each row is made once.
+        let list = self.list();
         // `.grows()` makes the scroller a part, and a part has no
         // `.ranges_from`, so that word is said first.
         let cards = |columns| {
-            self.cards(columns)
+            self.arranged(&list, columns)
                 .ranges_from(cards_floor())
                 .grows()
                 .named("cards")
@@ -451,91 +459,75 @@ impl App {
             ],
             // The last stage is not the third in a scroller: that would
             // put the cards' own scroller inside the page's, and a
-            // scroller in a scroller has no height to range in. Its cards
-            // are built whole, in the page's scroller, which is the part
-            // named for the view: it is what has the window's box.
-            scroller(content(
-                column(
-                    Kind::GroupSeparate,
-                    [
-                        sections.chips_in_the_least_window(),
-                        column(Kind::GroupSeparate, [self.all_cards(Columns::Under)])
-                            .named("cards"),
-                    ],
-                )
-                .named("settings"),
-            ))
-            .named("settings-view"),
+            // scroller in a scroller has no height to range in. The page is
+            // in the cards' scroller instead, which is the part named for the
+            // view: it is what has the window's box.
+            self.arranged(&list, Columns::Under)
+                .within(|columns| {
+                    content(
+                        column(
+                            Kind::GroupSeparate,
+                            [
+                                sections.chips_in_the_least_window(),
+                                column(Kind::GroupSeparate, [columns]).named("cards"),
+                            ],
+                        )
+                        .named("settings"),
+                    )
+                })
+                .named("settings-view"),
         )
     }
 
-    /// Every card, built whole, in columns, in a scroller. It returns the
-    /// scroller and not a part, since `.ranges_from` is a scroller's word.
-    fn cards(&self, columns: Columns) -> Scroller<'_, Message, High> {
-        scroller(self.all_cards(columns))
-    }
-
-    /// The columns of cards, as the specification names them: `columns`,
-    /// in it `column-1` (and `column-2`), in a column each section by its
-    /// name, and in a section its `card` under its heading.
-    fn all_cards<'a>(&'a self, columns: Columns) -> Part<'a, Message> {
-        // A section with its heading, its card and its rows is the kit's
-        // (`SettingsSection`), which gives each its kind. Each row is
-        // named as the specification names it (`row-1`), where an
-        // application names a row by its setting.
-        let section = |section: &'a Section| -> Part<'a, Message> {
-            SettingsSection::new(section.name.clone(), section.heading.as_str())
-                .rows(
-                    section
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .map(|(at, setting)| (format!("row-{}", at + 1), self.row(setting))),
+    /// The list of cards: each section a group, with its heading, its card
+    /// and its rows. A row is known by its setting's number, and is named as
+    /// the specification names it, by its place in its card (`row-1`), where
+    /// an application lets the key be the name.
+    fn list(&self) -> List<'_, Message> {
+        list(&self.cards, Message::Cards).groups(self.sections.iter().map(|section| {
+            Group::new(Kind::SettingsSection, section.name.clone())
+                .heading(crate::settings::heading(section.heading.as_str()))
+                .framed(Kind::SettingsCard, "card")
+                .items(
+                    section.rows.iter().zip(1..),
+                    |(setting, _)| format!("setting-{}", setting.id),
+                    |(setting, at)| {
+                        self.row(setting)
+                            .in_place(crate::settings::Place::Card)
+                            .named(format!("row-{at}"))
+                    },
                 )
-                .into()
-        };
-        // The sections of one column of the first stage, or all of them
-        // in one column, in the same order.
-        let column_of = |which: Option<usize>| {
-            column(
-                Kind::GroupSeparate,
-                self.sections
-                    .iter()
-                    .filter(|section| which.is_none_or(|which| section.column == which))
-                    .map(section),
-            )
-            .named(format!("column-{}", which.unwrap_or(1)))
-        };
-        // "Row, top aligned" in the tree, of one column or of two. (No
-        // test here tells this from a row: the word's own test does, in
-        // `view_part_tests.rs`.)
-        let columns = match columns {
-            Columns::Two => [1, 2]
-                .map(|which| {
-                    column_of(Some(which))
-                        .shrinks_to(measures::CARD_COLUMN)
-                        .grows()
-                        .caps_at(measures::CARD)
-                        .centred()
-                })
-                .to_vec(),
-            Columns::One => vec![
-                column_of(None)
-                    .shrinks_to(measures::CARD_BESIDE)
-                    .grows()
-                    .caps_at(measures::CARD)
-                    .centred(),
-            ],
-            // No floor of its own: it is squeezed as far as its rows are,
-            // and a row's last stage comes down to the label floor. It
-            // grows because its labels do.
-            Columns::Under => vec![column_of(None).caps_at(measures::CARD).centred()],
-        };
-        row_top_aligned(Kind::GroupSeparate, columns).named("columns")
+        }))
     }
 
-    /// A setting's row. It is not made a part here: its section makes it
-    /// one, in the card's row kind and under the row's name.
+    /// The cards `list` holds, in `columns`, in a scroller. The columns, the
+    /// groups and the rows are named as the specification names them:
+    /// `columns/column-1/appearance/card/row-1`.
+    fn arranged<'a>(
+        &self,
+        list: &List<'a, Message>,
+        columns: Columns,
+    ) -> Scroller<'a, Message, High> {
+        let column = |least| Column::between(least, measures::CARD);
+        match columns {
+            Columns::Two => {
+                // The section the first stage draws at the top of its second
+                // column.
+                let second = self.sections.iter().find(|section| section.column == 2);
+                let second = second.expect("a second column is drawn").name.clone();
+                list.in_two_columns(second, column(measures::CARD_COLUMN))
+            }
+            Columns::One => list.in_one_column(column(measures::CARD_BESIDE)),
+            Columns::Under => list.in_one_column(Column::up_to(measures::CARD)),
+        }
+    }
+
+    /// The page's cards alone, in `columns`, in a scroller.
+    fn cards(&self, columns: Columns) -> Scroller<'_, Message, High> {
+        self.arranged(&self.list(), columns)
+    }
+
+    /// A setting's row, to be put in a card.
     fn row<'a>(&self, setting: &'a Setting) -> SettingRow<'a, Message> {
         let row = SettingRow::new(setting.title.as_str(), setting.control.part(setting.id));
         match &setting.description {
@@ -669,7 +661,7 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
     // The content is real: a column of cards prefers more than both
     // floors, so each floor is the measure and not the content's width
     // ("a floor is never more than what the part prefers").
-    let cards: crate::layout::Child<'_, Message> = app.all_cards(Columns::Under).into();
+    let cards: crate::layout::Child<'_, Message> = app.cards(Columns::Under).into_part().into();
     let preferred = cards.query(Level::Preferred, &renderer).preferred.width;
     assert!(preferred >= measures::CARD_BESIDE.pixels(), "{preferred}");
 
@@ -765,7 +757,7 @@ fn the_settings_page_chooses_its_stage_from_the_room() {
 #[test]
 fn the_cards_under_the_chips_have_what_the_page_leaves() {
     let app = app();
-    let cards: Part<'_, Message> = app.all_cards(Columns::Under);
+    let cards = app.cards(Columns::Under).into_part();
     let child: crate::layout::Child<'_, Message> = cards.into();
     let renderer = renderer();
     // Its least width is a label at its floor in a setting row: the row
@@ -791,13 +783,12 @@ fn the_cards_under_the_chips_have_what_the_page_leaves() {
 // unchanged.
 #[test]
 fn columns_of_cards_at_the_card_measure_are_centred_in_what_is_left() {
-    let app = app();
+    // A page for each room, whose cards nobody has scrolled yet.
+    let (under, one, two, narrower) = (app(), app(), app(), app());
     let renderer = renderer();
     let cards: Part<'_, Message> = column(
         Kind::GroupSeparate,
-        [scroller(app.all_cards(Columns::Under))
-            .grows()
-            .named("cards")],
+        [under.cards(Columns::Under).grows().named("cards")],
     );
     let found = super::part_tests::part_boxes(
         &cards,
@@ -813,7 +804,7 @@ fn columns_of_cards_at_the_card_measure_are_centred_in_what_is_left() {
     // The one column beside the sections list, the same.
     let beside: Part<'_, Message> = column(
         Kind::GroupSeparate,
-        [scroller(app.all_cards(Columns::One)).grows().named("cards")],
+        [one.cards(Columns::One).grows().named("cards")],
     );
     let found = super::part_tests::part_boxes(
         &beside,
@@ -831,12 +822,16 @@ fn columns_of_cards_at_the_card_measure_are_centred_in_what_is_left() {
     // Two columns in 2000: 2000 - 720 - 24 - 720 = 536 left over, half
     // before the first and half after the second.
     let gap = Kind::GroupSeparate.gap();
-    let two: Part<'_, Message> = column(
-        Kind::GroupSeparate,
-        [scroller(app.all_cards(Columns::Two)).grows().named("cards")],
-    );
-    let found =
-        super::part_tests::part_boxes(&two, Level::Preferred, &renderer, Size::new(2000.0, 600.0));
+    let in_two = |app: &App, room: Size| {
+        let cards = app.cards(Columns::Two).grows().named("cards");
+        super::part_tests::part_boxes(
+            &column(Kind::GroupSeparate, [cards]),
+            Level::Preferred,
+            &renderer,
+            room,
+        )
+    };
+    let found = in_two(&two, Size::new(2000.0, 600.0));
     let (first, second) = (
         named(&found, "cards/columns/column-1"),
         named(&found, "cards/columns/column-2"),
@@ -846,8 +841,7 @@ fn columns_of_cards_at_the_card_measure_are_centred_in_what_is_left() {
     assert_eq!(second.x + second.width, 2000.0 - 268.0);
     // While the columns are below the measure they fill the scroller, and
     // the word changes nothing.
-    let found =
-        super::part_tests::part_boxes(&two, Level::Preferred, &renderer, Size::new(1200.0, 600.0));
+    let found = in_two(&narrower, Size::new(1200.0, 600.0));
     assert_eq!(named(&found, "cards/columns/column-1").x, 0.0);
     assert_eq!(
         named(&found, "cards/columns/column-2").x + named(&found, "cards/columns/column-2").width,
@@ -1241,7 +1235,7 @@ impl<'a, M: 'a> Leaf<'a, M> for Sample {
 fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     use crate::layout::renderings_tests::{Tally, compare_shown};
     let renderer = renderer();
-    let app = app();
+    let page = settings_page();
     let mut tally = Tally::default();
     let rooms = [
         (1600.0, 900.0, 0, false),
@@ -1256,6 +1250,8 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     ];
     for (width, height, stage, scrolled) in rooms {
         let room = Size::new(width, height);
+        // A page of its own, whose cards nobody has scrolled yet.
+        let app = App::drawn(&page);
         let shown = app.settings().shown(&renderer, room);
         assert_eq!((shown.stage(), shown.scrolled()), (Some(stage), scrolled));
         compare_shown(

@@ -2685,6 +2685,7 @@ fn the_words_a_part_was_given_are_one_value() {
             width: Some(Width::Fixed),
             cap: None,
             centred: false,
+            prefers_its_cap: false,
             inside: Inside::default(),
         }
     );
@@ -2722,6 +2723,7 @@ fn the_words_a_part_was_given_are_one_value() {
             }),
             cap: Some(measure::LABEL),
             centred: true,
+            prefers_its_cap: false,
             inside: Inside::default(),
         }
     );

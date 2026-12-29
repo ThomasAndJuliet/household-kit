@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A list where it is laid out (`crate::view::list`): its items' boxes, read
+//! from the plan; the widget of its scroller, which keeps the reader's place;
+//! and what the check of a view finds wrong in it.
+use super::*;
+use crate::list_navigation::Axis;
+use crate::scroll_list::Probe;
+use crate::view::Mistake;
+use crate::view::list::{Boxes, Scrolls};
+use cosmic::iced::Point;
+use cosmic::iced::widget::Scrollable;
+
+/// The boxes of the list in `content`, which `plan` lays out at `level` and
+/// which stands at `corner` in what the list's scroller scrolls.
+pub(super) fn boxes<'a, Message: 'a>(
+    content: &Part<'a, Message>,
+    level: Level,
+    plan: &GeometryPlan,
+    corner: Point,
+) -> Boxes {
+    let mut found = Boxes::default();
+    collect(content, level, plan, corner.y, &mut Vec::new(), &mut found);
+    found
+}
+
+/// Tell `found` of what the node of `plan` at `path` is in the list, and then
+/// of the nodes in it. `top` is where the node stands. Nothing in an item is
+/// looked at.
+fn collect<'a, Message: 'a>(
+    content: &Part<'a, Message>,
+    level: Level,
+    plan: &GeometryPlan,
+    top: f32,
+    path: &mut Vec<usize>,
+    found: &mut Boxes,
+) {
+    let Some(part) = content.part_at(level, path) else {
+        return;
+    };
+    let reach = || top..top + plan.size.height;
+    match &part.note().in_list {
+        Some(InList::Item(item)) => {
+            found.item(item.key.clone(), reach());
+            return;
+        }
+        Some(InList::Column) => found.column(),
+        Some(InList::Group(id)) => found.group(id.clone(), reach()),
+        Some(InList::Scroller(_)) | None => {}
+    }
+    for placed in &plan.children {
+        path.push(placed.index);
+        let top = top + placed.position.y;
+        collect(content, level, &placed.geometry, top, path, found);
+        path.pop();
+    }
+}
+
+/// The scroller of a list: the toolkit's scrollable, which stands where the
+/// reader is after every layout (`crate::view::list`'s `Kept` has the rule for
+/// where that is), and which tells the application when other groups are being
+/// read.
+///
+/// The scrollable is what is scrolled. It moves how far it is scrolled by
+/// itself, on the wheel, a drag or a key, and this widget reads it: after each
+/// event, and at the start of a layout, since an operation can move it with no
+/// event. What it reads is a place among the boxes of the layout before, so it
+/// is read before those are replaced.
+pub(super) struct Listed<'a, Message> {
+    content: Element<'a, Message>,
+    /// The scrollable's. It is the list's own and the same in every build: the
+    /// toolkit gives a widget with any other the one that was there before.
+    id: widget::Id,
+    list: Scrolls<'a, Message>,
+    boxes: Boxes,
+}
+
+/// The state of the list's scrollable that this widget keeps beside it. None
+/// until it was laid out: how far a new scrollable is scrolled says nothing of
+/// the reader, and is not read.
+#[derive(Default)]
+struct Stands(Option<LaidOut>);
+
+struct LaidOut {
+    /// How far the scrollable was scrolled when this widget saw it last.
+    top: f32,
+    /// The scrollable's size, and that of what it scrolls.
+    view: Size,
+    content: Size,
+    /// The groups in view that were sent last.
+    sent: Option<Rc<[crate::view::Name]>>,
+}
+
+impl Stands {
+    /// This widget's state in `tree`, and the trees of what it holds.
+    fn of(tree: &mut Tree) -> (Option<&mut Self>, &mut [Tree]) {
+        let stands = match &mut tree.state {
+            tree::State::Some(state) => state.downcast_mut(),
+            tree::State::None => None,
+        };
+        (stands, &mut tree.children)
+    }
+}
+
+impl<'a, Message: 'a> Listed<'a, Message> {
+    /// `scrollable` as the scroller of `list`, whose items its content shows
+    /// at `boxes`.
+    pub(super) fn new(
+        scrollable: Scrollable<'a, Message, Theme, Renderer>,
+        list: Scrolls<'a, Message>,
+        boxes: Boxes,
+    ) -> Self {
+        let id = list.scroller();
+        Self {
+            content: scrollable.id(id.clone()).into(),
+            id,
+            list,
+            boxes,
+        }
+    }
+
+    /// How far the scrollable is scrolled as it is laid out in `layout`, once
+    /// it is scrolled to `to` where that is said, with its size and its
+    /// content's.
+    fn stands(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        to: Option<f32>,
+    ) -> Option<(f32, Size, Size)> {
+        let mut read = |scroll_to| {
+            let mut probe = Probe {
+                id: self.id.clone(),
+                axis: Axis::Vertical,
+                found: None,
+                scroll_to,
+                snap_end: false,
+            };
+            crate::forward::InChild::operate_in(
+                self.content.as_widget_mut(),
+                children,
+                layout,
+                renderer,
+                &mut probe,
+            );
+            probe.found
+        };
+        if to.is_some() {
+            read(to);
+        }
+        read(None).map(|(view, content, by)| (by.y, view.size(), content.size()))
+    }
+
+    /// Take the place from where the scrollable stands in `layout`, where it
+    /// was moved since `before`.
+    fn read(
+        &mut self,
+        before: &mut LaidOut,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+    ) {
+        if let Some((top, _, _)) = self.stands(children, layout, renderer, None)
+            && top != before.top
+        {
+            before.top = top;
+            self.list.kept.borrow_mut().moved_to(top);
+        }
+    }
+}
+
+impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
+    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, draw, operate, a11y_nodes, mouse_interaction, overlay, drag_destinations);
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Stands>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Stands::default())
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        use crate::forward::InChild;
+        let (stands, children) = Stands::of(tree);
+        // A layout that only measures moves neither the reader nor the
+        // scrollable.
+        let stands = stands.filter(|_| !is_speculative());
+        let Some(stands) = stands else {
+            return self
+                .content
+                .as_widget_mut()
+                .layout_in(children, renderer, limits);
+        };
+        let mut before = stands.0.take();
+        if let Some(before) = &mut before {
+            // As it was laid out: how far a scrollable is scrolled is
+            // reckoned from its size and its content's.
+            let node =
+                layout::Node::with_children(before.view, vec![layout::Node::new(before.content)]);
+            self.read(before, children, Layout::new(&node), renderer);
+        }
+        let node = self
+            .content
+            .as_widget_mut()
+            .layout_in(children, renderer, limits);
+        let Some((_, view, content)) = self.stands(children, Layout::new(&node), renderer, None)
+        else {
+            return node;
+        };
+        let most = (content.height - view.height).max(0.0);
+        let top = self.list.kept.borrow_mut().laid_out(
+            self.list.keys.clone(),
+            self.boxes.clone(),
+            view.height,
+            most,
+        );
+        // What it says after it was moved, which it may have rounded.
+        let stood = self.stands(children, Layout::new(&node), renderer, Some(top));
+        stands.0 = Some(LaidOut {
+            top: stood.map_or(top, |(top, _, _)| top),
+            view,
+            content,
+            sent: before.and_then(|before| before.sent),
+        });
+        node
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        use crate::forward::InChild;
+        let (stands, children) = Stands::of(tree);
+        self.content.as_widget_mut().update_in(
+            children, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+        let Some(before) = stands.and_then(|stands| stands.0.as_mut()) else {
+            return;
+        };
+        self.read(before, children, layout, renderer);
+        // A layout can send nothing, so what it changed is sent here too: the
+        // window is drawn after every layout, and that is an event.
+        let now = self.list.kept.borrow().groups_at(before.top);
+        let known = |groups: &[crate::view::Name]| *groups == *now;
+        if !known(&self.list.told) && !before.sent.as_deref().is_some_and(known) {
+            let now: Rc<[_]> = now.into();
+            before.sent = Some(now.clone());
+            shell.publish(self.list.groups_in_view(now));
+        }
+    }
+}
+
+impl<'a, Message: 'a> From<Listed<'a, Message>> for Element<'a, Message> {
+    fn from(listed: Listed<'a, Message>) -> Self {
+        Self::new(listed)
+    }
+}
+
+impl<'a, Message: 'a> Child<'a, Message> {
+    /// The mistakes in what `plan`, which this child made at `level`, shows of
+    /// lists, each with the names of the part it is about: a list shown by a
+    /// second scroller, and an item's key or a group's id that another before
+    /// it in its list has.
+    pub(crate) fn list_mistakes(
+        &self,
+        level: Level,
+        plan: &household_layout::Plan,
+    ) -> Vec<(Names, Mistake)> {
+        let mut found = Vec::new();
+        let mut lists = Vec::new();
+        // Those of the list being visited.
+        let (mut keys, mut ids) = (Vec::new(), Vec::new());
+        self.part.walk(level, plan, |visit| {
+            let mut given = |mistake: Mistake, again: bool| {
+                if again {
+                    found.push((self.names_at(level, visit.path), mistake));
+                }
+            };
+            match &visit.part.note().in_list {
+                Some(InList::Scroller(list)) => {
+                    keys.clear();
+                    ids.clear();
+                    given(Mistake::ListShownTwice, lists.contains(&list.number()));
+                    lists.push(list.number());
+                }
+                Some(InList::Item(item)) => {
+                    given(Mistake::KeyGivenTwice, keys.contains(&item.key));
+                    keys.push(item.key.clone());
+                }
+                Some(InList::Group(id)) => {
+                    given(Mistake::KeyGivenTwice, ids.contains(id));
+                    ids.push(id.clone());
+                }
+                Some(InList::Column) | None => {}
+            }
+        });
+        found
+    }
+
+    /// What needs more width than the list's column it is in is said to come
+    /// down to, in this child's tree at `level`: the items that do, or where
+    /// none does, the column, for what else is in it.
+    pub(crate) fn wider_than_their_columns(
+        &self,
+        level: Level,
+        renderer: &Renderer,
+    ) -> Vec<(Names, Mistake)> {
+        let mut columns = Vec::new();
+        each_part(
+            &self.part,
+            level,
+            &mut Vec::new(),
+            &mut |part, level, path| {
+                let least = match (&part.note().in_list, part.note().words.width) {
+                    (Some(InList::Column), Some(crate::view::Width::Shrinks { floor, .. })) => {
+                        floor.pixels()
+                    }
+                    _ => return,
+                };
+                let needs =
+                    |part: &Part<'a, Message>, level| part.query(level, renderer).minimum.width;
+                let too_wide = |needs: f32| needs > least + FIT_EPSILON;
+                if !too_wide(needs(part, level)) {
+                    return;
+                }
+                let mut wide = Vec::new();
+                each_part(part, level, &mut path.to_vec(), &mut |part, level, path| {
+                    if matches!(part.note().in_list, Some(InList::Item(_))) {
+                        let needs = needs(part, level);
+                        if too_wide(needs) {
+                            wide.push((path.to_vec(), needs));
+                        }
+                    }
+                });
+                if wide.is_empty() {
+                    wide.push((path.to_vec(), needs(part, level)));
+                }
+                columns.extend(wide.into_iter().map(|(path, needs)| {
+                    let names = self.names_at(level, &path);
+                    (names, Mistake::WiderThanItsColumn { least, needs })
+                }));
+            },
+        );
+        columns
+    }
+}
+
+/// Call `visit` with `part`, which is at `path` and planned at `level`, and
+/// with every part in it: with each stage of an own root, whichever is shown,
+/// but of a family of forms the one form that `level` has.
+fn each_part<'a, Message: 'a>(
+    part: &Part<'a, Message>,
+    level: Level,
+    path: &mut Vec<usize>,
+    visit: &mut impl FnMut(&Part<'a, Message>, Level, &[usize]),
+) {
+    visit(part, level, path);
+    let mut below = |step: usize, part: &Part<'a, Message>, level: Level| {
+        path.push(step);
+        each_part(part, level, path, visit);
+        path.pop();
+    };
+    match part.structure() {
+        Structure::Leaf(_) => {}
+        Structure::Composition(composition) => {
+            for (step, part) in composition.children().iter().enumerate() {
+                below(step, part, level);
+            }
+        }
+        Structure::OwnRoot(own) => {
+            for (step, stage) in own.stages().enumerate() {
+                below(step, stage.part(), stage.level(level));
+            }
+        }
+        Structure::Frame(frame) => below(0, frame.content(), level),
+        Structure::Scroller(scroller) => below(0, scroller.content(), level),
+        Structure::Forms(forms) => each_part(forms.select(level), level, path, visit),
+    }
+}

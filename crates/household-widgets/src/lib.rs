@@ -7,7 +7,8 @@
 //! - [`view`]: what an app writes its windows and panes with: components,
 //!   which are values, in rows, columns and scrollers whose kind decides
 //!   their spaces, and a list of stages of which the first that fits is
-//!   shown. [`layout`] is the module underneath, for the kit's own
+//!   shown. Its [`list`](view::list()) is items in groups, in one column or
+//!   two, that keeps the reader's place. [`layout`] is the module underneath, for the kit's own
 //!   components and for callers that hand a component a `layout::Child`.
 //! - [`switch()`], [`switch_maybe`] and [`toggler()`]: the switch, on in the
 //!   muted accent (household rule 6); [`SwitchItem`]: a settings row with it.

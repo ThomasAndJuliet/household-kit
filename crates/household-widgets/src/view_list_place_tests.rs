@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The place by itself: boxes told, and where the view must begin.
+
+use super::*;
+
+/// Every tree there is, hidden or not, in the list's order.
+const TREES: [&str; 5] = ["pine", "elm", "willow", "cedar", "alder"];
+
+fn names(names: &[&'static str]) -> Rc<[Name]> {
+    names.iter().map(|name| Name::from(*name)).collect()
+}
+
+/// One column of two groups, `hill` and `shore`, each with a heading 30 high:
+/// `shown` of the trees, each `height` high, the first three on the hill.
+fn boxes(shown: &[&'static str], height: f32) -> Boxes {
+    let mut boxes = Boxes::default();
+    boxes.column();
+    let mut top = 0.0;
+    for (id, trees) in [("hill", &TREES[..3]), ("shore", &TREES[3..])] {
+        let trees: Vec<_> = trees.iter().filter(|tree| shown.contains(tree)).collect();
+        if trees.is_empty() {
+            continue;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let end = top + 30.0 + height * trees.len() as f32;
+        boxes.group(id.into(), top..end);
+        top += 30.0;
+        for tree in trees {
+            boxes.item((*tree).into(), top..top + height);
+            top += height;
+        }
+    }
+    boxes
+}
+
+/// Lay `kept` out with `shown` of the trees, in a view 100 high that can begin
+/// anywhere.
+fn laid_out(kept: &mut Kept, shown: &[&'static str], height: f32) -> f32 {
+    kept.laid_out(names(&TREES), boxes(shown, height), 100.0, 10_000.0)
+}
+
+// The item at the top stays there, the same pixels into it, whatever the
+// heights are.
+#[test]
+fn the_item_at_the_top_stays_when_every_height_changes() {
+    let mut kept = Kept::default();
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 0.0);
+    // 30 to 130 is pine, 130 to 230 elm.
+    kept.moved_to(150.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 40.0), 30.0 + 40.0 + 20.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 150.0);
+    // At the very top it stays at the top, also where the first tree goes.
+    kept.moved_to(0.0);
+    assert_eq!(laid_out(&mut kept, &TREES[1..], 100.0), 0.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 0.0);
+}
+
+// The place outlives a layout that cannot show it: the view is at its end
+// there, and is where it was once there is room again.
+#[test]
+fn a_view_that_cannot_begin_at_the_place_keeps_it() {
+    let mut kept = Kept::default();
+    laid_out(&mut kept, &TREES, 100.0);
+    kept.moved_to(350.0);
+    let short = kept.laid_out(names(&TREES), boxes(&TREES, 100.0), 500.0, 60.0);
+    assert_eq!(short, 60.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 350.0);
+}
+
+// While the item being read is hidden the next one shown stands at the top, or
+// the last where none comes after; shown again, it is where it was.
+#[test]
+fn the_next_item_shown_stands_for_a_hidden_one() {
+    let mut kept = Kept::default();
+    laid_out(&mut kept, &TREES, 100.0);
+    kept.moved_to(150.0);
+    let hidden = ["pine", "willow", "cedar", "alder"];
+    assert_eq!(laid_out(&mut kept, &hidden, 100.0), 130.0);
+    assert_eq!(laid_out(&mut kept, &["pine"], 100.0), 30.0);
+    assert_eq!(laid_out(&mut kept, &[], 100.0), 0.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 150.0);
+}
+
+// An item that is gone from the list is followed by the one after it, or
+// before it where it was the last.
+#[test]
+fn the_next_item_takes_the_place_of_one_that_went() {
+    let without = |kept: &mut Kept, trees: &[&'static str]| {
+        kept.laid_out(names(trees), boxes(trees, 100.0), 100.0, 10_000.0)
+    };
+    let mut kept = Kept::default();
+    laid_out(&mut kept, &TREES, 100.0);
+    kept.moved_to(150.0);
+    assert_eq!(without(&mut kept, &["pine", "willow", "cedar"]), 130.0);
+    // Willow is the place now, and stays so when elm comes back.
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 230.0);
+    let mut kept = Kept::default();
+    laid_out(&mut kept, &TREES, 100.0);
+    kept.moved_to(480.0);
+    assert_eq!(without(&mut kept, &["pine", "elm"]), 130.0);
+}
+
+// A link brings its item to the top and is what is being read after; the
+// nearest way moves no more than it must; a group comes with its heading; and
+// what is not shown moves nothing, and is not gone to later.
+#[test]
+fn a_jump_is_made_by_the_next_layout_alone() {
+    let mut kept = Kept::default();
+    kept.go_to(Target::Item("willow".into()), Reveal::Start);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 230.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 40.0), 110.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 230.0);
+
+    kept.go_to(Target::Group("shore".into()), Reveal::Start);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 330.0);
+    // Cedar, 360 to 460, ends 30 below a view that begins at 330.
+    kept.go_to(Target::Item("cedar".into()), Reveal::Nearest);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 360.0);
+    kept.go_to(Target::Item("cedar".into()), Reveal::Nearest);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 360.0);
+
+    kept.go_to(Target::Item("elm".into()), Reveal::Start);
+    assert_eq!(laid_out(&mut kept, &["cedar", "alder"], 100.0), 30.0);
+    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 360.0);
+}
+
+// With two columns the place is in the first, until that has ended above the
+// view, and a group is read in each column that reaches into it.
+#[test]
+fn the_first_column_that_reaches_the_view_has_the_place() {
+    let mut boxes = Boxes::default();
+    boxes.column();
+    boxes.group("hill".into(), 0.0..230.0);
+    boxes.item("pine".into(), 30.0..130.0);
+    boxes.item("elm".into(), 130.0..230.0);
+    boxes.column();
+    boxes.group("shore".into(), 0.0..330.0);
+    boxes.item("willow".into(), 30.0..330.0);
+    boxes.group("bank".into(), 354.0..484.0);
+    boxes.item("cedar".into(), 384.0..484.0);
+    let place = |top| boxes.place_at(top).expect("there are items");
+    assert_eq!((place(200.0).item, place(200.0).into), ("elm".into(), 70.0));
+    assert_eq!(
+        (place(240.0).item, place(240.0).into),
+        ("willow".into(), 210.0)
+    );
+    assert_eq!(
+        (place(340.0).item, place(340.0).into),
+        ("cedar".into(), -44.0)
+    );
+    assert_eq!(boxes.groups_at(0.0), ["hill".into(), "shore".into()]);
+    assert_eq!(boxes.groups_at(240.0), ["shore".into()]);
+    assert_eq!(boxes.groups_at(340.0), ["bank".into()]);
+}

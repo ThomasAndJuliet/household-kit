@@ -294,8 +294,24 @@ fn came<'a, Message: 'a>(
     listen(&mut content, Some(SCROLLED), &mut tree, renderer);
     let scrolled = listen(&mut content, None, &mut tree, renderer);
 
-    // The pointer, over what is laid out and not only over what is drawn.
+    // The window is drawn before anybody points at it. What a part says of
+    // its own accord it says here (a list, which group is being read), and
+    // what is counted below is what the clicks send.
     let within = Rectangle::with_size(node.size());
+    content.as_widget_mut().update(
+        &mut tree,
+        &Event::Window(cosmic::iced::window::Event::RedrawRequested(
+            std::time::Instant::now(),
+        )),
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        renderer,
+        &mut clipboard::Null,
+        &mut Shell::new(&mut Vec::new()),
+        &within,
+    );
+
+    // The pointer, over what is laid out and not only over what is drawn.
     let mut pointer = Vec::new();
     random_views::clicked();
     for point in tried.points {

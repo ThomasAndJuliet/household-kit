@@ -504,10 +504,7 @@ impl<'a, Message: 'a> SettingsSection<'a, Message> {
 
 impl<'a, Message: 'a> From<SettingsSection<'a, Message>> for Part<'a, Message> {
     fn from(section: SettingsSection<'a, Message>) -> Self {
-        let heading = Heading {
-            text: section.heading,
-        }
-        .into_part();
+        let heading = heading(section.heading);
         let parts = if section.items.is_empty() {
             vec![heading]
         } else {
@@ -518,6 +515,11 @@ impl<'a, Message: 'a> From<SettingsSection<'a, Message>> for Part<'a, Message> {
         };
         column(Kind::SettingsSection, parts).named(section.id)
     }
+}
+
+/// The heading of a section, over its card.
+pub(crate) fn heading<'a, Message: 'a>(text: impl Into<Cow<'a, str>>) -> Part<'a, Message> {
+    Heading { text: text.into() }.into_part()
 }
 
 /// A section's heading: its words in the Section heading style. It is a

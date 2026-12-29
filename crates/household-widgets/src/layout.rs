@@ -14,6 +14,7 @@
 // not match the child given it is refused; a widget tree or layout without the
 // part it should hold does nothing there.
 
+use crate::view::list::InList;
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
@@ -162,6 +163,8 @@ use placing::{Held, Placing, Published, Whose};
 mod information;
 #[path = "layout_kept.rs"]
 mod kept;
+#[path = "layout_listed.rs"]
+mod listed;
 #[path = "layout_navigation.rs"]
 mod navigation;
 #[path = "layout_scroller.rs"]
@@ -513,28 +516,60 @@ impl<Message> Rendering<'_, '_, Message> {
 
 impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
     /// What the named part that made the node at `at` keeps its state
-    /// under (a scroller its reading position, an item everything in it):
-    /// the view's key, `/`, and the part's name path, which is read
-    /// from the stage's part and the path to the node (`Child::names_at`).
+    /// under: a scroller its reading position, an item everything in it.
     /// None outside a view.
-    ///
-    /// A part of the same name path in another stage of the view, or at
-    /// another place among its neighbours, is built under the same key,
-    /// so it is given the state this one had.
     fn key_of(&self, at: &Path) -> Option<String> {
-        let kept = self.kept.as_ref()?;
-        let names = kept.stage.names_at(kept.level, at.steps()).part;
-        Some(format!("{}/{names}", kept.key))
+        Some(self.kept.as_ref()?.under(at.steps()))
     }
 
     /// What the menus of the part that made the node at `at` are known by in
-    /// the window: the view's key, `/`, and the name path the part is known
-    /// by (`Child::known_as`). None outside a view, and for a part that is
-    /// known by none.
+    /// the window: what the part keeps its state under, or where it has no
+    /// name of its own, what the part that is known in its place does
+    /// (`Child::known_at`). None outside a view, and for a part that is known
+    /// by none.
     fn known_as(&self, at: &Path) -> Option<String> {
         let kept = self.kept.as_ref()?;
-        let names = kept.stage.known_as(kept.level, at.steps())?;
-        Some(format!("{}/{names}", kept.key))
+        let known = kept.stage.known_at(kept.level, at.steps())?;
+        Some(kept.under(known))
+    }
+}
+
+impl<'a, Message: 'a> Kept<'_, 'a, Message> {
+    /// The key of the named part at `path`: which it is among all that is kept
+    /// in the window.
+    ///
+    /// Where the part is in no list it is the view's key, `/`, and the part's
+    /// name path, which is read from the stage's part (`Child::names_at`). So a
+    /// part of the same name path in another stage of the view, or at another
+    /// place among its neighbours, has the same key, and is given the state
+    /// this one had.
+    ///
+    /// An item of a list is the same item in whichever column, group and stage
+    /// it stands, and its name path has all three in it. So its key is which
+    /// list and which item it is (`crate::view::list::ItemOf`), and what is in
+    /// it has that and the names from the item down.
+    fn under(&self, path: &[usize]) -> String {
+        let item = (0..=path.len()).rev().find_map(|steps| {
+            let (over, below) = path.split_at_checked(steps)?;
+            let part = self.stage.part.part_at(self.level, over)?;
+            match &part.note().in_list {
+                Some(InList::Item(item)) => Some((item, over, below)),
+                _ => None,
+            }
+        });
+        let Some((item, over, below)) = item else {
+            let names = self.stage.names_at(self.level, path).part;
+            return format!("{}/{names}", self.key);
+        };
+        // The names below the item, whose own is not among them.
+        let names = (1..=below.len()).filter_map(|steps| {
+            let path = path.get(..over.len() + steps)?;
+            let part = self.stage.part.part_at(self.level, path)?;
+            part.note().name.as_ref()
+        });
+        names.fold(item.kept_under(), |key, name| {
+            format!("{key}/{}", name.as_str())
+        })
     }
 }
 
@@ -545,8 +580,8 @@ type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Messa
 struct HasMenu {
     /// How deep in the stage it is
     depth: usize,
-    /// The name path its menus are known by (`Child::known_as`)
-    known_as: Option<String>,
+    /// The path of the part its menus are known by (`Child::known_at`)
+    known_at: Option<Vec<usize>>,
     /// It was given a menu of its own
     menu: bool,
     /// It was given what the control in it opens
@@ -557,7 +592,7 @@ impl HasMenu {
     /// Whether a menu of this part and one of `holder`, which it is in, are
     /// known by one name and one word
     fn is_one_with(&self, holder: &Self) -> bool {
-        self.known_as == holder.known_as && (self.menu && holder.menu || self.opens && holder.opens)
+        self.known_at == holder.known_at && (self.menu && holder.menu || self.opens && holder.opens)
     }
 }
 
@@ -658,6 +693,13 @@ struct Note<'a, Message> {
     /// the one word that makes an item, so no item is without a name.
     /// Planning never reads it.
     item: bool,
+    /// What the part is in a list, where the view layer made it a part of one
+    /// (`crate::view::list`, `Child::in_list`). An item of a list has a name
+    /// and is an `item` too. Planning never reads it. Where the part is
+    /// rendered, the list's scroller stands where the reader is
+    /// (`listed::Listed`), and its items are kept by their keys
+    /// (`Kept::under`).
+    in_list: Option<InList<'a, Message>>,
     /// The part's tip, where the view said one (`view::IntoPart::tooltip`,
     /// `crate::view::TipText`). Planning never reads it. Where the part is rendered, what
     /// is held for it is made a source of the window's one information
@@ -710,6 +752,7 @@ impl<Message> Default for Note<'_, Message> {
             regions: Vec::new(),
             name: None,
             item: false,
+            in_list: None,
             tip: None,
             menu: None,
             opens: None,
@@ -733,6 +776,7 @@ impl<Message> Clone for Note<'_, Message> {
             regions: self.regions.clone(),
             name: self.name.clone(),
             item: self.item,
+            in_list: self.in_list.clone(),
             tip: self.tip.clone(),
             menu: self.menu.clone(),
             opens: self.opens.clone(),
@@ -907,6 +951,19 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
+    /// Say what this part is in a list (`view::list`), kept in its note as a
+    /// name is. An item of a list is an item of its holder (`Self::item`), and
+    /// has its key for its name unless it was given another.
+    pub(crate) fn in_list(mut self, is: InList<'a, Message>) -> Self {
+        let note = self.part.note_mut();
+        if let InList::Item(item) = &is {
+            note.name.get_or_insert_with(|| item.key.clone());
+            note.item = true;
+        }
+        note.in_list = Some(is);
+        self
+    }
+
     /// Give this part a tip (`view::IntoPart::tooltip`): what the window's
     /// one information card says about it, or nothing now (`crate::view::TipText`). Like
     /// a name, it is kept in the part's note and read by nothing in
@@ -1060,19 +1117,18 @@ impl<'a, Message: 'a> Child<'a, Message> {
         }
     }
 
-    /// The name path that the part at `path` is known by: its own, or where
-    /// it has no name and is all that a named scroller or own root shows, that
-    /// one's. Neither has a space of its own, and the design draws it and what
-    /// it shows as one frame, with one name (`shown_by`). So a setting's
+    /// The path of the part that the one at `path` is known by: its own, or
+    /// where it has no name and is all that a named scroller or own root shows,
+    /// that one's. Neither has a space of its own, and the design draws it and
+    /// what it shows as one frame, with one name (`shown_by`). So a setting's
     /// control is `control` in every stage of its row, though in the last that
     /// is the name of the strip it scrolls in. None where the part is known by
     /// no name.
-    fn known_as(&self, level: Level, path: &[usize]) -> Option<String> {
+    fn known_at<'p>(&self, level: Level, path: &'p [usize]) -> Option<&'p [usize]> {
         let mut path = path;
         loop {
-            let names = self.names_at(level, path);
-            if !names.part.is_empty() {
-                return Some(names.part);
+            if !self.names_at(level, path).part.is_empty() {
+                return Some(path);
             }
             path = path.split_last()?.1;
             let holder = self.part.part_at(level, path)?;
@@ -1212,7 +1268,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// The mistakes in what `plan`, which this child made at `level`, says of
     /// menus, each with the names of the part it is about:
     ///
-    /// - a part that has a menu and no name to know it by (`known_as`);
+    /// - a part that has a menu and no name to know it by (`known_at`);
     /// - a part known by the name of what holds it, where the holder was given
     ///   a menu with the same word: the two menus would be one to the window;
     /// - a control that was told what it opens and had that already;
@@ -1240,11 +1296,11 @@ impl<'a, Message: 'a> Child<'a, Message> {
             if note.menu.is_some() || note.opens.is_some() {
                 let part = HasMenu {
                     depth,
-                    known_as: self.known_as(level, visit.path),
+                    known_at: self.known_at(level, visit.path).map(<[usize]>::to_vec),
                     menu: note.menu.is_some(),
                     opens: note.opens.is_some(),
                 };
-                if part.known_as.is_none() {
+                if part.known_at.is_none() {
                     mistaken(Mistake::MenuWithNoName);
                 } else if above.iter().any(|holder| part.is_one_with(holder)) {
                     mistaken(Mistake::MenuOfItsHoldersName);
@@ -1689,12 +1745,12 @@ trait Commit<'a, Message> {
     ///    thing is wrapped as the source of what its control opens
     ///    (`Child::opens`), and that as the source of the part's own menu
     ///    (`Child::menu`), the same whether a menu has rows now or none. The
-    ///    identity is the name path that the part is known by in its view
+    ///    identity is what the part is known by in its view
     ///    (`Rendering::known_as`): a part known by none, or outside a view,
     ///    has none, and declares nothing.
     /// 7. An item of a view (`Child::item`) is kept by its name: step 6's
     ///    thing is wrapped in the keeper (`kept::KeepsState`), which the
-    ///    holder matches by the item's name path.
+    ///    holder matches by the item's key (`Rendering::key_of`).
     fn held(
         &self,
         level: Level,
@@ -1857,12 +1913,20 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 // A named scroller of a view keeps its reading position by
                 // its name path, under the view's key (`KeepsState`). One
                 // that is an item is kept whole under that key (step 7),
-                // its reading position with it, and is not kept twice.
-                let kept_under = match (&note.name, note.item) {
-                    (Some(_), false) => rendering.key_of(at),
+                // its reading position with it, and is not kept twice. A
+                // list's scroller is the same one whatever it is called in
+                // another stage, and is kept as the list it scrolls.
+                let list = match &note.in_list {
+                    Some(InList::Scroller(list)) => Some(list),
                     _ => None,
                 };
-                scroller::held(scroller, level, plan, within, at, rendering, kept_under)?
+                let kept_under = match (list, &note.name, note.item) {
+                    (Some(list), _, _) => rendering.kept.as_ref().map(|_| list.kept_under()),
+                    (None, Some(_), false) => rendering.key_of(at),
+                    _ => None,
+                };
+                let keeps = scroller::Keeps { kept_under, list };
+                scroller::held(scroller, level, plan, within, at, rendering, keeps)?
             }
             Structure::Forms(forms) => forms
                 .select(level)
@@ -1913,7 +1977,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         // item's neighbours come and go: by place, the item after one that
         // went would be given that one's state. So the outermost thing
         // held for an item is the keeper (`kept::KeepsState`), which its
-        // holder matches by the item's name path (`Placing::diff`) and
+        // holder matches by the item's key (`Placing::diff`) and
         // which keeps everything in the item under it. It goes round the
         // whole of what is held, the decoration too, so nothing of the
         // item is matched by place, whatever the item is made of. Outside

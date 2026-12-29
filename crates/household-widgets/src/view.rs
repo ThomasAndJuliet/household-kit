@@ -166,6 +166,8 @@ mod menu_button;
 pub use measure::{Extent, High, LogicalPixels, Measure, Wide, measures};
 pub use menu_button::MenuButton;
 pub use switch::Switch;
+#[path = "view_list.rs"]
+pub(crate) mod list;
 #[path = "view_part.rs"]
 mod part;
 #[path = "view_switch.rs"]
@@ -176,6 +178,7 @@ pub use crate::layout::shown::{NamedPart, Refused, Shown};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
+pub use list::{Column, Group, List, ListAction, ListState, Reveal, list};
 pub use part::{
     Arranged, Inside, IntoPart, Made, Mistake, Name, Part, Problem, Scroller, ShownInstead, Stage,
     TipText, View, Words, column, frame, levels, own_root, row, row_top_aligned, scroller,
@@ -486,6 +489,9 @@ mod example_tests;
 #[cfg(test)]
 #[path = "view_kept_tests.rs"]
 mod kept_tests;
+#[cfg(test)]
+#[path = "view_list_tests.rs"]
+mod list_tests;
 #[cfg(test)]
 #[path = "view_menu_tests.rs"]
 mod menu_tests;
