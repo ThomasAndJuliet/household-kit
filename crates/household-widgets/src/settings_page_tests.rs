@@ -845,6 +845,32 @@ fn a_link_opened_before_the_page_was_shown_goes_to_its_setting() {
     }
 }
 
+// A link lets go of a search as the clear button does: the words are gone, and
+// Undo in the box brings them back.
+#[test]
+fn a_link_lets_go_of_a_search_and_undo_brings_it_back() {
+    for room in ROOMS {
+        for to_a_section in [false, true] {
+            let mut window = Window::new(App::new(), room);
+            window.search("zebra");
+            assert_eq!(window.items(), [] as [&str; 0]);
+            if to_a_section {
+                window.app.state.open_section("s2");
+            } else {
+                window.app.state.open_at("b2");
+            }
+            window.frame();
+            assert_eq!(window.app.state.search.value(), "");
+            assert_eq!(window.items(), every_item(), "{room:?}");
+            let at = if to_a_section { "s2" } else { "b2" };
+            assert!(window.down(at).abs() < 1.0, "{room:?}");
+            let undo = crate::short_text_box::Action::Undo;
+            window.app.state.update(Action(Done::Search(undo)));
+            assert_eq!(window.app.state.search.value(), "zebra");
+        }
+    }
+}
+
 // Results are read from the first, and nothing in them is highlighted; to let
 // the filter go leaves the reader where they are.
 #[test]

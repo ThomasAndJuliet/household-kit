@@ -160,8 +160,10 @@ impl State {
         self.list.to_top();
     }
 
+    /// Every item is shown again. The search is emptied as its clear button
+    /// empties it, so Undo in the box brings the words back.
     fn let_go_of_the_filter(&mut self) {
-        self.search = ShortTextBox::new();
+        self.search.perform(self.search.emptied());
         self.changed_only = None;
     }
 }
