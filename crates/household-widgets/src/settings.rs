@@ -123,6 +123,10 @@ pub struct SharedWords {
     /// The chain's tip while the setting is this application's own: "Set for
     /// this app only. Click to share it again"
     pub is_own: String,
+    /// The menu's item in place of [`ResetWords::reset`] while the setting
+    /// follows the shared value, as a reset then writes for every application:
+    /// "Reset to default for every app"
+    pub reset_for_all: String,
     /// Finds the application's own drawings of a chain, `link-symbolic`, and of
     /// a broken one, `link-broken-symbolic`: COSMIC's icon theme has neither.
     /// It is the function an application gives its window for the marks of its
@@ -293,6 +297,8 @@ struct Shared<'a, Message> {
     use_shared: Part<'a, Message>,
     chain: Part<'a, Message>,
     item: MenuItem<Message>,
+    /// What the item of a reset reads while the setting follows
+    reset_for_all: String,
 }
 
 /// What a row knows of a setting that can be reset
@@ -304,13 +310,14 @@ struct Reset<Message> {
 }
 
 impl<Message> Reset<Message> {
-    /// The row's own item. It is there always, and says why where it cannot
-    /// be chosen.
-    fn item(self) -> MenuItem<Message> {
+    /// The row's own item, which reads `for_all` where the reset writes for
+    /// every application. It is there always, and says why where it cannot be
+    /// chosen.
+    fn item(self, for_all: Option<String>) -> MenuItem<Message> {
         MenuItem {
             icon: Some(icon::from_name("edit-undo-symbolic").handle()),
             disabled_reason: (!self.changed).then_some(self.words.at_default),
-            ..MenuItem::new(self.words.reset, self.message)
+            ..MenuItem::new(for_all.unwrap_or(self.words.reset), self.message)
         }
     }
 }
@@ -425,7 +432,8 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// **What [`changed`](Self::changed) means then.** The value is not the
     /// default, wherever it comes from. Reset writes where a change of the
     /// control does, which is for every application while the setting follows;
-    /// so the words of its item say that then.
+    /// so its item reads [`SharedWords::reset_for_all`] then, whichever of the
+    /// two words the row was told first.
     ///
     /// ```
     /// use household_widgets::settings::{SettingRow, SharedWords};
@@ -473,6 +481,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
                 icon: Some(icon),
                 ..MenuItem::new(does.as_str(), message)
             },
+            reset_for_all: words.reset_for_all.clone(),
         });
         self
     }
@@ -561,18 +570,20 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             self.label_floor,
             kind,
         );
-        let (item, shared) = match self.shared {
+        let (item, for_all, shared) = match self.shared {
             Some(shared) => {
                 let button = shared.use_shared.named("use-shared");
                 (
                     Some(shared.item),
+                    shared.follows.then_some(shared.reset_for_all),
                     Some((button, shared.chain.named("chain"))),
                 )
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         // The application's items, then the row's own as a group after them
-        let own = (self.reset.map(Reset::item).into_iter().chain(item)).fold(None, |own, item| {
+        let reset = self.reset.map(|reset| reset.item(for_all));
+        let own = reset.into_iter().chain(item).fold(None, |own, item| {
             Some(own.unwrap_or_else(Menu::new).item(item))
         });
         let menu = match (self.menu, own) {

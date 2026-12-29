@@ -34,6 +34,7 @@ pub(crate) fn shared_words() -> SharedWords {
         set_own: "Set for this app only".to_owned(),
         follows: "Shared by every app. Click to set it for this app only".to_owned(),
         is_own: "Set for this app only. Click to share it again".to_owned(),
+        reset_for_all: "Reset to default for every app".to_owned(),
         find_icon,
     }
 }
@@ -304,11 +305,46 @@ fn each_of_the_three_places_sends_the_one_message() {
             false => ("Use shared", "Set for this app only"),
         };
         assert_eq!(row_of(other), None);
-        let order = ["Copy its name", "Reset to default", does].map(row_of);
+        let resets = match follows {
+            true => "Reset to default for every app",
+            false => "Reset to default",
+        };
+        let order = ["Copy its name", resets, does].map(row_of);
         assert!(order.iter().all(Option::is_some), "{order:?}");
         assert!(order.is_sorted(), "{order:?}");
         let item = window.menu_row(does).expect("it is there");
         assert_eq!(window.press(&view, item.center(), LEFT), [sent]);
+    }
+}
+
+// A reset writes where the control does. While the setting follows that is for
+// every application, and the item says so, whether the row was told of the
+// default first or of the shared value. A setting that is not shared never says
+// so.
+#[test]
+fn a_reset_says_whom_it_is_for() {
+    let words = shared_words();
+    let changed = |row: SettingRow<'static, Sent>| row.changed(true, Sent::Reset, &reset_words());
+    let shared = |row: SettingRow<'static, Sent>, follows: bool| {
+        row.shared(follows, Sent::Follows(!follows), &words)
+    };
+    let (all, own) = ("Reset to default for every app", "Reset to default");
+    type Make<'a> = &'a dyn Fn() -> SettingRow<'static, Sent>;
+    let rows: [(Make<'_>, &str, &str); 5] = [
+        (&|| changed(shared(margin(None), true)), all, own),
+        (&|| shared(changed(margin(None)), true), all, own),
+        (&|| changed(shared(margin(None), false)), own, all),
+        (&|| shared(changed(margin(None)), false), own, all),
+        (&|| changed(margin(None)), own, all),
+    ];
+    for (at, (row, says, other)) in rows.into_iter().enumerate() {
+        let view = || card(vec![("margin", row())]).into();
+        let mut window = Mounted::new(WINDOW);
+        window.frame(&view, Instant::now());
+        window.press(&view, part("label").center(), RIGHT);
+        assert_eq!(window.menu_row(other), None, "{at}");
+        let item = window.menu_row(says).expect("it is there");
+        assert_eq!(window.press(&view, item.center(), LEFT), [Sent::Reset]);
     }
 }
 
