@@ -414,7 +414,7 @@ impl Anchors {
                 && r.x <= source.bounds.x + source.bounds.width
                 && r.y <= source.bounds.y + source.bounds.height
         };
-        if region.width <= 1.0 && region.height <= 1.0 {
+        if is_point(&region) {
             return inside(&region).then_some(region);
         }
         region
@@ -890,6 +890,12 @@ impl Anchors {
             );
         }
     }
+}
+
+/// Whether a region of a source is a point in it, the pointer's, and not a
+/// control
+pub(super) fn is_point(region: &Rectangle) -> bool {
+    region.width <= 1.0 && region.height <= 1.0
 }
 
 pub(crate) fn is_escape(event: &Event) -> bool {

@@ -1458,6 +1458,69 @@ fn a_menu_meets_its_source_at_its_visible_edge() {
     assert_eq!(app.card().x, crate::popup_surface::shadow_padding().left);
 }
 
+/// A window that is one source of a menu
+fn everywhere() -> Element<'static, &'static str> {
+    let menu = ["Copy", "Rename"].map(|label| MenuItem::new(label, label));
+    let menu = menu.into_iter().fold(Menu::new(), Menu::item);
+    let space = native::space().width(Length::Fill).height(Length::Fill);
+    crate::window::context_menu("everywhere", menu, space)
+}
+
+/// A right press opens the menu wherever in the window it is, with the whole
+/// card and its shadow in view. Its corner is at the pointer, or as near as
+/// the shadow lets it be where the pointer is nearer the window's edge.
+#[test]
+fn a_right_press_opens_a_menu_up_to_the_windows_edges() {
+    use crate::window::fixture::Mounted;
+    const ROOM: Size = Size::new(400.0, 300.0);
+    let view = &everywhere;
+    let shadow = crate::popup_surface::shadow_padding();
+    let (right, bottom) = (ROOM.width - 1.0, ROOM.height - 1.0);
+    // The first and last pixels, and those round the shadow's reach
+    let across = [0.0, 4.0, 7.0, 8.0, 9.0, 150.0];
+    let down = [0.0, 4.0, 5.0, 6.0, 120.0];
+    let from_right = [0.0, 7.0, 8.0, 9.0].map(|x| right - x);
+    let from_bottom = [0.0, 9.0, 10.0, 11.0].map(|y| bottom - y);
+    for x in across.into_iter().chain(from_right) {
+        for y in down.into_iter().chain(from_bottom) {
+            let mut window = Mounted::new(ROOM);
+            window.press(view, Point::new(x, y), mouse::Button::Right);
+            let card = window.menu_card().unwrap_or_else(|| panic!("at {x}, {y}"));
+            // The pointer is a pixel, brought inside what the shadow leaves
+            let x = x.clamp(shadow.left, right - shadow.right);
+            let y = y.clamp(shadow.top, bottom - shadow.bottom);
+            let near = |edge: f32, start: f32| edge == start || edge == start + 1.0;
+            assert!(
+                near(card.x, x) || near(card.x + card.width, x),
+                "{x}: {card:?}"
+            );
+            assert!(
+                near(card.y, y) || near(card.y + card.height, y),
+                "{y}: {card:?}"
+            );
+            assert!(card.x >= shadow.left && card.y >= shadow.top, "{card:?}");
+            assert!(card.x + card.width + shadow.right <= ROOM.width, "{card:?}");
+            assert!(
+                card.y + card.height + shadow.bottom <= ROOM.height,
+                "{card:?}"
+            );
+        }
+    }
+}
+
+/// In a window so narrow that neither side of the pointer has room for the
+/// card's narrowest form, the card opens across the pointer
+#[test]
+fn a_right_press_in_a_narrow_window_opens_a_menu_across_the_pointer() {
+    use crate::window::fixture::Mounted;
+    let mut window = Mounted::new(Size::new(140.0, 300.0));
+    window.press(&everywhere, Point::new(70.0, 100.0), mouse::Button::Right);
+    let card = window.menu_card().expect("the menu opens");
+    let shadow = crate::popup_surface::shadow_padding();
+    assert!(card.x < 70.0 && card.x + card.width > 71.0, "{card:?}");
+    assert!(card.x >= shadow.left && card.x + card.width + shadow.right <= 140.0);
+}
+
 /// There is one builder of a menu's cards: a menu that the app provides has
 /// the cards, the rows, the marks and the messages of the same menu
 /// declared, with a submenu open and the rest of its rows shown

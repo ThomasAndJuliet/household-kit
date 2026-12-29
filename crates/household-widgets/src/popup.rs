@@ -1323,6 +1323,7 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                         prefix.last(),
                         self.insets_of(prefix.last()),
                         &self.anchors,
+                        self.viewport,
                         self.translation,
                     )
                     .ok_or_else(|| {
@@ -1372,6 +1373,7 @@ impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
                     parent,
                     insets,
                     &self.anchors,
+                    self.viewport,
                     self.translation,
                 );
                 let embeds = attachment.is_some() || self.has_source(level.panel);
@@ -1880,6 +1882,7 @@ fn resolved_attachment<Message>(
     previous: Option<&ChainCard>,
     parent_insets: Padding,
     anchors: &Anchors,
+    window: Rectangle,
     translation: Vector,
 ) -> Option<Attachment> {
     let mut attachment = panel.attachment.clone();
@@ -1888,7 +1891,14 @@ fn resolved_attachment<Message>(
     attachment.surface_insets = panel.surface_insets;
     if let Some(source) = &panel.source {
         attachment.anchor = match panel.region {
-            Some(region) => anchors.visible_region(source, region)?,
+            Some(region) => {
+                let seen = anchors.visible_region(source, region)?;
+                if anchor::is_point(&region) {
+                    inside(seen, window, panel.surface_insets)
+                } else {
+                    seen
+                }
+            }
             None => anchors.visible(source)?,
         };
         if panel.parent_edges
@@ -1908,6 +1918,21 @@ fn resolved_attachment<Message>(
         attachment.anchor.y += translation.y;
     }
     Some(attachment)
+}
+
+/// The pointer's place `at`, brought inside what `insets` leave of `window`,
+/// the shadow's reach. A pointer has no edge that a card must be on one line
+/// with, so a card may open from beside it, and every corner of the card then
+/// has room for its shadow.
+fn inside(at: Rectangle, window: Rectangle, insets: Padding) -> Rectangle {
+    let within = |at: f32, extent: f32, from: f32, to: f32| at.min(to - extent).max(from);
+    let right = window.x + window.width - insets.right;
+    let bottom = window.y + window.height - insets.bottom;
+    Rectangle {
+        x: within(at.x, at.width, window.x + insets.left, right),
+        y: within(at.y, at.height, window.y + insets.top, bottom),
+        ..at
+    }
 }
 
 #[derive(Default)]
