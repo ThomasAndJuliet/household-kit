@@ -282,6 +282,28 @@ impl Mounted {
         self.focused(view)
     }
 
+    /// Go on to the next control as Tab does, or `back` as Shift+Tab does, and
+    /// say the box of the one that has the focus then.
+    pub(crate) fn tab<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        back: bool,
+    ) -> Option<Rectangle> {
+        let mut step: Box<dyn Operation> = if back {
+            Box::new(operation::focusable::focus_previous())
+        } else {
+            Box::new(operation::focusable::focus_next())
+        };
+        loop {
+            self.operate(view, &mut *step);
+            match step.finish() {
+                operation::Outcome::Chain(next) => step = next,
+                operation::Outcome::None | operation::Outcome::Some(()) => break,
+            }
+        }
+        self.focused(view)
+    }
+
     /// The box of the control that has the keyboard's focus.
     pub(crate) fn focused<M: Clone + 'static>(
         &mut self,

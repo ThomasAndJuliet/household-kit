@@ -106,20 +106,43 @@ fn the_keyboard_does_not_stop_at_an_unseen_part() {
     }
 }
 
-// A part that had the focus lets go of it when it is unseen: a key does
-// nothing there, and the focus is not back when the part is seen again.
+// A part that had the focus as it went out of sight keeps the place, so that
+// Tab goes on from there: it hears no key, and is a stop until the focus has
+// left it and not after. Seen again meanwhile, it has the focus still.
 #[test]
-fn a_part_that_is_unseen_lets_go_of_the_focus() {
+fn a_part_that_is_unseen_keeps_the_place_of_the_focus() {
     let seen = || two(First::Told(false)).into();
     let unseen = || two(First::Told(true)).into();
-    let mut window = window(First::Told(false));
-    let switch = named(&boxes(First::Told(false)), "row/first");
-    assert_eq!(window.focus_at(&seen, switch), Some(switch));
-    assert_eq!(window.key(&seen, Named::Enter), [1]);
-    assert_eq!(window.key(&unseen, Named::Enter), [0_u8; 0]);
-    assert_eq!(window.focused(&unseen), None);
-    assert_eq!(window.key(&seen, Named::Enter), [0_u8; 0]);
-    assert_eq!(window.focused(&seen), None);
+    let boxes = boxes(First::Told(false));
+    let (first, second) = (named(&boxes, "row/first"), named(&boxes, "row/second"));
+    for (back, next) in [(false, second), (true, second)] {
+        let mut window = window(First::Told(false));
+        assert_eq!(window.focus_at(&seen, first), Some(first));
+        assert_eq!(window.key(&seen, Named::Enter), [1]);
+        assert_eq!(window.key(&unseen, Named::Enter), [0_u8; 0]);
+        assert_eq!(window.focused(&unseen), Some(first));
+        assert_eq!(window.key(&seen, Named::Enter), [1], "it is seen again");
+        assert_eq!(window.tab(&unseen, back), Some(next));
+        // The focus has left it, so it is a stop no more.
+        assert_eq!(window.tab(&unseen, back), Some(next));
+        assert_eq!(window.focus_at(&unseen, first), None);
+    }
+}
+
+// A press anywhere takes the focus from every control, and so from one that
+// is unseen: otherwise two would have it once another is given it.
+#[test]
+fn a_press_takes_the_focus_from_an_unseen_part() {
+    let seen = || two(First::Told(false)).into();
+    let unseen = || two(First::Told(true)).into();
+    let first = named(&boxes(First::Told(false)), "row/first");
+    let elsewhere = cosmic::iced::Point::new(390.0, 110.0);
+    for (button, left) in [(LEFT, None), (RIGHT, Some(first))] {
+        let mut window = window(First::Told(false));
+        window.focus_at(&seen, first);
+        window.press(&unseen, elsewhere, button);
+        assert_eq!(window.focused(&unseen), left);
+    }
 }
 
 // What is inside keeps its state meanwhile. The state here is a reading

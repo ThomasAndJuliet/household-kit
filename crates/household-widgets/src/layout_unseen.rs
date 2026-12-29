@@ -5,7 +5,7 @@
 //! word, seen now or not.
 use super::*;
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::operation::focusable;
+use cosmic::iced::advanced::widget::operation;
 
 /// What is held for a part that was told whether it is unseen.
 ///
@@ -13,24 +13,54 @@ use cosmic::iced::advanced::widget::operation::focusable;
 /// the tree of widgets, and with it its state, as the part comes and goes. It
 /// is laid out and brought up to date as ever. While it is unseen every other
 /// hook stops here: nothing is drawn, no event, operation or drag reaches what
-/// is inside, nothing hangs from it, and assistive technology is told of
-/// nothing. That holds for a tip and a menu of the part's own too, which are
+/// is inside but for the focus (below), nothing hangs from it, and assistive
+/// technology is told of nothing. That holds for a tip and a menu of the part's own too, which are
 /// inside this (`Child::held`).
 ///
-/// **A part that is no longer seen lets go of the focus**, at the next event.
-/// A key must not go to a control that is not there; and the control must not
-/// have the focus again when it is seen again, as something else may have
-/// taken it.
+/// **A part that had the focus as it went out of sight keeps the place**, as a
+/// control that is disabled while it has the focus does: its own act is the
+/// usual reason that it goes, and a person who works by the keyboard is not to
+/// lose their place for it. It hears no key, and it is a stop until the focus
+/// has left it and no longer, so Tab goes on from there. That is two things
+/// that do reach what is inside: the operations of the focus, for the control
+/// that has it ([`ForTheFocused`]); and what takes the focus from every control
+/// (`takes_the_focus`) or tells it whether its window has the keyboard.
 pub(super) struct Unseen<'a, Message> {
     content: Element<'a, Message>,
     unseen: bool,
 }
 
-/// What the tree keeps of an [`Unseen`]
-#[derive(Default)]
-struct Kept {
-    /// What is inside has let go of the focus since it was last seen
-    has_let_go: bool,
+/// An operation, for the control that has the focus alone: no other is a stop
+/// of Tab's, and nothing else that an operation asks about is there.
+struct ForTheFocused<'o>(&'o mut dyn Operation);
+
+impl Operation for ForTheFocused<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        self.0
+            .traverse(&mut |operation| operate(&mut ForTheFocused(operation)));
+    }
+
+    fn focusable(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        focus: &mut dyn operation::Focusable,
+    ) {
+        if focus.is_focused() {
+            self.0.focusable(id, bounds, focus);
+        }
+    }
+}
+
+/// Whether `event` takes the focus from every control: the left button or a
+/// finger goes down, anywhere.
+fn takes_the_focus(event: &Event) -> bool {
+    use cosmic::iced::touch;
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. })
+    )
 }
 
 impl<'a, Message> Unseen<'a, Message> {
@@ -41,14 +71,6 @@ impl<'a, Message> Unseen<'a, Message> {
 
 impl<Message> Widget<Message, Theme, Renderer> for Unseen<'_, Message> {
     forward_widget!(Message, Theme, Renderer; children, diff, size, layout);
-
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Kept>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(Kept::default())
-    }
 
     fn update(
         &mut self,
@@ -61,10 +83,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Unseen<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let kept = tree.state.downcast_mut::<Kept>();
+        use cosmic::iced::window::Event::{Focused, Unfocused};
         let content = self.content.as_widget_mut();
-        if !self.unseen {
-            kept.has_let_go = false;
+        if !self.unseen || matches!(event, Event::Window(Focused | Unfocused)) {
             content.update_in(
                 &mut tree.children,
                 event,
@@ -75,9 +96,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Unseen<'_, Message> {
                 shell,
                 viewport,
             );
-        } else if !kept.has_let_go {
-            kept.has_let_go = true;
-            let mut let_go = focusable::unfocus::<()>();
+        } else if takes_the_focus(event) {
+            let mut let_go = operation::focusable::unfocus::<()>();
             content.operate_in(&mut tree.children, layout, renderer, &mut let_go);
         }
     }
@@ -89,8 +109,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Unseen<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        if !self.unseen {
-            let content = self.content.as_widget_mut();
+        let content = self.content.as_widget_mut();
+        if self.unseen {
+            let mut operation = ForTheFocused(operation);
+            content.operate_in(&mut tree.children, layout, renderer, &mut operation);
+        } else {
             content.operate_in(&mut tree.children, layout, renderer, operation);
         }
     }

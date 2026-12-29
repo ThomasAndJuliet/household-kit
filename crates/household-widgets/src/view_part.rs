@@ -908,7 +908,9 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// This part, which keeps its room, and while `unseen` is nothing else:
     /// it is laid out as ever, and is not drawn and not reached by the
     /// pointer, the keyboard or assistive technology. Its tip and its menu are
-    /// unseen with it, and what is inside it keeps its state.
+    /// unseen with it, and what is inside it keeps its state. A control that
+    /// had the keyboard's focus as it went keeps the place until the focus
+    /// leaves it, so that Tab goes on from there, and hears no key.
     ///
     /// It is for what comes and goes with the state of what is beside it, so
     /// that nothing there moves. Like a tip that is sometimes there it is told

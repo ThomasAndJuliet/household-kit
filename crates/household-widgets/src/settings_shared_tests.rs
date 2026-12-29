@@ -329,6 +329,21 @@ fn an_open_list_and_the_focus_stay_across_a_turn() {
     assert_eq!(back, [Sent::Follows(true)]);
 }
 
+// "Use shared" pressed by a key goes out of sight with the focus on it. The
+// keyboard's place is kept: Tab goes on to the control.
+#[test]
+fn the_keyboard_goes_on_from_the_button_that_was_pressed() {
+    let own = || in_a_window(false).into();
+    let follows = || in_a_window(true).into();
+    let mut window = Mounted::new(WINDOW);
+    window.frame(&own, Instant::now());
+    let button = part("use-shared");
+    assert_eq!(window.focus_at(&own, button), Some(button));
+    assert_eq!(window.key(&own, Named::Enter), [Sent::Follows(true)]);
+    assert_eq!(window.key(&follows, Named::Enter), []);
+    assert_eq!(window.tab(&follows, false), Some(part("control")));
+}
+
 // "Show changed only" shows a setting that is this application's own, also at
 // its default: somebody set it so here. One that follows is shown as any other
 // setting is, by whether it is at its default.
