@@ -153,6 +153,33 @@ impl Application for Large {
 /// How many times each thing is timed.
 const TIMES: usize = 100;
 
+/// The rooms of the measurement, each with the stage that is shown in it. The
+/// stages before it are tried first, so the last two are those that cost most.
+const MEASURED: [(Size, usize); 4] = [
+    (Size::new(1600.0, 900.0), 0),
+    (Size::new(700.0, 800.0), 2),
+    (Size::new(460.0, 340.0), 3),
+    (Size::new(460.0, 240.0), 4),
+];
+
+// Each room of the measurement has its stage, and has it still when it is as
+// much narrower as the measurement makes it.
+#[test]
+fn the_rooms_of_the_measurement_have_their_stages() {
+    let page = Large::new();
+    let renderer = renderer();
+    for (room, stage) in MEASURED {
+        for narrower in [0.0, TIMES as f32] {
+            let room = Size::new(room.width - narrower, room.height);
+            assert_eq!(
+                page.view().shown(&renderer, room).stage(),
+                Some(stage),
+                "{room:?}"
+            );
+        }
+    }
+}
+
 /// Prints the median and the 95th percentile of `times`: of the whole, and the
 /// medians of making the view and of the rest.
 fn print(room: Size, what: &str, times: &[[Duration; 2]]) {
@@ -179,7 +206,7 @@ fn print(room: Size, what: &str, times: &[[Duration; 2]]) {
 fn the_cost_of_a_page_of_a_hundred_and_twenty_settings() {
     println!("| window | what | median, ms | 95th, ms | making the view | the rest |");
     println!("|---|---|---|---|---|---|");
-    for (room, stage) in [(Size::new(1600.0, 900.0), 0), (Size::new(700.0, 800.0), 2)] {
+    for (room, stage) in MEASURED {
         // The first view: nothing is known of any text.
         let mut times = Vec::new();
         for run in 0..TIMES + 3 {
@@ -235,6 +262,18 @@ fn the_cost_of_a_page_of_a_hundred_and_twenty_settings() {
             window.frame();
         }
         print(room, "a letter in the search", &times);
+
+        let mut times = Vec::new();
+        for at in 0..TIMES {
+            let search = format!("zebra{at}");
+            let typed = Action(Done::Search(edited(&search)));
+            window.app.state.update(typed);
+            window.with_ui(|_, _, _, _| ());
+            times.push(window.took);
+            assert!(window.items().is_empty());
+            window.frame();
+        }
+        print(room, "a search that finds nothing", &times);
         window.app.state.update(Action(Done::Search(edited(""))));
         window.frame();
 
