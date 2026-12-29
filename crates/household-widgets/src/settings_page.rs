@@ -177,9 +177,13 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
 
     /// With the sections from the one of this id on in the second column, where
     /// there is room for two. A page that is not told has one column in every
-    /// room. An id that is no section of the page's (one with no item is none),
-    /// or is the first's, leaves one column, narrow beside the navigation. That
-    /// is a mistake, which [`View::problems`] reports
+    /// room.
+    ///
+    /// A section with no items is not on the page, and the column then begins at
+    /// the next one that has some; where no later one has, or no earlier one,
+    /// the page has one column. An id that is no section of the page's, or is the
+    /// first's, leaves one column too, narrow beside the navigation, and is a
+    /// mistake, which [`View::problems`] reports
     /// ([`Mistake::SecondColumnAtNoGroup`](crate::view::Mistake::SecondColumnAtNoGroup)).
     pub fn second_column_from(mut self, id: impl Into<Name>) -> Self {
         self.second_column = Some(id.into());
@@ -193,6 +197,23 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
     ) -> Self {
         self.sections.extend(sections);
         self
+    }
+
+    /// The section that the second column begins at
+    /// ([`second_column_from`](Self::second_column_from)). None is a page with
+    /// one column; an id that can be no second column's is given on, for the
+    /// list to report.
+    fn second_column(&self) -> Option<Name> {
+        let asked = self.second_column.clone()?;
+        let has_items = |section: &&SettingsSection<'a, Message>| !section.items.is_empty();
+        match self.sections.iter().position(|section| section.id == asked) {
+            None | Some(0) => Some(asked),
+            Some(at) => {
+                let (before, from_there) = self.sections.split_at_checked(at)?;
+                let next = from_there.iter().find(has_items)?;
+                (before.iter().any(|section| has_items(&section))).then(|| next.id.clone())
+            }
+        }
     }
 
     /// The navigation's entry for `section`, which is as the filter left it.
@@ -267,6 +288,7 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
 impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, Message> {
     fn from(mut page: SettingsPage<'a, Message>) -> Self {
         let filter = page.state.filter();
+        let second_column = page.second_column();
         let sections: Vec<_> = std::mem::take(&mut page.sections)
             .into_iter()
             .filter(|section| !section.items.is_empty())
@@ -341,7 +363,7 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
                 [entries, scrolled(under.into())],
             ))
         };
-        let two = page.second_column.take().map(|second| {
+        let two = second_column.map(|second| {
             let width = ColumnWidth::between(measures::CARD_COLUMN, measures::CARD);
             at_the_side(width.in_two(second))
         });

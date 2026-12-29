@@ -682,6 +682,39 @@ fn a_page_may_have_less_and_more() {
     }
 }
 
+// A second column that is to begin at a section with no items begins at the
+// next one that has some, and there is none where no later one has. Neither is
+// a mistake: a section may have nothing to show in one view and not in another.
+#[test]
+fn a_second_column_begins_at_the_next_section_that_has_items() {
+    let left_of = |sections, id: &'static str| {
+        let shape = Shape {
+            sections,
+            second: Some(id),
+            empty: Some(id),
+            ..Shape::default()
+        };
+        let window = Window::new(App::shaped(shape), ROOMS[0]);
+        let problems = window.app.view().problems(&window.renderer, ROOMS[0]);
+        assert_eq!(problems, [], "{id} of {sections}");
+        let boxes = window.boxes();
+        let left = |section: &str| {
+            let found = boxes.iter().find(|(path, _)| {
+                path.contains("/cards/") && path.ends_with(&format!("/{section}"))
+            });
+            found.map(|(_, at)| at.x)
+        };
+        ["s1", "s2", "s3", "s4", "s5"].map(left)
+    };
+    let [first, s2, s3, s4, s5] = left_of(PAGE.len(), "s3");
+    assert_eq!((s2, s3), (first, None));
+    assert!(s4 > first, "{s4:?} is right of {first:?}");
+    assert_eq!(s5, s4);
+    // The last has none, and no later one has
+    let [first, s2, s3, s4, s5] = left_of(PAGE.len(), "s5");
+    assert_eq!([s2, s3, s4, s5], [first, first, first, None]);
+}
+
 // A section that is given no item is not on the page: it has no entry and no
 // group, with a filter and without.
 #[test]
