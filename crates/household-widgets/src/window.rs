@@ -15,7 +15,9 @@
 //!
 //! The root renders the window's single chain, which is opened in one of two
 //! ways. A source declares its menu where it is drawn ([`context_menu`],
-//! [`menu_button`], a dropdown), and the owner builds the panels from that.
+//! [`menu_button`], a dropdown), a press asks for it, a right press or that of
+//! a control ([`menu_control`]), and the owner builds the panels from what the
+//! nearest source that answers declares.
 //! Or a [`trigger`], a [`context_root`] or a menu bar opens a root `R` of the
 //! app's own: the app is asked for it ([`WindowUi::chain`]), builds its
 //! panels ([`ChainRequest::menu_panels`]) and hands them to `mount`. Deep
@@ -27,8 +29,8 @@ use crate::forward::InChild;
 use crate::layout::{Alignment, AnchorCandidate, Side};
 use crate::menu::{FindIcon, Menu};
 use crate::menu_surface::MenuSurface;
-use crate::popup::{Anchors, Panel};
-use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use crate::popup::{Anchors, Ident, Panel};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
@@ -414,11 +416,11 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         };
         let mut host = crate::popup::host(content.into().map(UiEvent::Application));
         if let Some(chain) = &self.chain {
-            let source = match &chain.root {
-                Root::Application(_) => provided.first().and_then(Panel::hangs_from),
-                Root::Declared(opened) => Some(&opened.source),
+            let (source, control) = match &chain.root {
+                Root::Application(_) => (provided.first().and_then(Panel::hangs_from), None),
+                Root::Declared(opened) => (Some(&opened.source), opened.control.as_ref()),
             };
-            host = host.chain_from(source.cloned(), move || {
+            host = host.chain_from(source.cloned(), control.cloned(), move || {
                 let panels = match &chain.root {
                     Root::Application(_) => provided,
                     Root::Declared(opened) => self.declared_panels(chain, opened, lift),
@@ -455,7 +457,17 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         opened: &Opened,
         lift: impl Fn(V) -> M,
     ) -> Vec<Panel<'a, UiEvent<R, M>>> {
-        let Opened { source, place } = opened;
+        let Opened {
+            source,
+            place,
+            control,
+        } = opened;
+        // A menu that a control opened stays at the control, wherever that
+        // is in this view
+        let control = control
+            .as_ref()
+            .and_then(|control| self.context.anchors.control_of(source, control));
+        let place = control.map_or(*place, |control| control.place);
         let Some(menu) = self.context.open_menu::<V>(source) else {
             return Vec::new();
         };
@@ -466,7 +478,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 .map(|message| UiEvent::Application(lift(message))),
             format!("declared-{source:?}"),
             source.clone(),
-            *place,
+            place,
         )
     }
 }
@@ -482,8 +494,9 @@ pub enum MenuPlace {
     /// where it does not.
     Beside { side: Side, width: Option<f32> },
     /// At this region of the source, relative to its top-left corner: the
-    /// pointer's point, or the focused control ([`Invocation::region`]). A
-    /// right-click menu. Its exclusive choices keep their radio marks, and
+    /// pointer's point, or the focused control ([`Invocation::region`]), or
+    /// the control inside the source whose press asked for the menu
+    /// ([`menu_control`]). A right-click menu. Its exclusive choices keep their radio marks, and
     /// it is as wide as [`Menu::width`] says.
     At(Rectangle),
     /// Below the whole source, or above it where there is no room below: a
@@ -1253,6 +1266,83 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
     }
     fn index(&self) -> f32 {
         self.inner.as_overlay().index()
+    }
+}
+
+/// Everything in `content` that publishes a [`Toggle`] asks for a menu: that
+/// of the nearest source round it which has one to open ([`context_menu`],
+/// [`menu_button`]), whatever lies between them. The press opens it, or
+/// closes it when it is the one open. A source whose menu is empty, or in
+/// another message type than the window takes, is passed over, and where none
+/// is left the press opens nothing.
+///
+/// So a row that has a right-click menu needs no second menu for its ⋮ button:
+/// the button is a `menu_control` in the row, and opens the row's menu at the
+/// button. The focus is the control's once the menu has closed.
+pub fn menu_control<'a, M: 'a>(content: impl Into<Element<'a, Toggle>>) -> Element<'a, M> {
+    let id = Ident::new(Id::unique());
+    let asks = id.clone();
+    Element::new(MenuControl {
+        id,
+        content: Element::new(Opener {
+            on_toggle: Rc::new(move |entry| declared::ask(asks.get(), entry)),
+            content: content.into(),
+        }),
+    })
+}
+
+/// A control that asks for a menu: it puts itself in the window's registry,
+/// where it meets the source that answers it. That happens as the window is
+/// traversed, which is when both are known with their places in the window,
+/// also inside a scroller.
+struct MenuControl<'a, M> {
+    /// The identity the tree keeps for this widget
+    id: Ident,
+    content: Element<'a, M>,
+}
+
+impl<M> Widget<M, Theme, Renderer> for MenuControl<'_, M> {
+    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, update, mouse_interaction, drag_destinations, a11y_nodes);
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Id>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(self.id.get())
+    }
+    fn diff(&mut self, tree: &mut Tree) {
+        self.id.set(tree.state.downcast_ref::<Id>().clone());
+        tree.diff_children(std::slice::from_mut(&mut self.content));
+    }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let Some(context) = window() {
+            let mut inside = crate::popup::FocusProbe::default();
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                &mut inside,
+            );
+            context.anchors.record_control(
+                &self.id.get(),
+                layout.bounds() + translation,
+                viewport,
+                inside.ids.into_iter().next(),
+            );
+        }
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

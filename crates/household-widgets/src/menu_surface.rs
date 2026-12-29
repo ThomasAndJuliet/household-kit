@@ -314,11 +314,12 @@ impl<M: Clone + 'static> MenuSurface<M> {
     /// gap as the trigger, in a card that prefers what its rows need to
     /// show their words whole, and the width of its source, the trigger,
     /// where that is more. So the list is as wide as its trigger and never
-    /// so narrow that an option wraps, wherever the window has the room, which is the
-    /// list and its shadow, 8 px beyond the trigger's end: nearer the
-    /// window's edge the card takes the room there is. The trigger's width is that of its whole box in the window, asked each time the
-    /// card is laid out, so the list follows a trigger that changes while
-    /// it is open. What a row needs is measured through the rows
+    /// so narrow that an option wraps, wherever the window has the room,
+    /// which is the list and its shadow, 8 px beyond the trigger's end:
+    /// nearer the window's edge the card takes the room there is. The
+    /// trigger's width is that of its whole box in the window, asked each
+    /// time the card is laid out, so the list follows a trigger that changes
+    /// while it is open. What a row needs is measured through the rows
     /// themselves, as they are drawn: each label in its style (the chosen
     /// one emphasised), the icon column every row has when any row has an
     /// icon, the row that reveals the rest. The trigger cannot say it: it

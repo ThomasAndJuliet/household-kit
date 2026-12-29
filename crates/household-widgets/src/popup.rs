@@ -31,7 +31,7 @@ use cosmic::{Element, Renderer, Theme, widget};
 #[path = "popup_anchor.rs"]
 mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
-pub(crate) use anchor::{Ident, MenuPress, retained_source, source};
+pub(crate) use anchor::{Answer, Ident, retained_source, source};
 
 #[path = "popup_focus.rs"]
 mod focus;
@@ -243,6 +243,7 @@ pub fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'
         panels: Vec::new(),
         provide: None,
         source: None,
+        control: None,
         dismiss: None,
         close: None,
         no_fit: None,
@@ -263,6 +264,8 @@ pub struct Host<'a, Message> {
     provide: Option<Provide<'a, Message>>,
     /// What the chain's root panel hangs from, where that is a source
     source: Option<Id>,
+    /// The control that asked for the chain, where one did
+    control: Option<Id>,
     dismiss: Option<Message>,
     close: Option<Box<dyn Fn(usize) -> Message + 'a>>,
     no_fit: Option<Box<dyn Fn(usize) -> Message + 'a>>,
@@ -279,16 +282,20 @@ impl<'a, Message: 'a> Host<'a, Message> {
             return self;
         };
         let source = root.source.clone();
-        self.chain_from(source, move || panels)
+        self.chain_from(source, None, move || panels)
     }
     /// [`Self::chain`], opened from `source`, its panels made once `source`
     /// has been laid out: for panels made from what a source declares.
+    /// `control` is the control in it that asked for them
+    /// ([`Anchors::record_control`]), which has the focus once they close.
     pub(crate) fn chain_from(
         mut self,
         source: Option<Id>,
+        control: Option<Id>,
         provide: impl FnOnce() -> Vec<Panel<'a, Message>> + 'a,
     ) -> Self {
         self.source = source;
+        self.control = control;
         self.provide = Some(Box::new(provide));
         self
     }
@@ -393,7 +400,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
                 };
                 let mut probe = FocusProbe::default();
                 ask(&mut probe);
-                if let Some(opener) = state.opener(&probe) {
+                if let Some(opener) = state.opener(&probe, &self.anchors) {
                     ask(&mut operation::focusable::focus::<()>(opener));
                 }
             }
@@ -505,6 +512,8 @@ struct State {
     panels: Vec<PanelState>,
     chain: ChainState,
     active_source: Option<Id>,
+    /// The control that asked for the chain, where one did
+    control: Option<Id>,
     return_focus: Option<Id>,
     capture_return_focus: bool,
     restore_pending: bool,
@@ -516,13 +525,18 @@ impl State {
     fn hold(&mut self, count: usize) {
         self.panels.resize_with(count, PanelState::default);
     }
-    /// What has the focus once the chain has closed: its source, or where
-    /// that is not among what can have it (`shown`), whatever had it before.
-    /// A dropdown's source is not its trigger, which has a name of its own.
-    fn opener(&self, shown: &FocusProbe) -> Option<Id> {
+    /// What has the focus once the chain has closed: the control that asked
+    /// for it, or its source, or where neither is among what can have it
+    /// (`shown`), whatever had it before.
+    fn opener(&self, shown: &FocusProbe, anchors: &Anchors) -> Option<Id> {
         let source = self.active_source.as_ref();
-        source
-            .filter(|source| shown.ids.contains(source))
+        let control = source
+            .zip(self.control.as_ref())
+            .and_then(|(source, asked)| anchors.control_of(source, asked)?.focus);
+        control
+            .as_ref()
+            .or(source)
+            .filter(|id| shown.ids.contains(id))
             .or(self.return_focus.as_ref())
             .cloned()
     }
@@ -620,7 +634,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             state.restore_pending = !std::mem::take(&mut state.chain.skip_restore);
         }
         state.open = open;
-        if !open {
+        if open {
+            state.control.clone_from(&self.control);
+        } else {
             state.hold(0);
             state.chain.keyboard_entry = None;
             state.chain.reported_no_fit = None;
@@ -767,7 +783,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                 state
                     .active_source
                     .take_if(|source| anchors.visible(source).is_none());
-                let opener = state.opener(&probe);
+                let opener = state.opener(&probe, &anchors);
                 state.active_source = None;
                 opener
             };

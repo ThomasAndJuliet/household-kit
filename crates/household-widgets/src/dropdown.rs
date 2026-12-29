@@ -50,7 +50,7 @@
 use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::TextStyle;
-use crate::window::{Opens, Toggle, declare};
+use crate::window::{Opens, Toggle, declare, menu_control};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{
@@ -282,13 +282,12 @@ impl<'a, M: Clone + 'static> From<Dropdown<'a, M>> for Element<'a, M> {
             return Element::new(Face::new(label, leading, width, None));
         }
         let face = Face::new(label, leading, width, Some(Toggle));
-        let trigger = trigger(face, trigger_id(&dropdown.name));
+        let control = menu_control(trigger(face, trigger_id(&dropdown.name)));
         let source = widget::Id::new(dropdown.name.clone());
-        let opens = Opens::Choosing {
-            trigger,
+        let opens = Opens::Choices {
             selected: dropdown.selected,
         };
-        declare(source, dropdown.list(), opens)
+        declare(source, dropdown.list(), opens, control)
     }
 }
 

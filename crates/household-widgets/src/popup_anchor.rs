@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::window::Owner;
+use crate::window::{MenuPlace, Owner};
 
 /// Pointer and keyboard targeting share this discovery delay.
 pub const INFORMATION_DELAY: Duration = Duration::from_millis(500);
@@ -91,6 +91,12 @@ struct Registry {
     active: bool,
     help: HashSet<SourceKey>,
     focus_sources: HashMap<SourceKey, Id>,
+    /// The controls that ask for a menu some source round them has, by the
+    /// identity each keeps ([`Anchors::record_control`])
+    controls: HashMap<SourceKey, Control>,
+    /// The nearest source, round what is being traversed, that has a menu to
+    /// open for a control
+    round: Option<Answer>,
 }
 
 impl Default for Registry {
@@ -110,6 +116,8 @@ impl Default for Registry {
             active: true,
             help: HashSet::new(),
             focus_sources: HashMap::new(),
+            controls: HashMap::new(),
+            round: None,
         }
     }
 }
@@ -137,13 +145,40 @@ impl SourceKey {
     }
 }
 
-/// The press on a source that opens its menu
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MenuPress {
-    /// Its own press, as a control's
-    Left,
-    /// A right press anywhere on it
-    Right,
+/// A source that has a menu for the controls inside it
+#[derive(Clone)]
+pub(crate) struct Answer {
+    pub(crate) source: Id,
+    /// The source's whole box, in the window
+    pub(crate) bounds: Rectangle,
+    /// Where the menu stands, or None where it stands at the control that
+    /// asked
+    pub(crate) place: Option<MenuPlace>,
+}
+
+/// A control that asks for a menu, and what answers it: the nearest source
+/// round it that has one
+#[derive(Clone)]
+pub(crate) struct Control {
+    /// The part of it in view
+    seen: Option<Rectangle>,
+    pub(crate) source: Id,
+    pub(crate) place: MenuPlace,
+    /// What of it can have the focus
+    pub(crate) focus: Option<Id>,
+}
+
+/// The source answers for what is traversed until this is dropped
+/// ([`Anchors::answer`])
+pub(crate) struct Answering {
+    anchors: Anchors,
+    /// What answered before, round the source
+    outer: Option<Answer>,
+}
+impl Drop for Answering {
+    fn drop(&mut self) {
+        self.anchors.0.borrow_mut().round = self.outer.take();
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +186,7 @@ struct Source {
     bounds: Rectangle,
     /// The source's whole bounds before clipping, for a region within it
     full: Rectangle,
+    /// A control whose own press opens a root of the app's
     trigger: bool,
     /// A right press on it opens a menu of its own (a context menu)
     context: bool,
@@ -622,6 +658,8 @@ impl Anchors {
         registry.information.clear();
         registry.help.clear();
         registry.focus_sources.clear();
+        registry.controls.clear();
+        registry.round = None;
         drop(registry);
         self.set_open(open);
     }
@@ -636,6 +674,68 @@ impl Anchors {
         let key = SourceKey::of(id);
         registry.present.remove(&key);
         registry.visible.remove(&key);
+        registry
+            .controls
+            .retain(|_, control| SourceKey::of(&control.source) != key);
+    }
+    /// What is traversed until the guard is dropped lies in a source that
+    /// has a menu, and so is the nearest to answer a control in it.
+    pub(crate) fn answer(&self, answer: Answer) -> Answering {
+        Answering {
+            anchors: self.clone(),
+            outer: self.0.borrow_mut().round.replace(answer),
+        }
+    }
+    /// A control that asks for a menu has been traversed: `id` is its own for
+    /// as long as its widget exists, and `focus` what of it can have the
+    /// focus. Where nothing round it answers there is nothing to record, and
+    /// its press opens nothing.
+    pub(crate) fn record_control(
+        &self,
+        id: &Id,
+        bounds: Rectangle,
+        viewport: &Rectangle,
+        focus: Option<Id>,
+    ) {
+        let mut registry = self.0.borrow_mut();
+        let Some(Answer {
+            source,
+            bounds: round,
+            place,
+        }) = registry.round.clone()
+        else {
+            return;
+        };
+        let at = Rectangle {
+            x: bounds.x - round.x,
+            y: bounds.y - round.y,
+            ..bounds
+        };
+        let control = Control {
+            seen: bounds.intersection(viewport),
+            source,
+            place: place.unwrap_or(MenuPlace::At(at)),
+            focus,
+        };
+        registry.controls.insert(SourceKey::of(id), control);
+    }
+    /// The control `id`, if something answers it
+    pub(crate) fn control(&self, id: &Id) -> Option<Control> {
+        self.0.borrow().controls.get(&SourceKey::of(id)).cloned()
+    }
+    /// The control `id` that asked for the menu of `source`, as it is now. A
+    /// view of another form (a narrower stage) has made the control's widget
+    /// anew: it is then the one control that `source` answers, if there is
+    /// one alone.
+    pub(crate) fn control_of(&self, source: &Id, id: &Id) -> Option<Control> {
+        let source = SourceKey::of(source);
+        let answers = |control: &Control| SourceKey::of(&control.source) == source;
+        self.control(id).filter(answers).or_else(|| {
+            let registry = self.0.borrow();
+            let mut all = registry.controls.values().filter(|it| answers(it));
+            let only = all.next()?;
+            all.next().is_none().then(|| only.clone())
+        })
     }
     pub(crate) fn set_surfaces(&self, surfaces: Vec<Rectangle>) {
         self.0.borrow_mut().surfaces = surfaces;
@@ -648,14 +748,15 @@ impl Anchors {
             .get(&SourceKey::of(source))
             .is_some_and(|source| source.trigger)
     }
-    /// Whether a press at `point` is on another root's trigger, so that it
-    /// switches roots in one press. A right press (`context`) also counts a
-    /// context menu's source, the open root's own included: right-clicking
-    /// again opens the menu where the pointer is now.
+    /// Whether a press at `point` is on a control that opens another menu
+    /// than that of `open`, the open one's source, so that it switches menus
+    /// in one press. A right press (`context`) also counts a context menu's
+    /// source, the open one included: right-clicking again opens the menu
+    /// where the pointer is now.
     pub(crate) fn trigger_at(
         &self,
         point: cosmic::iced::Point,
-        excluded: Option<&Id>,
+        open: Option<&Id>,
         context: bool,
     ) -> bool {
         let registry = self.0.borrow();
@@ -667,59 +768,63 @@ impl Anchors {
         {
             return true;
         }
-        let excluded = excluded.map(SourceKey::of);
-        // Closing the already-open root consumes its press. Otherwise its
-        // native pressed state could survive the close rebuild and reopen the
-        // menu on release using the new view's opening callback.
-        if excluded
-            .as_ref()
-            .and_then(|id| registry.visible.get(id))
-            .is_some_and(|source| source.bounds.contains(point))
-        {
-            return false;
-        }
-        registry.visible.iter().any(|(id, source)| {
-            Some(id) != excluded.as_ref() && source.trigger && source.bounds.contains(point)
-        })
+        // What the controls at the point open: a declared menu by a control
+        // inside its source, a root of the app's by the trigger itself
+        let declared = registry
+            .controls
+            .values()
+            .filter(|control| control.seen.is_some_and(|seen| seen.contains(point)))
+            .map(|control| SourceKey::of(&control.source));
+        let provided = registry
+            .visible
+            .iter()
+            .filter(|(_, source)| source.trigger && source.bounds.contains(point))
+            .map(|(id, _)| id.clone());
+        let opened: Vec<_> = declared.chain(provided).collect();
+        // Closing the open menu by its own control consumes the press.
+        // Otherwise the control's native pressed state could survive the
+        // close rebuild and reopen the menu on release using the new view's
+        // opening callback.
+        let own = open.is_some_and(|open| opened.contains(&SourceKey::of(open)));
+        !opened.is_empty() && !own
     }
     #[cfg(test)]
     pub(crate) fn record(&self, id: Id, bounds: Rectangle, viewport: Rectangle, trigger: bool) {
-        let press = trigger.then_some(MenuPress::Left);
-        self.record_content(id, bounds, viewport, press, None);
+        self.record_source(&id, bounds, &viewport, trigger, false, None);
     }
-    /// The source `id` of a menu, and which press on it, if any, opens the
-    /// menu. The content of such a source (a whole conversation, say) is not
-    /// walked for what it draws, as that of a source of information is.
+    /// The source `id` of a menu, and whether a right press on it opens the
+    /// menu (`context`). The content of such a source (a whole conversation,
+    /// say) is not walked for what it draws, as that of a source of
+    /// information is.
     pub(crate) fn record_menu(
         &self,
         id: &Id,
         bounds: Rectangle,
         viewport: &Rectangle,
-        opens: Option<MenuPress>,
+        context: bool,
     ) {
-        self.record_content(id.clone(), bounds, *viewport, opens, None);
+        self.record_source(id, bounds, viewport, false, context, None);
     }
-    fn record_content(
+    fn record_source(
         &self,
-        id: Id,
+        id: &Id,
         bounds: Rectangle,
-        viewport: Rectangle,
-        opens: Option<MenuPress>,
+        viewport: &Rectangle,
+        trigger: bool,
+        context: bool,
         content: Option<Rectangle>,
     ) {
-        self.0.borrow_mut().present.insert(SourceKey::of(&id));
+        self.0.borrow_mut().present.insert(SourceKey::of(id));
         let full_bounds = bounds;
         if let Some(bounds) = bounds
-            .intersection(&viewport)
+            .intersection(viewport)
             .filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0)
         {
             let mut registry = self.0.borrow_mut();
-            let key = SourceKey::of(&id);
+            let key = SourceKey::of(id);
             let earlier = registry.visible.get(&key);
-            let trigger =
-                opens == Some(MenuPress::Left) || earlier.is_some_and(|source| source.trigger);
-            let context =
-                opens == Some(MenuPress::Right) || earlier.is_some_and(|source| source.context);
+            let trigger = trigger || earlier.is_some_and(|source| source.trigger);
+            let context = context || earlier.is_some_and(|source| source.context);
             let full = full_bounds;
             // A source that draws no information of its own (a menu's)
             // keeps what another source of the same id found
@@ -777,6 +882,10 @@ impl Ident {
     }
     pub(crate) fn get(&self) -> Id {
         self.0.borrow().clone()
+    }
+    /// The identity the tree keeps
+    pub(crate) fn set(&self, id: Id) {
+        *self.0.borrow_mut() = id;
     }
 }
 
@@ -863,7 +972,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
                     content_key,
                 };
             }
-            *self.id.0.borrow_mut() = kept.id.clone();
+            self.id.set(kept.id.clone());
         }
         tree.diff_children(std::slice::from_mut(&mut self.content));
     }
@@ -913,11 +1022,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
                 ..content
             })
         });
-        anchors.record_content(
-            id.clone(),
+        anchors.record_source(
+            &id,
             bounds,
-            *viewport,
-            self.trigger.then_some(MenuPress::Left),
+            viewport,
+            self.trigger,
+            false,
             content.flatten(),
         );
         if let Some((source, revision)) = self.information {

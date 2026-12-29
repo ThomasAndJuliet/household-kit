@@ -15,6 +15,14 @@
 //! window, how a declared message becomes one of the window's
 //! ([`WindowUi::mount`](super::WindowUi::mount)).
 //!
+//! A press asks, and the nearest declaration answers. What asks does not know
+//! what will answer: a right press anywhere on a source, or a menu key inside
+//! it, and the press of a control
+//! ([`menu_control`](super::menu_control)). Each source says which of the two
+//! it answers, and where its menu then stands ([`Opens`]). One that has no
+//! menu to open, now or for this window, is passed over, and what is round it
+//! is asked.
+//!
 //! A source has an identity, and its open menu belongs to that identity: if
 //! the row moves, its menu moves with it, and if the row goes, its menu
 //! closes. See [`context_menu`] for what that asks of a caller.
@@ -26,7 +34,7 @@
 use super::{Context, Entry, Internal, MenuPlace, Queued, Root, Toggle, current, queue, window};
 use crate::forward::InChild;
 use crate::menu::Menu;
-use crate::popup::{FocusProbe, MenuPress};
+use crate::popup::{Answer, FocusProbe};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
@@ -62,28 +70,46 @@ impl<'w> Declared<'w> {
     }
 }
 
-/// Which source's menu a chain is, and where its root card opens
+/// Which source's menu a chain is, and where its root card opened
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Opened {
     pub(super) source: Id,
     pub(super) place: MenuPlace,
+    /// The control that asked for it, where one did: the menu stays at it,
+    /// and gives the focus back to it
+    pub(super) control: Option<Id>,
 }
 
-/// How the menu of a source is opened, with the content that is the source.
-/// From this follow where the menu's root card stands, which of the source's
-/// presses are for the menu, and who asks for it.
-pub(crate) enum Opens<'a, M> {
-    /// By a right press on the content, or a menu key inside it, where that
-    /// was
-    Within(Element<'a, M>),
-    /// By this control's own press, below it
-    From(Element<'a, Toggle>),
-    /// By the press of a dropdown's trigger, below it, as a list of choices
-    /// of which `selected` is the present one
-    Choosing {
-        trigger: Element<'a, Toggle>,
-        selected: Option<usize>,
-    },
+/// What a source answers with its menu, and where the menu then stands. The
+/// press of a control in it ([`menu_control`](super::menu_control)) every
+/// source answers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Opens {
+    /// Also a right press on the source, and a menu key inside it. The menu
+    /// stands where it was asked for: at the pointer, or at the control
+    Within,
+    /// The menu stands below the source
+    Below,
+    /// The menu stands below the source, as a list of choices of which
+    /// `selected` is the present one
+    Choices { selected: Option<usize> },
+}
+
+impl Opens {
+    /// Where the menu stands for a control, or None where that is at the
+    /// control
+    fn place(self) -> Option<MenuPlace> {
+        match self {
+            Self::Within => None,
+            Self::Below => Some(MenuPlace::Below),
+            Self::Choices { selected } => Some(MenuPlace::Choices { selected }),
+        }
+    }
+    /// Whether a right press on the source, or a menu key in it, is for the
+    /// menu
+    fn within(self) -> bool {
+        matches!(self, Self::Within)
+    }
 }
 
 /// `menu` as the window opens it, or None where there is none to open: while
@@ -284,11 +310,33 @@ impl Asked {
     }
 }
 
+/// The control `control` asks for a menu: what answers it now
+/// ([`Anchors::record_control`](crate::popup::Anchors::record_control)) opens
+/// its own. Nothing, where nothing does.
+pub(super) fn ask(control: Id, entry: Entry) {
+    let Some(context) = window() else {
+        return;
+    };
+    if let Some(answered) = context.anchors.control(&control) {
+        context.queue(Queued::Declared(Asked {
+            opened: Opened {
+                source: answered.source,
+                place: answered.place,
+                control: Some(control),
+            },
+            entry,
+            toggle: true,
+        }));
+    }
+}
+
 /// The right-click menu of `content`: a press of the right button on it
 /// that nothing inside took, or the Menu key or Shift+F10 while a control
 /// inside it has the focus, opens `menu` in the window's one chain, at the
-/// pointer or at the focused control. An empty menu is no menu: the press
-/// is left to what is round `content`.
+/// pointer or at the focused control. So does the press of a control in it
+/// that asks for a menu ([`menu_control`](super::menu_control)), at that
+/// control: a row's ⋮ button opens the row's one menu. An empty menu is no
+/// menu: the press is left to what is round `content`.
 ///
 /// `source` is the identity of the thing the menu acts on, and must be made
 /// from the thing itself: a row's key, a file's path, a message's number in
@@ -304,64 +352,45 @@ pub fn context_menu<'a, M: 'static>(
     menu: Menu<M>,
     content: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    declare(source.into(), menu, Opens::Within(content.into()))
+    declare(source.into(), menu, Opens::Within, content.into())
 }
 
 /// A button whose press opens `menu` in the window's one chain, below it,
 /// or closes it when it is the one open (a ⋮ or ▾ menu). Its content
 /// publishes [`Toggle`] where it would publish its press. An empty menu is
-/// no menu, and the press opens nothing. `source` is as for
-/// [`context_menu`]: the identity of what the menu acts on. Give the
-/// button's focusable control the same `source`, so that the focus returns
-/// to it when the menu closes.
+/// no menu: the press is for the menu of what is round the button, if that
+/// has one. `source` is as for [`context_menu`]: the identity of what the
+/// menu acts on.
+///
+/// It is a [`menu_control`](super::menu_control) that is a source of its own.
+/// Where the menu is that of the thing the button is in, which has it on a
+/// right press too, the thing has the menu ([`context_menu`]) and the button
+/// is a `menu_control` alone.
 pub fn menu_button<'a, M: 'static>(
     source: impl Into<Id>,
     menu: Menu<M>,
     content: impl Into<Element<'a, Toggle>>,
 ) -> Element<'a, M> {
-    declare(source.into(), menu, Opens::From(content.into()))
+    declare(
+        source.into(),
+        menu,
+        Opens::Below,
+        super::menu_control(content),
+    )
 }
 
-/// The source `source`, which declares `menu`, opened as `opens` says
+/// `content` as the source `source`, which declares `menu` and answers with
+/// it as `opens` says
 pub(crate) fn declare<'a, M: 'static>(
     source: Id,
     menu: Menu<M>,
-    opens: Opens<'a, M>,
+    opens: Opens,
+    content: Element<'a, M>,
 ) -> Element<'a, M> {
-    let menu = Rc::new(menu);
-    let control = |content, place| {
-        let (menu, opened) = (
-            menu.clone(),
-            Opened {
-                source: source.clone(),
-                place,
-            },
-        );
-        let on_toggle = Rc::new(move |entry| {
-            if let Some(context) = window()
-                && opens_in(&menu, &context).is_some()
-            {
-                context.queue(Queued::Declared(Asked {
-                    opened: opened.clone(),
-                    entry,
-                    toggle: true,
-                }));
-            }
-        });
-        Element::new(super::Opener { on_toggle, content })
-    };
-    let (content, press) = match opens {
-        Opens::Within(content) => (content, MenuPress::Right),
-        Opens::From(content) => (control(content, MenuPlace::Below), MenuPress::Left),
-        Opens::Choosing { trigger, selected } => {
-            let place = MenuPlace::Choices { selected };
-            (control(trigger, place), MenuPress::Left)
-        }
-    };
     Element::new(Declarer {
         source,
-        menu,
-        press,
+        menu: Rc::new(menu),
+        opens,
         content,
     })
 }
@@ -408,9 +437,7 @@ pub fn first_menu<'a, M: 'a, R: Clone + 'static>(
 struct Declarer<'a, M> {
     source: Id,
     menu: Rc<Menu<M>>,
-    /// The press that opens it: a right press on the content, which this
-    /// widget looks for, or the content's own
-    press: MenuPress,
+    opens: Opens,
     content: Element<'a, M>,
 }
 
@@ -516,7 +543,7 @@ impl<M, R: Clone + 'static> Widget<M, Theme, Renderer> for Rooted<'_, M, R> {
             let bounds = layout.bounds() + translation;
             context
                 .anchors
-                .record_menu(&self.source, bounds, viewport, Some(MenuPress::Right));
+                .record_menu(&self.source, bounds, viewport, true);
         }
         self.content.as_widget_mut().overlay_in(
             &mut tree.children,
@@ -588,9 +615,9 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         );
         // Where there is no menu to open, a press, and a claim on it, are for
         // the menu round this one
-        let Some(context) = current().filter(|context| {
-            self.press == MenuPress::Right && opens_in(&self.menu, context).is_some()
-        }) else {
+        let Some(context) = current()
+            .filter(|context| self.opens.within() && opens_in(&self.menu, context).is_some())
+        else {
             return;
         };
         // What lies inside has first refusal: a row's own menu, a text
@@ -612,6 +639,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
                 opened: Opened {
                     source: self.source.clone(),
                     place: MenuPlace::At(region),
+                    control: None,
                 },
                 entry,
                 toggle: false,
@@ -627,25 +655,32 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        if let Some(context) = window() {
-            // A source with no menu to open is one of the window's still, but
-            // no press on it is for a menu of its own
+        // A source with no menu to open is one of the window's still, but no
+        // press on it is for a menu of its own
+        let answering = window().and_then(|context| {
             let opens = opens_in(&self.menu, &context).is_some();
             let bounds = layout.bounds() + translation;
-            context.anchors.record_menu(
-                &self.source,
-                bounds,
-                viewport,
-                opens.then_some(self.press),
-            );
-        }
-        self.content.as_widget_mut().overlay_in(
+            let context_menu = opens && self.opens.within();
+            context
+                .anchors
+                .record_menu(&self.source, bounds, viewport, context_menu);
+            opens.then(|| {
+                context.anchors.answer(Answer {
+                    source: self.source.clone(),
+                    bounds,
+                    place: self.opens.place(),
+                })
+            })
+        });
+        let shown = self.content.as_widget_mut().overlay_in(
             &mut tree.children,
             layout,
             renderer,
             viewport,
             translation,
-        )
+        );
+        drop(answering);
+        shown
     }
 }
 

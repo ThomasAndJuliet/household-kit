@@ -88,6 +88,9 @@ struct Rows {
     provided: bool,
     /// What stands at the start of each row
     inner: Inner,
+    /// At the start of each row, in what `inner` puts there, is a control that
+    /// asks for a menu
+    asks: bool,
     /// Row B declares its menu under row A's identity
     twins: bool,
     /// What the rows are held in
@@ -143,7 +146,7 @@ impl Held {
 }
 
 /// A source at the start of a row, inside the row's own menu
-#[derive(Clone, Copy, Default, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
 enum Inner {
     #[default]
     None,
@@ -190,27 +193,51 @@ fn panels<'a>(window: &'a WindowUi<Root>, rows: &Rows) -> Vec<Panel<'a, Ev>> {
     }
 }
 
-fn inner<'a>(inner: Inner, name: &str) -> Element<'a, Message> {
+/// A button named `dots-{name}` that asks for a menu, and does not know of any
+fn asking<'a, M: 'a>(rows: &Rows, name: &str) -> Element<'a, M> {
+    let button = native::button(native::space().width(40).height(20))
+        .padding(0)
+        .on_press(Toggle);
+    match rows.held {
+        Held::Kept => crate::window::menu_control(button),
+        _ => {
+            let named = crate::popup::focus_target(format!("dots-{name}"), button);
+            crate::window::menu_control(named.on_activate(Toggle))
+        }
+    }
+}
+
+fn inner<'a>(rows: &Rows, name: &str) -> Element<'a, Message> {
     let source = Id::new(format!("inner-{name}"));
-    let space = || native::space().width(40).height(20);
+    fn space<'a, M: 'a>(rows: &Rows, name: &str) -> Element<'a, M> {
+        if rows.asks {
+            asking(rows, name)
+        } else {
+            native::space().width(40).height(20).into()
+        }
+    }
     let menu = || Menu::new().item(MenuItem::new("Inside", Inside));
     let own = || {
         let chosen = Message::Chose(format!("Inside {name}"));
         Menu::new().item(MenuItem::new("Inside", chosen))
     };
-    match inner {
-        Inner::None => space().into(),
-        Inner::Empty => crate::window::context_menu(source, Menu::new(), space()),
-        Inner::Foreign => crate::window::context_menu(source, menu(), space())
+    match rows.inner {
+        Inner::None => space(rows, name),
+        Inner::Empty => crate::window::context_menu(source, Menu::new(), space(rows, name)),
+        Inner::Foreign => crate::window::context_menu(source, menu(), space(rows, name))
             .map(|Inside| Message::Chose("inside".into())),
         Inner::ForeignButton => {
-            let button = native::button(space()).padding(0).on_press(Toggle);
+            let button = native::button(space(rows, name))
+                .padding(0)
+                .on_press(Toggle);
             crate::window::menu_button(source, menu(), button)
                 .map(|Inside| Message::Chose("inside".into()))
         }
-        Inner::Own => crate::window::context_menu(source, own(), space()),
+        Inner::Own => crate::window::context_menu(source, own(), space(rows, name)),
         Inner::Button => {
-            let button = native::button(space()).padding(0).on_press(Toggle);
+            let button = native::button(space(rows, name))
+                .padding(0)
+                .on_press(Toggle);
             let button = crate::popup::focus_target(source.clone(), button).on_activate(Toggle);
             crate::window::menu_button(source, own(), button)
         }
@@ -224,7 +251,7 @@ fn row<'a>(rows: &Rows, name: &'static str, place: usize) -> Element<'a, Message
         _ => crate::popup::focus_target(format!("button-{name}"), button).into(),
     };
     let content = native::row(vec![
-        inner(rows.inner, name),
+        inner(rows, name),
         crate::text_style::TextStyle::Interface
             .text(name)
             .width(Length::Fill)
@@ -559,6 +586,12 @@ impl App {
         self.frame();
     }
 
+    fn focused(&mut self) -> Option<Id> {
+        let mut probe = FocusProbe::default();
+        self.operate(&mut probe);
+        probe.focused
+    }
+
     fn focused_bounds(&mut self) -> Option<Rectangle> {
         let mut probe = FocusProbe::default();
         self.operate(&mut probe);
@@ -684,6 +717,168 @@ fn a_right_press_opens_the_rows_menu_at_the_pointer_in_place_of_an_open_menu() {
     app.press(app.menu_row("Copy").center(), mouse::Button::Left);
     assert_eq!(app.app, [Message::Chose("Copy A".into())]);
     assert!(app.is_closed());
+}
+
+/// The middle of the control at the start of the row `name`
+fn asks_at(app: &App, name: &str) -> Point {
+    let row = row_bounds(app, name);
+    Point::new(row.x + 20.0, row.y + 10.0)
+}
+
+fn source_of(app: &App) -> Option<Id> {
+    app.declared().map(|declared| declared.source().clone())
+}
+
+/// A row's control has no menu and no identity of its own. Its press opens the
+/// row's menu, at the control, and closes it; the control has the focus then,
+/// though it was the pointer that opened the menu.
+#[test]
+fn a_control_opens_and_closes_the_menu_of_the_row_it_is_in() {
+    for held in Held::ALL {
+        let mut app = App::new(Rows {
+            held,
+            asks: true,
+            ..Rows::default()
+        });
+        let row = row_bounds(&app, "A");
+        let control = asks_at(&app, "A");
+        app.press(control, mouse::Button::Left);
+        assert_eq!(source_of(&app), Some(Id::new("row-A")), "{held:?}");
+        let card = app.card();
+        assert!(
+            // The window's edge keeps it 8 px off
+            (card.x - row.x).abs() <= 8.0 && (card.y - (row.y + 20.0)).abs() <= 8.0,
+            "{held:?}: {card:?} is at the control of {row:?}"
+        );
+        app.press(control, mouse::Button::Left);
+        assert!(app.is_closed(), "{held:?}: its second press closes it");
+        if held != Held::Kept {
+            assert_eq!(app.focused(), Some(Id::new("dots-A")), "{held:?}");
+        }
+        app.press(control, mouse::Button::Left);
+        app.press(app.menu_row("Copy").center(), mouse::Button::Left);
+        assert_eq!(app.app, [Message::Chose("Copy A".into())], "{held:?}");
+        assert!(app.is_closed(), "{held:?}");
+        if held != Held::Kept {
+            assert_eq!(app.focused(), Some(Id::new("dots-A")), "{held:?}");
+        }
+    }
+}
+
+/// While one row's menu is open, the control of another opens that row's in
+/// one press, and has the focus once it closes. So does the control of a menu
+/// of the app's own.
+#[test]
+fn a_control_opens_its_menu_in_place_of_the_one_that_is_open() {
+    for held in Held::ALL {
+        let mut app = App::new(Rows {
+            held,
+            asks: true,
+            ..Rows::default()
+        });
+        // The lower row's first: a card stands below its control
+        app.press(asks_at(&app, "B"), mouse::Button::Left);
+        app.press(asks_at(&app, "A"), mouse::Button::Left);
+        assert_eq!(source_of(&app), Some(Id::new("row-A")), "{held:?}");
+        app.key(keyboard::key::Named::Escape, keyboard::Modifiers::default());
+        assert!(app.is_closed(), "{held:?}");
+        if held != Held::Kept {
+            assert_eq!(app.focused(), Some(Id::new("dots-A")), "{held:?}");
+        }
+    }
+    let mut app = App::new(Rows {
+        asks: true,
+        ..Rows::default()
+    });
+    let other = app.visible(&Id::new("other")).unwrap().center();
+    app.press(asks_at(&app, "A"), mouse::Button::Left);
+    assert_eq!(source_of(&app), Some(Id::new("row-A")));
+    app.press(other, mouse::Button::Left);
+    assert_eq!(
+        app.window.chain().map(|chain| chain.root().clone()),
+        Some(Root::Other)
+    );
+    app.press(other, mouse::Button::Left);
+    assert!(app.is_closed());
+    assert_eq!(app.focused(), Some(Id::new("other")));
+}
+
+/// From the keyboard, a control's menu is entered at its first row, and the
+/// control has the focus again once it closes
+#[test]
+fn a_control_opens_its_rows_menu_by_key() {
+    let none = keyboard::Modifiers::default();
+    let mut app = App::new(Rows {
+        asks: true,
+        ..Rows::default()
+    });
+    app.focus(Id::new("dots-B"));
+    app.key(keyboard::key::Named::Enter, none);
+    let declared = app.declared().expect("Enter opens the menu");
+    assert_eq!(declared.source(), &Id::new("row-B"));
+    assert_eq!(declared.entry(), Entry::Keyboard);
+    app.key(keyboard::key::Named::ArrowDown, none);
+    app.key(keyboard::key::Named::Enter, none);
+    assert_eq!(app.app, [Message::Chose("Rename B".into())]);
+    assert!(app.is_closed());
+    assert_eq!(app.focused(), Some(Id::new("dots-B")));
+}
+
+/// A press asks the nearest source that has a menu to open. One whose menu is
+/// empty, or in a type the window does not take, is passed over, by a
+/// control's press as by a right press; and where none is left, a control
+/// opens nothing.
+#[test]
+fn a_control_is_answered_by_the_nearest_source_that_has_a_menu() {
+    for (inner, answers) in [
+        (Inner::None, "row-B"),
+        (Inner::Empty, "row-B"),
+        (Inner::Foreign, "row-B"),
+        (Inner::ForeignButton, "row-B"),
+        (Inner::Own, "inner-B"),
+        (Inner::Button, "inner-B"),
+    ] {
+        let mut app = App::new(Rows {
+            inner,
+            asks: true,
+            ..Rows::default()
+        });
+        let control = asks_at(&app, "B");
+        app.press(control, mouse::Button::Left);
+        assert_eq!(source_of(&app), Some(Id::new(answers)), "{inner:?}");
+        app.press(control, mouse::Button::Left);
+        assert!(app.is_closed(), "{inner:?}");
+    }
+    let mut app = App::new(Rows {
+        asks: true,
+        empty: true,
+        ..Rows::default()
+    });
+    app.press(asks_at(&app, "A"), mouse::Button::Left);
+    assert!(app.is_closed(), "no source has a menu");
+}
+
+/// The menu of a control goes where the control goes, in the first view in
+/// which that is so
+#[test]
+fn a_controls_menu_stays_at_the_control() {
+    for held in Held::ALL {
+        let mut app = App::new(Rows {
+            held,
+            asks: true,
+            ..Rows::default()
+        });
+        app.press(asks_at(&app, "A"), mouse::Button::Left);
+        let before = app.card();
+        app.rows.swapped = true;
+        app.redraw();
+        let card = app.card();
+        assert_eq!(source_of(&app), Some(Id::new("row-A")), "{held:?}");
+        assert!(
+            (card.y - before.y - 40.0).abs() <= 1.5,
+            "{held:?}: {before:?} {card:?}"
+        );
+    }
 }
 
 #[test]
@@ -1025,7 +1220,7 @@ fn a_view_built_once_says_its_mistakes() {
 
 /// A menu declared in a message type the window was not told of cannot be
 /// opened. The window says which it is, whether or not it is pressed, and a
-/// press on it does what a press where there is no menu does.
+/// press on it is for the menu round it.
 #[test]
 fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
     for inner in [Inner::Foreign, Inner::ForeignButton] {
@@ -1049,16 +1244,13 @@ fn a_menu_in_a_type_the_window_does_not_take_is_reported() {
             sources.push(source);
         }
         assert_eq!(sources, [Id::new("inner-A"), Id::new("inner-B")]);
-        if inner == Inner::Foreign {
-            app.press(inside_b(&app), mouse::Button::Right);
-            assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
-        } else {
-            // Nor does it count as a control whose press would switch menus
-            let at = inside_b(&app);
-            assert!(!app.window.anchors().trigger_at(at, None, false));
-            app.press(at, mouse::Button::Left);
-            assert!(app.is_closed());
-        }
+        let press = match inner {
+            Inner::Foreign => mouse::Button::Right,
+            _ => mouse::Button::Left,
+        };
+        app.press(inside_b(&app), press);
+        assert_eq!(app.declared().unwrap().source(), &Id::new("row-B"));
+        app.window.close();
         assert!(app.app.is_empty());
         app.rows.inner = Inner::None;
         app.frame();
