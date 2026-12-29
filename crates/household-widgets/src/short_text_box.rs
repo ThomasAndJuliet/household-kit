@@ -671,6 +671,8 @@ pub struct Field<'a, M> {
     invalid: bool,
     /// How wide it is where nothing says how wide it may be
     own_width: Option<f32>,
+    /// What Escape publishes, where it does not leave the field
+    on_escape: Option<M>,
 }
 
 /// The app's messages for what a field's input says
@@ -921,6 +923,7 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
             look: Look::normal(),
             invalid: false,
             own_width: None,
+            on_escape: None,
         }
     }
 
@@ -978,6 +981,14 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
     /// box ([`Undoable::replace`] or `replace_with`, a step Undo takes back)
     pub fn on_clear(self, message: M) -> Self {
         self.with(|input| input.on_clear(Change::App(message)))
+    }
+
+    /// Escape publishes `message`, is taken, and leaves the keyboard with the
+    /// field. Without this word Escape takes the keyboard from the field and
+    /// goes on to the app
+    pub(crate) fn on_escape(mut self, message: M) -> Self {
+        self.on_escape = Some(message);
+        self
     }
 
     /// `message` when a click gives the field the keyboard
@@ -1365,6 +1376,17 @@ impl<'a, M: Clone + 'static> Widget<M, Theme, Renderer> for Field<'a, M> {
                 };
                 shell.publish((self.messages.on_action)(action));
             }
+            shell.capture_event();
+            return;
+        }
+        if focused
+            && let Some(message) = &self.on_escape
+            && let Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Escape),
+                ..
+            }) = event
+        {
+            shell.publish(message.clone());
             shell.capture_event();
             return;
         }

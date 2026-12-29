@@ -14,6 +14,7 @@ use crate::window::{UiEvent, WindowUi};
 use cosmic::iced::advanced::renderer::{self, Headless};
 use cosmic::iced::advanced::widget::operation::Scrollable;
 use cosmic::iced::advanced::widget::{Id, Operation};
+use cosmic::iced::event::Status;
 use cosmic::iced::keyboard::{self, key};
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
 use cosmic::iced::{Event, Point, Rectangle, Size, Vector, mouse, window};
@@ -373,16 +374,20 @@ impl<A: Application> Window<A> {
     }
 
     fn key(&mut self, key: keyboard::Key, text: Option<&'static str>) {
-        self.send(Event::Keyboard(keyboard::Event::KeyPressed {
-            modified_key: key.clone(),
-            key,
-            modifiers: keyboard::Modifiers::default(),
-            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
-            location: keyboard::Location::Standard,
-            text: text.map(Into::into),
-            repeat: false,
-        }));
+        self.send(pressed(key, text));
         self.frame();
+    }
+
+    /// Press Escape, and say whether something in the window took it.
+    fn escape(&mut self) -> Status {
+        let key = keyboard::Key::Named(key::Named::Escape);
+        let event = pressed(key, None);
+        let status = self.with_ui(|ui, renderer, pointer, sent| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            ui.update(&[event], pointer, renderer, clipboard, sent).1[0]
+        });
+        self.frame();
+        status
     }
 
     /// Type `letters` in what has the focus.
@@ -521,6 +526,19 @@ impl Window {
         let read = self.app.state.list.groups_in_view();
         read.iter().map(Name::as_str).collect()
     }
+}
+
+/// The event of `key` being pressed, which types `text`.
+fn pressed(key: keyboard::Key, text: Option<&'static str>) -> Event {
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: key.clone(),
+        key,
+        modifiers: keyboard::Modifiers::default(),
+        physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+        location: keyboard::Location::Standard,
+        text: text.map(Into::into),
+        repeat: false,
+    })
 }
 
 /// Every id of the page's items, in their order.
@@ -756,6 +774,25 @@ fn an_entry_pressed_lets_go_of_the_highlight_and_keeps_the_filter() {
     assert!(window.scrolled() > 0.0);
     assert!(window.down("s3").abs() < 1.0);
     assert_eq!(window.items(), found, "the filter is as it was");
+}
+
+// Escape in the box empties it where something is typed, as its clear button
+// does, and is taken: the caret stays. In an empty box it goes on to the
+// application.
+#[test]
+fn escape_empties_the_search_and_in_an_empty_one_is_the_applications() {
+    let mut window = Window::new(App::new(), ROOMS[1]);
+    window.search("gate");
+    assert_eq!(window.escape(), Status::Captured);
+    assert_eq!(window.app.state.search.value(), "");
+    assert_eq!(window.items(), every_item());
+    window.type_in("elm");
+    assert_eq!(window.app.state.search.value(), "elm");
+    assert_eq!(window.escape(), Status::Captured);
+    assert_eq!(window.escape(), Status::Ignored);
+    let undo = crate::short_text_box::Action::Undo;
+    window.app.state.update(Action(Done::Search(undo)));
+    assert_eq!(window.app.state.search.value(), "elm");
 }
 
 // The entry that was pressed is the one being read, though the list may end too

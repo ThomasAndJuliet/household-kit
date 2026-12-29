@@ -19,6 +19,10 @@ use std::rc::Rc;
 /// those: an edit, which Undo takes back. There is nothing else to listen
 /// for.
 ///
+/// **Escape does what the button does**, while something is typed, and the caret
+/// stays in the box. In an empty box Escape leaves the box and goes on to the
+/// application.
+///
 /// **It is a control high, and takes the width it is given**: it grows, and
 /// is squeezed no further than [`measures::SEARCH`].
 ///
@@ -98,9 +102,8 @@ impl<'a, Message: Clone + 'static, P: Clone> Leaf<'a, Message> for Field<'a, Mes
         if self.typed.is_empty() {
             field.into()
         } else {
-            field
-                .on_clear((self.on_action.0)(self.typed.emptied()))
-                .into()
+            let clear = (self.on_action.0)(self.typed.emptied());
+            field.on_clear(clear.clone()).on_escape(clear).into()
         }
     }
 
