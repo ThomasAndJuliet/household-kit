@@ -530,7 +530,7 @@ pub fn check<'a, Message: 'a, L: Leaf<'a, Message>>(
 mod button_tests;
 #[cfg(test)]
 #[path = "view_example_tests.rs"]
-mod example_tests;
+pub(crate) mod example_tests;
 #[cfg(test)]
 #[path = "view_kept_tests.rs"]
 mod kept_tests;

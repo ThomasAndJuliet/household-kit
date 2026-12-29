@@ -61,6 +61,7 @@ pub struct Label<'a> {
     text: Cow<'a, str>,
     description: Option<Cow<'a, str>>,
     one_line: bool,
+    keeps_its_end: bool,
     words: Unmeasured<SearchWords>,
 }
 
@@ -71,6 +72,7 @@ impl<'a> Label<'a> {
             text: text.into(),
             description: None,
             one_line: false,
+            keeps_its_end: false,
             words: Unmeasured::default(),
         }
     }
@@ -90,6 +92,13 @@ impl<'a> Label<'a> {
         self
     }
 
+    /// On one line, as [`one_line`](Self::one_line) has it, and cut at its
+    /// start where it is cut: for what is told apart by its end, as paths are.
+    pub fn keeps_its_end(mut self) -> Self {
+        self.keeps_its_end = true;
+        self.one_line()
+    }
+
     /// With `words` marked in its text and its description: the words of the
     /// search that found it. A mark is behind the text and changes nothing of
     /// its size or its lines. No words mark nothing.
@@ -102,11 +111,16 @@ impl<'a> Label<'a> {
 impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let one_line = self.one_line;
+        let at = EllipsizeHeightLimit::Lines(1);
+        let cut = if self.keeps_its_end {
+            Ellipsize::Start(at)
+        } else {
+            Ellipsize::End(at)
+        };
         let line = |style: TextStyle, content: &Cow<'a, str>| {
             let text = style.text(content.clone());
             let text = if one_line {
-                text.wrapping(Wrapping::None)
-                    .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+                text.wrapping(Wrapping::None).ellipsize(cut)
             } else {
                 text
             };

@@ -24,6 +24,10 @@
 //! the four that draw it with a preview, and those that draw it changed,
 //! highlighted, searched and set for this application only (`State`).
 //!
+//! The specification's page does not have every control that a row may have.
+//! [`with_controls`] is the page with a section more, which has one of each
+//! (`controls`).
+//!
 //! The specification draws the page with no setting that several applications
 //! share. [`linked`] is the page with some, for what is not compared with it.
 
@@ -35,6 +39,10 @@ use crate::spec;
 use crate::test_renderer::renderer;
 use cosmic::iced::Size;
 
+#[path = "view_example_controls.rs"]
+pub(crate) mod controls;
+use controls::{Did, Harbour};
+
 /// What the page sends.
 #[derive(Clone, Debug, PartialEq)]
 enum Message {
@@ -45,6 +53,8 @@ enum Message {
     Follows(usize, bool),
     /// What is done on the page itself.
     Settings(Action),
+    /// What is done to a setting of the last section, where it is there.
+    Did(Did),
 }
 
 /// What changes a setting, as the specification draws it.
@@ -124,6 +134,9 @@ struct App {
     /// The settings that have a shared value, by their numbers, and whether each
     /// follows it. The drawn page has none.
     links: Vec<(usize, bool)>,
+    /// The settings of a last section that has one of each control. The drawn
+    /// page has none.
+    harbour: Option<Harbour>,
 }
 
 /// The rooms the specification draws the page's five stages in.
@@ -226,6 +239,7 @@ impl App {
             title: words("settings-view/title"),
             sections,
             links: Vec::new(),
+            harbour: None,
         }
     }
 
@@ -289,6 +303,11 @@ impl App {
                 SettingsSection::new(section.name.clone(), section.heading.as_str())
                     .rows(rows.map(|setting| (setting.name(), self.row(setting))))
             }))
+            .sections(
+                self.harbour
+                    .iter()
+                    .map(|harbour| harbour.section(Message::Did)),
+            )
             .into()
     }
 
@@ -336,6 +355,29 @@ fn linked() -> App {
         (id(last, 0), true),
     ];
     app
+}
+
+/// The page with a last section that has one of each control.
+fn with_controls() -> App {
+    App {
+        harbour: Some(Harbour::new()),
+        ..app()
+    }
+}
+
+// The page with one of each control has no mistake in any of its stages.
+#[test]
+fn a_page_with_one_of_each_control_has_no_mistake() {
+    let mut app = with_controls();
+    for shown in [false, true] {
+        if let Some(harbour) = &mut app.harbour {
+            harbour.sizes_shown = shown;
+        }
+        for room in ROOMS {
+            let problems = app.settings().problems(&renderer(), room);
+            assert!(problems.is_empty(), "{room:?}: {problems:?}");
+        }
+    }
 }
 
 // Turning every link of the page moves nothing on it, in any of its stages.

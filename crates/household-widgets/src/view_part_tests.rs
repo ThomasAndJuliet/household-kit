@@ -638,6 +638,32 @@ fn a_part_is_no_wider_than_its_cap() {
     assert!(label.height > line, "{label:?}");
 }
 
+// A one-line label that keeps its end is cut at its start: of two paths in too
+// little room, those that end alike are drawn alike, and those that begin alike
+// are not. A label that does not say so is cut the other way.
+#[test]
+fn a_label_that_keeps_its_end_is_cut_at_its_start() {
+    let drawn = |label: Label<'static>| {
+        let view = || {
+            let label = label.clone().shrinks_to(Extent::characters(4));
+            stages(Vec::<Part<'static, ()>>::new(), label).into()
+        };
+        crate::window::fixture::Mounted::new(Size::new(120.0, 30.0)).drawn(&view)
+    };
+    let [first, ends_alike, begins_alike] = [
+        "/charts/of/the/estuary/with/its/islands/and/tides/pine",
+        "/sheets/of/the/estuary/with/its/islands/and/tides/pine",
+        "/charts/of/the/estuary/with/its/islands/and/tides/elms",
+    ]
+    .map(Label::new);
+    let at_start = |label: &Label<'static>| drawn(label.clone().keeps_its_end());
+    let at_end = |label: &Label<'static>| drawn(label.clone().one_line());
+    assert!(at_start(&first) == at_start(&ends_alike));
+    assert!(at_start(&first) != at_start(&begins_alike));
+    assert!(at_end(&first) != at_end(&ends_alike));
+    assert!(at_end(&first) == at_end(&begins_alike));
+}
+
 // A holder gives a one-line label less room than it needs: the label is
 // told by the view to shrink, to seven characters. It keeps its one line
 // (and is cut there, with an ellipsis); a label that wraps takes more.
