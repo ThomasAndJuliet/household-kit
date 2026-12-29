@@ -33,12 +33,27 @@
 //! | The stage, where it does not fit | rendered at its place in a placing widget of the room it was planned in, which a scrollable at this widget's corner, as large as the room, scrolls both ways |
 //! | Nothing has a plan | an empty space, in a node of this widget's own size |
 //!
-//! **Which view it is.** What a view keeps by a name is kept under a key
-//! (`kept::KeepsState`): a named scroller's reading position, and what is
-//! in an item of a list. The first part of the key says which view the
-//! part is in, so that one view shown twice in a window keeps two sets of
-//! positions and of items' state. What is said below of a view's
-//! scrollers is as true of its items.
+//! **What a view keeps, and where.** The toolkit takes all state that is kept
+//! by a name out of its tree of widgets as it builds what an application
+//! shows, gives it back to the widgets as they are matched with the tree
+//! (`diff`), and lets go of what is left when it has laid the window's view
+//! out. A view cannot take part in that. Its widgets are made only when it
+//! has a room, in its layout, and a view in a dialog is laid out after the
+//! toolkit has let go.
+//!
+//! So a view does the same for itself, in its own layout and wherever it is
+//! laid out: it takes the named state out of the tree of what it showed
+//! last, matches what it shows now with that tree, and lets go of what is
+//! left (`lay_out_shown`). It keeps that tree as the state of one
+//! child of its own (`Rendered`), in which the toolkit does not look for
+//! names. What is kept in a view is therefore the view's: a widget that
+//! moves from one view to another starts afresh there.
+//!
+//! **Which view it is.** The key of what a view keeps by a name
+//! (`kept::KeepsState`) and of its menus, which the whole window knows, begins
+//! with which view it is. So one view shown twice in a window has two sets
+//! of menus, as it keeps two sets of reading positions and of items' state.
+//! What is said below of a view's scrollers is as true of its items.
 //!
 //! With no word from the application, a view is known by its place in the
 //! window's tree of widgets. This widget's state in that tree is a number
@@ -59,7 +74,9 @@
 //! its place (a pane after one that can close, a pane that shows one
 //! conversation and then another), is told which it is by the application
 //! (`View::instance`), and is then known by that value wherever it is
-//! built. The two kinds of key are written differently (`Which::key`), so
+//! built: the child that has the view's tree has the value for its name, and
+//! the view takes the child of that name from the toolkit's store in its
+//! `diff`. The two kinds of key are written differently (`Which::key`), so
 //! no value an application gives is ever a place's number.
 //!
 //! The other shape would give the layout module's own list
@@ -97,6 +114,30 @@ impl Identity {
     fn kept_in(tree: &Tree) -> Option<u64> {
         match &tree.state {
             tree::State::Some(state) => state.downcast_ref::<Self>().map(|identity| identity.0),
+            tree::State::None => None,
+        }
+    }
+}
+
+/// The state of a view's root's one child: the tree whose one child is that
+/// of what the view showed last (`layout_content`). It is a state and not a
+/// child so that the toolkit does not take the named state out of it (the
+/// module's documentation, "What a view keeps, and where").
+struct Rendered(Tree);
+
+impl Rendered {
+    /// The tree a view's root keeps in `tree`, the root's own. None for a
+    /// tree that was not made for a view's root.
+    fn kept_in(tree: &Tree) -> Option<&Tree> {
+        match &tree.children.first()?.state {
+            tree::State::Some(state) => Some(&state.downcast_ref::<Self>()?.0),
+            tree::State::None => None,
+        }
+    }
+
+    fn kept_in_mut(tree: &mut Tree) -> Option<&mut Tree> {
+        match &mut tree.children.first_mut()?.state {
+            tree::State::Some(state) => Some(&mut state.downcast_mut::<Self>()?.0),
             tree::State::None => None,
         }
     }
@@ -191,8 +232,8 @@ impl<'a, Message: 'a> Root<'a, Message> {
     }
 
     /// The view's key: what a named scroller's reading position and an
-    /// item's state are kept under, before the part's name path
-    /// (`Rendering::key_of`). The view is
+    /// item's state are kept under, and a part's menus known by, before the
+    /// part's name path (`Rendering::key_of`, `known_as`). The view is
     /// known by the value the application told it (`instance`), or else
     /// by the identity kept in `tree`, this widget's own tree
     /// (`Identity`), and the key says which of the two (`Which::key`).
@@ -206,6 +247,37 @@ impl<'a, Message: 'a> Root<'a, Message> {
             .map(Which::Told)
             .or_else(|| Identity::kept_in(tree).map(Which::Place))
             .map(Which::key)
+    }
+
+    /// The name of the child that has this view's tree, where the application
+    /// told the view which it is. None where the view is known by its place,
+    /// as the child then is.
+    fn told(&self) -> Option<String> {
+        self.instance.map(|value| Which::Told(value).key())
+    }
+
+    /// The child that has this view's tree, with `state` in it.
+    fn rendered(&self, state: tree::State) -> Tree {
+        Tree {
+            id: self.told().map(widget::Id::new),
+            tag: tree::Tag::of::<Rendered>(),
+            state,
+            ..Tree::empty()
+        }
+    }
+
+    /// That child for a view that has shown nothing yet.
+    fn nothing_rendered(&self) -> Tree {
+        self.rendered(tree::State::new(Rendered(Tree::empty())))
+    }
+
+    /// The tree of what this view shows, in the view's own tree.
+    fn shown_in(tree: &Tree) -> Option<&Tree> {
+        Rendered::kept_in(tree)?.children.first()
+    }
+
+    fn shown_in_mut(tree: &mut Tree) -> Option<&mut Tree> {
+        Rendered::kept_in_mut(tree)?.children.first_mut()
     }
 
     /// What this view shows in `room`: it is laid out there for real, and
@@ -299,6 +371,11 @@ impl<'a, Message: 'a> Root<'a, Message> {
         // stage asks it (`layout_answers.rs`). A view laid out inside a
         // leaf's view while a pass is under way joins that pass.
         let _pass = answers::Pass::open(renderer);
+        // A tree that was not made for this widget has no place yet for what
+        // the view shows.
+        if Rendered::kept_in(tree).is_none() {
+            tree.children = vec![self.nothing_rendered()];
+        }
         let limits = limits.width(Length::Fill).height(Length::Fill);
         let room = limits.max();
         let refused = |gave_way: Vec<(usize, household_layout::Failure)>| {
@@ -319,8 +396,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
                 // widget's own size.
                 self.content = widget::space().width(0).height(0).into();
                 let own = limits.resolve(Length::Fill, Length::Fill, Size::ZERO);
-                let node = match layout_content(tree, &mut self.content, renderer, &limits.loose())
-                {
+                let node = match lay_out_shown(tree, &mut self.content, renderer, &limits.loose()) {
                     Some(node) => layout::Node::with_children(own, vec![node]),
                     None => layout::Node::new(own),
                 };
@@ -404,7 +480,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
         self.content = content;
         let own = |shows: Size| limits.resolve(Length::Fill, Length::Fill, shows);
         let content_limits = layout::Limits::new(Size::ZERO, most);
-        let node = match layout_content(tree, &mut self.content, renderer, &content_limits) {
+        let node = match lay_out_shown(tree, &mut self.content, renderer, &content_limits) {
             // What is laid out is at this widget's corner, and this
             // widget reaches as far as it does: as far as the stage
             // where the stage fits, and the scrollable's box where it
@@ -498,10 +574,30 @@ impl<'view, Message: 'view> Widget<Message, Theme, Renderer> for Root<'view, Mes
         tree::State::new(Identity::new())
     }
 
-    fn diff(&mut self, _tree: &mut Tree) {
-        // Which stage is shown is not known until this is given a room.
-        // The stage's rendering is reconciled with the tree in `layout`,
-        // as the layout module's list does (`ResponsiveLevels`).
+    fn children(&self) -> Vec<Tree> {
+        vec![self.nothing_rendered()]
+    }
+
+    /// Which stage is shown is not known until this is given a room, so what
+    /// it shows is matched with the tree in `layout`. What is done here is to
+    /// find this view's tree: the one of its name, wherever the view was
+    /// built last, and otherwise the one at its place if that is the same
+    /// view's.
+    fn diff(&mut self, tree: &mut Tree) {
+        let told = self.told();
+        let kept = told
+            .as_ref()
+            .and_then(|name| with_named_states(|named| named.remove(name.as_str())))
+            .flatten();
+        let id = told.map(widget::Id::new);
+        match kept {
+            Some((tag, state, _)) if tag == tree::Tag::of::<Rendered>() => {
+                tree.children = vec![self.rendered(state)];
+            }
+            _ if Rendered::kept_in(tree).is_some()
+                && tree.children.first().is_some_and(|child| child.id == id) => {}
+            _ => tree.children = self.children(),
+        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -519,6 +615,29 @@ impl<'view, Message: 'view> Widget<Message, Theme, Renderer> for Root<'view, Mes
     }
 
     forward_through_child_node!(Message);
+}
+
+/// The tree of what a view showed last, where `tree` is that of a view's root:
+/// for a test of what is kept there.
+#[cfg(test)]
+pub(crate) fn shown_by_a_view(tree: &Tree) -> Option<&Tree> {
+    Rendered::kept_in(tree)
+}
+
+/// Lay out `content`, what a view shows now, with the state of what it showed
+/// last, which is in `tree`, the view's own (the module's documentation, "What
+/// a view keeps, and where"). Nothing where the tree has no place for it.
+fn lay_out_shown<Message>(
+    tree: &mut Tree,
+    content: &mut Element<'_, Message>,
+    renderer: &Renderer,
+    limits: &layout::Limits,
+) -> Option<layout::Node> {
+    let kept = Rendered::kept_in_mut(tree)?;
+    // Until the guard is dropped the store has this view's state alone.
+    let _own = isolate_named_state();
+    with_named_states(|named| *named = kept.take_all_named());
+    layout_content(kept, content, renderer, limits)
 }
 
 impl<'a, Message: 'a> From<Root<'a, Message>> for Element<'a, Message> {

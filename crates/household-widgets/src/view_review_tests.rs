@@ -771,13 +771,11 @@ fn a_view_built_where_another_stood_takes_its_positions_unless_told_which_it_is(
     assert_eq!(another(Some("x"), Some("y"))[1..], [[500.0], [0.0], [0.0]]);
 }
 
-// A value a view is told is not read within the view that holds it. Two
-// inner views told one value are one view to the kept state even inside
-// two outer views told different values: the first built takes the
-// position and the second starts at the top. With no word the two inner
-// views are at two places and keep two.
+// What a view keeps is the view's, what a view inside it keeps among it. So
+// two inner views told one value are two views where they are inside two
+// outer views, as two with no word are.
 #[test]
-fn two_inner_views_told_one_value_are_one_view_in_two_outer_views_too() {
+fn two_inner_views_told_one_value_are_two_views_in_two_outer_views() {
     let outer = |told: &'static str, inner: Option<u8>| -> Element<'static, ()> {
         let view: Element<'static, ()> = stages(none(), view_in_a_leaf(inner).named("pane"))
             .instance(told)
@@ -789,10 +787,10 @@ fn two_inner_views_told_one_value_are_one_view_in_two_outer_views_too() {
             cosmic::iced::widget::row![outer("left", inner), outer("right", inner)].into()
         }
     };
-    let found = positions(&window(Some(0)), 3, &[10.0, 20.0]);
-    assert_eq!(found[1..], [[10.0, 0.0], [10.0, 0.0]]);
-    let found = positions(&window(None), 3, &[10.0, 20.0]);
-    assert_eq!(found[1..], [[10.0, 20.0], [10.0, 20.0]]);
+    for told in [Some(0), None] {
+        let found = positions(&window(told), 3, &[10.0, 20.0]);
+        assert_eq!(found[1..], [[10.0, 20.0], [10.0, 20.0]], "{told:?}");
+    }
 }
 
 /// A view inside a leaf: a scroller named `cards`, in a box 200 by 100.
@@ -3625,12 +3623,14 @@ fn a_view_laid_out_in_a_tree_that_is_not_its_own_keeps_its_scrollers_by_place() 
     use cosmic::iced::advanced::layout::Limits;
     use cosmic::iced::advanced::widget::Tree;
     /// The names state is kept under in `tree`. The toolkit writes an id
-    /// that is a name as the name, and any other in a word of its own.
+    /// that is a name as the name, and any other in a word of its own. What
+    /// a view shows has its tree in the state of the view's root.
     fn names(tree: &Tree) -> Vec<String> {
         let own = tree.id.as_ref().map(ToString::to_string);
+        let shown = lay::shown_by_a_view(tree);
         own.into_iter()
             .filter(|name| name.contains('/'))
-            .chain(tree.children.iter().flat_map(names))
+            .chain(tree.children.iter().chain(shown).flat_map(names))
             .collect()
     }
     let renderer = renderer();

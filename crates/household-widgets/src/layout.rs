@@ -24,10 +24,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// The hooks of a widget whose node holds the node of its content as its
-/// one child, and whose tree holds the content's tree as its first child:
-/// a list of stages (`ResponsiveLevels`) and a view's root (`root::Root`),
-/// which make that node in their own `layout`. Each hook is passed
-/// straight on to the content, with the child's layout (`child_layout`).
+/// one child, and which says where in its own tree the content's tree is
+/// (`Self::shown_in`, `Self::shown_in_mut`): a list of stages
+/// (`ResponsiveLevels`) and a view's root (`root::Root`), which make that
+/// node in their own `layout`. Each hook is passed straight on to the content, with the child's layout (`child_layout`).
 /// Given a layout without the child, or a tree without the content's tree,
 /// which neither widget's layout makes, a hook does nothing and answers
 /// with its neutral value: no user application may panic over one.
@@ -46,8 +46,7 @@ macro_rules! forward_through_child_node {
             cursor: mouse::Cursor,
             viewport: &Rectangle,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return;
             };
             self.content
@@ -66,7 +65,7 @@ macro_rules! forward_through_child_node {
             shell: &mut Shell<'_, $message>,
             viewport: &Rectangle,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first_mut())
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in_mut(tree))
             else {
                 return;
             };
@@ -82,7 +81,7 @@ macro_rules! forward_through_child_node {
             renderer: &Renderer,
             operation: &mut dyn Operation,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first_mut())
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in_mut(tree))
             else {
                 return;
             };
@@ -99,8 +98,7 @@ macro_rules! forward_through_child_node {
             viewport: &Rectangle,
             renderer: &Renderer,
         ) -> mouse::Interaction {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return mouse::Interaction::default();
             };
             self.content
@@ -117,7 +115,7 @@ macro_rules! forward_through_child_node {
             translation: Vector,
         ) -> Option<overlay::Element<'node, $message, Theme, Renderer>> {
             let layout = child_layout(layout)?;
-            let content = tree.children.first_mut()?;
+            let content = Self::shown_in_mut(tree)?;
             self.content
                 .as_widget_mut()
                 .overlay(content, layout, renderer, viewport, translation)
@@ -130,8 +128,7 @@ macro_rules! forward_through_child_node {
             renderer: &Renderer,
             destinations: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return;
             };
             self.content
@@ -146,8 +143,7 @@ macro_rules! forward_through_child_node {
             tree: &Tree,
             cursor: mouse::Cursor,
         ) -> iced_accessibility::A11yTree {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return iced_accessibility::A11yTree::default();
             };
             self.content.as_widget().a11y_nodes(layout, content, cursor)
@@ -196,6 +192,8 @@ pub(crate) mod shown;
 pub(crate) use answers::Pass;
 use faults::{Differs, Fault, Faults, Path};
 pub(crate) use root::Root;
+#[cfg(test)]
+pub(crate) use root::shown_by_a_view;
 
 /// How many questions were put to native views on this thread since this
 /// was last asked, and how many different ones: for a test of what a
@@ -2563,6 +2561,18 @@ impl<F: FnOnce()> Drop for NamedStateGuard<F> {
         if let Some(restore) = self.0.take() {
             restore();
         }
+    }
+}
+
+impl<Message> ResponsiveLevels<'_, Message> {
+    /// The tree of what this list shows, in the list's own tree
+    /// (`layout_content`).
+    fn shown_in(tree: &Tree) -> Option<&Tree> {
+        tree.children.first()
+    }
+
+    fn shown_in_mut(tree: &mut Tree) -> Option<&mut Tree> {
+        tree.children.first_mut()
     }
 }
 

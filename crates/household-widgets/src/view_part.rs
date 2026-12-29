@@ -2022,20 +2022,25 @@ impl<'a, Message: 'a> View<'a, Message> {
     ///
     /// So say this word **wherever what stands at a place can change, as
     /// well as where a view moves**. With it the view is known by `which`
-    /// wherever it is built: any value that hashes, that stays the same
-    /// for as long as the view should keep its positions, and that differs
-    /// from the value of every other view in the window that is told one.
+    /// wherever it is built in the window, or, for a view inside a leaf of
+    /// another, wherever it is built in that one: any value that hashes,
+    /// that stays the same for as long as the view should keep its
+    /// positions, and that differs from the value of every other view in the
+    /// window that is told one.
     /// The conversation's id is such a value, and so is the pane's where a
     /// pane always shows one thing.
     ///
-    /// **Two views told equal values are one view to the kept state,
-    /// anywhere in the window**: a value is not read within the view that
-    /// holds this one, so two inner views told one value share a position
-    /// even where they are inside two outer views told different values.
-    /// Scrollers of one name path in the two share a position, of which
-    /// the first built takes it and the other starts at the top. A
-    /// component that says this word on a view of its own must therefore
-    /// be given the value by whoever shows it.
+    /// **Two views told equal values are one view to the kept state**:
+    /// scrollers of one name path in the two share a position, of which the
+    /// first built takes it and the other starts at the top. Inside two
+    /// different views they keep their own positions, but the menus of their
+    /// parts are still known by the same names in the window. A component
+    /// that says this word on a view of its own must therefore be given the
+    /// value by whoever shows it.
+    ///
+    /// **What a view keeps does not leave it.** A view inside a leaf that
+    /// moves into another view starts afresh there, and so does a native
+    /// widget with an id of its own.
     ///
     /// The word says which view a view is. It does not keep the position
     /// of a view that is not built: when a pane shows another conversation

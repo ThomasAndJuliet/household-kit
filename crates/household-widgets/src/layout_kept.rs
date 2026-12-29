@@ -44,10 +44,11 @@ use super::*;
 /// (the module's documentation).
 ///
 /// iced keeps a widget's state by its place. The pinned fork also keeps
-/// the state of a widget whose id is a name: `UserInterface::build` takes
-/// every such widget's state and children out of the kept tree
-/// (`Tree::take_all_named`), and `Tree::diff` gives them to the widget of
-/// that name wherever it is built. iced's own `Scrollable` is not such a
+/// the state of a widget whose id is a name: every such widget's state and
+/// children are taken out of the kept tree (`Tree::take_all_named`), for a
+/// view by its root before it matches what it shows with that tree
+/// (`root::Root`), and `Tree::diff` gives them to the widget of that name
+/// wherever it is built. iced's own `Scrollable` is not such a
 /// widget (its id is a pair of ids, which the fork does not take), so this
 /// wrapper is: its children, which it is given back, are the scrollable's
 /// tree with the offset in it.

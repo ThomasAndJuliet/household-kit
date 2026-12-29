@@ -75,15 +75,8 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
         [title(), row(Kind::GroupRelated, [more(), mark(), paper()])],
     );
     let sheet = own_root([beside], under).menu(menu);
-    // A row that comes and goes is an item, as a card's are. The toolkit
-    // builds what a dialog shows when it has let go of all state kept by name,
-    // so an item there starts afresh in every view, a begun press and the
-    // focus too, with a menu or without. In the dialog the rows are none.
-    if shown.dialog {
-        sheet.named(name)
-    } else {
-        item(sheet, name)
-    }
+    // A row that comes and goes is an item, as a card's are
+    item(sheet, name)
 }
 
 fn sheets(names: &[&'static str], shown: Shown) -> View<'static, Message> {
