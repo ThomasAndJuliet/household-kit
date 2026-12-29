@@ -73,6 +73,13 @@ use std::borrow::Cow;
 #[path = "settings_filter.rs"]
 #[expect(dead_code, reason = "the page, which comes next, filters its sections")]
 mod filter;
+#[path = "settings_state.rs"]
+#[expect(
+    dead_code,
+    reason = "the page, which comes next, sends what is done on it"
+)]
+mod state;
+pub use state::{Action, State};
 
 /// How large the dot of a changed setting is, as the specification draws it
 /// (`setting-row/label/changed`).
