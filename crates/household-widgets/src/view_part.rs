@@ -230,11 +230,16 @@
 //!   to the row after it. A dropdown needs a name too, as any other part.
 //!   What a named scroller or own root shows is known by that name, if it has
 //!   none of its own; then only one of the two can have a menu.
-//! - *Two views in one window* have two keys, by their places, so they may
-//!   say the same names. An application that tells views apart itself
-//!   ([`View::instance`]) must give each its own value: two views of one
-//!   value whose parts have the same names declare their menus under one
-//!   identity, which the window reports
+//! - *Two views at two places of a window* have two keys, by their places, so
+//!   they may say the same names.
+//! - *Views that replace one another at one place* have one key, that of the
+//!   place: nothing else tells a page from the page that was there before it.
+//!   Where such pages have parts of one name, each says which it is
+//!   ([`View::instance`]). Otherwise a menu that is open as the page changes
+//!   passes to the part of the same name on the new page, and acts on that.
+//! - *Two views that are shown at once* are each given their own instance, if
+//!   they are given any: two of one value whose parts have the same names
+//!   declare their menus under one identity, which the window reports
 //!   ([`WindowUi::menu_mistakes`](crate::window::WindowUi::menu_mistakes)).
 //! - *A menu that is sometimes there is told as the empty menu*
 //!   (`Menu::new()`), and never by leaving the word out: the part is built the
