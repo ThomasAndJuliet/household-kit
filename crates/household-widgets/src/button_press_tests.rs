@@ -518,6 +518,40 @@ fn what_acts_at_once_is_pressed_by_a_key_as_a_button_is() {
     }
 }
 
+/// What holds a button is told by the button's tree whether a press stands on
+/// it, also while the pointer is away from it
+#[test]
+fn a_buttons_holder_is_told_while_a_press_stands() {
+    let renderer = crate::test_renderer::renderer();
+    let mut tab = at_once("reed");
+    let mut tree = Tree::new(tab.as_widget());
+    tree.diff(tab.as_widget_mut());
+    let room = Rectangle::with_size(Size::new(240.0, 48.0));
+    let limits = layout::Limits::new(Size::ZERO, room.size());
+    let node = tab.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let mut down_after = |event: mouse::Event, at: Point| {
+        tab.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(event),
+            Layout::new(&node),
+            mouse::Cursor::Available(at),
+            &renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut Shell::new(&mut Vec::new()),
+            &room,
+        );
+        crate::pressable::is_down(&tree)
+    };
+    let left = mouse::Button::Left;
+    assert!(!down_after(mouse::Event::ButtonPressed(left), AWAY));
+    assert!(down_after(mouse::Event::ButtonPressed(left), on(0)));
+    assert!(down_after(
+        mouse::Event::CursorMoved { position: AWAY },
+        AWAY
+    ));
+    assert!(!down_after(mouse::Event::ButtonReleased(left), AWAY));
+}
+
 /// A row of the test's own that is a stop always, [`WIDE`] by 32
 fn choice(name: &'static str, enabled: bool) -> Element<'static, Flip> {
     let words = widget::text("Reeds").into();
@@ -645,10 +679,11 @@ fn a_button_is_pressed_only_while_its_holder_offers_it() {
 #[cfg(feature = "a11y")]
 mod accessibility {
     use super::*;
+    use crate::pressable::{Said, Standing};
     use crate::test_renderer::renderer;
     use iced_accessibility::A11yNode;
     use iced_accessibility::accesskit::{
-        Action, ActionRequest, AriaCurrent, NodeId, Role, Toggled, TreeId,
+        Action, ActionRequest, AriaCurrent, HasPopup, NodeId, Role, Toggled, TreeId,
     };
 
     /// `element` and its tree, laid out by hand, as the toolkit gives its
@@ -755,6 +790,25 @@ mod accessibility {
         assert!(node.node().supports_action(Action::Click));
         let id = NodeId::from(node.id().clone());
         assert_eq!(view.ask(Action::Click, id), (vec![("reed", true)], true));
+    }
+
+    /// One that opens a list to choose from is a box with what is chosen for
+    /// its value, and a click asks for the list
+    #[test]
+    fn what_shows_a_choice_is_a_box_with_a_value() {
+        let look = |state, theme: &Theme| crate::button::paint(LOOK, false, None, state, theme);
+        let shows = Pressable::new(widget::text("Reeds").into(), look)
+            .on_press_maybe(Some(("reed", true)))
+            .said(Said {
+                standing: Standing::Shows("Reeds".into()),
+                ..Said::default()
+            });
+        let view = View::new(shows);
+        let node = view.nodes().remove(0);
+        assert_eq!(node.node().role(), Role::ComboBox);
+        assert_eq!(node.node().value(), Some("Reeds"));
+        assert_eq!(node.node().has_popup(), Some(HasPopup::Listbox));
+        assert!(node.node().supports_action(Action::Click));
     }
 
     /// The entry of a view hands on its words and its reason

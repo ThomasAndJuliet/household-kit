@@ -60,7 +60,8 @@
 //!
 //! # Assistive technology
 //!
-//! It is one node: a button, its name, whether it is chosen or current
+//! It is one node: a button, or a combo box where it shows what is chosen from
+//! the list it opens; its name, whether it is chosen or current
 //! ([`Standing`]), whether it is disabled and why ([`Said`]). Its content
 //! adds no node of its own, or its words would be read twice. Only where it
 //! was given no name is its content under it, whose words name it then.
@@ -161,7 +162,7 @@ pub(crate) struct Said {
 }
 
 /// What a button is among others, beside what it does
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 #[cfg_attr(
     not(feature = "a11y"),
     expect(dead_code, reason = "only assistive technology reads it")
@@ -174,6 +175,10 @@ pub(crate) enum Standing {
     Chosen(bool),
     /// It goes to a place, which is the one being read or is not
     Current(bool),
+    /// It opens a list to choose from, and shows what is chosen: a combo box
+    /// to assistive technology, with this for its value, and not a button
+    #[cfg_attr(not(test), expect(dead_code, reason = "the closed dropdown, next"))]
+    Shows(String),
 }
 
 /// The state a holder shows a button in, while it has one to say
@@ -401,6 +406,13 @@ fn kept(tree: &Tree) -> Option<&Kept> {
 /// Whether the button in `tree` shows the keyboard's outline
 pub(crate) fn outlined(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.outlined())
+}
+
+/// Whether a press stands on the button in `tree`: what holds the button drags
+/// it while one does
+#[cfg_attr(not(test), expect(dead_code, reason = "the tab strip, next"))]
+pub(crate) fn is_down(tree: &Tree) -> bool {
+    kept(tree).is_some_and(|kept| kept.press.is_down())
 }
 
 /// Whether the menu that the button in `tree` opens is open
@@ -656,10 +668,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Action, AriaCurrent, Node, Rect, Role};
+        use iced_accessibility::accesskit::{Action, AriaCurrent, HasPopup, Node, Rect, Role};
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
-        let mut node = Node::new(Role::Button);
+        let mut node = Node::new(match self.said.standing {
+            Standing::Shows(_) => Role::ComboBox,
+            Standing::Plain | Standing::Chosen(_) | Standing::Current(_) => Role::Button,
+        });
         node.set_bounds(Rect::new(
             f64::from(bounds.x),
             f64::from(bounds.y),
@@ -667,6 +682,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             f64::from(bounds.y + bounds.height),
         ));
         match self.said.standing {
+            Standing::Shows(ref value) => {
+                node.set_value(value.clone());
+                node.set_has_popup(HasPopup::Listbox);
+            }
             Standing::Plain => {}
             Standing::Chosen(chosen) => node.set_toggled(chosen.into()),
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
