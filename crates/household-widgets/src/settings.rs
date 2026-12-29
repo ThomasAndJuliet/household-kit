@@ -70,7 +70,7 @@
 //! On a page both are the page's to say, for every section.
 
 use crate::menu::FindIcon;
-use crate::spacing::Kind;
+use crate::spacing::{Kind, toggle_height};
 use crate::view::{
     ActionButton, Extent, Group, IconToggle, IntoPart, Label, Leaf, Level, Measure, Menu, MenuItem,
     Name, Part, SearchWords, Text, TextStyle, Value, column, frame, line, measures, own_root, row,
@@ -277,21 +277,20 @@ pub struct SettingRow<'a, Message> {
     menu: Option<Menu<Message>>,
     reset: Option<Reset<Message>>,
     shared: Option<Shared<'a, Message>>,
-    /// The chain of another row of its card, whose room this row, which has
-    /// none, keeps beside its control ([`SettingsSection`]).
-    keeps_room_for: Option<Part<'a, Message>>,
+    /// Whether it keeps the room of a chain beside its control where it has
+    /// none, as another row of its card has one ([`SettingsSection`]).
+    keeps_a_chains_room: bool,
     /// The least width of its label
     label_floor: Measure,
     words: SearchWords,
 }
 
 /// What a row knows of a setting that may follow a shared value: whether it
-/// does, and the three things that make it the other
+/// does, and the three things that send the one message, which says where to
 struct Shared<'a, Message> {
     follows: bool,
     /// The button, unseen while the setting follows
     use_shared: Part<'a, Message>,
-    /// The chain, with no name: a row that has none keeps the room of it
     chain: Part<'a, Message>,
     item: MenuItem<Message>,
 }
@@ -328,7 +327,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             menu: None,
             reset: None,
             shared: None,
-            keeps_room_for: None,
+            keeps_a_chains_room: false,
             label_floor: measures::LABEL,
             words: SearchWords::default(),
         }
@@ -597,8 +596,8 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             let [whole, chain] = and_the_chain(chain);
             [whole.fixed(), chain]
         };
-        let beside_it = match (&shared, &self.keeps_room_for) {
-            (Some((button, chain)), _) => {
+        let beside_it = match &shared {
+            Some((button, chain)) => {
                 let with_the_button = std::iter::once(button.clone());
                 vec![
                     row(
@@ -608,11 +607,11 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
                     row(Kind::GroupSeparate, beside_a_label(chain.clone())),
                 ]
             }
-            (None, Some(chain)) => {
-                let room = chain.clone().unseen(true);
+            None if self.keeps_a_chains_room => {
+                let room = ChainsRoom.into_part();
                 vec![row(Kind::GroupSeparate, beside_a_label(room))]
             }
-            (None, None) => vec![whole().fixed()],
+            None => vec![whole().fixed()],
         };
         // What stands under it
         let under_it = || match &shared {
@@ -667,6 +666,18 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             Some(menu) => row.menu(menu),
             None => row,
         }
+    }
+}
+
+/// The room of a chain in a row that has none: as large as an [`IconToggle`],
+/// and nothing
+#[derive(Clone, Debug, Value)]
+struct ChainsRoom;
+
+impl<'a, Message: 'a> Leaf<'a, Message> for ChainsRoom {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        let side = toggle_height();
+        widget::space().width(side).height(side).into()
     }
 }
 
@@ -782,20 +793,18 @@ enum Holds<'a, Message> {
 }
 
 impl<'a, Message: 'static> Holds<'a, Message> {
-    /// The chain of the setting's row, where it has one.
-    fn chain(&self) -> Option<&Part<'a, Message>> {
-        match self {
-            Self::Row(row) => row.shared.as_ref().map(|shared| &shared.chain),
-            Self::Other { .. } => None,
-        }
+    /// Whether it is a setting whose row has a chain.
+    fn has_a_chain(&self) -> bool {
+        matches!(self, Self::Row(row) if row.shared.is_some())
     }
 
     /// The item's part, in the card's row kind, and one indent in where it
-    /// `belongs` to a setting. A row with no chain keeps the room of `chain`.
-    fn into_part(self, belongs: Belongs, chain: Option<&Part<'a, Message>>) -> Part<'a, Message> {
+    /// `belongs` to a setting. A row with no chain keeps the room of one where
+    /// its card `has_a_chain`.
+    fn into_part(self, belongs: Belongs, has_a_chain: bool) -> Part<'a, Message> {
         let part = match self {
             Self::Row(mut row) => {
-                row.keeps_room_for = chain.cloned();
+                row.keeps_a_chains_room = has_a_chain;
                 if matches!(belongs, Belongs::Setting { .. }) {
                     row.label_floor = page::measures::INNER_LABEL;
                 }
@@ -937,8 +946,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
 impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Message> {
     fn from(section: SettingsSection<'a, Message>) -> Self {
         let heading = Text::new(TextStyle::SectionHeading, section.heading);
-        let chain = section.items.iter().find_map(|item| item.holds.chain());
-        let chain = chain.cloned();
+        let has_a_chain = section.items.iter().any(|item| item.holds.has_a_chain());
         Group::new(Kind::SettingsSection, section.id)
             .heading(heading.marking(&section.words))
             .framed(Kind::SettingsCard, "card")
@@ -946,9 +954,7 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Mess
             .items(
                 section.items,
                 |item| item.id.clone(),
-                |item| {
-                    (!item.is_hidden).then(|| item.holds.into_part(item.belongs, chain.as_ref()))
-                },
+                |item| (!item.is_hidden).then(|| item.holds.into_part(item.belongs, has_a_chain)),
             )
     }
 }

@@ -265,12 +265,14 @@ const WINDOW: Size = Size::new(700.0, 400.0);
 /// The one row in a window, with an item of the application's and a default,
 /// and the box of a part of it
 fn in_a_window(follows: bool) -> View<'static, Sent> {
+    in_a_window_with(follows, &shared_words())
+}
+
+fn in_a_window_with(follows: bool, words: &SharedWords) -> View<'static, Sent> {
     let copy = MenuItem::new("Copy its name", Sent::Copied);
-    let row = margin(Some(follows)).menu(Menu::new().item(copy)).changed(
-        true,
-        Sent::Reset,
-        &reset_words(),
-    );
+    let row = (margin(None).shared(follows, Sent::Follows(!follows), words))
+        .menu(Menu::new().item(copy))
+        .changed(true, Sent::Reset, &reset_words());
     card(vec![("margin", row)])
 }
 
@@ -310,17 +312,143 @@ fn each_of_the_three_places_sends_the_one_message() {
     }
 }
 
-// The chain says in its tip which way it is turned, and what a press does.
+/// The dark runs of the line across the middle of `at`: one where a whole chain
+/// is drawn there and two where it is a broken one ([`shared_words`]).
+fn runs(drawn: &[u8], at: Rectangle) -> usize {
+    let first = at.center_y() as usize * WINDOW.width as usize;
+    let line = first + at.x as usize..first + (at.x + at.width) as usize;
+    let is_dark = |pixel: &[u8]| pixel[..3].iter().map(|part| u32::from(*part)).sum::<u32>() < 300;
+    let dark: Vec<bool> = (drawn.chunks(4).take(line.end).skip(line.start))
+        .map(is_dark)
+        .collect();
+    (dark.iter().zip(dark.iter().skip(1)))
+        .filter(|(before, after)| !**before && **after)
+        .count()
+}
+
+// While the setting is this application's own the chain is on, broken, and on
+// the muted accent; while it follows it is off, whole, and on the card. In the
+// menu the item has the icon of what it does, which is the other one.
 #[test]
-fn the_chain_has_a_tip_both_ways() {
+fn the_chain_is_broken_and_on_while_the_setting_is_its_own() {
+    let (muted, _) = crate::muted_colours(&cosmic::Theme::light());
+    let muted = [muted.r, muted.g, muted.b].map(|part| (part * 255.0).round() as u8);
     for follows in [true, false] {
         let view = move || in_a_window(follows).into();
         let mut window = Mounted::new(WINDOW);
         window.frame(&view, Instant::now());
-        window.point(&view, part("chain").center());
-        window.wait(&view);
+        let drawn = window.drawn(&view);
+        let chain = part("chain");
+        // In the middle of its left side, clear of the icon
+        let side = chain.center_y() as usize * WINDOW.width as usize + chain.x as usize + 2;
+        let ground = drawn.chunks(4).nth(side).expect("it is in the window");
+        assert_eq!(ground[..3] == muted, !follows, "{ground:?} {muted:?}");
+        let (is_whole, does) = match follows {
+            true => (1, "Set for this app only"),
+            false => (2, "Use shared"),
+        };
+        assert_eq!(runs(&drawn, chain), is_whole, "{follows}");
+        window.press(&view, part("label").center(), RIGHT);
+        let item = window.menu_row(does).expect("it is there");
+        let icon = Rectangle {
+            width: 32.0,
+            ..item
+        };
+        assert_eq!(runs(&window.drawn(&view), icon), 3 - is_whole, "{does}");
+    }
+}
+
+// The chain says in its tip which way it is turned, and what a press does: the
+// one of its two tips that is for the state it is in.
+#[test]
+fn the_chain_has_the_tip_of_its_state() {
+    let chain = part("chain");
+    let said = |follows: bool, words: SharedWords| {
+        let view = move || in_a_window_with(follows, &words).into();
+        Mounted::said_of(&view, WINDOW, chain)
+    };
+    let other = "Something else";
+    for follows in [true, false] {
+        let as_it_is = said(follows, shared_words());
+        let with_follows = SharedWords {
+            follows: other.to_owned(),
+            ..shared_words()
+        };
+        let with_own = SharedWords {
+            is_own: other.to_owned(),
+            ..shared_words()
+        };
+        assert_eq!(said(follows, with_follows) != as_it_is, follows);
+        assert_eq!(said(follows, with_own) != as_it_is, !follows);
+        let view = move || in_a_window(follows).into();
+        let mut window = Mounted::new(WINDOW);
         window.frame(&view, Instant::now());
-        assert_eq!(window.informing(), Some(part("chain")));
+        window.point(&view, chain.center());
+        window.wait(&view);
+        assert_eq!(window.informing(), Some(chain));
+    }
+}
+
+// The room of a chain in a row that has none is empty: nothing is drawn in it,
+// it says nothing, and a press there sends nothing and is not a press of
+// another setting's chain.
+#[test]
+fn the_kept_room_is_empty() {
+    let rows = || {
+        card(vec![
+            ("own", margin(Some(false))),
+            ("plain", SettingRow::new("Pine", block(52.0, 26.0))),
+        ])
+    };
+    let view = move || rows().into();
+    let boxes = rows().shown(&renderer(), WINDOW).boxes();
+    let chain = named(&boxes, "sheets/card/own/chain");
+    let control = named(&boxes, "sheets/card/plain/control");
+    let room = Rectangle {
+        y: control.center_y() - chain.height / 2.0,
+        ..chain
+    };
+    assert_eq!(room.x, control.x + control.width + 24.0);
+    let mut window = Mounted::new(WINDOW);
+    window.frame(&view, Instant::now());
+    let drawn = window.drawn(&view);
+    let pixel = |x: f32, y: f32| {
+        let at = y as usize * WINDOW.width as usize + x as usize;
+        drawn.chunks(4).nth(at).map(<[u8]>::to_vec)
+    };
+    // Beside it, between the control and the room
+    let ground = pixel(room.x - 12.0, room.center_y());
+    for across in 0..room.width as u16 {
+        for down in 0..room.height as u16 {
+            let (x, y) = (room.x + f32::from(across), room.y + f32::from(down));
+            assert_eq!(pixel(x, y), ground, "{x} {y}");
+        }
+    }
+    assert_eq!(window.press(&view, room.center(), LEFT), []);
+    window.wait(&view);
+    assert_eq!(window.informing(), None);
+}
+
+// Assistive technology is told of each shared row a button called by what it is
+// while it is on, and whether it is on; and of the kept room of another row
+// nothing.
+#[cfg(feature = "a11y")]
+#[test]
+fn assistive_technology_is_told_what_the_chain_is() {
+    use iced_accessibility::accesskit::{Role, Toggled};
+    for follows in [true, false] {
+        let rows = vec![("margin", margin(Some(follows))), ("plain", margin(None))];
+        let section = SettingsSection::new("sheets", "Sheets").rows(rows);
+        let told = crate::view::part_tests::told(&section.into(), WINDOW);
+        let chains: Vec<_> = (told.iter())
+            .filter(|node| node.label() == Some("Set for this app only"))
+            .collect();
+        assert_eq!(chains.len(), 1);
+        assert_eq!(chains[0].role(), Role::Button);
+        assert_eq!(chains[0].toggled(), Some(Toggled::from(!follows)));
+        // "Use shared" is told of while it is seen, and no other button is
+        let buttons = told.iter().filter(|node| node.role() == Role::Button);
+        assert_eq!(buttons.count(), if follows { 1 } else { 2 });
     }
 }
 
