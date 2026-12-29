@@ -169,9 +169,9 @@ fn an_entry_is_pressed_by_pointer_and_by_key() {
     }
 }
 
-// A disabled one sends nothing by pointer, is passed over by the keyboard's
-// focus, and its tip says why: the others have none, since their words are
-// whole.
+// A disabled one sends nothing, by pointer or by a key; the keyboard's focus
+// passes it over, but stays on one that is disabled while it has it. Its tip
+// says why: the others have none, since their words are whole.
 #[test]
 fn a_disabled_entry_sends_nothing_and_says_why() {
     let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
@@ -184,7 +184,22 @@ fn a_disabled_entry_sends_nothing_and_says_why() {
         Vec::<u8>::new()
     );
     assert_eq!(window.focus_at(&view, disabled), None);
-    assert_eq!(window.key(&view, Named::Enter), Vec::<u8>::new());
+    // The second entry goes from enabled to disabled under the focus
+    let second = entry_box(1);
+    let on_it = window.focus_at(&view, second);
+    assert_eq!(on_it, Some(second));
+    let now_disabled = || -> Element<'static, u8> {
+        let entries =
+            ["Tides", "Harbour"].map(|words| NavigationEntry::disabled(words, WHY).into());
+        stages(
+            Vec::<Part<'static, u8>>::new(),
+            column(Kind::RowList, entries),
+        )
+        .into()
+    };
+    let sent = window.key(&now_disabled, Named::Enter);
+    assert_eq!(sent, Vec::<u8>::new());
+    assert_eq!(window.focused(&now_disabled), Some(second));
     for (at, says) in [(0, false), (1, false), (2, true)] {
         window.point(&view, entry_box(at).center());
         window.wait(&view);

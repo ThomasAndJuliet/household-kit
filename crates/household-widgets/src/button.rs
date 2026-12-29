@@ -640,11 +640,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
 
     /// The compact form: the control-high square with the leading icon or
     /// element centred in it and no side inset, the label kept as the
-    /// accessible name. A mark up to the square's size is drawn whole; one
-    /// larger is a design error, which layout limits to the square and
-    /// clips (`button_tests::clipped` finds it in a test). With nothing
-    /// leading there is nothing to show alone, and the button stays
-    /// labelled
+    /// accessible name. A mark up to the square's size is drawn whole. One
+    /// larger is a design error: layout gives it the square, and what it draws
+    /// beyond that is drawn outside the button (`button_tests::clipped` finds
+    /// one in a test). With nothing leading there is nothing to show alone,
+    /// and the button stays labelled
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self

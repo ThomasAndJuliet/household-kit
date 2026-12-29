@@ -108,7 +108,9 @@ impl<'a, M: Clone + 'a> NavigationButton<'a, M> {
         self
     }
     /// What the pointer's going down does: an entry that can be taken hold
-    /// of and dragged is gone to then. A key does not send it
+    /// of and dragged is gone to then. A key does not send it. An entry with
+    /// this alone takes the pointer's release too, and leaves Space and Enter
+    /// to the application
     pub fn on_press_down(mut self, message: M) -> Self {
         self.on_press_down = Some(message);
         self

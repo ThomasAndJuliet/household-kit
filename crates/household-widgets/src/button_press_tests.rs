@@ -404,10 +404,11 @@ fn a_release_kept_by_an_overlay_leaves_a_press_that_does_nothing() {
     assert!(release(&mut window).messages.is_empty());
 }
 
-/// A content larger than the button is cut at the button's box, and leaves
-/// the button the size it is
+/// The viewport a content is given is the part of the button's box that shows.
+/// One that is larger and draws what its viewport shows is cut there, and
+/// leaves the button the size it is
 #[test]
-fn a_content_larger_than_the_button_is_cut_to_it() {
+fn a_content_is_given_the_buttons_box_as_its_viewport() {
     let covered = Rc::new(Cell::new(false));
     let mut window = Window::new(holding(Size::new(200.0, 40.0), &covered));
     let shot = window.draw();
@@ -420,34 +421,72 @@ fn a_content_larger_than_the_button_is_cut_to_it() {
     assert!(!window.press().captured, "beside it");
 }
 
-// ---------------------------------------------------------------------------
-// Assistive technology
+/// An entry that is taken hold of and dragged
+fn held() -> NavigationButton<'static, Flip> {
+    let content = widget::Space::new().width(40.0).height(20.0);
+    NavigationButton::new(content, Prominence::Prominent, false).on_press_down(("held", true))
+}
 
-/// An entry that is taken hold of and dragged sends its message as the
-/// pointer goes down on it, and none when it comes up; a key sends none. Told
-/// a press as well, it sends each in its turn
+/// An entry that is only taken hold of sends its message as the pointer goes
+/// down on it. The release is the entry's too, so that two of them are no
+/// double click on what lies under it. A key has nothing to do there, first
+/// press or repeat, and goes on to the application, though the entry is a stop
 #[test]
-fn an_entry_can_send_a_message_as_the_pointer_goes_down() {
-    let entry = || {
-        NavigationButton::new(
-            widget::Space::new().width(40.0).height(20.0),
-            Prominence::Prominent,
-            false,
-        )
-        .on_press_down(("held", true))
-    };
-    let mut window = Window::new(move || entry().into());
-    let at = Point::new(10.0, 10.0);
-    window.move_to(at);
+fn an_entry_that_is_only_taken_hold_of_takes_the_pointer_and_no_key() {
+    let mut window = Window::new(|| held().into());
+    window.move_to(Point::new(10.0, 10.0));
     let down = window.press();
     assert!(down.captured);
     assert_eq!(down.messages, [("held", true)]);
-    assert!(release(&mut window).messages.is_empty());
+    let up = release(&mut window);
+    assert!(up.messages.is_empty() && up.captured);
     window.tab();
-    assert!(enter_alone(&mut window).messages.is_empty());
+    assert_eq!(window.focused(), [true]);
+    for (named, repeat) in [(enter(), false), (enter(), true), (space(), false)] {
+        let heard = window.send(key(named.clone(), alone(), repeat));
+        assert!(heard.messages.is_empty(), "{named:?}, repeat {repeat}");
+        assert!(!heard.captured, "{named:?}, repeat {repeat}");
+    }
+}
 
-    window.show(move || entry().on_press(("pressed", true)).into());
-    assert_eq!(click(&mut window, at), [("held", true), ("pressed", true)]);
+/// Told a press as well, it sends each message in its turn, and a key sends
+/// the press's
+#[test]
+fn an_entry_can_be_taken_hold_of_and_pressed() {
+    let mut window = Window::new(|| held().on_press(("pressed", true)).into());
+    let sent = click(&mut window, Point::new(10.0, 10.0));
+    assert_eq!(sent, [("held", true), ("pressed", true)]);
+    window.tab();
+    assert_eq!(enter_alone(&mut window).messages, [("pressed", true)]);
+}
+
+/// A button whose content is a button: what the content takes does not press
+/// the one round it, and Tab goes to the outer one and then to its content
+#[test]
+fn what_is_in_a_button_hears_first_and_is_a_stop_after_it() {
+    let mut window = Window::new(|| {
+        NavigationButton::new(button("inner", true), Prominence::Prominent, false)
+            .on_press(("outer", true))
+            .into()
+    });
+    assert_eq!(click(&mut window, on(0)), [("inner", true)]);
+    let beside_the_content = Point::new(2.0, 2.0);
+    assert_eq!(click(&mut window, beside_the_content), [("outer", true)]);
+    for (focused, name) in [([true, false], "outer"), ([false, true], "inner")] {
+        window.tab();
+        assert_eq!(window.focused(), focused);
+        assert_eq!(enter_alone(&mut window).messages, [(name, true)]);
+    }
+}
+
+/// A frame is asked for what changed and for nothing else
+#[test]
+fn a_button_that_looks_as_it_did_asks_for_no_frame() {
+    let mut window = Window::new(two);
+    assert!(window.move_to(on(0)).frame, "the hovered look");
+    let inside = on(0) + Vector::new(5.0, 3.0);
+    assert!(!window.move_to(inside).frame, "a move inside it");
+    assert!(!enter_alone(&mut window).frame, "a key without the focus");
 }
 
 /// Holds a button and knows by its layout whether there is a use for it
@@ -505,6 +544,9 @@ fn a_button_is_pressed_only_while_its_holder_offers_it() {
     assert!(click(&mut window, at).is_empty(), "disabled");
 }
 
+// ---------------------------------------------------------------------------
+// Assistive technology
+
 #[cfg(feature = "a11y")]
 mod accessibility {
     use super::*;
@@ -549,8 +591,9 @@ mod accessibility {
                 .collect()
         }
 
-        /// The messages that come of `action` asked of the node `id`
-        fn ask(&mut self, action: Action, id: NodeId) -> Vec<Flip> {
+        /// The messages that come of `action` asked of the node `id`, and
+        /// whether the request was taken
+        fn ask(&mut self, action: Action, id: NodeId) -> (Vec<Flip>, bool) {
             let request = ActionRequest {
                 action,
                 target_tree: TreeId::ROOT,
@@ -558,6 +601,7 @@ mod accessibility {
                 data: None,
             };
             let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
             self.element.as_widget_mut().update(
                 &mut self.tree,
                 // As the toolkit names the widget of a node
@@ -566,10 +610,11 @@ mod accessibility {
                 mouse::Cursor::Unavailable,
                 &renderer(),
                 &mut cosmic::iced::advanced::clipboard::Null,
-                &mut Shell::new(&mut messages),
+                &mut shell,
                 &Rectangle::with_size(Size::new(240.0, 48.0)),
             );
-            messages
+            let taken = shell.is_event_captured();
+            (messages, taken)
         }
     }
 
@@ -590,9 +635,36 @@ mod accessibility {
             .into_iter()
             .zip([vec![("pine", true)], vec![], vec![("elm", true)]])
         {
-            assert_eq!(view.ask(Action::Click, id), wanted);
-            assert!(view.ask(Action::Focus, id).is_empty());
+            let taken = !wanted.is_empty();
+            assert_eq!(view.ask(Action::Click, id), (wanted, taken));
+            assert_eq!(view.ask(Action::Focus, id), (vec![], false));
         }
+    }
+
+    /// An entry that is only taken hold of offers no click, and passes one on
+    #[test]
+    fn a_click_is_not_for_an_entry_that_is_only_taken_hold_of() {
+        let mut view = View::new(held());
+        let node = view.nodes().remove(0);
+        assert!(!node.node().supports_action(Action::Click));
+        assert!(!node.node().is_disabled());
+        let id = NodeId::from(node.id().clone());
+        assert_eq!(view.ask(Action::Click, id), (vec![], false));
+    }
+
+    /// The entry of a view hands on its words and its reason
+    #[test]
+    fn a_views_navigation_entry_says_its_name_and_why_it_is_disabled() {
+        use crate::layout::Level;
+        use crate::view::{Leaf, NavigationEntry};
+        let entry = NavigationEntry::new("Tides", ("tides", true));
+        let node = only(Leaf::view(&entry, Level::Preferred));
+        assert_eq!(node.node().label(), Some("Tides"));
+        assert_eq!(node.node().description(), None);
+        let entry = NavigationEntry::<Flip>::disabled("Willow", "Nothing here is changed");
+        let node = only(Leaf::view(&entry, Level::Preferred));
+        assert_eq!(node.node().label(), Some("Willow"));
+        assert_eq!(node.node().description(), Some("Nothing here is changed"));
     }
 
     fn only(view: impl Into<Element<'static, Flip>>) -> A11yNode {

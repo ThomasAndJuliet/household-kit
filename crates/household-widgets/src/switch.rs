@@ -84,7 +84,7 @@ use household_tones::{Srgb, Srgba, muted_accent, on_muted, over};
 
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Heard, Press};
+use crate::press::{Can, Heard, Press};
 use crate::spacing::{SPACE_XS, toggle_height};
 use crate::text_style::TextStyle;
 
@@ -460,7 +460,8 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
 
         let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
         let enabled = self.is_enabled();
-        let heard = (state.press).hear(event, bounds, cursor, enabled, free, &self.id);
+        let can = if enabled { Can::Act } else { Can::Nothing };
+        let heard = (state.press).hear(event, bounds, cursor, can, free, &self.id);
         if heard == Heard::Acted
             && let Some(message) = &self.on_toggle
         {

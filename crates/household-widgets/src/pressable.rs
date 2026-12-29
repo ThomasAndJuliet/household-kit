@@ -30,7 +30,8 @@
 //! act on. Then [`Press`] says whether the button acts, and to act is to
 //! publish the message. An entry that can be dragged has another message for
 //! the moment the pointer goes down on it
-//! ([`on_press_down_maybe`](Pressable::on_press_down_maybe)). A frame is asked
+//! ([`on_press_down_maybe`](Pressable::on_press_down_maybe)), and with that
+//! one alone it can be taken hold of and not pressed ([`Can`]). A frame is asked
 //! when the state or the outline is not what it was at the last event.
 //!
 //! One case shows where the state comes from the pointer and not from the
@@ -43,10 +44,13 @@
 //!
 //! The fill, the wash over it, the content, the border over the content, and
 //! where the keyboard's focus shows the household's outline over that
-//! ([`keyboard_target`]), chosen against the fill just drawn. All of it is
-//! inside the box, and the content is cut to the box. Of a button that is
-//! [`joined`](Pressable::joined) to others the holder draws the border and the
-//! outline, over all of them.
+//! ([`keyboard_target`]), chosen against the fill just drawn. What the button
+//! draws itself is inside its box. The content is given the part of the box
+//! that shows as its viewport, and nothing cuts it there: a content that draws
+//! beyond its viewport is drawn outside the button, and is a design error.
+//!
+//! Of a button that is [`joined`](Pressable::joined) to others the holder draws
+//! the border and the outline, over all of them.
 //!
 //! # Assistive technology
 //!
@@ -65,7 +69,7 @@ use cosmic::{Element, Renderer, Theme};
 use crate::forward::InChild;
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Heard, Press};
+use crate::press::{Can, Heard, Press};
 
 /// A button's state as its paint shows it. None of these changes its size
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -270,8 +274,21 @@ impl<'a, M> Pressable<'a, M> {
         self.message.is_some() || self.on_down.is_some()
     }
 
+    /// What there is to do with it now
+    fn can(&self) -> Can {
+        if !self.offered.as_ref().is_none_or(|offered| offered()) {
+            Can::Nothing
+        } else if self.message.is_some() {
+            Can::Act
+        } else if self.on_down.is_some() {
+            Can::TakeHold
+        } else {
+            Can::Nothing
+        }
+    }
+
     fn is_enabled(&self) -> bool {
-        self.has_a_use() && self.offered.as_ref().is_none_or(|offered| offered())
+        self.can() != Can::Nothing
     }
 
     /// The state it is in while the pointer is `over` it or is not
@@ -423,8 +440,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         }
         let kept = tree.state.downcast_mut::<Kept>();
         let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
-        let enabled = self.is_enabled();
-        let heard = (kept.press).hear(event, bounds, cursor, enabled, free, &self.id);
+        let heard = (kept.press).hear(event, bounds, cursor, self.can(), free, &self.id);
         let message = match heard {
             Heard::Began => self.on_down.as_ref(),
             Heard::Acted => self.message.as_ref(),
@@ -457,7 +473,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         // One that is only taken hold of keeps the ordinary pointer
-        if self.message.is_some() && self.is_enabled() && cursor.is_over(layout.bounds()) {
+        if self.can() == Can::Act && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -579,7 +595,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         if let Some(open) = tree.state.downcast_ref::<Kept>().menu.0 {
             node.set_expanded(open);
         }
-        if self.message.is_some() && self.is_enabled() {
+        if self.can() == Can::Act {
             node.add_action(Action::Click);
         }
         if !self.is_enabled() {
