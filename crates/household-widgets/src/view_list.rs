@@ -460,9 +460,16 @@ impl ColumnWidth {
     }
 
     /// A column no wider than `most` that can be as narrow as the items in it
-    /// can. It is for the arrangement that is shown where no other fits: here,
-    /// and only here, hiding an item can change how narrow the column may
-    /// become, and of two columns in a narrow room one can be the narrower.
+    /// can. So how narrow it may become changes as items are hidden and shown,
+    /// and of two columns in a narrow room one can be the narrower.
+    ///
+    /// It is for the narrowest arrangements of a view: those after which none is
+    /// narrower, the last and any that differ from it by height alone. In every
+    /// room as wide as the widest item needs, hiding an item changes nothing
+    /// there. In a narrower one the last arrangement is shown, scrolled
+    /// sideways, and to hide the widest item can bring back one before it. An
+    /// arrangement that gives way to a narrower one says its least width
+    /// ([`ColumnWidth::between`]), or a search would change the stage.
     pub fn up_to(most: Measure) -> Self {
         Self { least: None, most }
     }
