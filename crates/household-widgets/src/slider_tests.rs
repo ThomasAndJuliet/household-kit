@@ -410,6 +410,27 @@ fn the_thumb_stays_in_the_box() {
     }
 }
 
+// The rail is drawn from the one edge of the box to the other, whatever the
+// value is, and nothing of it is outside.
+#[test]
+fn the_rail_reaches_from_edge_to_edge() {
+    for value in [0, 5, 10] {
+        let mut app = App::new(0..=10, 1, value);
+        let mut drawn = Vec::new();
+        app.with(|window, view| {
+            drawn = window.drawn(view);
+            Vec::new()
+        });
+        let along = (AT.y + control_height() / 2.0) as usize * 400;
+        let line: Vec<_> = drawn.chunks(4).skip(along).take(400).collect();
+        let ground = line[0];
+        let is_drawn: Vec<usize> = (0..400).filter(|x| line[*x] != ground).collect();
+        let ends = (is_drawn.first().copied(), is_drawn.last().copied());
+        let last = (AT.x + WIDE) as usize - 1;
+        assert_eq!(ends, (Some(AT.x as usize), Some(last)), "{value}");
+    }
+}
+
 #[cfg(feature = "a11y")]
 mod accessibility {
     use super::*;

@@ -9,13 +9,14 @@ use cosmic::Element;
 use cosmic::widget::icon;
 
 /// The chevron of whatever shows and hides something under it: down while that
-/// is `open`, and to the right, where it would go on, while it is not. This is
-/// the one statement of it.
+/// is `open`, and to the right, where it would go on, while it is not. It is
+/// the open chevron: the filled triangle is a dropdown's, whose press opens a
+/// menu. This is the one statement of it.
 pub fn chevron(open: bool) -> icon::Named {
     let points = if open {
-        "pan-down-symbolic"
+        "go-down-symbolic"
     } else {
-        "pan-end-symbolic"
+        "go-next-symbolic"
     };
     icon::from_name(points)
 }

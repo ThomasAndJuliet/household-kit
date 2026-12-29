@@ -197,7 +197,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 /// }
 ///
 /// fn remove<'a>() -> Part<'a, Message> {
-///     let bin = icon::from_name("user-trash-symbolic");
+///     let bin = icon::from_name("edit-delete-symbolic");
 ///     IconButton::new(bin, "Remove", Message::Remove)
 ///         .tooltip("Remove the harbour from the list")
 /// }

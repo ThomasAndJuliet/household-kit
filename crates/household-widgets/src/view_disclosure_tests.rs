@@ -4,7 +4,7 @@
 
 use super::super::part_tests::{boxes_in, named};
 use super::super::*;
-use super::{Disclosure, DisclosureWords};
+use super::{Disclosure, DisclosureWords, chevron};
 use crate::spacing::control_height;
 use crate::test_renderer::renderer;
 use crate::window::fixture::Mounted;
@@ -20,6 +20,17 @@ pub(crate) fn words() -> DisclosureWords {
 
 fn disclosure(open: bool) -> Disclosure<bool> {
     Disclosure::new(open, !open, &words())
+}
+
+// It is drawn with the open chevron, and not with the filled triangle of a
+// dropdown.
+#[test]
+fn it_has_the_open_chevron() {
+    use cosmic::widget::icon::from_name;
+    for (open, name) in [(true, "go-down-symbolic"), (false, "go-next-symbolic")] {
+        let [is, expected] = [chevron(open), from_name(name)].map(|icon| icon.handle());
+        assert_eq!(format!("{is:?}"), format!("{expected:?}"));
+    }
 }
 
 // It is a square a control high, open and closed, and sends the message it was

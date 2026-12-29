@@ -167,7 +167,7 @@ impl Harbour {
     /// is what tells paths apart.
     fn folders<'a, M: Clone + 'static>(&self, send: fn(Did) -> M) -> Part<'a, M> {
         let line = |(at, path): (usize, &String)| {
-            let bin = icon::from_name("user-trash-symbolic");
+            let bin = icon::from_name("edit-delete-symbolic");
             let path = Label::new(path.clone()).keeps_its_end();
             row(
                 Kind::GroupRelated,

@@ -468,10 +468,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
                 colour.scale_alpha(strength),
             );
         };
-        // The rail reaches from the middle of the thumb at one end to its
-        // middle at the other
+        // The rail is as wide as the slider, so that it stands in line with
+        // what is above and below it. The thumb stays inside: at an end its edge
+        // is the rail's edge.
         let thumb = self.thumb(bounds);
-        let ends = thumb.width / 2.0;
         let high = look.rail.width.min(bounds.height);
         let rail = |from: f32, to: f32| Rectangle {
             x: from,
@@ -479,13 +479,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             width: to - from,
             height: high,
         };
-        let (from, to) = (bounds.x + ends, bounds.x + bounds.width - ends);
+        let (from, to) = (bounds.x, bounds.x + bounds.width);
         let (before, after) = look.rail.backgrounds;
         fill(rail(from, thumb.center_x()), look.rail.border, before);
         fill(rail(thumb.center_x(), to), look.rail.border, after);
         let radius = match look.handle.shape {
             HandleShape::Rectangle { border_radius, .. } => border_radius,
-            HandleShape::Circle { .. } => ends.into(),
+            HandleShape::Circle { .. } => (thumb.width / 2.0).into(),
         };
         let border = Border {
             radius,
