@@ -310,11 +310,9 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
                 .marking(words)
                 .named("label");
         };
-        let dot = Dot {
-            shown: reset.changed,
-        };
-        let dot = dot
-            .tooltip(reset.changed.then(|| reset.words.changed.clone()))
+        let dot = Dot
+            .tooltip(reset.words.changed.clone())
+            .unseen(!reset.changed)
             .named("changed");
         // The title is as wide as its words, so that the dot is beside them,
         // and gives way as far as the label does: the label has the floor.
@@ -409,19 +407,13 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     }
 }
 
-/// The dot after the title of a changed setting. Where it is not shown it has
-/// its room still.
+/// The dot after the title of a changed setting
 #[derive(Clone, Debug, Value)]
-struct Dot {
-    shown: bool,
-}
+struct Dot;
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let room = widget::space().width(DOT).height(DOT);
-        if !self.shown {
-            return room.into();
-        }
         // The accent, as every dot is that marks something of the person's
         let look = |theme: &cosmic::Theme| widget::container::Style {
             background: Some(cosmic::iced::Color::from(theme.cosmic().accent_color()).into()),

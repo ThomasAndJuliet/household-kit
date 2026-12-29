@@ -905,6 +905,30 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
         self.into_part().declaring(menu, AnswersTo::ItsControl)
     }
 
+    /// This part, which keeps its room, and while `unseen` is nothing else:
+    /// it is laid out as ever, and is not drawn and not reached by the
+    /// pointer, the keyboard or assistive technology. Its tip and its menu are
+    /// unseen with it, and what is inside it keeps its state.
+    ///
+    /// It is for what comes and goes with the state of what is beside it, so
+    /// that nothing there moves. Like a tip that is sometimes there it is told
+    /// always, and never by leaving the word out: the part is built the same
+    /// either way.
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, row};
+    ///
+    /// fn title<'a, Message: 'a>(title: &'a str, is_draft: bool) -> Part<'a, Message> {
+    ///     let draft = Label::new("Draft").unseen(!is_draft);
+    ///     row(Kind::GroupRelated, [Label::new(title).into(), draft])
+    /// }
+    /// ```
+    fn unseen(self, unseen: bool) -> Part<'a, Message> {
+        let mut part = self.into_part();
+        part.child = part.child.unseen(unseen);
+        part
+    }
+
     /// Never squeezed and never widened: its own width. It is a word
     /// about width, like every sharing word: a part that ranges in height
     /// (a scroller) goes on ranging.

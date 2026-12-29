@@ -555,3 +555,6 @@ mod tests;
 #[cfg(test)]
 #[path = "view_tip_tests.rs"]
 mod tip_tests;
+#[cfg(test)]
+#[path = "view_unseen_tests.rs"]
+mod unseen_tests;

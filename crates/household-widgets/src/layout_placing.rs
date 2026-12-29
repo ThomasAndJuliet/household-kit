@@ -281,6 +281,16 @@ impl<'a, Message> Held<'a, Message> {
         self
     }
 
+    /// This thing, unseen or not, for a part that was told which
+    /// (`unseen::Unseen`). Nothing of how it is laid out changes.
+    pub(super) fn that_may_be_unseen(mut self, unseen: bool) -> Self
+    where
+        Message: 'a,
+    {
+        self.element = Element::new(super::unseen::Unseen::new(self.element, unseen));
+        self
+    }
+
     /// This thing made a source of the window's by `make`: of its one
     /// information card (`crate::hover_card::tip`), or of a menu
     /// (`crate::window::declare`).

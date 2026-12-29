@@ -22,7 +22,7 @@
 //!   what one holder shows, an item is matched by its name (`Placing::diff`
 //!   matches a widget that has a name id by it), and everything in it goes
 //!   with it. What the item is made of has no say: the keeper goes round
-//!   the outermost thing held for it (`Child::held`, step 6). It is kept
+//!   the outermost thing held for it (`Child::held`, step 8). It is kept
 //!   among the parts of one holder and in each stage of the view that has
 //!   it at the same name path. An item that moves to another holder has
 //!   another name path there and starts afresh, unless it is an item of a

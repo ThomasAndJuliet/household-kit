@@ -169,6 +169,8 @@ mod listed;
 mod navigation;
 #[path = "layout_scroller.rs"]
 mod scroller;
+#[path = "layout_unseen.rs"]
+mod unseen;
 pub use frame::framed_child;
 pub(crate) use frame::inset_child;
 pub use navigation::*;
@@ -714,6 +716,11 @@ struct Note<'a, Message> {
     /// for it is made the source of each (`Child::held`, step 6).
     menu: Option<MenuSource<'a, Message>>,
     opens: Option<MenuSource<'a, Message>>,
+    /// Whether the part keeps its room and is not there otherwise, where the
+    /// view said one or the other (`view::IntoPart::unseen`). Planning never
+    /// reads it, so the part's box is the same. Where the part is rendered,
+    /// what is held for it is wrapped, seen or not (`Child::held`, step 7).
+    unseen: Option<bool>,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
     /// read for the mistakes of a view alone (`Child::menu_mistakes`).
@@ -765,6 +772,7 @@ impl<Message> Default for Note<'_, Message> {
             tip: None,
             menu: None,
             opens: None,
+            unseen: None,
             opens_already: false,
             asks: false,
             words: crate::view::Words::default(),
@@ -791,6 +799,7 @@ impl<Message> Clone for Note<'_, Message> {
             tip: self.tip.clone(),
             menu: self.menu.clone(),
             opens: self.opens.clone(),
+            unseen: self.unseen,
             opens_already: self.opens_already,
             asks: self.asks,
             words: self.words,
@@ -999,6 +1008,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// planning. Rendering reads it (`held`).
     pub(crate) fn menu(mut self, source: MenuSource<'a, Message>) -> Self {
         self.part.note_mut().menu = Some(source);
+        self
+    }
+
+    /// Say whether this part is unseen (`view::IntoPart::unseen`), kept as a
+    /// tip is.
+    pub(crate) fn unseen(mut self, unseen: bool) -> Self {
+        self.part.note_mut().unseen = Some(unseen);
         self
     }
 
@@ -1774,7 +1790,10 @@ trait Commit<'a, Message> {
     ///    identity is what the part is known by in its view
     ///    (`Rendering::known_as`): a part known by none, or outside a view,
     ///    has none, and declares nothing.
-    /// 7. An item of a view (`Child::item`) is kept by its name: step 6's
+    /// 7. A part that was told whether it is unseen (`Child::unseen`) is
+    ///    wrapped so that it can be, its tip and its menus with it, and the
+    ///    same whether it is now (`unseen::Unseen`).
+    /// 8. An item of a view (`Child::item`) is kept by its name: step 7's
     ///    thing is wrapped in the keeper (`kept::KeepsState`), which the
     ///    holder matches by the item's key (`Rendering::key_of`).
     fn held(
@@ -1942,7 +1961,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
             Structure::Scroller(scroller) => {
                 // A named scroller of a view keeps its reading position by
                 // its name path, under the view's key (`KeepsState`). One
-                // that is an item is kept whole under that key (step 7),
+                // that is an item is kept whole under that key (step 8),
                 // its reading position with it, and is not kept twice. A
                 // list's scroller is the same one whatever it is called in
                 // another stage, and is kept as the list it scrolls.
@@ -1979,7 +1998,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         };
         // 5. A tip. The source goes round the whole of what is held for
         // the part, the decoration too, so the pointer anywhere on the
-        // part's box is on it; and inside the keeper of step 7, so an item
+        // part's box is on it; and inside the keeper of step 8, so an item
         // is still matched by its name.
         let held = match &note.tip {
             Some(tip) => held.made_a_source(rendering.faults(), |whole| {
@@ -1999,7 +2018,12 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 }
                 _ => held,
             });
-        // 7. An item is kept by its name. The toolkit gives a widget the
+        // 7. Unseen, or seen by one that may be unseen.
+        let held = match note.unseen {
+            Some(unseen) => held.that_may_be_unseen(unseen),
+            None => held,
+        };
+        // 8. An item is kept by its name. The toolkit gives a widget the
         // state of whatever stood at its place among its siblings, and an
         // item's neighbours come and go: by place, the item after one that
         // went would be given that one's state. So the outermost thing
