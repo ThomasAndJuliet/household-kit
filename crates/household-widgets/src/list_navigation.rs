@@ -7,11 +7,46 @@
 //! editing keys before a host applies these navigation commands. After a move,
 //! the host focuses the returned ID and scrolls its native bounds into view.
 
+use cosmic::iced::{Event, keyboard};
+
 /// The arrow-key axis of one navigation group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     Horizontal,
     Vertical,
+}
+
+impl Axis {
+    /// Where the key of `event` goes in a group along this axis: the two
+    /// arrows along it to the entry before and the one after, Home and End to
+    /// the ends. None for the arrows across it, for a key with a modifier,
+    /// which is another key, and for every other event. A key that is held
+    /// goes on
+    pub(crate) fn direction(self, event: &Event) -> Option<Direction> {
+        use keyboard::key::Named;
+        let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(key),
+            modifiers,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        if !modifiers.is_empty() {
+            return None;
+        }
+        match (self, key) {
+            (Self::Horizontal, Named::ArrowLeft) | (Self::Vertical, Named::ArrowUp) => {
+                Some(Direction::Previous)
+            }
+            (Self::Horizontal, Named::ArrowRight) | (Self::Vertical, Named::ArrowDown) => {
+                Some(Direction::Next)
+            }
+            (_, Named::Home) => Some(Direction::First),
+            (_, Named::End) => Some(Direction::Last),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +193,44 @@ mod tests {
         assert!(!list.can_activate());
         assert_eq!(list.navigate(Direction::Next), Some(&"enabled"));
         assert_eq!(list.navigate(Direction::Last), Some(&"explanation"));
+    }
+
+    /// Along its axis an arrow goes one on, and across it nowhere; Home and End
+    /// go to the ends; with a modifier each is another key
+    #[test]
+    fn the_keys_of_a_group_go_along_its_axis() {
+        use keyboard::key::Named;
+        let pressed = |key, modifiers| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key),
+                modified_key: keyboard::Key::Named(key),
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            })
+        };
+        let (before, after) = (Some(Direction::Previous), Some(Direction::Next));
+        for (key, horizontal, vertical) in [
+            (Named::ArrowLeft, before, None),
+            (Named::ArrowRight, after, None),
+            (Named::ArrowUp, None, before),
+            (Named::ArrowDown, None, after),
+            (Named::Home, Some(Direction::First), Some(Direction::First)),
+            (Named::End, Some(Direction::Last), Some(Direction::Last)),
+            (Named::Tab, None, None),
+        ] {
+            let alone = pressed(key, keyboard::Modifiers::empty());
+            assert_eq!(Axis::Horizontal.direction(&alone), horizontal, "{key:?}");
+            assert_eq!(Axis::Vertical.direction(&alone), vertical, "{key:?}");
+            for modifier in [keyboard::Modifiers::SHIFT, keyboard::Modifiers::CTRL] {
+                let other = pressed(key, modifier);
+                assert_eq!(Axis::Horizontal.direction(&other), None, "{key:?}");
+            }
+        }
     }
     #[test]
     fn remapping_retains_identity_then_the_nearest_surviving_position() {

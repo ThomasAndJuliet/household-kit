@@ -254,33 +254,9 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                                 .cloned()
                                 .or_else(|| state.groups[i].navigate(Direction::First).cloned())
                         }),
-                    Named::ArrowLeft
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Horizontal =>
-                    {
-                        state.groups[index].navigate(Direction::Previous).cloned()
-                    }
-                    Named::ArrowRight
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Horizontal =>
-                    {
-                        state.groups[index].navigate(Direction::Next).cloned()
-                    }
-                    Named::ArrowUp
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Vertical =>
-                    {
-                        state.groups[index].navigate(Direction::Previous).cloned()
-                    }
-                    Named::ArrowDown
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Vertical =>
-                    {
-                        state.groups[index].navigate(Direction::Next).cloned()
-                    }
-                    Named::Home if !modifiers.shift() => {
-                        state.groups[index].navigate(Direction::First).cloned()
-                    }
-                    Named::End if !modifiers.shift() => {
-                        state.groups[index].navigate(Direction::Last).cloned()
-                    }
-                    _ => None,
+                    _ => (self.groups[index].axis)
+                        .direction(event)
+                        .and_then(|direction| state.groups[index].navigate(direction).cloned()),
                 };
             }
         }
