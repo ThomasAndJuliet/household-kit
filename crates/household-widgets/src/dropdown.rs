@@ -53,17 +53,16 @@
 //! in its width from the start, and its rows have that room until it does.
 
 use crate::menu::{Menu, MenuItem, MenuMark};
+use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::TextStyle;
 use crate::view::{IntoPart, Leaf, Level, Part, Value, leaf};
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Tree;
-use cosmic::iced::advanced::{
-    Clipboard, Layout, Shell, Widget, image, layout, mouse, renderer, svg, text,
-};
+use cosmic::iced::advanced::{Layout, Widget, image, layout, mouse, renderer, svg, text};
 use cosmic::iced::widget::pick_list::{Catalog, Status};
-use cosmic::iced::{Event, Length, Rectangle, Size, alignment};
+use cosmic::iced::{Background, Length, Rectangle, Size, alignment};
 use cosmic::widget::{self, icon};
 use cosmic::{Renderer, Theme};
 use std::rc::Rc;
@@ -367,10 +366,11 @@ impl Closed {
     /// open
     fn control<'a, M: Clone + 'a>(&self, id: widget::Id, width: FaceWidth) -> Element<'a, M> {
         let (label, leading) = (self.label.clone(), self.leading.clone());
+        let face = Face::new(label, leading, width, !self.opens);
         if self.opens {
-            menu_control(trigger(Face::new(label, leading, width, Some(Toggle)), id))
+            menu_control(trigger(face, id, Some(Toggle)))
         } else {
-            Element::new(Face::new(label, leading, width, None))
+            Element::new(trigger::<M>(face, id, None))
         }
     }
 }
@@ -392,25 +392,71 @@ pub fn trigger_id(name: &str) -> widget::Id {
     widget::Id::new(format!("{name}:dropdown-trigger"))
 }
 
-/// The trigger: the selected value and a caret, publishing a [`Toggle`], a
-/// focus target Enter and Space open from
-fn trigger<'a>(face: Face, id: widget::Id) -> Element<'a, Toggle> {
-    crate::popup::focus_target(id, Element::new(face))
-        .on_activate(Toggle)
-        .into()
+/// The trigger: the selected value and a caret in a button of the kit's
+/// (`pressable.rs`). It opens its list as the pointer goes down on it, and by
+/// Enter and Space. To assistive technology it is a box that opens a list, and
+/// says the value it shows. What it is called stands beside it, and the view
+/// says that (`view::IntoPart::called`).
+fn trigger<'a, M: Clone + 'a>(face: Face, id: widget::Id, message: Option<M>) -> Pressable<'a, M> {
+    let said = Said {
+        standing: Standing::Shows(face.label.clone()),
+        ..Said::default()
+    };
+    // As wide as the face says when it is laid out, or as its box is
+    let width = match face.width() {
+        Length::Fill => Length::Fill,
+        _ => Length::Shrink,
+    };
+    Pressable::new(Element::new(face), paint)
+        .id(id)
+        .width(width)
+        .at_once()
+        .on_press_maybe(message)
+        .said(said)
 }
 
-/// The closed dropdown: the theme's pick-list paint, as libcosmic draws its
-/// own dropdown's trigger, around a text of the kit's type scale
-pub struct Face<M = Toggle> {
-    /// What assistive technology knows it by
-    id: widget::Id,
+/// What the trigger draws round its face: the theme's paint of a pick list, as
+/// libcosmic draws its own dropdown's trigger. While its list is open it is as
+/// it is at rest
+fn paint(state: State, theme: &Theme) -> Paint {
+    let status = match state {
+        State::Hovered => Status::Hovered,
+        State::Rest | State::Pressed | State::Disabled => Status::Active,
+    };
+    let style = Catalog::style(theme, &(), status);
+    let ink = Ink::Colour(match state {
+        State::Disabled => {
+            let ground = theme.cosmic().background(theme.transparent);
+            ground.component.on_disabled.into()
+        }
+        State::Rest | State::Hovered | State::Pressed => style.text_color,
+    });
+    Paint {
+        background: match style.background {
+            Background::Color(colour) => Some(colour),
+            Background::Gradient(_) => None,
+        },
+        overlay: None,
+        text: ink,
+        icon: ink,
+        border: (style.border.width > 0.0).then_some(Stroke {
+            color: style.border.color,
+            width: style.border.width,
+        }),
+        corners: style.border.radius.into(),
+    }
+}
+
+/// What the closed dropdown shows: the value's icon and words, and the caret at
+/// the end. It draws them in the colour its button gives it, and hears nothing
+struct Face {
     /// The value shown: its words. Their type is the style's, asked when
     /// the face is laid out and drawn
     label: String,
     leading: Option<icon::Handle>,
     width: FaceWidth,
-    on_press: Option<M>,
+    /// It does not open: an icon with colours of its own is drawn faint
+    locked: bool,
 }
 
 /// How wide a face is: one of the three
@@ -431,35 +477,14 @@ struct FaceParts {
     caret: Option<Rectangle>,
 }
 
-impl<M> Face<M> {
-    fn new(
-        label: String,
-        leading: Option<icon::Handle>,
-        width: FaceWidth,
-        on_press: Option<M>,
-    ) -> Self {
+impl Face {
+    fn new(label: String, leading: Option<icon::Handle>, width: FaceWidth, locked: bool) -> Self {
         Self {
-            // The toolkit keeps an unnamed widget's identity while it stands
-            id: widget::Id::unique(),
             label,
             leading,
             width,
-            on_press,
+            locked,
         }
-    }
-
-    /// Whether assistive technology asks for the list in `event`
-    #[cfg(feature = "a11y")]
-    fn is_asked_to_open(&self, event: &Event) -> bool {
-        use iced_accessibility::accesskit::Action;
-        matches!(event, Event::A11y(id, request)
-            if *id == self.id && request.action == Action::Click)
-    }
-
-    /// Without the feature the toolkit sends no such event
-    #[cfg(not(feature = "a11y"))]
-    fn is_asked_to_open(&self, _: &Event) -> bool {
-        false
     }
 
     /// The width the face asks for: its dropdown's choices' as text is set
@@ -571,15 +596,7 @@ impl<M> Face<M> {
     }
 }
 
-impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
-    fn id(&self) -> Option<widget::Id> {
-        Some(self.id.clone())
-    }
-
-    fn set_id(&mut self, id: widget::Id) {
-        self.id = id;
-    }
-
+impl<M> Widget<M, Theme, Renderer> for Face {
     fn size(&self) -> Size<Length> {
         Size::new(self.width(), Length::Shrink)
     }
@@ -604,85 +621,21 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
         layout::Node::new(limits.resolve(width, Length::Shrink, intrinsic))
     }
 
-    fn update(
-        &mut self,
-        _tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        _renderer: &Renderer,
-        _clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
-    ) {
-        let is_pressed = matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-        ) && cursor.is_over(layout.bounds());
-        if let Some(message) = &self.on_press
-            && (is_pressed || self.is_asked_to_open(event))
-        {
-            shell.publish(message.clone());
-            shell.capture_event();
-        }
-    }
-
-    fn mouse_interaction(
-        &self,
-        _tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-        _renderer: &Renderer,
-    ) -> mouse::Interaction {
-        if self.on_press.is_some() && cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Pointer
-        } else {
-            mouse::Interaction::default()
-        }
-    }
-
     fn draw(
         &self,
         _tree: &Tree,
         renderer: &mut Renderer,
-        theme: &Theme,
-        _style: &renderer::Style,
+        _theme: &Theme,
+        style: &renderer::Style,
         layout: Layout<'_>,
-        cursor: mouse::Cursor,
+        _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use cosmic::iced::advanced::Renderer as _;
         use cosmic::iced::advanced::image::Renderer as _;
         use cosmic::iced::advanced::svg::Renderer as _;
         use cosmic::iced::advanced::text::Renderer as _;
         let bounds = layout.bounds();
-        let locked = self.on_press.is_none();
-        let status = if !locked && cursor.is_over(bounds) {
-            Status::Hovered
-        } else {
-            Status::Active
-        };
-        let style = Catalog::style(theme, &(), status);
-        let color = if locked {
-            theme
-                .cosmic()
-                .background(theme.transparent)
-                .component
-                .on_disabled
-                .into()
-        } else {
-            style.text_color
-        };
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds,
-                border: style.border,
-                shadow: cosmic::iced::Shadow::default(),
-                snap: true,
-            },
-            style.background,
-        );
+        let color = style.text_color;
         let FaceParts {
             label,
             leading,
@@ -692,7 +645,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             renderer.draw_svg(svg::Svg::new(handle).color(color), at, at);
         }
         if let (Some(icon), Some(at)) = (&self.leading, leading) {
-            let opacity: f32 = if locked { 0.5 } else { 1.0 };
+            let opacity: f32 = if self.locked { 0.5 } else { 1.0 };
             match &icon.data {
                 icon::Data::Svg(handle) => {
                     let svg = svg::Svg::new(handle.clone());
@@ -712,34 +665,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             return;
         }
         renderer.fill_text(self.drawn(label.size()), label.position(), color, *viewport);
-    }
-
-    /// A box that opens a list, and the value it shows. What it is called
-    /// stands beside it, and the view says it (`view::IntoPart::called`)
-    #[cfg(feature = "a11y")]
-    fn a11y_nodes(
-        &self,
-        layout: Layout<'_>,
-        _tree: &Tree,
-        _cursor: mouse::Cursor,
-    ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Action, HasPopup, Node, Rect, Role};
-        let bounds = layout.bounds();
-        let mut node = Node::new(Role::ComboBox);
-        node.set_bounds(Rect::new(
-            f64::from(bounds.x),
-            f64::from(bounds.y),
-            f64::from(bounds.x + bounds.width),
-            f64::from(bounds.y + bounds.height),
-        ));
-        node.set_value(self.label.clone());
-        node.set_has_popup(HasPopup::Listbox);
-        if self.on_press.is_some() {
-            node.add_action(Action::Click);
-        } else {
-            node.set_disabled();
-        }
-        iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }
 }
 

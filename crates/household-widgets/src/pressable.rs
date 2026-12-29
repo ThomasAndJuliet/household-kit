@@ -177,7 +177,6 @@ pub(crate) enum Standing {
     Current(bool),
     /// It opens a list to choose from, and shows what is chosen: a combo box
     /// to assistive technology, with this for its value, and not a button
-    #[cfg_attr(not(test), expect(dead_code, reason = "the closed dropdown, next"))]
     Shows(String),
 }
 

@@ -234,8 +234,9 @@ fn a_press_on_another_control_opens_its_menu_in_place_of_the_open_one() {
 }
 
 // A dropdown opens its list under itself, no narrower than itself, and sends
-// what is chosen. It has the focus afterwards. In a view it is given no name
-// but its part's.
+// what is chosen. A press drops the focus, as it does on every button, and a
+// key that chooses leaves it on the dropdown. In a view it is given no name but
+// its part's.
 #[test]
 fn a_dropdown_in_a_view_is_chosen_from() {
     for dialog in [false, true] {
@@ -256,6 +257,11 @@ fn a_dropdown_in_a_view_is_chosen_from() {
             window.press(&view, lined.center(), LEFT),
             [Message::Paper("Kelp".into(), 2)]
         );
+        assert_eq!(window.open_menu(), None);
+        assert_eq!(window.focused(&view), None, "{dialog}");
+        window.press(&view, paper.center(), LEFT);
+        window.key(&view, Named::ArrowDown);
+        window.key(&view, Named::Enter);
         assert_eq!(window.open_menu(), None);
         assert_eq!(window.focused(&view), Some(paper), "{dialog}");
     }

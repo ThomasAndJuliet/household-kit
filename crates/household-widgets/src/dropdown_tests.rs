@@ -511,16 +511,17 @@ fn escape_closes_a_dropdown_and_not_the_dialog_it_is_in() {
     assert!(!app.is_dropdown_open());
     assert_eq!(app.focused(), Some(trigger_id("sizes")));
     assert_eq!(app.press_key(Named::Escape), event::Status::Ignored);
-    // Opened by the pointer in place of another control's menu: the trigger
-    // has the focus afterwards, not that control
+    // Opened by the pointer in place of another control's menu, and closed by
+    // it: nothing has the focus, that control as little as the trigger
     app.click(app.visible(&Id::new("other")).unwrap().center());
     assert!(app.is_other_open());
     app.click(app.trigger());
     assert!(app.is_dropdown_open());
     app.click(Point::new(20.0, 300.0));
     assert!(!app.is_dropdown_open());
-    assert_eq!(app.focused(), Some(trigger_id("sizes")));
+    assert_eq!(app.focused(), None);
     // Tab leaves the list from its trigger, and is the application's
+    app.focus(trigger_id("sizes"));
     app.named(Named::Enter);
     assert!(app.is_dropdown_open());
     assert_eq!(app.press_key(Named::Tab), event::Status::Ignored);
@@ -720,7 +721,7 @@ fn the_closed_text_is_in_the_interface_style() {
             "Medium".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
         assert_eq!(face.label_width(), TEXT.width_of("Medium"), "{size:?}");
         let parts = face.parts(Rectangle::with_size(Size::new(200.0, 32.0)));
@@ -735,13 +736,13 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
         "Medium".into(),
         Some(icon("view-list-symbolic")),
         FaceWidth::Given(Length::Fixed(160.0)),
-        Some(Toggle),
+        false,
     );
-    let prefix_width = Face::<Toggle>::prefix_width();
+    let prefix_width = Face::prefix_width();
     let mut tree = Tree::empty();
     let mut layout_at = |width| {
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, 100.0));
-        let node = face.layout(&mut tree, &app.renderer, &limits);
+        let node = Widget::<Toggle, _, _>::layout(&mut face, &mut tree, &app.renderer, &limits);
         (
             Layout::new(&node).bounds(),
             face.parts(Layout::new(&node).bounds()),
@@ -775,12 +776,7 @@ fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
         let prefix_width = TEXT.width_of("MM…").ceil();
         let breakpoint = icon_size() + prefix_width;
         for label in ["Default", "On"] {
-            let face = Face::new(
-                label.into(),
-                None,
-                FaceWidth::Given(Length::Shrink),
-                Some(Toggle),
-            );
+            let face = Face::new(label.into(), None, FaceWidth::Given(Length::Shrink), false);
             let at = |width| face.parts(Rectangle::with_size(Size::new(width, 40.0)));
             assert!(at(breakpoint - 1.0).caret.is_none());
             // The caret is letter-sized beside the face's text: 16, 18, 20
@@ -795,7 +791,7 @@ fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
             "A longer choice".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
         let parts = face.parts(Rectangle::with_size(Size::new(breakpoint, 40.0)));
         assert!(parts.label.width >= prefix_width);
@@ -803,17 +799,12 @@ fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
 }
 
 #[test]
-fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
+fn a_text_trigger_opens_as_the_pointer_goes_down_and_takes_the_release() {
     use cosmic::iced::event::Status;
     let mut app = App::new();
-    let face = Face::new(
-        "Small".into(),
-        None,
-        FaceWidth::Given(100.0.into()),
-        Some(Toggle),
-    );
+    let face = Face::new("Small".into(), None, FaceWidth::Given(100.0.into()), false);
     let mut ui = UserInterface::build(
-        trigger(face, trigger_id("sizes")),
+        trigger(face, trigger_id("sizes"), Some(Toggle)),
         SIZE,
         Default::default(),
         &mut app.renderer,
@@ -829,7 +820,7 @@ fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
         &mut cosmic::iced::advanced::clipboard::Null,
         &mut messages,
     );
-    assert_eq!(statuses, [Status::Captured, Status::Ignored]);
+    assert_eq!(statuses, [Status::Captured, Status::Captured]);
     assert_eq!(messages, [Toggle]);
 }
 
@@ -1005,9 +996,9 @@ fn pin_trigger_geometry() {
         "Medium".into(),
         None,
         FaceWidth::Given(Length::Shrink),
-        Some(Toggle),
+        false,
     );
-    let node = Widget::layout(
+    let node = Widget::<Toggle, _, _>::layout(
         &mut face,
         &mut Tree::empty(),
         &renderer,
@@ -1031,9 +1022,9 @@ fn the_trigger_is_a_control_high_at_every_interface_size() {
             "Medium".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
-        let node = Widget::layout(
+        let node = Widget::<Toggle, _, _>::layout(
             &mut face,
             &mut Tree::empty(),
             &renderer,
@@ -1055,7 +1046,7 @@ fn a_face_kept_across_a_change_keeps_no_measurement() {
         "Medium".into(),
         None,
         FaceWidth::Given(Length::Shrink),
-        Some(Toggle),
+        false,
     );
     let before = face.label_width();
     drop(made);
@@ -1112,7 +1103,7 @@ fn the_face_draws_its_value_in_the_interface_style() {
             "Medium".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
         let room = Size::new(face.label_width(), TEXT.line());
         let drawn = face.drawn(room);
@@ -1132,7 +1123,7 @@ fn the_face_draws_its_value_in_the_interface_style() {
             "Medium".into(),
             Some(icon("view-list-symbolic")),
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
         assert_ne!(with_icon.drawn(room).ellipsize, Ellipsize::default());
     }
@@ -1438,10 +1429,10 @@ fn the_widest_option_fits_a_list_that_scrolls() {
 #[ignore = "a measurement: prints times, asserts nothing"]
 fn the_cost_of_asking_for_the_caret_at_each_draw() {
     use cosmic::iced::advanced::renderer::Headless as _;
-    let _ = Face::<Toggle>::caret();
+    let _ = Face::caret();
     let start = Instant::now();
     for _ in 0..10_000 {
-        std::hint::black_box(Face::<Toggle>::caret());
+        std::hint::black_box(Face::caret());
     }
     let lookup = start.elapsed() / 10_000;
     let mut renderer = renderer();
@@ -1449,12 +1440,13 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
     let mut cache = user_interface::Cache::default();
     let start = Instant::now();
     for _ in 0..1_000 {
-        let face: Element<'_, Toggle> = Element::new(Face::new(
+        let face = Face::new(
             "After five minutes".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
-        ));
+            false,
+        );
+        let face = trigger(face, widget::Id::unique(), Some(Toggle));
         let mut ui = UserInterface::build(face, Size::new(300.0, 60.0), cache, &mut renderer);
         ui.draw(
             &mut renderer,
@@ -1477,7 +1469,7 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
     println!(
         "caret lookup after the first: {lookup:?}; a face built, drawn and rendered: {draw:?}"
     );
-    println!("the caret found: {}", Face::<Toggle>::caret().is_some());
+    println!("the caret found: {}", Face::caret().is_some());
 }
 
 // Assistive technology is told a box that opens a list and the value it shows,
@@ -1486,12 +1478,15 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
 #[cfg(feature = "a11y")]
 #[test]
 fn assistive_technology_is_told_the_value_and_can_open_the_list() {
+    use cosmic::iced::advanced::Shell;
     use iced_accessibility::accesskit::{Action, ActionRequest, HasPopup, NodeId, Role, TreeId};
     let node = layout::Node::new(Size::new(120.0, control_height()));
     for opens in [true, false] {
         let width = FaceWidth::Given(Length::Fill);
-        let mut face = Face::new("Lined".to_owned(), None, width, opens.then_some(1_u8));
-        let mut tree = Tree::empty();
+        let face = Face::new("Lined".to_owned(), None, width, !opens);
+        let own = widget::Id::unique();
+        let mut face = trigger(face, own.clone(), opens.then_some(1_u8));
+        let mut tree = Tree::new(&face as &dyn Widget<u8, Theme, Renderer>);
         let (at, unseen) = (Layout::new(&node), mouse::Cursor::Unavailable);
         let told = face.a11y_nodes(at, &tree, unseen);
         let said = told.root()[0].node();
@@ -1500,7 +1495,7 @@ fn assistive_technology_is_told_the_value_and_can_open_the_list() {
         assert_eq!(said.has_popup(), Some(HasPopup::Listbox));
         assert_eq!(said.is_disabled(), !opens);
         assert_eq!(said.supports_action(Action::Click), opens);
-        for (id, is_its_own) in [(face.id.clone(), true), (widget::Id::unique(), false)] {
+        for (id, is_its_own) in [(own, true), (widget::Id::unique(), false)] {
             let request = ActionRequest {
                 action: Action::Click,
                 target_tree: TreeId::ROOT,
