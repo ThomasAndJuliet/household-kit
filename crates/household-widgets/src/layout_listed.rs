@@ -367,7 +367,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 .list
                 .second
                 .as_ref()
-                .is_some_and(|second| !ids.contains(second))
+                .is_some_and(|second| !ids.iter().skip(1).any(|id| id == second))
             {
                 found.push((shown.scroller.clone(), Mistake::SecondColumnAtNoGroup));
             }

@@ -177,7 +177,10 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
 
     /// With the sections from the one of this id on in the second column, where
     /// there is room for two. A page that is not told has one column in every
-    /// room.
+    /// room. An id that is no section of the page's (one with no item is none),
+    /// or is the first's, leaves one column, narrow beside the navigation. That
+    /// is a mistake, which [`View::problems`] reports
+    /// ([`Mistake::SecondColumnAtNoGroup`](crate::view::Mistake::SecondColumnAtNoGroup)).
     pub fn second_column_from(mut self, id: impl Into<Name>) -> Self {
         self.second_column = Some(id.into());
         self

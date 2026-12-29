@@ -1798,10 +1798,10 @@ pub enum Mistake {
     /// made round the list's columns
     /// ([`List::in_a_page`](super::List::in_a_page)) leaves them out.
     ListNotInItsPage,
-    /// The scroller shows a list whose second column was to begin at a group
-    /// that the list was not given
+    /// The scroller shows a list whose second column was to begin at the list's
+    /// first group, or at a group that it was not given
     /// ([`List::in_two_columns`](super::List::in_two_columns)), so there is one
-    /// column. A group that is given and hidden is no mistake.
+    /// column. A later group that is given and hidden is no mistake.
     SecondColumnAtNoGroup,
 }
 
@@ -1996,7 +1996,7 @@ impl std::fmt::Display for Problem {
             ),
             Mistake::SecondColumnAtNoGroup => write!(
                 formatter,
-                "{} shows a list whose second column begins at a group it does not have",
+                "{} shows a list whose second column begins at no group after its first",
                 the("scroller")
             ),
         }

@@ -279,7 +279,7 @@ impl<'a, Message: 'a> List<'a, Message> {
     /// The list in two columns beside one another, in a scroller. The second
     /// begins at the group `second`: the order is the same as in one column,
     /// down the first and then down the second. A list that was given no such
-    /// group has one column, which is a mistake
+    /// group, or has it first, has one column, which is a mistake
     /// ([`Mistake::SecondColumnAtNoGroup`](super::Mistake::SecondColumnAtNoGroup)).
     pub fn in_two_columns(
         &self,

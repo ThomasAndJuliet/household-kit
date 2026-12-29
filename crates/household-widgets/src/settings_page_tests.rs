@@ -572,6 +572,24 @@ fn a_section_with_no_items_is_not_on_the_page() {
     assert_eq!(window.items(), [] as [&str; 0]);
 }
 
+// A second column that begins at the first section, or at none, is no second
+// column, and is reported.
+#[test]
+fn a_second_column_at_no_later_section_is_a_mistake() {
+    for second in ["s1", "zebra"] {
+        let app = App::shaped(Shape {
+            second,
+            ..Shape::default()
+        });
+        let window = Window::new(app, ROOMS[0]);
+        let problems = window.app.view().problems(&window.renderer, ROOMS[0]);
+        let is_it = |problem: &crate::view::Problem| {
+            matches!(problem.mistake, crate::view::Mistake::SecondColumnAtNoGroup)
+        };
+        assert!(problems.iter().any(is_it), "{second}: {problems:?}");
+    }
+}
+
 // A row is found by its title, its description and its section's heading, and
 // by two words that are in two of them. An item that is no row is found by the
 // words it was given and the heading. In every stage.

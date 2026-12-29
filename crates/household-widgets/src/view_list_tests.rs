@@ -970,7 +970,7 @@ fn the_mistakes_of_a_list_are_reported() {
     });
     let ids = one(list(&state, Message::Trees).groups(woods));
     assert_eq!(ids, at("trees"), "a group's id");
-    // A second column begins at a group that the list has, shown or hidden.
+    // A second column begins at a later group that the list has, shown or hidden.
     let second = |id: &'static str| {
         let hill = Group::new(Kind::SettingsSection, "hill").items(
             ["pine"],
@@ -984,8 +984,10 @@ fn the_mistakes_of_a_list_are_reported() {
         found(stages([] as [Part<'_, Message>; 0], trees))
     };
     assert_eq!(second("shore"), []);
-    let at_none = ("trees".to_owned(), Mistake::SecondColumnAtNoGroup);
-    assert_eq!(second("harbour"), [at_none]);
+    let at_none = [("trees".to_owned(), Mistake::SecondColumnAtNoGroup)];
+    for id in ["harbour", "hill"] {
+        assert_eq!(second(id), at_none, "{id}");
+    }
     // A page round a list has the list in it.
     let page = |leaves_out: bool| {
         let trees = trees(&state, &[("pine", 40.0)]);
