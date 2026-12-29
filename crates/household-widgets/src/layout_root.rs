@@ -53,7 +53,9 @@
 //! (`kept::KeepsState`) and of its menus, which the whole window knows, begins
 //! with which view it is. So one view shown twice in a window has two sets
 //! of menus, as it keeps two sets of reading positions and of items' state.
-//! What is said below of a view's scrollers is as true of its items.
+//! What is said below of a view's scrollers is as true of its items. An item
+//! of a list is the exception: its key begins with which list it is
+//! (`Kept::under`), and a list is shown once in a window.
 //!
 //! With no word from the application, a view is known by its place in the
 //! window's tree of widgets. This widget's state in that tree is a number
