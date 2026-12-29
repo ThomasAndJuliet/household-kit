@@ -416,6 +416,43 @@ fn a_menu_stands_at_its_control_in_a_scrolled_list() {
     assert!((card.y - seen.center_y()).abs() <= 8.0, "{card:?}");
 }
 
+/// A menu stays at the control that asked for it while that is there, also
+/// where another part answers the control by now: it does not go to another
+/// control of its part, nor does the focus.
+#[test]
+fn a_menu_stays_at_its_control_when_another_menu_is_the_controls_by_now() {
+    let sheet = |filled: bool| {
+        let own = if filled {
+            menu_of("Dunes")
+        } else {
+            Menu::new()
+        };
+        let sort = MenuButton::more("Sort").opens(own).named("sort");
+        let more = MenuButton::more("More").named("more");
+        let parts = [sort, block(200.0, 10.0).into(), more];
+        let sheet = row(Kind::ListRow, parts)
+            .named("sheet")
+            .menu(menu_of("Kelp"));
+        stages([] as [Part<'_, Message>; 0], sheet)
+    };
+    let boxes = sheet(true).shown(&renderer(), ROOM).boxes();
+    let (sort, more) = (named(&boxes, "sheet/sort"), named(&boxes, "sheet/more"));
+    let (empty, filled) = (|| sheet(false).into(), || sheet(true).into());
+    let mut window = window(&empty, ROOM);
+    window.press(&empty, sort.center(), LEFT);
+    assert!(is_open(&window, "sheet", "menu"));
+    let card = window.menu_card().expect("the menu is shown");
+    assert!(starts_at(card, sort), "{card:?} under {sort:?}");
+    for _ in 0..2 {
+        window.frame(&filled, Instant::now());
+        assert!(is_open(&window, "sheet", "menu"));
+        assert_eq!(window.menu_card(), Some(card));
+    }
+    window.key(&filled, Named::Escape);
+    assert_eq!(window.open_menu(), None);
+    assert_ne!(window.focused(&filled), Some(more));
+}
+
 /// What the check says of a view that is `part` alone, in words
 fn said(part: Part<'static, Message>) -> Vec<String> {
     let view = stages([] as [Part<'_, Message>; 0], part);

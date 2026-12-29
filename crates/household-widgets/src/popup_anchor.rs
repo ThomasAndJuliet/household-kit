@@ -758,22 +758,23 @@ impl Anchors {
         let key = SourceKey::of(id);
         registry.find(|layer| layer.controls.get(&key)).cloned()
     }
-    /// The control `id` that asked for the menu of `source`, as it is now. A
-    /// view of another form (a narrower stage) has made the control's widget
-    /// anew: it is then the one control that `source` answers, if there is
-    /// one alone.
+    /// The control `id` that asked for the menu of `source`, as it is now, or
+    /// None where another source answers it by now. Where it is no longer
+    /// there, a view of another form (a narrower stage) has made the control's
+    /// widget anew: it is then the one control that `source` answers, if there
+    /// is one alone.
     pub(crate) fn control_of(&self, source: &Id, id: &Id) -> Option<Control> {
         let source = SourceKey::of(source);
         let answers = |control: &Control| SourceKey::of(&control.source) == source;
-        self.control(id).filter(answers).or_else(|| {
-            let registry = self.0.borrow();
-            // The source is in one layer, and so is what it answers
-            let answered = |layer: &Layer| {
-                let mut all = layer.controls.values().filter(|it| answers(it));
-                let only = all.next()?;
-                all.next().is_none().then(|| only.clone())
-            };
-            registry.find(answered)
+        if let Some(asked) = self.control(id) {
+            return Some(asked).filter(answers);
+        }
+        let registry = self.0.borrow();
+        // The source is in one layer, and so is what it answers
+        registry.find(|layer| {
+            let mut all = layer.controls.values().filter(|it| answers(it));
+            let only = all.next()?;
+            all.next().is_none().then(|| only.clone())
         })
     }
     /// The cards that are shown, now that the window has been traversed, and
