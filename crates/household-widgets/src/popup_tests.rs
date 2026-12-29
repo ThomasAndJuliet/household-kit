@@ -283,8 +283,8 @@ fn submenu_anchors_follow_committed_parent_and_escape_closes_one_level() {
     );
     assert!(captured);
     assert_eq!(messages, vec![Message::Close(1)]);
-    let parent = host.panels[0].selection().as_ref().unwrap().bounds;
-    let submenu = host.panels[1].selection().as_ref().unwrap().bounds;
+    let parent = host.open.panels()[0].selection().as_ref().unwrap().bounds;
+    let submenu = host.open.panels()[1].selection().as_ref().unwrap().bounds;
     assert_eq!(
         submenu.x + submenu.width,
         parent.x,
@@ -326,7 +326,7 @@ fn outside_press_dismisses_and_no_fit_is_reported_without_implicit_clipping() {
         mouse::Cursor::Unavailable,
     );
     assert_eq!(messages, vec![Message::NoFit(0)]);
-    assert!(host.panels[0].selection().is_err());
+    assert!(host.open.panels()[0].selection().is_err());
 }
 
 #[test]

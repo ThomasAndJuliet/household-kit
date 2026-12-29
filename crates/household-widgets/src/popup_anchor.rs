@@ -526,7 +526,7 @@ impl Anchors {
         }
     }
     /// Run after the accepted native traversal, never during a trial query.
-    pub(crate) fn prune_information(&self) {
+    fn prune_information(&self) {
         let mut registry = self.0.borrow_mut();
         let invalid = registry.hovered.as_ref().is_some_and(|id| {
             let key = SourceKey::of(id);
@@ -781,8 +781,11 @@ impl Anchors {
             registry.find(answered)
         })
     }
+    /// The cards that are shown, now that the window has been traversed, and
+    /// with that the information that can still be
     pub(crate) fn set_surfaces(&self, surfaces: Vec<Rectangle>) {
         self.0.borrow_mut().surfaces = surfaces;
+        self.prune_information();
     }
     pub(crate) fn focused_trigger(&self, id: &Id) -> bool {
         let registry = self.0.borrow();

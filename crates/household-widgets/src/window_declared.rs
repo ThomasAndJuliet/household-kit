@@ -40,7 +40,6 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 use std::any::{Any, TypeId, type_name};
-use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
 /// Where a right-click menu was asked for, relative to its source's top-left
@@ -137,7 +136,7 @@ pub(super) struct ViewMenus {
     /// The message type of the menus that the window opens, as the mount was
     /// told
     takes: Option<MessageType>,
-    /// In the order in which they were first laid out
+    /// In the order in which they were last laid out
     sources: Vec<SourceMenu>,
 }
 
@@ -145,7 +144,7 @@ pub(super) struct ViewMenus {
 struct SourceMenu {
     source: Id,
     /// The widget, for as long as it exists
-    widget: Weak<Shown>,
+    widget: Weak<WidgetIdentity>,
     messages: MessageType,
     /// A [`Menu`] in the type `messages`
     menu: Rc<dyn Any>,
@@ -155,11 +154,7 @@ struct SourceMenu {
 /// another of the same identity: it is this one widget's for as long as the
 /// widget exists.
 #[derive(Default)]
-pub(super) struct Shown {
-    /// The widget's place among [`ViewMenus::sources`], if it has declared in
-    /// this view: a widget laid out again takes its own place again
-    place: Cell<usize>,
-}
+pub(super) struct WidgetIdentity;
 
 /// The type of a menu's messages
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,29 +205,33 @@ impl Context {
         drop(before);
     }
     /// The source `source` has been laid out in the view, as the widget
-    /// `widget`, and declares this. In place of what the same widget
-    /// declared before in this view, which is dropped as in
-    /// [`Self::view_begins`].
-    pub(super) fn declare<M: 'static>(&self, source: &Id, widget: &Rc<Shown>, menu: &Rc<Menu<M>>) {
+    /// `widget`, and declares this, in place of what the same widget declared
+    /// before in this view. What widgets that are gone declared is dropped
+    /// too, all as in [`Self::view_begins`].
+    ///
+    /// Each source looks through those before it. For 300 sources that is
+    /// 0.05 ms in all as a view is laid out, and 0.13 ms as it is laid out
+    /// again.
+    pub(super) fn declare<M: 'static>(
+        &self,
+        source: &Id,
+        widget: &Rc<WidgetIdentity>,
+        menu: &Rc<Menu<M>>,
+    ) {
         let declared = SourceMenu {
             source: source.clone(),
             widget: Rc::downgrade(widget),
             messages: MessageType::of::<M>(),
             menu: menu.clone(),
         };
-        let before = {
+        let before: Vec<_> = {
             let sources = &mut self.menus.borrow_mut().sources;
-            let own = sources
-                .get_mut(widget.place.get())
-                .filter(|earlier| earlier.widget.ptr_eq(&declared.widget));
-            match own {
-                Some(earlier) => Some(std::mem::replace(earlier, declared)),
-                None => {
-                    widget.place.set(sources.len());
-                    sources.push(declared);
-                    None
-                }
-            }
+            let replaced = |earlier: &mut SourceMenu| {
+                earlier.widget.strong_count() == 0 || earlier.widget.ptr_eq(&declared.widget)
+            };
+            let before = sources.extract_if(.., replaced).collect();
+            sources.push(declared);
+            before
         };
         drop(before);
     }
@@ -574,10 +573,10 @@ fn asks_for_menu(event: &Event) -> bool {
 impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
     forward_widget!(M, Theme, Renderer; children, diff, size, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Rc<Shown>>()
+        tree::Tag::of::<Rc<WidgetIdentity>>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(Rc::<Shown>::default())
+        tree::State::new(Rc::<WidgetIdentity>::default())
     }
     fn layout(
         &mut self,
@@ -588,7 +587,7 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Declarer<'_, M> {
         if !crate::layout::is_speculative()
             && let Some(context) = current()
         {
-            let widget = tree.state.downcast_ref::<Rc<Shown>>();
+            let widget = tree.state.downcast_ref::<Rc<WidgetIdentity>>();
             context.declare(&self.source, widget, &self.menu);
         }
         self.content

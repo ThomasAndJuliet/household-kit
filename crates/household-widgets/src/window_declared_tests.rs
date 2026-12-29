@@ -1749,7 +1749,7 @@ fn a_declaration_that_is_replaced_is_dropped_with_nothing_borrowed() {
 fn an_identity_is_shared_by_two_widgets_that_both_exist() {
     let context = Context::default();
     let source = Id::new("row");
-    let declare = |widget: &Rc<declared::Shown>| {
+    let declare = |widget: &Rc<declared::WidgetIdentity>| {
         context.declare(&source, widget, &Rc::new(Menu::<Message>::new()));
     };
     context.view_begins::<Message>();
@@ -1769,6 +1769,40 @@ fn an_identity_is_shared_by_two_widgets_that_both_exist() {
     context.view_begins::<Message>();
     declare(&second);
     assert_eq!(context.menu_mistakes(), [], "in the next view");
+}
+
+/// The menu of an identity is the one laid out last, also where an earlier
+/// widget is laid out again; and what a widget that is gone declared is
+/// dropped with the next declaration
+#[test]
+fn the_menu_laid_out_last_is_the_one_that_opens() {
+    let context = Context::default();
+    let source = Id::new("row");
+    let declare = |widget: &Rc<declared::WidgetIdentity>, rows: usize| {
+        let menu = (0..rows).fold(Menu::new(), |menu, row| {
+            menu.item(MenuItem::new(
+                format!("{row}"),
+                Message::Chose(String::new()),
+            ))
+        });
+        let menu = Rc::new(menu);
+        context.declare(&source, widget, &menu);
+        Rc::downgrade(&menu)
+    };
+    let opens = || {
+        let menu = context.open_menu::<Message>(&source);
+        menu.map(|menu| menu.rows().len())
+    };
+    context.view_begins::<Message>();
+    let (first, second) = (Rc::default(), Rc::default());
+    declare(&first, 1);
+    let of_second = declare(&second, 2);
+    assert_eq!(opens(), Some(2));
+    declare(&first, 3);
+    assert_eq!(opens(), Some(3));
+    drop(second);
+    declare(&first, 3);
+    assert!(of_second.upgrade().is_none(), "it is gone, and its menu");
 }
 
 /// A menu bar's root, an app's value: that it is copied, and that it is
