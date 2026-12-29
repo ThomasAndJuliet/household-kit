@@ -50,19 +50,25 @@
 //! application's items for the setting, and "Reset to default"
 //! ([`SettingRow::changed`], [`SettingRow::menu`]).
 //!
+//! **A setting that several applications share.** The household's applications
+//! may keep one value of a setting between them. A row of such a setting has
+//! a chain after its control, which says whether the setting follows that
+//! value or is this application's own, and makes it the other
+//! ([`SettingRow::shared`]).
+//!
 //! **What a search and a link show.** The words of a search are marked in a
 //! row's label and a section's heading ([`SettingRow::marking`],
 //! [`SettingsSection::marking`]), and the item a link went to is highlighted
 //! by its card ([`SettingsSection::highlighted`]). Neither moves anything.
 //!
 //! On a page both are the page's to say, for every section.
-//!
-//! **Not here yet.** The link to the household's shared value.
 
+use crate::menu::FindIcon;
 use crate::spacing::Kind;
 use crate::view::{
-    Extent, Group, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name, Part, SearchWords, Text,
-    TextStyle, Value, column, frame, line, measures, own_root, row, sideways,
+    ActionButton, Extent, Group, IconToggle, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name,
+    Part, SearchWords, Text, TextStyle, Value, column, frame, line, measures, own_root, row,
+    sideways,
 };
 use cosmic::widget::icon;
 use cosmic::{Element, widget};
@@ -92,6 +98,29 @@ pub struct ResetWords {
     pub at_default: String,
     /// The tip of the dot: "Changed from its default"
     pub changed: String,
+}
+
+/// What a row says and shows of a setting that several applications share, in
+/// the application's language ([`SettingRow::shared`]).
+#[derive(Clone, Debug)]
+pub struct SharedWords {
+    /// What makes the setting follow the shared value again: "Use shared". The
+    /// row's button and the menu's item
+    pub use_shared: String,
+    /// What makes the setting this application's own: "Set for this app only".
+    /// The menu's item, and the name of the chain, which is on while that is so
+    pub set_own: String,
+    /// The chain's tip while the setting follows the shared value: "Shared by
+    /// every app. Click to set it for this app only"
+    pub follows: String,
+    /// The chain's tip while the setting is this application's own: "Set for
+    /// this app only. Click to share it again"
+    pub is_own: String,
+    /// Finds the application's own drawings of a chain, `link-symbolic`, and of
+    /// a broken one, `link-broken-symbolic`: COSMIC's icon theme has neither.
+    /// It is the function an application gives its window for the marks of its
+    /// menus ([`WindowUi::new`](crate::window::WindowUi::new))
+    pub find_icon: FindIcon,
 }
 
 /// Where a setting's row is: what holds it. The specification draws the
@@ -174,9 +203,19 @@ impl Place {
 /// ([`SettingsSection::rows`]), in the card's row kind and under the
 /// setting's name.
 ///
-/// **It has one menu**, where it was told [`menu`](Self::menu) or
-/// [`changed`](Self::changed): the application's items, and after them, as a
-/// group of their own, the row's. A row that was told neither has none.
+/// **The row of a shared setting** ([`shared`](Self::shared)) has a line of
+/// three parts where another has its control: the control, the chain, and the
+/// button "Use shared", `GroupSeparate` apart. Beside the label (stages 1 and 2)
+/// the button is before the control, so that the controls of a card stand under
+/// one another; under the label it is after the chain, so that the control
+/// begins where the label does. In stage 4 the line scrolls as one. While the
+/// setting follows the shared value the button is unseen and keeps its room, so
+/// a turn of the chain moves nothing: not a line of the label, not the stage.
+///
+/// **It has one menu**, where it was told [`menu`](Self::menu),
+/// [`changed`](Self::changed) or [`shared`](Self::shared): the application's
+/// items, and after them, as a group of their own, the row's. A row that was
+/// told none of them has none.
 ///
 /// ```
 /// use household_widgets::settings::{ResetWords, SettingRow};
@@ -207,7 +246,22 @@ pub struct SettingRow<'a, Message> {
     /// told [`menu`](Self::menu).
     menu: Option<Menu<Message>>,
     reset: Option<Reset<Message>>,
+    shared: Option<Shared<'a, Message>>,
+    /// The chain of another row of its card, whose room this row, which has
+    /// none, keeps beside its control ([`SettingsSection`]).
+    keeps_room_for: Option<Part<'a, Message>>,
     words: SearchWords,
+}
+
+/// What a row knows of a setting that may follow a shared value: whether it
+/// does, and the three things that make it the other
+struct Shared<'a, Message> {
+    follows: bool,
+    /// The button, unseen while the setting follows
+    use_shared: Part<'a, Message>,
+    /// The chain, with no name: a row that has none keeps the room of it
+    chain: Part<'a, Message>,
+    item: MenuItem<Message>,
 }
 
 /// What a row knows of a setting that can be reset
@@ -240,6 +294,8 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             preview: None,
             menu: None,
             reset: None,
+            shared: None,
+            keeps_room_for: None,
             words: SearchWords::default(),
         }
     }
@@ -283,6 +339,75 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             changed,
             message: reset,
             words: words.clone(),
+        });
+        self
+    }
+
+    /// Of a setting that has a value the household's applications share:
+    /// `follows` says that it takes that value now, and not one of this
+    /// application's own.
+    ///
+    /// `message` says **where to**, and never "the other": while the setting
+    /// follows, that it is set for this application only, and while it does
+    /// not, that it follows again. So a second click, made before the first has
+    /// come back in a view, is the same act once more. The chain, "Use shared"
+    /// and the item in the row's menu all send it.
+    ///
+    /// A setting with a shared value is told this word always, whichever it
+    /// takes, so that a change moves nothing (the type's documentation); and no
+    /// row is told it while the application does not read the shared values.
+    ///
+    /// **What [`changed`](Self::changed) means then.** The value is not the
+    /// default, wherever it comes from. Reset writes where a change of the
+    /// control does, which is for every application while the setting follows;
+    /// so the words of its item say that then.
+    ///
+    /// ```
+    /// use household_widgets::settings::{SettingRow, SharedWords};
+    /// use household_widgets::view::Part;
+    ///
+    /// #[derive(Clone)]
+    /// enum Message {
+    ///     /// The theme takes the shared value, or keeps its present one for
+    ///     /// this application only.
+    ///     ThemeFollows(bool),
+    /// }
+    ///
+    /// fn theme<'a>(
+    ///     control: Part<'a, Message>,
+    ///     follows: bool,
+    ///     words: &SharedWords,
+    /// ) -> SettingRow<'a, Message> {
+    ///     SettingRow::new("Theme", control).shared(follows, Message::ThemeFollows(!follows), words)
+    /// }
+    /// ```
+    pub fn shared(mut self, follows: bool, message: Message, words: &SharedWords) -> Self
+    where
+        Message: Clone,
+    {
+        let link = || (words.find_icon)("link-symbolic");
+        let broken = || (words.find_icon)("link-broken-symbolic");
+        let (icon, tip) = if follows {
+            (link(), &words.follows)
+        } else {
+            (broken(), &words.is_own)
+        };
+        let chain = IconToggle::new(icon, words.set_own.as_str(), !follows, message.clone());
+        let use_shared = ActionButton::tertiary(words.use_shared.as_str(), message.clone());
+        // An item's icon is what choosing it does.
+        let (does, icon) = if follows {
+            (&words.set_own, broken())
+        } else {
+            (&words.use_shared, link())
+        };
+        self.shared = Some(Shared {
+            follows,
+            use_shared: use_shared.unseen(follows),
+            chain: chain.tooltip(tip.as_str()).into(),
+            item: MenuItem {
+                icon: Some(icon),
+                ..MenuItem::new(does.as_str(), message)
+            },
         });
         self
     }
@@ -338,16 +463,15 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// The row as a part, in `place`, where its holder is: its stages,
     /// each a container of the place's row kind ([`Place::kind`]).
     ///
-    /// **The names are one rule.** The row's parts are `label`, `preview`
-    /// and `control`, each directly under the row in every stage, so a
-    /// link, a specification and a test find each at one path whatever
-    /// the room. A line of the row that holds one part has that part's
-    /// name: in the last stage `control` and `preview` are the strips the
-    /// two scroll in, each of which has its part's place in the row. A
-    /// line that holds several parts is `strip`; no row has one yet. The
-    /// line of the label and the control over a preview is no part of its
-    /// own: it has no name, and the two are named as they are in every
-    /// other stage.
+    /// **The names are one rule.** The row's parts are `label`, `preview`,
+    /// `control`, `chain` and `use-shared`, each directly under the row in
+    /// every stage, so a link, a specification and a test find each at one
+    /// path whatever the room. A line of the row that holds one part has that
+    /// part's name: in the last stage `control` and `preview` are the strips
+    /// the two scroll in, each of which has its part's place in the row. A
+    /// line that holds several parts is no part of its own and has no name,
+    /// also where it scrolls: the parts are named as they are in every other
+    /// stage.
     ///
     /// **The stages are said here once**, as one list in which the
     /// preview is put where there is one: the type's documentation numbers
@@ -367,8 +491,20 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             self.reset.as_ref(),
             kind,
         );
+        let (item, shared) = match self.shared {
+            Some(shared) => {
+                let button = shared.use_shared.named("use-shared");
+                (
+                    Some(shared.item),
+                    Some((button, shared.chain.named("chain"))),
+                )
+            }
+            None => (None, None),
+        };
         // The application's items, then the row's own as a group after them
-        let own = self.reset.map(|reset| Menu::new().item(reset.item()));
+        let own = (self.reset.map(Reset::item).into_iter().chain(item)).fold(None, |own, item| {
+            Some(own.unwrap_or_else(Menu::new).item(item))
+        });
         let menu = match (self.menu, own) {
             (Some(items), Some(own)) if !items.is_empty() => Some(items.append(own)),
             (_, Some(own)) => Some(own),
@@ -378,24 +514,45 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         // that wraps would else be widened and squeezed with the label.
         let (control, preview) = (self.control, self.preview.map(IntoPart::fixed));
         let whole = || control.clone().named("control");
+        // What stands beside the label, and what stands under it: the control,
+        // and with it the chain and its button (the type's documentation).
+        let beside_it = || match (&shared, &self.keeps_room_for) {
+            (Some((button, chain)), _) => row(
+                Kind::GroupSeparate,
+                [button.clone(), whole(), chain.clone()],
+            ),
+            (None, Some(chain)) => row(Kind::GroupSeparate, [whole(), chain.clone().unseen(true)]),
+            (None, None) => whole(),
+        };
+        let under_it = || match &shared {
+            Some((button, chain)) => row(
+                Kind::GroupSeparate,
+                [whole(), chain.clone(), button.clone()],
+            ),
+            None => whole(),
+        };
         let sample = || preview.clone().map(|preview| preview.named("preview"));
         // What a stage holds, in order, without what the row has not.
         let of = |parts: [Option<Part<'a, Message>>; 3]| parts.into_iter().flatten();
-        // 1. Beside one another, the control last.
-        let beside = row(kind, of([Some(label.clone()), sample(), Some(whole())]));
+        // 1. Beside one another, the control and its line last.
+        let beside = row(kind, of([Some(label.clone()), sample(), Some(beside_it())]));
         // 2. The preview under the row. The label and the control are a
         // line of the kind, its gap apart; the column has the inset.
         let under =
-            sample().map(|sample| column(kind, [line(kind, [label.clone(), whole()]), sample]));
+            sample().map(|sample| column(kind, [line(kind, [label.clone(), beside_it()]), sample]));
         // 3. One under another.
-        let stacked = column(kind, of([Some(label.clone()), Some(whole()), sample()]));
+        let stacked = column(kind, of([Some(label.clone()), Some(under_it()), sample()]));
         // 4. And each line that may be wider than the row in a strip that
-        // scrolls sideways, under its part's name.
+        // scrolls sideways, under its part's name where it holds one.
+        let strip = match &shared {
+            Some(_) => sideways(under_it()).into_part(),
+            None => sideways(control.clone()).named("control"),
+        };
         let last = column(
             kind,
             of([
                 Some(label),
-                Some(sideways(control).named("control")),
+                Some(strip),
                 preview.map(|preview| sideways(preview).named("preview")),
             ]),
         );
@@ -451,6 +608,12 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
 /// box, the place a link scrolls to or a mark at its edge, is the same for
 /// every item.
 ///
+/// **The controls of its card stand in one line at the right**, where they are
+/// beside their labels. A row of a shared setting has its chain after its
+/// control ([`SettingRow::shared`]); so where any row of the section has one,
+/// every other row keeps the room of a chain there. A row that a page's filter
+/// hides counts too, so a search moves no control.
+///
 /// **An item keeps its state by its id**, whatever it holds: when the
 /// items before it come and go, it is given back what was in it (the
 /// module's documentation, "Names").
@@ -483,10 +646,22 @@ enum Holds<'a, Message> {
 }
 
 impl<'a, Message: 'static> Holds<'a, Message> {
-    /// The item's part, in the card's row kind.
-    fn into_part(self) -> Part<'a, Message> {
+    /// The chain of the setting's row, where it has one.
+    fn chain(&self) -> Option<&Part<'a, Message>> {
         match self {
-            Self::Row(row) => row.in_place(Place::Card),
+            Self::Row(row) => row.shared.as_ref().map(|shared| &shared.chain),
+            Self::Other { .. } => None,
+        }
+    }
+
+    /// The item's part, in the card's row kind. A row with no chain keeps the
+    /// room of `chain`.
+    fn into_part(self, chain: Option<&Part<'a, Message>>) -> Part<'a, Message> {
+        match self {
+            Self::Row(mut row) => {
+                row.keeps_room_for = chain.cloned();
+                row.in_place(Place::Card)
+            }
             Self::Other { part, .. } => frame(Kind::SettingRow, *part),
         }
     }
@@ -569,6 +744,8 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
 impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Message> {
     fn from(section: SettingsSection<'a, Message>) -> Self {
         let heading = Text::new(TextStyle::SectionHeading, section.heading);
+        let chain = section.items.iter().find_map(|item| item.holds.chain());
+        let chain = chain.cloned();
         Group::new(Kind::SettingsSection, section.id)
             .heading(heading.marking(&section.words))
             .framed(Kind::SettingsCard, "card")
@@ -576,7 +753,7 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Group<'a, Mess
             .items(
                 section.items,
                 |item| item.id.clone(),
-                |item| (!item.is_hidden).then(|| item.holds.into_part()),
+                |item| (!item.is_hidden).then(|| item.holds.into_part(chain.as_ref())),
             )
     }
 }
@@ -588,6 +765,9 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Messa
     }
 }
 
+#[cfg(test)]
+#[path = "settings_shared_tests.rs"]
+pub(crate) mod shared_tests;
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 pub(crate) mod tests;

@@ -9,8 +9,12 @@
 //! words it was given ([`SettingsSection::part`]), and is hidden while only
 //! changed settings are shown, as it is no setting that could be changed.
 //!
-//! **A setting is shown as changed** if it is changed now, or was when only
-//! changed settings were asked for: one that is put back meanwhile stays.
+//! **A setting is changed** if it is not at its default, or if it has a value
+//! that the household's applications share and does not take it: that is a thing
+//! somebody did in this application, whatever the value is.
+//!
+//! **It is shown as changed** if it is so now, or was when only changed settings
+//! were asked for: one that is put back meanwhile stays.
 //!
 //! **What is marked is what was found**: the words that find an item are the
 //! ones marked in the heading and in the rows.
@@ -24,8 +28,8 @@ use std::sync::Arc;
 pub(super) struct Filter {
     /// The words an item is found by, which are marked where they stand.
     pub(super) words: SearchWords,
-    /// While only settings that are not at their default are shown, those that
-    /// were not when that was asked for.
+    /// While only changed settings are shown, those that were changed when that
+    /// was asked for.
     pub(super) changed_only: Option<Arc<[Name]>>,
 }
 
@@ -48,10 +52,14 @@ impl Filter {
 }
 
 impl<Message> Item<'_, Message> {
-    /// Whether it is a setting that is not at its default now.
+    /// Whether it is a setting that is changed now (the module's
+    /// documentation).
     fn is_changed(&self) -> bool {
         match &self.holds {
-            Holds::Row(row) => row.reset.as_ref().is_some_and(|reset| reset.changed),
+            Holds::Row(row) => {
+                row.reset.as_ref().is_some_and(|reset| reset.changed)
+                    || row.shared.as_ref().is_some_and(|shared| !shared.follows)
+            }
             Holds::Other { .. } => false,
         }
     }
@@ -71,7 +79,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
         self.marking(&filter.words)
     }
 
-    /// The ids of its settings that are not at their default now.
+    /// The ids of its settings that are changed now.
     pub(super) fn changed(&self) -> impl Iterator<Item = Name> {
         let changed = self.items.iter().filter(|item| item.is_changed());
         changed.map(|item| item.id.clone())
