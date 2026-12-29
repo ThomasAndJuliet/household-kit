@@ -13,6 +13,10 @@
 //! while that one is open. While something is asked for it is there if it is
 //! found, open or not; and the one a link went to is there.
 //!
+//! **Where one is there, the setting it belongs to is there over it**, found or
+//! not, since "Captions" says nothing without "Size of the text". It is no result
+//! then: nothing in it is marked.
+//!
 //! **A setting is changed** if it is not at its default, or if it has a value
 //! that the household's applications share and does not take it: that is a thing
 //! somebody did in this application, whatever the value is.
@@ -23,7 +27,7 @@
 //! **What is marked is what was found**: the words that find an item are the
 //! ones marked in the heading and in the rows.
 
-use super::{Holds, Item, SettingsSection};
+use super::{Belongs, Holds, Item, SettingsSection};
 use crate::view::{Name, SearchWords};
 use std::sync::Arc;
 
@@ -75,12 +79,24 @@ impl<Message> Item<'_, Message> {
 
 impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// The section as `filter` leaves it: with the items it does not show
-    /// hidden, and its words marked in the heading and the rows. A hidden item
-    /// is in the section still, so the page's list knows where it stands.
+    /// hidden, and its words marked in the heading and the rows it found. A
+    /// hidden item is in the section still, so the page's list knows where it
+    /// stands.
     pub(super) fn filtered(mut self, filter: &Filter) -> Self {
-        for item in &mut self.items {
-            item.is_hidden = !filter.shows(&self.heading, item);
-            if let Holds::Row(row) = &mut item.holds {
+        // From the last, as what belongs to a setting comes after it
+        let mut has_one_shown = false;
+        for item in self.items.iter_mut().rev() {
+            let is_shown = filter.shows(&self.heading, item);
+            item.is_hidden = match item.belongs {
+                Belongs::Setting { .. } => {
+                    has_one_shown |= is_shown;
+                    !is_shown
+                }
+                Belongs::Section => !(std::mem::take(&mut has_one_shown) || is_shown),
+            };
+            if let Holds::Row(row) = &mut item.holds
+                && is_shown
+            {
                 row.words = filter.words.clone();
             }
         }

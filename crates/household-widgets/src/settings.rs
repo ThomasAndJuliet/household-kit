@@ -745,7 +745,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
 /// **Settings that belong to a setting** are items like any other, after it and
 /// one indent in ([`inner`](Self::inner)). They are there while the setting is
 /// open. On a page a search and "Show changed only" find them also while it is
-/// closed, and a link goes to one.
+/// closed, and show the setting they belong to over them.
 ///
 /// **An item keeps its state by its id**, whatever it holds: when the
 /// items before it come and go, it is given back what was in it (the
@@ -884,8 +884,12 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// ([`Disclosure`](crate::view::Disclosure)).
     ///
     /// They are given always, open or not. So on a page a search finds one, and
-    /// so does "Show changed only", also while the others are not shown; and a
-    /// link to one shows that one ([`State::open_at`]).
+    /// so does "Show changed only", also while the others are not shown, with
+    /// the setting they belong to over it; and a link to one shows that one.
+    ///
+    /// **Open is the application's to say**, also for a link: nothing is sent
+    /// for it. An application that goes to an inner setting opens the setting
+    /// it belongs to in the same `update` ([`State::open_at`]).
     ///
     /// ```
     /// use household_widgets::settings::{SettingRow, SettingsSection};

@@ -159,6 +159,32 @@ impl State {
     /// Open the page at the item of this id, for a link: with no filter, the
     /// item at the top of the view and highlighted. It may be asked before the
     /// page was ever shown.
+    ///
+    /// **An item that belongs to a setting**
+    /// ([`SettingsSection::inner`](super::SettingsSection::inner)) is there
+    /// while the application says that its setting is open. So an application
+    /// that follows a link to one opens that setting in the same `update`, and
+    /// the view after it has both. The page sends nothing for this. Where the
+    /// application does not, the page shows the one item alone, under its
+    /// setting, whose control says that it is closed.
+    ///
+    /// ```
+    /// use household_widgets::settings::State;
+    ///
+    /// struct App {
+    ///     settings: State,
+    ///     /// Whether the settings that belong to "Bells" are shown.
+    ///     bells_open: bool,
+    /// }
+    ///
+    /// impl App {
+    ///     /// A link to "Ring in a fog", which belongs to "Bells".
+    ///     fn open_fog(&mut self) {
+    ///         self.bells_open = true;
+    ///         self.settings.open_at("fog");
+    ///     }
+    /// }
+    /// ```
     pub fn open_at(&mut self, id: impl Into<Name>) {
         let id = id.into();
         self.let_go_of_the_filter();

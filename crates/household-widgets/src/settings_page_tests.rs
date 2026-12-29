@@ -1081,7 +1081,7 @@ fn a_search_is_marked_on_the_page() {
 fn what_is_marked_is_what_was_searched_for() {
     let mut state = State::new();
     state.update(Action(Done::Search(edited("dark tides"))));
-    let row = SettingRow::new("Chart", Switch::new(false, Message::Close));
+    let row = SettingRow::new("Chart in the dark", Switch::new(false, Message::Close));
     let section = SettingsSection::new("s1", "Tides").rows([("a1", row)]);
     let section = section.filtered(&state.filter());
     let words = crate::view::SearchWords::typed("dark tides");

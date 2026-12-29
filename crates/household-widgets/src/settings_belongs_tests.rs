@@ -181,7 +181,7 @@ fn inner_settings_are_items_one_indent_in() {
 
 // While it is closed a search finds one of them, "Show changed only" shows the
 // one that is changed, and a link shows the one it went to; and each of these
-// leaves the others out.
+// leaves the others out, and shows the setting that the one belongs to over it.
 #[test]
 fn a_closed_settings_are_found_by_a_search_a_filter_and_a_link() {
     let shown = |filter: Filter| items(sizes(false).filtered(&filter));
@@ -189,12 +189,12 @@ fn a_closed_settings_are_found_by_a_search_a_filter_and_a_link() {
         words: SearchWords::typed("tides"),
         ..Filter::default()
     };
-    assert_eq!(shown(searched), ["notes"].map(Name::from));
+    assert_eq!(shown(searched), ["size", "notes"].map(Name::from));
     let changed = Filter {
         changed_only: Some([].into()),
         ..Filter::default()
     };
-    assert_eq!(shown(changed), ["captions"].map(Name::from));
+    assert_eq!(shown(changed), ["size", "captions"].map(Name::from));
     let linked = Filter {
         linked: Some("notes".into()),
         ..Filter::default()
@@ -205,6 +205,36 @@ fn a_closed_settings_are_found_by_a_search_a_filter_and_a_link() {
     );
     let closed = ["before", "size", "after"].map(Name::from);
     assert_eq!(shown(Filter::default()), closed);
+}
+
+// The setting shown over one that was found is marked only where it was found
+// itself; and it is there for no other setting's sake, nor where nothing is
+// found.
+#[test]
+fn the_setting_over_one_that_was_found_is_not_marked() {
+    let found = |words: &str| -> Vec<(Name, bool)> {
+        let filter = Filter {
+            words: SearchWords::typed(words),
+            ..Filter::default()
+        };
+        let section = sizes(false).filtered(&filter);
+        let shown = section.items.into_iter().filter(|item| !item.is_hidden);
+        shown
+            .map(|item| match item.holds {
+                Holds::Row(row) => (item.id, !row.words.is_empty()),
+                Holds::Other { .. } => (item.id, false),
+            })
+            .collect()
+    };
+    let is = |shown: &[(&'static str, bool)]| -> Vec<(Name, bool)> {
+        let named = |(id, marked): &(&'static str, bool)| (Name::from(*id), *marked);
+        shown.iter().map(named).collect()
+    };
+    assert_eq!(found("tides"), is(&[("size", false), ("notes", true)]));
+    assert_eq!(found("text"), is(&[("size", true)]));
+    assert_eq!(found("the"), is(&[("size", true), ("notes", true)]));
+    assert_eq!(found("elm"), is(&[("before", true)]));
+    assert_eq!(found("zebra"), []);
 }
 
 // What has the focus in the row keeps it as the setting is opened, and so the
