@@ -161,6 +161,10 @@ pub use crate::dropdown::Dropdown;
 pub use crate::menu::{Menu, MenuItem};
 pub use household_derive::Value;
 pub use label::Label;
+pub(crate) use label::Text;
+#[path = "view_marks.rs"]
+mod marks;
+pub use marks::SearchWords;
 #[path = "view_menu_button.rs"]
 mod menu_button;
 pub use measure::{Extent, High, LogicalPixels, Measure, Wide, measures};
@@ -322,6 +326,20 @@ impl<Message> Hash for On<Message> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.is_some().hash(state);
     }
+}
+
+/// Something a leaf holds that its drawing reads and its size does not: what a
+/// component makes its messages with, the words marked in a text. It is no
+/// part of the leaf's value, as a message in [`On`] is none, so a leaf that
+/// differs in nothing else is not asked its size again.
+///
+/// It is for what cannot change a size, and each use has a test that it does
+/// not.
+#[derive(Clone, Debug, Default)]
+struct Unmeasured<T>(T);
+
+impl<T> Hash for Unmeasured<T> {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
 /// Two hashes of the same input at once, 128 bits together: what stands
@@ -492,6 +510,9 @@ mod kept_tests;
 #[cfg(test)]
 #[path = "view_list_tests.rs"]
 mod list_tests;
+#[cfg(test)]
+#[path = "view_marks_tests.rs"]
+mod marks_tests;
 #[cfg(test)]
 #[path = "view_menu_tests.rs"]
 mod menu_tests;

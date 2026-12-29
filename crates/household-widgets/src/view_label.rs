@@ -3,7 +3,8 @@
 //! A text label with an optional description under it: a setting row's
 //! label. One leaf to the engine.
 
-use super::{Leaf, TextStyle, Value, Width};
+use super::marks::marked;
+use super::{Leaf, SearchWords, TextStyle, Unmeasured, Value, Width};
 use crate::layout::Level;
 use crate::spacing::SPACE_XXXS;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
@@ -38,7 +39,9 @@ use std::rc::Rc;
 /// has none, so the pointer on it is on whatever else is under it. A
 /// label that wraps is never cut.
 ///
-/// Its value is its two texts and whether it is one line. It has one form.
+/// Its value is its two texts and whether it is one line. The words marked in
+/// it ([`marking`](Self::marking)) are no part of that, as they change no size.
+/// It has one form.
 ///
 /// ```
 /// use household_widgets::view::{IntoPart, Extent, Label, Part};
@@ -58,6 +61,7 @@ pub struct Label<'a> {
     text: Cow<'a, str>,
     description: Option<Cow<'a, str>>,
     one_line: bool,
+    words: Unmeasured<SearchWords>,
 }
 
 impl<'a> Label<'a> {
@@ -67,6 +71,7 @@ impl<'a> Label<'a> {
             text: text.into(),
             description: None,
             one_line: false,
+            words: Unmeasured::default(),
         }
     }
 
@@ -84,25 +89,35 @@ impl<'a> Label<'a> {
         self.one_line = true;
         self
     }
+
+    /// With `words` marked in its text and its description: the words of the
+    /// search that found it. A mark is behind the text and changes nothing of
+    /// its size or its lines. No words mark nothing.
+    pub fn marking(mut self, words: &SearchWords) -> Self {
+        self.words = Unmeasured(words.clone());
+        self
+    }
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let one_line = self.one_line;
-        let line = move |text: widget::Text<'a, cosmic::Theme, cosmic::Renderer>| {
-            if one_line {
+        let line = |style: TextStyle, content: &Cow<'a, str>| {
+            let text = style.text(content.clone());
+            let text = if one_line {
                 text.wrapping(Wrapping::None)
                     .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
             } else {
                 text
-            }
+            };
+            marked(text, content, &self.words.0)
         };
-        let text = line(TextStyle::Interface.text(self.text.clone()));
+        let text = line(TextStyle::Interface, &self.text);
         let shown: Element<'a, Message> = match &self.description {
-            None => text.into(),
+            None => text,
             Some(description) => widget::column::with_capacity(2)
                 .push(text)
-                .push(line(TextStyle::Caption.text(description.clone())))
+                .push(line(TextStyle::Caption, description))
                 // The two lines belong together: the smallest step.
                 .spacing(SPACE_XXXS)
                 .into(),
@@ -118,12 +133,11 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
             None => self.text.to_string(),
             Some(description) => format!("{}\n{description}", self.text),
         };
-        let lines = Element::new(OneLine {
-            content: shown,
-            text: self.text.clone(),
-            description: self.description.clone(),
-            is_cut: is_cut.clone(),
-        });
+        let lines = [(TextStyle::Interface, self.text.clone())]
+            .into_iter()
+            .chain((self.description.clone()).map(|description| (TextStyle::Caption, description)))
+            .collect();
+        let lines = OneLine::new(shown, lines, is_cut.clone()).into();
         crate::hover_card::tip(lines, Some(&whole), Some(Rc::new(move || is_cut.get())))
     }
 
@@ -136,23 +150,83 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
     }
 }
 
+/// One text in a style, which wraps, shrinks and grows as a [`Label`] does
+/// ([`Width::wrapping_text`]): a section's heading, a page's title. It is the
+/// kit's own, for a component that has such a text; an application writes the
+/// component.
+#[derive(Clone, Debug, Value)]
+pub(crate) struct Text<'a> {
+    style: TextStyle,
+    text: Cow<'a, str>,
+    words: Unmeasured<SearchWords>,
+}
+
+impl<'a> Text<'a> {
+    /// `text` in `style`.
+    pub(crate) fn new(style: TextStyle, text: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            style,
+            text: text.into(),
+            words: Unmeasured::default(),
+        }
+    }
+
+    /// With `words` marked in it ([`Label::marking`]).
+    pub(crate) fn marking(mut self, words: &SearchWords) -> Self {
+        self.words = Unmeasured(words.clone());
+        self
+    }
+}
+
+impl<'a, Message: 'a> Leaf<'a, Message> for Text<'a> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        let text = self.style.text(self.text.clone());
+        marked(text, &self.text, &self.words.0)
+    }
+
+    fn width(&self) -> Width {
+        Width::wrapping_text()
+    }
+}
+
 /// How much wider than its room a line must be to count as cut: less is
 /// the arithmetic of the layout, and the text widget draws the line whole.
 const CUT_BY: f32 = 0.01;
 
-/// A one-line label's lines, which say while they are laid out whether
-/// they are cut: whether the widest of them, whole, is wider than the
+/// Texts that are kept on one line each, under one another (a one-line
+/// label's, a navigation entry's words), which say while they are laid out
+/// whether they are cut: whether the widest of them, whole, is wider than the
 /// room they are given. Nothing else of the content is changed.
 ///
 /// A text widget does not say that it was cut, so this asks the width of
 /// each line whole (`TextStyle::width_of`, which is kept once measured)
 /// and compares it with the width the layout allows. The flag is read by
-/// the label's tip, which shows only while it is set.
-struct OneLine<'a, Message> {
+/// the tip round it, which shows the texts whole only while it is set.
+pub(super) struct OneLine<'a, Message> {
     content: Element<'a, Message>,
-    text: Cow<'a, str>,
-    description: Option<Cow<'a, str>>,
+    lines: Vec<(TextStyle, Cow<'a, str>)>,
     is_cut: Rc<Cell<bool>>,
+}
+
+impl<'a, Message: 'a> OneLine<'a, Message> {
+    /// `content`, which draws `lines`, each in its style, and sets `is_cut`.
+    pub(super) fn new(
+        content: Element<'a, Message>,
+        lines: Vec<(TextStyle, Cow<'a, str>)>,
+        is_cut: Rc<Cell<bool>>,
+    ) -> Self {
+        Self {
+            content,
+            lines,
+            is_cut,
+        }
+    }
+}
+
+impl<'a, Message: 'a> From<OneLine<'a, Message>> for Element<'a, Message> {
+    fn from(lines: OneLine<'a, Message>) -> Self {
+        Element::new(lines)
+    }
 }
 
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for OneLine<'a, Message> {
@@ -164,11 +238,9 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for OneLine<'a, Message> 
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let description = self
-            .description
-            .as_deref()
-            .map_or(0.0, |description| TextStyle::Caption.width_of(description));
-        let whole = TextStyle::Interface.width_of(&self.text).max(description);
+        let whole = (self.lines.iter())
+            .map(|(style, text)| style.width_of(text))
+            .fold(0.0, f32::max);
         self.is_cut.set(whole > limits.max().width + CUT_BY);
         crate::forward::InChild::layout_in(
             self.content.as_widget_mut(),

@@ -68,27 +68,27 @@ fn kinds() -> Vec<Kind> {
 }
 
 /// A colour as the picture has it: four bytes.
-fn bytes(colour: Color) -> [u8; 4] {
+pub(crate) fn bytes(colour: Color) -> [u8; 4] {
     colour.into_rgba8()
 }
 
 /// Whether two pixels are the same colour, to a step of rounding in each
 /// channel.
-fn same(one: [u8; 4], other: [u8; 4]) -> bool {
+pub(crate) fn same(one: [u8; 4], other: [u8; 4]) -> bool {
     one.iter()
         .zip(other)
         .all(|(one, other)| one.abs_diff(other) <= 1)
 }
 
 /// A picture: what [`drawn`] drew, with its width.
-struct Picture {
+pub(crate) struct Picture {
     pixels: Vec<u8>,
     width: u32,
 }
 
 impl Picture {
     /// The pixel whose top left corner is at `x`, `y`.
-    fn at(&self, x: u32, y: u32) -> [u8; 4] {
+    pub(crate) fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let start = ((y * self.width + x) * 4) as usize;
         let mut pixel = [0; 4];
         pixel.copy_from_slice(&self.pixels[start..start + 4]);
@@ -99,7 +99,7 @@ impl Picture {
 /// The picture of `part` as the one stage of a view in a window of `size`
 /// under `theme`, on `ground`, with text and icons in `outside` where
 /// nothing in the view says another colour.
-fn drawn(
+pub(crate) fn drawn(
     part: &Part<'static, ()>,
     theme: &cosmic::Theme,
     size: Size<u32>,

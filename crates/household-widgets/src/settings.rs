@@ -56,8 +56,8 @@
 
 use crate::spacing::Kind;
 use crate::view::{
-    Extent, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name, Part, TextStyle, Value, Width,
-    column, frame, line, measures, own_root, row, sideways,
+    Extent, IntoPart, Label, Leaf, Level, Menu, MenuItem, Name, Part, SearchWords, Text, TextStyle,
+    Value, column, frame, line, measures, own_root, row, sideways,
 };
 use cosmic::widget::icon;
 use cosmic::{Element, widget};
@@ -193,6 +193,7 @@ pub struct SettingRow<'a, Message> {
     /// told [`menu`](Self::menu).
     menu: Option<Menu<Message>>,
     reset: Option<Reset<Message>>,
+    words: SearchWords,
 }
 
 /// What a row knows of a setting that can be reset
@@ -225,6 +226,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             preview: None,
             menu: None,
             reset: None,
+            words: SearchWords::default(),
         }
     }
 
@@ -271,17 +273,28 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         self
     }
 
+    /// With `words` marked in its title and its description: the words of the
+    /// search that found it ([`Label::marking`]). Nothing of the row moves.
+    pub fn marking(mut self, words: &SearchWords) -> Self {
+        self.words = words.clone();
+        self
+    }
+
     /// The row's label: its title and, under it, its description. The label
     /// of a setting that can be reset has the dot's room after the title, and
     /// the dot is a part of its own there (`label/changed`), as it has a tip.
     fn label(
         title: Cow<'a, str>,
         description: Cow<'a, str>,
+        words: &SearchWords,
         reset: Option<&Reset<Message>>,
         kind: Kind,
     ) -> Part<'a, Message> {
         let Some(reset) = reset else {
-            return Label::new(title).description(description).named("label");
+            return Label::new(title)
+                .description(description)
+                .marking(words)
+                .named("label");
         };
         let dot = Dot {
             shown: reset.changed,
@@ -291,10 +304,15 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             .named("changed");
         // The title is as wide as its words, so that the dot is beside them,
         // and gives way as far as the label does: the label has the floor.
-        let title = Label::new(title).fixed().shrinks_to(Extent::characters(1));
+        let title = Label::new(title)
+            .marking(words)
+            .fixed()
+            .shrinks_to(Extent::characters(1));
         let mut lines = vec![line(kind, [title, dot])];
         if !description.is_empty() {
-            lines.push(Description { text: description }.into_part());
+            // In the style of a label's second text
+            let description = Text::new(TextStyle::Caption, description).marking(words);
+            lines.push(description.into_part());
         }
         // The gap is the one between a label's two texts, `Label`'s own. The
         // frame, of the same kind, adds no room: it takes the width the row
@@ -330,7 +348,13 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         let kind = place.kind();
         // The label says how it shares width itself, as every text that
         // wraps does (`Width::wrapping_text`): the row adds no word.
-        let label = Self::label(self.title, self.description, self.reset.as_ref(), kind);
+        let label = Self::label(
+            self.title,
+            self.description,
+            &self.words,
+            self.reset.as_ref(),
+            kind,
+        );
         // The application's items, then the row's own as a group after them
         let own = self.reset.map(|reset| Menu::new().item(reset.item()));
         let menu = match (self.menu, own) {
@@ -399,23 +423,6 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Dot {
     }
 }
 
-/// The description in a label that has a dot, in the style of one that has
-/// none ([`Label`])
-#[derive(Clone, Debug, Value)]
-struct Description<'a> {
-    text: Cow<'a, str>,
-}
-
-impl<'a, Message: 'a> Leaf<'a, Message> for Description<'a> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        TextStyle::Caption.text(self.text.clone()).into()
-    }
-
-    fn width(&self) -> Width {
-        Width::wrapping_text()
-    }
-}
-
 /// A section of a Settings page: a heading, and under it a card of items.
 /// An item is a setting's row ([`rows`](Self::rows)) or any other part
 /// ([`part`](Self::part)), in the order they are given.
@@ -444,6 +451,7 @@ pub struct SettingsSection<'a, Message> {
     id: Name,
     heading: Cow<'a, str>,
     items: Vec<Part<'a, Message>>,
+    words: SearchWords,
 }
 
 impl<'a, Message: 'static> SettingsSection<'a, Message> {
@@ -455,7 +463,15 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
             id: id.into(),
             heading: heading.into(),
             items: Vec::new(),
+            words: SearchWords::default(),
         }
+    }
+
+    /// With `words` marked in its heading: the words of the search that found
+    /// it. A row marks them in its own label ([`SettingRow::marking`]).
+    pub fn marking(mut self, words: &SearchWords) -> Self {
+        self.words = words.clone();
+        self
     }
 
     /// With each of `rows` as the next item, each named by its setting:
@@ -489,7 +505,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
 
 impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Message> {
     fn from(section: SettingsSection<'a, Message>) -> Self {
-        let heading = heading(section.heading);
+        let heading = heading(section.heading, &section.words);
         let parts = if section.items.is_empty() {
             vec![heading]
         } else {
@@ -502,27 +518,14 @@ impl<'a, Message: 'static> From<SettingsSection<'a, Message>> for Part<'a, Messa
     }
 }
 
-/// The heading of a section, over its card.
-pub(crate) fn heading<'a, Message: 'a>(text: impl Into<Cow<'a, str>>) -> Part<'a, Message> {
-    Heading { text: text.into() }.into_part()
-}
-
-/// A section's heading: its words in the Section heading style. It is a
-/// text that wraps, and shares width as a label does, by the one
-/// statement of that ([`Width::wrapping_text`]).
-#[derive(Clone, Debug, Value)]
-struct Heading<'a> {
-    text: Cow<'a, str>,
-}
-
-impl<'a, Message: 'a> Leaf<'a, Message> for Heading<'a> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        TextStyle::SectionHeading.text(self.text.clone()).into()
-    }
-
-    fn width(&self) -> Width {
-        Width::wrapping_text()
-    }
+/// The heading of a section, over its card, with `words` marked in it.
+pub(crate) fn heading<'a, Message: 'a>(
+    text: impl Into<Cow<'a, str>>,
+    words: &SearchWords,
+) -> Part<'a, Message> {
+    Text::new(TextStyle::SectionHeading, text)
+        .marking(words)
+        .into_part()
 }
 
 #[cfg(test)]

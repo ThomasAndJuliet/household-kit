@@ -7,7 +7,7 @@
 use super::*;
 use crate::test_renderer::renderer;
 use crate::view::part_tests::{block, boxes_in, named};
-use crate::view::{Made, Stage, View, stages};
+use crate::view::{Made, Stage, View, Width, stages};
 use crate::window::fixture::Mounted;
 use cosmic::iced::{Point, Rectangle, Size, mouse};
 use std::time::Instant;
@@ -34,9 +34,7 @@ fn a_label_and_a_heading_share_one_statement_of_how_a_wrapping_text_shares() {
     assert_eq!(rule, Width::shrinks_to(measures::LABEL).and_grows());
     assert_eq!(Leaf::<()>::width(&Label::new("Theme")), rule);
     assert_eq!(
-        Leaf::<()>::width(&Heading {
-            text: "Appearance".into()
-        }),
+        Leaf::<()>::width(&Text::new(TextStyle::SectionHeading, "Appearance")),
         rule
     );
     assert_eq!(
@@ -766,5 +764,52 @@ fn the_dot_is_drawn_and_has_its_tip_while_the_setting_is_changed() {
         window.wait(&view);
         window.frame(&view, Instant::now());
         assert_eq!(window.informing().is_some(), changed);
+    }
+}
+
+// The words of a search are marked in a section's heading and in a row's
+// title and description, where the row can be reset too, and nothing moves.
+#[test]
+fn a_search_is_marked_in_the_heading_and_in_the_rows() {
+    let section = |typed: &str, reset: bool| -> Part<'static, ()> {
+        let words = crate::view::SearchWords::typed(typed);
+        let row = SettingRow::new("Tides", block(52.0, 26.0))
+            .description("When the tides turn.")
+            .marking(&words);
+        let row = match reset {
+            true => row.changed(true, (), &reset_words()),
+            false => row,
+        };
+        SettingsSection::new("tides", "Tides")
+            .marking(&words)
+            .rows([("turn", row)])
+            .into()
+    };
+    for reset in [false, true] {
+        let (plain, told) = (section("", reset), section("tides", reset));
+        // A row that can be reset has a tip, which only a window lays out: the
+        // lines of pixels below say that nothing in it moved.
+        if !reset {
+            assert_eq!(
+                boxes_in(&plain, 400.0, 120.0),
+                boxes_in(&told, 400.0, 120.0)
+            );
+        }
+        let [plain, told] = [plain, told].map(|part| {
+            let view = || -> Element<'static, ()> {
+                stages(Vec::<Part<'static, ()>>::new(), part.clone()).into()
+            };
+            Mounted::new(Size::new(400.0, 120.0)).drawn(&view)
+        });
+        let line = |picture: &[u8], y: usize| picture[y * 1600..(y + 1) * 1600].to_vec();
+        let row_changes = |y: usize| line(&plain, y) != line(&told, y);
+        // The heading's line, the title's and the description's, each marked
+        // from its first row of pixels to its last; and the gaps between not.
+        for (from, to) in [(0, 22), (38, 58), (62, 80)] {
+            assert!((from..to).all(row_changes), "{from} to {to}, {reset}");
+        }
+        for y in [23, 37, 59, 61, 81] {
+            assert!(!row_changes(y), "{y}, {reset}");
+        }
     }
 }
