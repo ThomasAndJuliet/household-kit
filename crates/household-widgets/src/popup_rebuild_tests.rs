@@ -370,9 +370,11 @@ fn a_text_field_in_a_panel_over_a_pop_up_goes_on_across_a_rebuild() {
         let key = keyboard::Key::Character(letter.into());
         pressed(key, Some(letter))
     };
-    let left = pressed(keyboard::Key::Named(key::Named::ArrowLeft), None);
+    let named = |key| pressed(keyboard::Key::Named(key), None);
+    // No key has opened the panel, and Down gives the field the focus
+    let (down, left) = (named(key::Named::ArrowDown), named(key::Named::ArrowLeft));
     // The last goes before the k, where the caret has been moved to
-    for event in [letter("o"), letter("k"), left, letter("a")] {
+    for event in [down, letter("o"), letter("k"), left, letter("a")] {
         let mut sent = Vec::new();
         let mut ui = UserInterface::build(view(&words), WINDOW, cache, &mut renderer);
         let _ = ui.update(

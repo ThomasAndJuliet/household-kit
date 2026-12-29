@@ -925,6 +925,46 @@ fn a_held_key_opens_a_menu_and_does_no_more() {
     }
 }
 
+/// A menu that the pointer opened gives no row the focus, since nothing would
+/// show it: Enter and Space choose nothing. Down goes to the first row and Up
+/// to the last, and from there on the keys act
+#[test]
+fn a_menu_opened_by_the_pointer_has_no_target_until_an_arrow_gives_it_one() {
+    use keyboard::key::Named;
+    let none = keyboard::Modifiers::default();
+    for (arrow, chosen) in [
+        (Named::ArrowDown, "Copy B"),
+        (Named::ArrowUp, "Rename B"),
+        (Named::Home, "Copy B"),
+        (Named::End, "Rename B"),
+    ] {
+        for button in [mouse::Button::Left, mouse::Button::Right] {
+            let mut app = App::new(Rows {
+                asks: true,
+                ..Rows::default()
+            });
+            let at = asks_at(&app, "B");
+            app.press(at, button);
+            assert_eq!(source_of(&app), Some(Id::new("row-B")));
+            assert_eq!(app.focused(), None, "{button:?}");
+            for key in [
+                keyboard::Key::Named(Named::Enter),
+                keyboard::Key::Character(" ".into()),
+                keyboard::Key::Named(Named::ArrowRight),
+            ] {
+                app.send(&[crate::switch_tests::key(key.clone(), none, false)]);
+                app.frame();
+                assert!(app.app.is_empty(), "{key:?}: {:?}", app.app);
+                assert_eq!(source_of(&app), Some(Id::new("row-B")), "{key:?}");
+            }
+            app.key(arrow, none);
+            assert!(app.focused().is_some(), "{arrow:?}");
+            app.key(Named::Enter, none);
+            assert_eq!(app.app, [Message::Chose(chosen.into())], "{arrow:?}");
+        }
+    }
+}
+
 /// A press asks the nearest source that has a menu to open. One whose menu is
 /// empty, or in a type the window does not take, is passed over, by a
 /// control's press as by a right press; and where none is left, a control

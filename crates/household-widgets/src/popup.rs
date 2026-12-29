@@ -76,8 +76,8 @@ pub struct Panel<'a, Message> {
     region: Option<SourceRegion>,
     lateral_only: bool,
     focus_first: bool,
-    /// Which target [`Self::focus_first`] focuses
-    initial_target: usize,
+    /// The target the keyboard begins at, where that is not the first
+    initial_target: Option<usize>,
     relative: bool,
     key: u64,
     reset_native: bool,
@@ -99,7 +99,7 @@ impl<'a, Message: 'a> Panel<'a, Message> {
             region: None,
             lateral_only: false,
             focus_first: false,
-            initial_target: 0,
+            initial_target: None,
             relative: false,
             key: 0,
             reset_native: true,
@@ -187,16 +187,20 @@ impl<'a, Message: 'a> Panel<'a, Message> {
         self.lateral_only = true;
         self
     }
-    /// Move focus to the first opted-in target when this panel session opens.
+    /// The keyboard goes to the first opted-in target: as this panel session
+    /// opens, where a key opened it, and else as Down is pressed. A panel the
+    /// pointer opened gives no target the focus, as nothing would show it and
+    /// Enter would choose it all the same.
     pub fn focus_first(mut self) -> Self {
         self.focus_first = true;
         self
     }
-    /// Focus target `index` rather than the first when this panel session
-    /// opens, as a dropdown does its selected option.
+    /// The keyboard begins at target `index` rather than at the first, as in
+    /// a dropdown's list at the selected option. Where the pointer opened the
+    /// list, Down and Up go on from that option, which is marked.
     pub fn focus_initial(mut self, index: usize) -> Self {
         self.focus_first = true;
-        self.initial_target = index;
+        self.initial_target = Some(index);
         self
     }
     /// A stable identity for this panel session. Change the key when replacing
@@ -634,11 +638,12 @@ struct PanelState {
     tree: Tree,
     source: Option<Id>,
     navigation: Navigation<Id>,
-    /// Which of the panel's targets has the native focus
+    /// Which of the panel's targets has the keyboard's focus
     focused: Option<usize>,
     /// The keyboard moved to the target, rather than the pointer
     keyboard_target: bool,
-    /// The panel is to focus its initial target once it has a place
+    /// The panel has just opened. Once it has a place, its initial target has
+    /// the focus where a key opened it, and else nothing in the chain has
     initial_focus: bool,
     /// That target's information follows, as the panel was opened from the
     /// keyboard
@@ -946,9 +951,16 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
         let state = &mut *self.state;
         if let Some(root) = panels.first() {
             state.active_source = root.source.clone();
-            // The first panel that closed gives the focus back to the row
-            // it was opened from
-            if let Some(closed) = state.panels.get(panels.len()) {
+            // The first panel that closed gives the focus back to the row it
+            // was opened from, where that row had it, or a key has closed
+            // the panel
+            if let Some((parent, closed)) = panels
+                .len()
+                .checked_sub(1)
+                .and_then(|last| state.panels.get(last))
+                .zip(state.panels.get(panels.len()))
+                && parent.keyboard_target
+            {
                 state.chain.pending_focus = closed.source.clone();
             }
         }
@@ -979,11 +991,18 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
             let previous = held.navigation.current().cloned();
             held.navigation.reconcile(&panel.entries());
             let current = held.navigation.current().cloned();
-            if active_depth == Some(depth) && previous.is_some() && previous != current {
+            if active_depth == Some(depth)
+                && held.keyboard_target
+                && previous.is_some()
+                && previous != current
+            {
                 state.chain.pending_focus = current.clone();
             }
-            held.focused =
-                current.and_then(|id| panel.targets.iter().position(|target| target.id == id));
+            // The arrows' place in the panel may be kept with no focus there
+            held.focused = held
+                .focused
+                .and(current)
+                .and_then(|id| panel.targets.iter().position(|target| target.id == id));
         }
         if panels.is_empty() {
             state.chain.reported_no_fit = None;
@@ -1214,6 +1233,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             .find_map(|level| level.panel.targets.get(level.held.focused?))
             .map(|target| target.id.clone());
         let mut initial = None;
+        let mut opened_by_pointer = false;
         let mut information_entry = None;
         for card in cards {
             for level in self.shown_by(card.index, card.span) {
@@ -1221,10 +1241,16 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                     continue;
                 }
                 level.held.initial_focus = false;
+                if !level.held.keyboard_target {
+                    opened_by_pointer = true;
+                    continue;
+                }
                 let informs = std::mem::take(&mut level.held.entry_information);
                 let targets = &level.panel.targets;
-                if let Some(target) = targets
-                    .get(level.panel.initial_target)
+                if let Some(target) = level
+                    .panel
+                    .initial_target
+                    .and_then(|index| targets.get(index))
                     .or_else(|| targets.first())
                 {
                     initial = Some(target.id.clone());
@@ -1239,8 +1265,11 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             .iter()
             .zip(before)
             .any(|(level, before)| level.held.card != *before);
+        // A focus on what nobody is takes it from every card
+        let nobody = opened_by_pointer.then(Id::unique);
         let Some(target) = initial
             .or(pending)
+            .or(nobody)
             .or_else(|| moved.then_some(previous).flatten())
         else {
             return;
@@ -1812,6 +1841,10 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         if matches!(key, Named::Escape) || (key == Named::ArrowLeft && count > 1) {
             self.anchors.leave_keyboard_target();
             if count > 1 {
+                // The row that opened it is the keyboard's target now
+                if let Some(parent) = self.levels.get_mut(count - 2) {
+                    parent.held.keyboard_target = true;
+                }
                 if let Some(close) = self.close {
                     shell.publish(close(count - 1));
                     shell.capture_event();
@@ -1839,6 +1872,12 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             };
             if last.panel.targets.is_empty() {
                 return;
+            }
+            if last.held.navigation.current().is_none()
+                && let Some(initial) = last.panel.initial_target
+                && let Some(target) = last.panel.targets.get(initial)
+            {
+                last.held.navigation.set_current(&target.id);
             }
             let Some(target) = last.held.navigation.navigate(direction).cloned() else {
                 return;
@@ -1886,18 +1925,22 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             shell.invalidate_layout();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         } else {
-            let target = self.levels.get(deepest).and_then(|last| {
-                let current = last.held.navigation.current()?;
-                last.panel.targets.iter().find(|entry| &entry.id == current)
-            });
-            let action = target.and_then(|target| match key {
-                Named::Enter => target.activate.as_ref(),
+            // A key acts on a row that is seen to be the target
+            let target = self
+                .levels
+                .get(deepest)
+                .filter(|last| last.held.keyboard_target)
+                .and_then(|last| {
+                    let current = last.held.navigation.current()?;
+                    last.panel.targets.iter().find(|entry| &entry.id == current)
+                });
+            let action = match key {
+                Named::Enter => target.and_then(|target| target.activate.as_ref()),
                 Named::ArrowRight => target
-                    .open
-                    .as_ref()
+                    .and_then(|target| target.open.as_ref())
                     .or_else(|| self.lateral().map(|(_, next)| next)),
                 _ => None,
-            });
+            };
             if let Some(action) = action {
                 if !held {
                     shell.publish(action.clone());

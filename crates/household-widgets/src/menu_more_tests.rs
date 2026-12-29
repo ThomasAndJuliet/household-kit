@@ -418,7 +418,8 @@ fn a_card_with_no_disclosures_is_as_wide_as_its_rows_need() {
 fn activating_more_expands_in_place_keeps_the_menu_open_and_focuses_the_first_revealed_row() {
     let mut renderer = renderer();
     let anchors = Anchors::default();
-    // Collapsed with the More row first, so it is the keyboard's target
+    // Collapsed with the More row first, so Down makes it the keyboard's
+    // target
     let menu = || {
         Menu::new().more(
             "Show older models",
@@ -426,14 +427,19 @@ fn activating_more_expands_in_place_keeps_the_menu_open_and_focuses_the_first_re
         )
     };
     let more_id = row_id("more", &[], more_key(None, "Show older models", 0));
-    let (cache, probe) = inspect(&anchors, menu(), &[], Default::default(), &mut renderer);
+    let more_is_the_target = |renderer: &mut _| {
+        let (cache, _) = inspect(&anchors, menu(), &[], Default::default(), renderer);
+        let down = keyboard::Key::Named(keyboard::key::Named::ArrowDown);
+        press(&anchors, menu(), &[], cache, renderer, down).0
+    };
+    let cache = more_is_the_target(&mut renderer);
+    let (_, probe) = inspect(&anchors, menu(), &[], cache, &mut renderer);
     assert_eq!(probe.focused, [more_id], "More is the first target");
-    drop(cache);
     for key in [
         keyboard::Key::Named(keyboard::key::Named::Enter),
         keyboard::Key::Character(" ".into()),
     ] {
-        let (cache, _) = inspect(&anchors, menu(), &[], Default::default(), &mut renderer);
+        let cache = more_is_the_target(&mut renderer);
         let (_, messages) = press(&anchors, menu(), &[], cache, &mut renderer, key.clone());
         assert_eq!(
             messages,
@@ -442,7 +448,7 @@ fn activating_more_expands_in_place_keeps_the_menu_open_and_focuses_the_first_re
         );
     }
     // The window applies it and rebuilds with the state
-    let (cache, _) = inspect(&anchors, menu(), &[], Default::default(), &mut renderer);
+    let cache = more_is_the_target(&mut renderer);
     let (_, probe) = inspect(
         &anchors,
         menu(),

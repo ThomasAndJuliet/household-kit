@@ -230,9 +230,21 @@ fn measured_chain_uses_beside_then_inline_and_retains_focus_when_resized() {
             "detached visible submenu edges meet without an unexplained gap"
         );
     }
+    assert_eq!(probe.focused, [], "no key has opened the menu");
+    let (cache, _) = event(
+        &anchors,
+        path(),
+        menu(),
+        wide,
+        cache,
+        &mut renderer,
+        key(keyboard::key::Named::ArrowDown),
+        mouse::Cursor::Unavailable,
+    );
+    let (cache, probe) = inspect(&anchors, path(), menu(), wide, cache, &mut renderer);
     assert!(
         probe.focused.contains(&leaf),
-        "deepest logical level receives initial focus"
+        "a key moves in the deepest logical level"
     );
     let (cache, probe) = inspect(&anchors, path(), menu(), narrow, cache, &mut renderer);
     assert_eq!(

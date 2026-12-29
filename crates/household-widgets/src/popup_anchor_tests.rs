@@ -417,21 +417,31 @@ fn native_focus_moves_into_the_menu_and_returns_to_its_visible_trigger() {
         &mut cosmic::iced::advanced::clipboard::Null,
         &mut Vec::new(),
     );
+    let key = |named, code| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(named),
+            modified_key: keyboard::Key::Named(named),
+            physical_key: keyboard::key::Physical::Code(code),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    };
+    use keyboard::key::{Code, Named};
+    ui.update(
+        &[key(Named::ArrowDown, Code::ArrowDown)],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut cosmic::iced::advanced::clipboard::Null,
+        &mut Vec::new(),
+    );
     let mut focused = Focused::default();
     ui.operate(&renderer, &mut focused);
     assert_eq!(focused.0, vec![Id::new("menu-first")]);
-    let enter = Event::Keyboard(keyboard::Event::KeyPressed {
-        key: keyboard::Key::Named(keyboard::key::Named::Enter),
-        modified_key: keyboard::Key::Named(keyboard::key::Named::Enter),
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
-        location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::empty(),
-        text: None,
-        repeat: false,
-    });
     let mut actions = Vec::new();
     ui.update(
-        &[enter],
+        &[key(Named::Enter, Code::Enter)],
         mouse::Cursor::Unavailable,
         &mut renderer,
         &mut cosmic::iced::advanced::clipboard::Null,

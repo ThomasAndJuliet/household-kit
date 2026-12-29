@@ -497,6 +497,39 @@ fn a_held_arrow_moves_among_rows_and_not_among_menus() {
     assert!(targets[0].is_some() && targets[0] != targets[1]);
 }
 
+/// A menu, and a submenu, that the pointer opened has no target. Right goes on
+/// to the next menu all the same; and the key that closes the submenu makes
+/// the row it hangs from the target
+#[test]
+fn the_arrows_work_in_a_menu_the_pointer_opened() {
+    use keyboard::key::Named;
+    let mut app = App::new(WIDE);
+    let target = |app: &mut App| app.focused().map(|id| format!("{id:?}"));
+    app.click_at(app.title(0).center());
+    assert_eq!(target(&mut app), None);
+    app.named(Named::ArrowRight);
+    assert_eq!(app.open(), Some(Root::Edit));
+    assert!(target(&mut app).is_some(), "a key opened this one");
+    app.named(Named::Escape);
+
+    app.click_at(app.title(0).center());
+    app.rest(app.row(Root::File, "Recent").center());
+    assert_eq!(app.window.chain().unwrap().path().len(), 1);
+    assert_eq!(target(&mut app), None);
+    app.named(Named::Enter);
+    assert!(app.app.is_empty());
+    app.named(Named::ArrowLeft);
+    assert!(app.window.chain().unwrap().path().is_empty());
+    let recent = crate::menu_surface::row_id("File", &[], row_key("Recent", true, 0));
+    assert_eq!(app.focused(), Some(recent));
+    // A submenu that the pointer closes too leaves no target
+    app.named(Named::Escape);
+    app.click_at(app.title(0).center());
+    app.rest(app.row(Root::File, "Recent").center());
+    app.rest(app.row(Root::File, "New").center());
+    assert_eq!(target(&mut app), None);
+}
+
 #[test]
 fn a_press_outside_closes_the_menu_and_is_kept_from_what_is_under_it() {
     let mut app = App::new(WIDE);

@@ -131,11 +131,11 @@ fn native_disabled_navigation_delays_information_without_pointer_reclaim_or_acti
     );
     let first = Id::new("information-row-0");
     let second = Id::new("information-row-1");
-    assert_eq!(focused(&mut ui, &renderer), Some(first.clone()));
+    assert_eq!(focused(&mut ui, &renderer), None);
     assert_eq!(
         anchors.hovered(),
         None,
-        "structural initial focus does not create information ownership"
+        "a menu no key has opened creates no information ownership"
     );
     let p = anchors.visible(&first).unwrap().center();
     let cursor = mouse::Cursor::Available(p);
@@ -146,13 +146,15 @@ fn native_disabled_navigation_delays_information_without_pointer_reclaim_or_acti
         cursor,
     );
     assert_eq!(anchors.hovered(), Some(first.clone()));
-    update(
-        &mut ui,
-        &mut renderer,
-        named(keyboard::key::Named::ArrowDown),
-        cursor,
-    );
-    assert_eq!(focused(&mut ui, &renderer), Some(second.clone()));
+    for row in [&first, &second] {
+        update(
+            &mut ui,
+            &mut renderer,
+            named(keyboard::key::Named::ArrowDown),
+            cursor,
+        );
+        assert_eq!(focused(&mut ui, &renderer).as_ref(), Some(row));
+    }
     assert_eq!(anchors.hovered(), Some(second.clone()));
     assert!(!anchors.information_visible(&second));
     let now = Instant::now();
@@ -293,7 +295,7 @@ fn native_deactivation_cancels_pending_information_and_dismisses_menu() {
         named(keyboard::key::Named::ArrowDown),
         mouse::Cursor::Unavailable,
     );
-    assert_eq!(anchors.hovered(), Some(Id::new("information-row-1")));
+    assert_eq!(anchors.hovered(), Some(Id::new("information-row-0")));
     assert_eq!(
         update(
             &mut ui,
@@ -696,7 +698,7 @@ fn native_scrolling_current_source_away_clears_card_without_resurrection_on_retu
 }
 
 #[test]
-fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stays_structural() {
+fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_targets_none() {
     let mut renderer = renderer();
     let anchors = Anchors::default();
     let information_row = |id: &'static str, render: Anchors, action: bool| {
@@ -855,7 +857,7 @@ fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stay
         mouse::Cursor::Unavailable,
     );
     assert!(anchors.information_visible(&child));
-    // A separate mouse opening carries no one-shot keyboard entry intent.
+    // A menu the mouse opens has no target, and so tells of none
     let mut ui = UserInterface::build(make(0), size, user_interface::Cache::new(), &mut renderer);
     update(
         &mut ui,
@@ -872,7 +874,7 @@ fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stay
     );
     let mut ui = UserInterface::build(make(1), size, ui.into_cache(), &mut renderer);
     update(&mut ui, &mut renderer, redraw(Instant::now()), cursor);
-    assert_eq!(focused(&mut ui, &renderer), Some(first));
+    assert_eq!(focused(&mut ui, &renderer), None);
     assert!(presentation(&mut ui, &renderer).is_empty());
     assert_eq!(anchors.hovered(), None);
 }
