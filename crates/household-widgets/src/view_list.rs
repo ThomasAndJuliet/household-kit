@@ -183,10 +183,11 @@ pub struct ListAction {
     groups_in_view: Arc<[Name]>,
 }
 
-/// A list being written: its groups, to be set in columns by
-/// [`List::in_one_column`] and [`List::in_two_columns`]. A view that has both
-/// arrangements, in two of its stages, asks one list for each: every item's
-/// part is made once, and each arrangement has a copy of it.
+/// A list being written: its groups, to be arranged by
+/// [`List::in_one_column`], [`List::in_two_columns`] and [`List::in_a_page`].
+/// A view that has several arrangements, one in each of its stages, asks one
+/// list for them all: every item's part is made once, and each arrangement has
+/// a copy of it.
 pub struct List<'a, Message> {
     list: ScrolledList<'a, Message>,
     /// Each group's part, or none where nothing in it is shown.
@@ -206,6 +207,7 @@ pub fn list<'a, Message: 'a>(
             told: state.groups_in_view.clone(),
             keys: Rc::default(),
             groups: Rc::default(),
+            second: None,
             send: Rc::new(send),
         },
         parts: Vec::new(),
@@ -235,13 +237,42 @@ impl<'a, Message: 'a> List<'a, Message> {
     /// other: it takes the height it is given, from one line up unless the
     /// view says ([`Scroller::ranges_from`]).
     pub fn in_one_column(&self, width: ColumnWidth) -> Scroller<'a, Message, High> {
-        self.in_columns([self.parts.as_slice(), &[]], width)
+        self.in_a_page(width, |columns| columns)
     }
 
-    /// The list in two columns of one width beside one another, in a
-    /// scroller. The second begins at the group `second`: the order is the
-    /// same as in one column, down the first and then down the second. A list
-    /// that has no such group has one column.
+    /// The list in one column in the part that `page` makes round it, all of it
+    /// in the list's scroller. It is for a page that scrolls whole, in a room
+    /// too low for the list to have a scroller of its own: the reader's place
+    /// is kept in it as in the other arrangements.
+    ///
+    /// ```
+    /// use household_widgets::view::{
+    ///     ColumnWidth, High, IntoPart, Kind, Label, List, Scroller, column, measures,
+    /// };
+    ///
+    /// fn whole<'a, Message: 'a>(list: &List<'a, Message>) -> Scroller<'a, Message, High> {
+    ///     list.in_a_page(ColumnWidth::up_to(measures::LABEL), |columns| {
+    ///         column(Kind::Page, [Label::new("Trees").named("title"), columns])
+    ///     })
+    /// }
+    /// ```
+    ///
+    /// A page that leaves the columns out is a mistake
+    /// ([`Mistake::ListNotInItsPage`](super::Mistake::ListNotInItsPage)).
+    pub fn in_a_page(
+        &self,
+        width: ColumnWidth,
+        page: impl FnOnce(Part<'a, Message>) -> Part<'a, Message>,
+    ) -> Scroller<'a, Message, High> {
+        let columns = self.columns([self.parts.as_slice(), &[]], width);
+        scroller(page(columns)).of_list(self.list.clone())
+    }
+
+    /// The list in two columns beside one another, in a scroller. The second
+    /// begins at the group `second`: the order is the same as in one column,
+    /// down the first and then down the second. A list that was given no such
+    /// group has one column, which is a mistake
+    /// ([`Mistake::SecondColumnAtNoGroup`](super::Mistake::SecondColumnAtNoGroup)).
     pub fn in_two_columns(
         &self,
         second: impl Into<Name>,
@@ -249,15 +280,20 @@ impl<'a, Message: 'a> List<'a, Message> {
     ) -> Scroller<'a, Message, High> {
         let second = second.into();
         let at = self.list.groups.iter().position(|id| *id == second);
-        let (first, second) = self.parts.split_at(at.unwrap_or(self.parts.len()));
-        self.in_columns([first, second], width)
+        let (first, rest) = self.parts.split_at(at.unwrap_or(self.parts.len()));
+        let list = ScrolledList {
+            second: Some(second),
+            ..self.list.clone()
+        };
+        scroller(self.columns([first, rest], width)).of_list(list)
     }
 
-    fn in_columns(
+    /// These groups in their columns: one that is given no group is not there.
+    fn columns(
         &self,
         columns: [&[Option<Part<'a, Message>>]; 2],
         width: ColumnWidth,
-    ) -> Scroller<'a, Message, High> {
+    ) -> Part<'a, Message> {
         let columns = columns
             .into_iter()
             .filter(|groups| !groups.is_empty())
@@ -268,13 +304,13 @@ impl<'a, Message: 'a> List<'a, Message> {
                     shown.push(Nothing.into());
                 }
                 let part = width.of(column(Kind::GroupSeparate, shown));
+                let least = width.least;
                 in_list(
                     part.named(format!("column-{}", at + 1)),
-                    InList::Column { least: width.least },
+                    InList::Column { least },
                 )
             });
-        let columns = row_top_aligned(Kind::GroupSeparate, columns).named("columns");
-        scroller(columns).of_list(self.list.clone())
+        row_top_aligned(Kind::GroupSeparate, columns).named("columns")
     }
 }
 
@@ -466,6 +502,8 @@ pub(crate) struct ScrolledList<'a, Message> {
     pub(crate) keys: Rc<[Name]>,
     /// The id of every group, hidden or not, in their order.
     pub(crate) groups: Rc<[Name]>,
+    /// The group its second column was said to begin at.
+    pub(crate) second: Option<Name>,
     send: Rc<dyn Fn(ListAction) -> Message + 'a>,
 }
 
@@ -477,6 +515,7 @@ impl<Message> Clone for ScrolledList<'_, Message> {
             told: self.told.clone(),
             keys: self.keys.clone(),
             groups: self.groups.clone(),
+            second: self.second.clone(),
             send: self.send.clone(),
         }
     }

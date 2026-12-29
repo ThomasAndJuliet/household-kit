@@ -300,6 +300,8 @@ struct ShownList<'a, Message> {
     /// The groups shown, by their ids, and the items shown, by their keys.
     groups: Vec<(Name, Vec<usize>)>,
     items: Vec<(Name, Vec<usize>)>,
+    /// Whether a column of it is there.
+    has_a_column: bool,
 }
 
 /// The names that are given more than once in `all`, each once.
@@ -335,7 +337,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 match &visit.part.note().in_list {
                     Some(InList::Item(item)) => outer.items.push((item.key.clone(), path())),
                     Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
-                    Some(InList::Column { .. }) | None => {}
+                    Some(InList::Column { .. }) => outer.has_a_column = true,
+                    None => {}
                 }
             }
             let Some(list) = &visit.part.note().list else {
@@ -350,6 +353,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     scroller: path(),
                     groups: Vec::new(),
                     items: Vec::new(),
+                    has_a_column: false,
                 });
             } else {
                 found.push((path(), Mistake::ListInAList));
@@ -357,10 +361,19 @@ impl<'a, Message: 'a> Child<'a, Message> {
             scrollers.push(depth);
         });
         for shown in lists {
-            let both = [
-                (&shown.list.keys, &shown.items),
-                (&shown.list.groups, &shown.groups),
-            ];
+            let ids = &shown.list.groups;
+            if !ids.is_empty() && !shown.has_a_column {
+                found.push((shown.scroller.clone(), Mistake::ListNotInItsPage));
+            }
+            if shown
+                .list
+                .second
+                .as_ref()
+                .is_some_and(|second| !ids.contains(second))
+            {
+                found.push((shown.scroller.clone(), Mistake::SecondColumnAtNoGroup));
+            }
+            let both = [(&shown.list.keys, &shown.items), (ids, &shown.groups)];
             for (all, shown_parts) in both {
                 let parts: HashMap<_, _> =
                     shown_parts.iter().map(|(name, at)| (name, at)).collect();

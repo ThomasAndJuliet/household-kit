@@ -113,6 +113,16 @@ enum Columns {
     Under,
 }
 
+impl Columns {
+    fn width(self) -> ColumnWidth {
+        match self {
+            Self::Two => ColumnWidth::between(measures::CARD_COLUMN, measures::CARD),
+            Self::One => ColumnWidth::between(measures::CARD_BESIDE, measures::CARD),
+            Self::Under => ColumnWidth::up_to(measures::CARD),
+        }
+    }
+}
+
 /// What changes a setting, as the specification draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
@@ -462,20 +472,19 @@ impl App {
             // scroller in a scroller has no height to range in. The page is
             // in the cards' scroller instead, which is the part named for the
             // view: it is what has the window's box.
-            self.arranged(&list, Columns::Under)
-                .within(|columns| {
-                    content(
-                        column(
-                            Kind::GroupSeparate,
-                            [
-                                sections.chips_in_the_least_window(),
-                                column(Kind::GroupSeparate, [columns]).named("cards"),
-                            ],
-                        )
-                        .named("settings"),
+            list.in_a_page(Columns::Under.width(), |columns| {
+                content(
+                    column(
+                        Kind::GroupSeparate,
+                        [
+                            sections.chips_in_the_least_window(),
+                            column(Kind::GroupSeparate, [columns]).named("cards"),
+                        ],
                     )
-                })
-                .named("settings-view"),
+                    .named("settings"),
+                )
+            })
+            .named("settings-view"),
         )
     }
 
@@ -508,17 +517,15 @@ impl App {
         list: &List<'a, Message>,
         columns: Columns,
     ) -> Scroller<'a, Message, High> {
-        let column = |least| ColumnWidth::between(least, measures::CARD);
         match columns {
             Columns::Two => {
                 // The section the first stage draws at the top of its second
                 // column.
                 let second = self.sections.iter().find(|section| section.column == 2);
                 let second = second.expect("a second column is drawn").name.clone();
-                list.in_two_columns(second, column(measures::CARD_COLUMN))
+                list.in_two_columns(second, columns.width())
             }
-            Columns::One => list.in_one_column(column(measures::CARD_BESIDE)),
-            Columns::Under => list.in_one_column(ColumnWidth::up_to(measures::CARD)),
+            Columns::One | Columns::Under => list.in_one_column(columns.width()),
         }
     }
 

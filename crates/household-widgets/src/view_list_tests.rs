@@ -134,17 +134,16 @@ impl App {
                 page(list.in_two_columns("shore", beside)),
                 page(list.in_one_column(alone)),
             ],
-            list.in_one_column(ColumnWidth::up_to(measures::TREES))
-                .within(|columns| {
-                    column(
-                        Kind::Page,
-                        [
-                            search.clone(),
-                            column(Kind::GroupSeparate, [columns]).named("trees"),
-                        ],
-                    )
-                })
-                .named("page"),
+            list.in_a_page(ColumnWidth::up_to(measures::TREES), |columns| {
+                column(
+                    Kind::Page,
+                    [
+                        search.clone(),
+                        column(Kind::GroupSeparate, [columns]).named("trees"),
+                    ],
+                )
+            })
+            .named("page"),
         )
     }
 }
@@ -864,6 +863,35 @@ fn the_mistakes_of_a_list_are_reported() {
     });
     let ids = one(list(&state, Message::Trees).groups(woods));
     assert_eq!(ids, at("trees"), "a group's id");
+    // A second column begins at a group that the list has, shown or hidden.
+    let second = |id: &'static str| {
+        let hill = Group::new(Kind::SettingsSection, "hill").items(
+            ["pine"],
+            |tree| *tree,
+            |_| block(40.0, 20.0).into_part(),
+        );
+        let shore =
+            Group::new(Kind::SettingsSection, "shore").items(["willow"], |tree| *tree, |_| None);
+        let trees = list(&state, Message::Trees).groups([hill, shore]);
+        let trees = trees.in_two_columns(id, alone).named("trees");
+        found(stages([] as [Part<'_, Message>; 0], trees))
+    };
+    assert_eq!(second("shore"), []);
+    let at_none = ("trees".to_owned(), Mistake::SecondColumnAtNoGroup);
+    assert_eq!(second("harbour"), [at_none]);
+    // A page round a list has the list in it.
+    let page = |leaves_out: bool| {
+        let trees = trees(&state, &[("pine", 40.0)]);
+        let whole = trees.in_a_page(ColumnWidth::up_to(measures::TREES), |columns| {
+            let title = Label::new("Trees").into();
+            let columns = if leaves_out { None } else { Some(columns) };
+            column(Kind::Page, [Some(title), columns].into_iter().flatten())
+        });
+        found(stages([] as [Part<'_, Message>; 0], whole.named("page")))
+    };
+    assert_eq!(page(false), []);
+    let without = ("page".to_owned(), Mistake::ListNotInItsPage);
+    assert_eq!(page(true), [without]);
     let two = |second: &ListState| {
         let pine = [("pine", 40.0)];
         let list = |state, name: &'static str| trees(state, &pine).in_one_column(alone).named(name);

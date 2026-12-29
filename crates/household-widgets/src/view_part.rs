@@ -1287,27 +1287,6 @@ impl<'a, Message: 'a> Scroller<'a, Message, High> {
         self
     }
 
-    /// This scroller, scrolling the part that `page` makes round what it
-    /// scrolled. It is for a page that scrolls whole with a list in it, in a
-    /// room too low for the list to have a scroller of its own: the page is in
-    /// the list's scroller, so the list still keeps the reader's place.
-    ///
-    /// ```
-    /// use household_widgets::view::{
-    ///     ColumnWidth, High, IntoPart, Kind, Label, List, Scroller, column, measures,
-    /// };
-    ///
-    /// fn whole<'a, Message: 'a>(list: &List<'a, Message>) -> Scroller<'a, Message, High> {
-    ///     list.in_one_column(ColumnWidth::up_to(measures::LABEL)).within(|columns| {
-    ///         column(Kind::Page, [Label::new("Trees").named("title"), columns])
-    ///     })
-    /// }
-    /// ```
-    pub fn within(mut self, page: impl FnOnce(Part<'a, Message>) -> Part<'a, Message>) -> Self {
-        self.content = page(self.content);
-        self
-    }
-
     /// This scroller as the scroller of a list.
     pub(super) fn of_list(mut self, list: ScrolledList<'a, Message>) -> Self {
         self.list = Some(list);
@@ -1771,6 +1750,15 @@ pub enum Mistake {
     /// the items. The outer list knows nothing of what is in it. Show the two
     /// beside one another, or one list with more groups.
     ListInAList,
+    /// The scroller is a list's, and the list is not in it: the page that was
+    /// made round the list's columns
+    /// ([`List::in_a_page`](super::List::in_a_page)) leaves them out.
+    ListNotInItsPage,
+    /// The scroller shows a list whose second column was to begin at a group
+    /// that the list was not given
+    /// ([`List::in_two_columns`](super::List::in_two_columns)), so there is one
+    /// column. A group that is given and hidden is no mistake.
+    SecondColumnAtNoGroup,
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -1957,6 +1945,16 @@ impl std::fmt::Display for Problem {
             Mistake::ListInAList => {
                 write!(formatter, "{} shows a list in a list", the("scroller"))
             }
+            Mistake::ListNotInItsPage => write!(
+                formatter,
+                "{} has a list's page without the list's columns",
+                the("scroller")
+            ),
+            Mistake::SecondColumnAtNoGroup => write!(
+                formatter,
+                "{} shows a list whose second column begins at a group it does not have",
+                the("scroller")
+            ),
         }
     }
 }
