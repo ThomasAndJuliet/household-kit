@@ -88,7 +88,7 @@ struct LaidOut {
     view: Size,
     content: Size,
     /// The groups in view that were sent last.
-    sent: Option<Rc<[crate::view::Name]>>,
+    sent: Option<Arc<[crate::view::Name]>>,
 }
 
 impl Stands {
@@ -257,7 +257,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         let now = self.list.kept.borrow().groups_at(before.top);
         let known = |groups: &[crate::view::Name]| *groups == *now;
         if !known(&self.list.told) && !before.sent.as_deref().is_some_and(known) {
-            let now: Rc<[_]> = now.into();
+            let now: Arc<[_]> = now.into();
             before.sent = Some(now.clone());
             shell.publish(self.list.groups_in_view(now));
         }

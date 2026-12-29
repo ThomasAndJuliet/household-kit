@@ -3383,3 +3383,15 @@ fn a_part_is_declared_as_its_words_say() {
         }
     }
 }
+
+// A name is its text, however it was made, for whatever finds it by equality
+// or by a hash.
+#[test]
+fn a_name_is_its_text() {
+    let written = Name::from("harbour");
+    let made = Name::from("harbour".to_owned());
+    assert_eq!(written, made);
+    assert_ne!(made, Name::from("tides"));
+    let names = std::collections::HashSet::from([written]);
+    assert!(names.contains(&made));
+}

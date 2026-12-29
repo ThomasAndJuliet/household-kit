@@ -313,18 +313,23 @@ use crate::window::{AnswersTo, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
 use household_layout::{AllocationError, Dimension, Way};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A part's name ([`IntoPart::named`]). Made from a string written in the
 /// code, which is stored as it is, or from a `String`, for a name that is
 /// worked out (`column-1`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// A name is its text: two of one text are equal, however each was made. It
+/// can be in a message, which an application may send from another thread.
+#[derive(Clone, Debug)]
 pub struct Name(Text);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum Text {
     Written(&'static str),
-    Made(Rc<str>),
+    Made(Arc<str>),
 }
 
 impl Name {
@@ -334,6 +339,20 @@ impl Name {
             Text::Written(name) => name,
             Text::Made(name) => name,
         }
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Name {}
+
+impl Hash for Name {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }
 

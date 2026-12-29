@@ -91,6 +91,7 @@ use super::{High, IntoPart, Kind, Leaf, Level, Measure, Name, Part, Scroller, Va
 use cosmic::Element;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "view_list_place.rs"]
@@ -113,7 +114,7 @@ pub struct ListState {
     number: u64,
     /// Shared with the list's widget, which lays the list out.
     kept: Rc<RefCell<Kept>>,
-    groups_in_view: Rc<[Name]>,
+    groups_in_view: Arc<[Name]>,
 }
 
 impl Default for ListState {
@@ -128,7 +129,7 @@ impl ListState {
         Self {
             number: NEXT_LIST.fetch_add(1, Ordering::Relaxed),
             kept: Rc::default(),
-            groups_in_view: Rc::default(),
+            groups_in_view: Arc::default(),
         }
     }
 
@@ -167,7 +168,7 @@ impl ListState {
 /// groups are being read now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListAction {
-    groups_in_view: Rc<[Name]>,
+    groups_in_view: Arc<[Name]>,
 }
 
 /// A list being written: its groups, to be set in columns by
@@ -463,7 +464,7 @@ pub(crate) struct Scrolls<'a, Message> {
     number: u64,
     pub(crate) kept: Rc<RefCell<Kept>>,
     /// The groups in view that the application was told last.
-    pub(crate) told: Rc<[Name]>,
+    pub(crate) told: Arc<[Name]>,
     /// The keys of every item, hidden or not, in their order.
     pub(crate) keys: Rc<[Name]>,
     send: Rc<dyn Fn(ListAction) -> Message + 'a>,
@@ -498,7 +499,7 @@ impl<Message> Scrolls<'_, Message> {
     }
 
     /// The message that says these groups are in view now.
-    pub(crate) fn groups_in_view(&self, groups: Rc<[Name]>) -> Message {
+    pub(crate) fn groups_in_view(&self, groups: Arc<[Name]>) -> Message {
         (self.send)(ListAction {
             groups_in_view: groups,
         })

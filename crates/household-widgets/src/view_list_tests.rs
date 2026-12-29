@@ -653,6 +653,33 @@ fn an_application_goes_to_a_group_and_is_told_which_is_read() {
     assert!(!window.sent.is_empty());
 }
 
+// An application's message is sent between threads, and what a list sends is in
+// one.
+#[test]
+fn what_a_list_sends_can_go_between_threads() {
+    fn can_go<T: Clone + Send + Sync + 'static>() {}
+    can_go::<ListAction>();
+}
+
+// The keys of these trees and the ids of these woods are written in the code.
+// The same texts worked out while it runs find them.
+#[test]
+fn an_item_and_a_group_are_found_by_a_name_that_was_worked_out() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    window.app.trees.reveal("willow".to_owned(), Reveal::Start);
+    window.frame();
+    assert!(window.top() > 100.0 && window.seen("willow").abs() <= 1.0);
+    window.app.trees.reveal_group("dale".to_owned());
+    window.frame();
+    assert!(window.top() > 100.0 && window.seen("dale").abs() <= 1.0);
+    let list = window.app.list();
+    let beside = Column::between(measures::BESIDE, measures::TREES);
+    let two = list.in_two_columns("shore".to_owned(), beside);
+    let shown = stages([] as [Part<'_, Message>; 0], two).shown(&window.renderer, TWO);
+    let columns = |(path, _): &(String, Rectangle)| path.ends_with("column-2");
+    assert!(shown.boxes().iter().any(columns));
+}
+
 // What a list can say wrongly is reported: an item that does not fit its
 // column, a key or an id given twice, and a state that two lists show.
 #[test]
