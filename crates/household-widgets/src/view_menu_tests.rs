@@ -423,7 +423,65 @@ fn said(part: Part<'static, Message>) -> Vec<String> {
     found.iter().map(ToString::to_string).collect()
 }
 
-// The two mistakes a view can make with a menu, each said with the part's
+/// A dropdown opens its list, whatever else it is told that it opens; that it
+/// was told is reported. So is a button that is told twice.
+#[test]
+fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
+    let paper = || {
+        let on = |at| Message::Paper("Kelp".to_owned(), at);
+        Dropdown::new(PAPERS, Some(0), on).opens(menu_of("Kelp"))
+    };
+    let sheet = || row(Kind::ListRow, [paper().named("paper")]).named("sheet");
+    let already = " was told what it opens, and has that already: it keeps what it had";
+    let reported = "stage 0: `sheet/paper` in `sheet`".to_owned() + already;
+    assert_eq!(said(sheet()), [reported]);
+    let view = || Element::from(stages([] as [Part<'_, Message>; 0], sheet()));
+    let boxes = stages([] as [Part<'_, Message>; 0], sheet());
+    let boxes = boxes.shown(&renderer(), ROOM).boxes();
+    let mut window = window(&view, ROOM);
+    window.press(&view, named(&boxes, "sheet/paper").center(), LEFT);
+    let lined = window.menu_row("Lined").expect("its list is what it opens");
+    let sent = window.press(&view, lined.center(), LEFT);
+    assert_eq!(sent, [Message::Paper("Kelp".into(), 1)]);
+    let sort = MenuButton::more("Sort").opens(menu_of("Kelp"));
+    let sort = sort.opens(menu_of("Dunes")).named("sort");
+    assert_eq!(said(row(Kind::ListRow, [sort]).named("sheet")).len(), 1);
+    // A menu of its own beside its list is another word, and no mistake
+    let on = |at| Message::Paper("Kelp".to_owned(), at);
+    let both = Dropdown::new(PAPERS, Some(0), on).menu(menu_of("Kelp"));
+    let both = row(Kind::ListRow, [both.named("paper")]).named("sheet");
+    assert_eq!(said(both), Vec::<String>::new());
+}
+
+/// What a named strip or own root shows is known by its name, where it has none
+/// of its own. A menu on both, said with one word, is one identity for two
+/// menus, and is reported.
+#[test]
+fn a_menu_on_a_part_and_on_what_holds_it_under_one_name_is_reported() {
+    let inner = || row(Kind::ListRow, [block(30.0, 30.0).named("mark")]);
+    let menu = || menu_of("Kelp");
+    let both = " has a menu, and so has what holds it, by whose name both are known: a part \
+                with no name of its own is known by its holder's";
+    let reported = "stage 0: a part with no name in `sheet/list`".to_owned() + both;
+    let held = |part: Part<'static, Message>| said(row(Kind::ListRow, [part]).named("sheet"));
+    let strip = sideways(inner().menu(menu())).named("list").menu(menu());
+    assert_eq!(held(strip), [reported.as_str()]);
+    let root = own_root([] as [Part<'_, Message>; 0], inner().menu(menu()))
+        .named("list")
+        .menu(menu());
+    assert_eq!(held(root), [reported.as_str()]);
+    let more = MenuButton::more("More").opens(menu());
+    let strip = sideways(more).named("list").opens(menu());
+    assert_eq!(held(strip), [reported.as_str()]);
+    // With a name of its own, or with the other word, they are two
+    let none = Vec::<String>::new();
+    let strip = sideways(inner().menu(menu()).named("inner")).named("list");
+    assert_eq!(held(strip.menu(menu())), none);
+    let more = MenuButton::more("More").opens(menu());
+    assert_eq!(held(sideways(more).named("list").menu(menu())), none);
+}
+
+// Two more mistakes a view can make with a menu, each said with the part's
 // name or that of what holds it.
 #[test]
 fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {

@@ -540,6 +540,27 @@ impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
 
 type ViewFactory<'a, Message> = Rc<dyn Fn(Level) -> Element<'a, Message> + 'a>;
 type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Message> + 'a>;
+/// A part of a stage that was given a menu, as the mistakes of a view are
+/// looked for (`Child::menu_mistakes`)
+struct HasMenu {
+    /// How deep in the stage it is
+    depth: usize,
+    /// The name path its menus are known by (`Child::known_as`)
+    known_as: Option<String>,
+    /// It was given a menu of its own
+    menu: bool,
+    /// It was given what the control in it opens
+    opens: bool,
+}
+
+impl HasMenu {
+    /// Whether a menu of this part and one of `holder`, which it is in, are
+    /// known by one name and one word
+    fn is_one_with(&self, holder: &Self) -> bool {
+        self.known_as == holder.known_as && (self.menu && holder.menu || self.opens && holder.opens)
+    }
+}
+
 /// What makes a part the source of a menu (`crate::window::declare`): it is
 /// given the source's identity and all that is held for the part. It holds
 /// the menu, so the note asks nothing of the message type.
@@ -648,6 +669,10 @@ struct Note<'a, Message> {
     /// for it is made the source of each (`Child::held`, step 6).
     menu: Option<MenuSource<'a, Message>>,
     opens: Option<MenuSource<'a, Message>>,
+    /// Whether the view said what the control opens where that was said
+    /// already, or the control has it with it (a dropdown its list). It is
+    /// read for the mistakes of a view alone (`Child::menu_mistakes`).
+    opens_already: bool,
     /// Whether the part is a control that asks for a menu
     /// (`view::Leaf::asks_for_a_menu`). It is read for the mistakes of a view
     /// alone (`Child::menu_mistakes`).
@@ -688,6 +713,7 @@ impl<Message> Default for Note<'_, Message> {
             tip: None,
             menu: None,
             opens: None,
+            opens_already: false,
             asks: false,
             words: crate::view::Words::default(),
             surface: None,
@@ -710,6 +736,7 @@ impl<Message> Clone for Note<'_, Message> {
             tip: self.tip.clone(),
             menu: self.menu.clone(),
             opens: self.opens.clone(),
+            opens_already: self.opens_already,
             asks: self.asks,
             words: self.words,
             surface: self.surface,
@@ -900,9 +927,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     }
 
     /// Say what the control in this part opens (`view::IntoPart::opens`),
-    /// kept as [`Self::menu`] is.
+    /// kept as [`Self::menu`] is. A control opens one thing: what it has
+    /// already it keeps, and that it was told another is a mistake of the
+    /// view (`Self::menu_mistakes`).
     pub(crate) fn opens(mut self, source: MenuSource<'a, Message>) -> Self {
-        self.part.note_mut().opens = Some(source);
+        let note = self.part.note_mut();
+        note.opens_already = note.opens.is_some();
+        note.opens.get_or_insert(source);
         self
     }
 
@@ -1179,9 +1210,15 @@ impl<'a, Message: 'a> Child<'a, Message> {
     }
 
     /// The mistakes in what `plan`, which this child made at `level`, says of
-    /// menus, each with the names of the part it is about: a part that has a
-    /// menu and no name to know it by (`known_as`), and a control that asks for a menu
-    /// where no part round it, and not the control itself, was given one.
+    /// menus, each with the names of the part it is about:
+    ///
+    /// - a part that has a menu and no name to know it by (`known_as`);
+    /// - a part known by the name of what holds it, where the holder was given
+    ///   a menu with the same word: the two menus would be one to the window;
+    /// - a control that was told what it opens and had that already;
+    /// - a control that asks for a menu where no part round it, and not the
+    ///   control itself, was given one.
+    ///
     /// They are read from what the view said, whatever the menus hold now.
     pub(crate) fn menu_mistakes(
         &self,
@@ -1190,23 +1227,32 @@ impl<'a, Message: 'a> Child<'a, Message> {
     ) -> Vec<(Names, crate::view::Mistake)> {
         use crate::view::Mistake;
         let mut found = Vec::new();
-        // The depths of the parts with a menu, on the way down to the node
-        // being visited
-        let mut above: Vec<usize> = Vec::new();
+        // The parts with a menu on the way down to the node being visited
+        let mut above: Vec<HasMenu> = Vec::new();
         self.part.walk(level, plan, |visit| {
             let depth = visit.path.len();
-            above.retain(|at| *at < depth);
+            above.retain(|holder| holder.depth < depth);
             if visit.plan.is_hidden() {
                 return;
             }
             let note = visit.part.note();
-            let has_a_menu = note.menu.is_some() || note.opens.is_some();
-            if has_a_menu {
-                above.push(depth);
-            }
             let mut mistaken = |mistake| found.push((self.names_at(level, visit.path), mistake));
-            if has_a_menu && self.known_as(level, visit.path).is_none() {
-                mistaken(Mistake::MenuWithNoName);
+            if note.menu.is_some() || note.opens.is_some() {
+                let part = HasMenu {
+                    depth,
+                    known_as: self.known_as(level, visit.path),
+                    menu: note.menu.is_some(),
+                    opens: note.opens.is_some(),
+                };
+                if part.known_as.is_none() {
+                    mistaken(Mistake::MenuWithNoName);
+                } else if above.iter().any(|holder| part.is_one_with(holder)) {
+                    mistaken(Mistake::MenuOfItsHoldersName);
+                }
+                above.push(part);
+            }
+            if note.opens_already {
+                mistaken(Mistake::OpensAlready);
             }
             if note.asks && above.is_empty() {
                 mistaken(Mistake::OpensNothing);

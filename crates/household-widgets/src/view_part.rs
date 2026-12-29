@@ -229,7 +229,7 @@
 //!   from its place: when the third row goes, the menu of `row-3` would pass
 //!   to the row after it. A dropdown needs a name too, as any other part.
 //!   What a named scroller or own root shows is known by that name, if it has
-//!   none of its own.
+//!   none of its own; then only one of the two can have a menu.
 //! - *Two views in one window* have two keys, by their places, so they may
 //!   say the same names. An application that tells views apart itself
 //!   ([`View::instance`]) must give each its own value: two views of one
@@ -247,9 +247,12 @@
 //!   is shown in a window that has one, in the message type the owner was
 //!   told, and not under an `Element::map`.
 //!
-//! [`View::problems`] reports the two mistakes a view can make: a part with a
-//! menu and no name to know it by ([`Mistake::MenuWithNoName`]), and a control
-//! that opens a menu where nothing has one ([`Mistake::OpensNothing`]).
+//! [`View::problems`] reports the mistakes a view can make: a part with a menu
+//! and no name to know it by ([`Mistake::MenuWithNoName`]), or with the name of
+//! a holder that has a menu too ([`Mistake::MenuOfItsHoldersName`]); a control
+//! that opens a menu where nothing has one ([`Mistake::OpensNothing`]), and one
+//! that was told what it opens and has that already
+//! ([`Mistake::OpensAlready`]).
 //!
 //! # The words are one value
 //!
@@ -818,7 +821,9 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// This part with the menu that the control in it opens, below the part,
     /// and nothing else does: a right press goes on to what is round the
     /// part. It is said of a [`MenuButton`](super::MenuButton) whose menu is
-    /// not that of the thing it stands in. The part must have a name. An
+    /// not that of the thing it stands in, and never of a
+    /// [`Dropdown`](super::Dropdown), which opens its list
+    /// ([`Mistake::OpensAlready`]). The part must have a name. An
     /// empty menu is no menu now, and what is round the part is asked. See
     /// "Menus" in the module's documentation.
     fn opens(self, menu: Menu<Message>) -> Part<'a, Message>
@@ -1638,6 +1643,19 @@ pub enum Mistake {
     /// thing, or [`IntoPart::opens`] on the control. A menu that is empty now
     /// is no mistake.
     OpensNothing,
+    /// The control in the part has what it opens already, and
+    /// [`IntoPart::opens`] was said on it: a [`Dropdown`](super::Dropdown)
+    /// opens its list, and a control that was told a menu once opens that one.
+    /// It keeps what it had, and the menu said last never opens. For a menu of
+    /// the part beside what its control opens, say [`IntoPart::menu`].
+    OpensAlready,
+    /// The part has no name, and is all that a named scroller or own root
+    /// shows, by whose name its menu is known; and that one was given a menu
+    /// with the same word ([`IntoPart::menu`] on both, or
+    /// [`IntoPart::opens`]). To the window the two menus are one, so a press
+    /// on either part can open the other's. Give the part a name of its own,
+    /// or say one of the two menus alone.
+    MenuOfItsHoldersName,
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -1796,6 +1814,15 @@ impl std::fmt::Display for Problem {
                 formatter,
                 "{part} opens a menu, and neither it nor anything round it has one"
             ),
+            Mistake::OpensAlready => write!(
+                formatter,
+                "{part} was told what it opens, and has that already: it keeps what it had"
+            ),
+            Mistake::MenuOfItsHoldersName => write!(
+                formatter,
+                "{part} has a menu, and so has what holds it, by whose name both are known: a \
+                 part with no name of its own is known by its holder's"
+            ),
         }
     }
 }
@@ -1840,8 +1867,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// **For the stage shown**: the scrollers left at their floor with
     /// content out of sight, at any depth, since what a scroller scrolls
     /// is a part of the stage, in its plan; two parts with one name path;
-    /// a menu on a part with no name, and a control that opens a menu where
-    /// nothing has one;
+    /// the mistakes in what is said of menus (listed at the end of "Menus" in
+    /// the module's documentation);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
