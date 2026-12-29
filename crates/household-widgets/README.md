@@ -284,6 +284,9 @@ dialog) is laid out with the window's first event, so a view that has one is
 given an event before the test asks.
 
 A menu opens in the same way from a source in such a pop-up, and is above it.
+Its card meets its source at its visible edge, with no gap and their starts or
+their ends on one line; the shadow round the card must still fit in the window,
+so a card whose source is within 8 px of the window's edge is moved inward.
 
 ### Compositional menus and hover cards
 

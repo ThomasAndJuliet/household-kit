@@ -230,7 +230,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
             find_icon,
             owner,
             namespace,
-            candidates: Attachment::below(Rectangle::default()).candidates,
+            candidates: below(),
             whole_row_choices: false,
             row_gap: RowSlots::default().gap,
             preferred_width: None,
@@ -314,9 +314,9 @@ impl<M: Clone + 'static> MenuSurface<M> {
     /// gap as the trigger, in a card that prefers what its rows need to
     /// show their words whole, and the width of its source, the trigger,
     /// where that is more. So the list is as wide as its trigger and never
-    /// so narrow that an option wraps, wherever the window has the room: at
-    /// the window's edge the card takes the room there is. The trigger's
-    /// width is that of its whole box in the window, asked each time the
+    /// so narrow that an option wraps, wherever the window has the room, which is the
+    /// list and its shadow, 8 px beyond the trigger's end: nearer the
+    /// window's edge the card takes the room there is. The trigger's width is that of its whole box in the window, asked each time the
     /// card is laid out, so the list follows a trigger that changes while
     /// it is open. What a row needs is measured through the rows
     /// themselves, as they are drawn: each label in its style (the chosen
@@ -1107,6 +1107,18 @@ enum Preferred {
     /// What the rows need to show their words whole, and the width of the
     /// menu's source where that is more
     AtLeastSource,
+}
+
+/// Where a menu's root card opens from its source: below it or above it, from
+/// the source's start or its end. The card's visible edge is on one line with
+/// the source's, and its shadow reaches past that. So a source nearer the
+/// window's edge than the shadow's reach has room for neither, and there the
+/// card is moved inward as far as its shadow needs, and no further.
+fn below() -> Vec<AnchorCandidate> {
+    let on_one_line = Attachment::below(Rectangle::default()).candidates;
+    let moved_inward =
+        [Side::Below, Side::Above].map(|side| AnchorCandidate::new(side, Alignment::StartBounded));
+    on_one_line.into_iter().chain(moved_inward).collect()
 }
 
 /// The column a scrolling menu's scrollbar takes beside its rows

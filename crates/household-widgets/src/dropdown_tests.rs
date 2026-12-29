@@ -541,6 +541,54 @@ fn escape_closes_a_dropdown_and_not_the_dialog_it_is_in() {
     assert!(app.app.is_empty());
 }
 
+/// The list hangs from the trigger with their edges on one line and no gap:
+/// their left edges, or their right edges where the window has no room for
+/// the list and its shadow (8 px) from the left one
+#[test]
+fn the_list_is_on_one_line_with_its_trigger() {
+    let mut app = App::new();
+    app.picker.width = Some(40.0);
+    app.frame();
+    app.click(app.trigger());
+    let shadow = crate::popup_surface::shadow_padding();
+    let trigger = app.visible(&Id::new("sizes")).unwrap();
+    let wide = app.list_width();
+    assert!(wide > trigger.width);
+    let room = trigger.x + wide + shadow.right;
+    for (width, at_its_start) in [(500.0, true), (room, true), (room - 1.0, false)] {
+        app.size.width = width;
+        app.frame();
+        let list = app.window.anchors().surfaces()[0];
+        let bottom = trigger.y + trigger.height;
+        assert_eq!(list.y + shadow.top, bottom, "no gap, {width}");
+        let (left, right) = (list.x + shadow.left, list.x + list.width - shadow.right);
+        if at_its_start {
+            assert_eq!(left, trigger.x, "{width}");
+        } else {
+            assert_eq!(right, trigger.x + trigger.width, "{width}");
+        }
+    }
+}
+
+/// A list as wide as its trigger needs its shadow's 8 px beyond the trigger's
+/// end. With less it is narrower by what is wanting, and on its line still.
+#[test]
+fn a_list_at_the_windows_edge_is_narrower_by_what_its_shadow_wants() {
+    let mut app = App::new();
+    app.picker.width = Some(300.0);
+    app.frame();
+    app.click(app.trigger());
+    let trigger = app.visible(&Id::new("sizes")).unwrap();
+    for (beyond, wanting) in [(8.0, 0.0), (5.0, 3.0), (0.0, 8.0)] {
+        app.size.width = trigger.x + trigger.width + beyond;
+        app.frame();
+        assert_eq!(app.list_width(), trigger.width - wanting, "{beyond}");
+        let shadow = crate::popup_surface::shadow_padding();
+        let list = app.window.anchors().surfaces()[0];
+        assert_eq!(list.x + shadow.left, trigger.x, "{beyond}");
+    }
+}
+
 #[test]
 fn the_keyboard_opens_navigates_and_chooses() {
     use keyboard::key::Named;
@@ -791,8 +839,6 @@ fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     assert_eq!(app.app, [Message::Size(1)]);
     assert_eq!(app.visible(&source).unwrap().width, widest);
 
-    // Room for the wider trigger's list and its shadow beside it
-    app.size.width = 600.0;
     app.picker.width = Some(128.0);
     app.frame();
     app.click(app.trigger());

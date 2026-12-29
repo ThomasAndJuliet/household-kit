@@ -589,6 +589,18 @@ impl App {
         self.window.anchors().surfaces()
     }
 
+    /// The open menu's card, without the shadow round it
+    fn card(&self) -> Rectangle {
+        let shadow = crate::popup_surface::shadow_padding();
+        let surface = self.surfaces()[0];
+        Rectangle {
+            x: surface.x + shadow.left,
+            y: surface.y + shadow.top,
+            width: surface.width - shadow.left - shadow.right,
+            height: surface.height - shadow.top - shadow.bottom,
+        }
+    }
+
     /// The open menu's row labelled `label`
     fn menu_row(&self, label: &str) -> Rectangle {
         let key = crate::menu_surface::row_key(label, false, 0);
@@ -1173,6 +1185,29 @@ fn a_right_press_in_a_pop_up_opens_the_menu_of_another_source_there() {
         assert!(app.is_closed(), "a press beside it closes it, {held:?}");
         assert!(app.app.is_empty());
     }
+}
+
+/// A button's menu hangs from it with their visible edges on one line: below
+/// it with no gap, and from its start. Where the button is nearer the
+/// window's edge than the shadow of the card reaches, the card is as near to
+/// that as its shadow lets it be, and the menu still opens: a right press as
+/// near the edge does the same.
+#[test]
+fn a_menu_meets_its_source_at_its_visible_edge() {
+    let mut app = App::new(Rows {
+        inner: Inner::Button,
+        ..Rows::default()
+    });
+    let button = app.visible(&Id::new("inner-B")).unwrap();
+    assert_eq!(button.x, 0.0, "at the window's edge");
+    app.press(button.center(), mouse::Button::Left);
+    let card = app.card();
+    assert_eq!(card.y, button.y + button.height, "no gap");
+    assert_eq!(card.x, crate::popup_surface::shadow_padding().left);
+    app.key(keyboard::key::Named::Escape, keyboard::Modifiers::empty());
+    let row = row_bounds(&app, "A");
+    app.press(Point::new(3.0, row.y + 30.0), mouse::Button::Right);
+    assert_eq!(app.card().x, crate::popup_surface::shadow_padding().left);
 }
 
 /// There is one builder of a menu's cards: a menu that the app provides has

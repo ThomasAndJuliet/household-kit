@@ -316,10 +316,12 @@ fn a_press_on_a_title_opens_its_menu_below_it_and_a_press_on_it_again_closes_it(
     assert_eq!(app.open(), Some(Root::File));
     let surfaces = app.surfaces();
     assert_eq!(surfaces.len(), 1);
-    assert!(
-        surfaces[0].y >= file.y + file.height - 1.0 && (surfaces[0].x - file.x).abs() < 12.0,
-        "the menu hangs below its title, at its start: {surfaces:?} under {file:?}"
-    );
+    // The surface is the card with its shadow round it. The first title is at
+    // the window's edge, and there the card is as far in as the shadow needs
+    let shadow = crate::popup_surface::shadow_padding();
+    let bottom = file.y + file.height;
+    assert_eq!(surfaces[0].y + shadow.top, bottom, "no gap below the title");
+    assert_eq!((file.x, surfaces[0].x), (0.0, 0.0));
     app.click_at(file.center());
     assert_eq!(
         app.open(),

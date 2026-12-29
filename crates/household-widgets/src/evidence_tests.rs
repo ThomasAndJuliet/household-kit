@@ -214,7 +214,8 @@ fn opened_from(
         .panels(Id::new("evidence-menu"), vec![], |_| 0u8, |message| message);
     let trigger = anchors.trigger("evidence-menu", widget::space().width(width).height(1));
     let base = widget::container(trigger)
-        .padding([4, 12])
+        // Room for the card's shadow above it and beside it
+        .padding([10, 20])
         .width(Length::Fill)
         .height(Length::Fill);
     crate::popup::host(base)

@@ -1868,11 +1868,9 @@ fn resolved_attachment<Message>(
     translation: Vector,
 ) -> Option<Attachment> {
     let mut attachment = panel.attachment.clone();
-    // A submenu meets its parent, and a context menu its pointer, at its
-    // visible edge, not at its shadow's
-    if panel.parent_edges || panel.region.is_some() {
-        attachment.surface_insets = panel.surface_insets;
-    }
+    // A card meets what it hangs from at its visible edge, not at its
+    // shadow's, whatever that is: a control, a row, a pointer
+    attachment.surface_insets = panel.surface_insets;
     if let Some(source) = &panel.source {
         attachment.anchor = match panel.region {
             Some(region) => anchors.visible_region(source, region)?,
