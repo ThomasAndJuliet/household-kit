@@ -14,7 +14,7 @@
 // not match the child given it is refused; a widget tree or layout without the
 // part it should hold does nothing there.
 
-use crate::view::list::InList;
+use crate::view::list::{InList, ScrolledList};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
@@ -696,10 +696,12 @@ struct Note<'a, Message> {
     /// What the part is in a list, where the view layer made it a part of one
     /// (`crate::view::list`, `Child::in_list`). An item of a list has a name
     /// and is an `item` too. Planning never reads it. Where the part is
-    /// rendered, the list's scroller stands where the reader is
-    /// (`listed::Listed`), and its items are kept by their keys
-    /// (`Kept::under`).
-    in_list: Option<InList<'a, Message>>,
+    /// rendered, the list's items are kept by their keys (`Kept::under`).
+    in_list: Option<InList>,
+    /// The list this part is the scroller of (`Child::of_list`). Planning never
+    /// reads it. Where the part is rendered, it stands where the list's reader
+    /// is (`listed::Listed`).
+    list: Option<ScrolledList<'a, Message>>,
     /// The part's tip, where the view said one (`view::IntoPart::tooltip`,
     /// `crate::view::TipText`). Planning never reads it. Where the part is rendered, what
     /// is held for it is made a source of the window's one information
@@ -753,6 +755,7 @@ impl<Message> Default for Note<'_, Message> {
             name: None,
             item: false,
             in_list: None,
+            list: None,
             tip: None,
             menu: None,
             opens: None,
@@ -777,6 +780,7 @@ impl<Message> Clone for Note<'_, Message> {
             name: self.name.clone(),
             item: self.item,
             in_list: self.in_list.clone(),
+            list: self.list.clone(),
             tip: self.tip.clone(),
             menu: self.menu.clone(),
             opens: self.opens.clone(),
@@ -954,13 +958,20 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// Say what this part is in a list (`view::list`), kept in its note as a
     /// name is. An item of a list is an item of its holder (`Self::item`), and
     /// has its key for its name unless it was given another.
-    pub(crate) fn in_list(mut self, is: InList<'a, Message>) -> Self {
+    pub(crate) fn in_list(mut self, is: InList) -> Self {
         let note = self.part.note_mut();
         if let InList::Item(item) = &is {
             note.name.get_or_insert_with(|| item.key.clone());
             note.item = true;
         }
         note.in_list = Some(is);
+        self
+    }
+
+    /// Say that this part, a scroller, scrolls `list` (`view::list`), kept in
+    /// its note as a name is.
+    pub(crate) fn of_list(mut self, list: ScrolledList<'a, Message>) -> Self {
+        self.part.note_mut().list = Some(list);
         self
     }
 
@@ -1916,10 +1927,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 // its reading position with it, and is not kept twice. A
                 // list's scroller is the same one whatever it is called in
                 // another stage, and is kept as the list it scrolls.
-                let list = match &note.in_list {
-                    Some(InList::Scroller(list)) => Some(list),
-                    _ => None,
-                };
+                let list = note.list.as_ref();
                 let kept_under = match (list, &note.name, note.item) {
                     (Some(list), _, _) => rendering.kept.as_ref().map(|_| list.kept_under()),
                     (None, Some(_), false) => rendering.key_of(at),

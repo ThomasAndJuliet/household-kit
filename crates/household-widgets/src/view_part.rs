@@ -761,7 +761,7 @@ pub(crate) fn item<'a, Message: 'a>(
 /// not by its name.
 pub(super) fn in_list<'a, Message: 'a>(
     mut part: Part<'a, Message>,
-    is: InList<'a, Message>,
+    is: InList,
 ) -> Part<'a, Message> {
     part.child = part.child.in_list(is);
     part
@@ -1331,7 +1331,7 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
         };
         let child = match self.list {
             None => child,
-            Some(list) => child.in_list(InList::Scroller(list)),
+            Some(list) => child.of_list(list),
         };
         Part::holding(
             child,
@@ -1755,16 +1755,22 @@ pub enum Mistake {
         /// The least width the part can have.
         needs: f32,
     },
-    /// Two parts of one list were given this part's key, or two of its groups
+    /// Two items of one list were given this part's key, or two of its groups
     /// this part's id. A key is what an item keeps its state by and what
     /// [`ListState::reveal`](super::ListState::reveal) finds, so the two items
-    /// have one state between them, and the first is the one that is found.
+    /// have one state between them, and the first is the one that is found. It
+    /// is said once for each key, of the last part shown that has it; and of
+    /// the list's scroller where every item that has it is hidden.
     KeyGivenTwice,
     /// The scroller shows a list whose [`ListState`](super::ListState) another
     /// scroller of the stage shows too. Each of the two moves the one place,
     /// and their items have one state between them. Give each list a state of
     /// its own.
     ListShownTwice,
+    /// The scroller shows a list and is in a list itself, in an item or beside
+    /// the items. The outer list knows nothing of what is in it. Show the two
+    /// beside one another, or one list with more groups.
+    ListInAList,
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -1938,13 +1944,19 @@ impl std::fmt::Display for Problem {
                  down to {least}"
             ),
             Mistake::KeyGivenTwice => {
-                write!(formatter, "{part} has the key of another part of its list")
+                write!(
+                    formatter,
+                    "{part} has a key or an id that its list has twice"
+                )
             }
             Mistake::ListShownTwice => write!(
                 formatter,
                 "{} shows a list that another scroller shows too",
                 the("scroller")
             ),
+            Mistake::ListInAList => {
+                write!(formatter, "{} shows a list in a list", the("scroller"))
+            }
         }
     }
 }

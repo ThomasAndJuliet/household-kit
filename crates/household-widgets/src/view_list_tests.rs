@@ -6,6 +6,7 @@
 use super::part_tests::block;
 use super::*;
 use crate::test_renderer::renderer;
+use crate::window::fixture::Mounted;
 use cosmic::iced::advanced::widget::operation::{Focusable, Scrollable, TextInput};
 use cosmic::iced::advanced::widget::{Id, Operation};
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
@@ -724,6 +725,25 @@ fn the_mistakes_of_a_list_are_reported() {
         )),
         "{again:?}"
     );
+    // Also where one of the two is hidden, or both are.
+    let hiding = |hidden: &'static [usize]| {
+        let trees = [(0, "elm"), (1, "pine"), (2, "pine")];
+        let wood = Group::new(Kind::SettingsSection, "wood").items(
+            trees,
+            |(_, tree)| *tree,
+            |(at, _)| (!hidden.contains(&at)).then(|| block(40.0, 20.0).into_part()),
+        );
+        one(list(&state, Message::Trees).groups([wood]))
+    };
+    let at = |part: &str| [(part.to_owned(), Mistake::KeyGivenTwice)];
+    assert_eq!(hiding(&[1]), at("trees/columns/column-1/wood/pine"));
+    assert_eq!(hiding(&[1, 2]), at("trees"));
+    let woods = ["hill", "hill"].map(|wood| {
+        let tree = |_: &()| "pine";
+        Group::new(Kind::SettingsSection, wood).items([(); 0], tree, |()| None)
+    });
+    let ids = one(list(&state, Message::Trees).groups(woods));
+    assert_eq!(ids, at("trees"), "a group's id");
     let two = |second: &ListState| {
         let pine = [("pine", 40.0)];
         let list = |state, name: &'static str| trees(state, &pine).in_one_column(alone).named(name);
@@ -737,6 +757,128 @@ fn the_mistakes_of_a_list_are_reported() {
     };
     assert_eq!(two(&ListState::new()), []);
     assert_eq!(two(&state), [("right".to_owned(), Mistake::ListShownTwice)]);
+}
+
+// A list in a list is reported wherever it stands in the outer one: in an
+// item, as the item itself, or in a group's heading. What it says of its keys,
+// and what the outer says of its own, is not mixed.
+#[test]
+fn a_list_in_a_list_is_reported_and_kept_apart() {
+    let (outer, inner) = (ListState::new(), ListState::new());
+    let alone = ColumnWidth::between(measures::ALONE, measures::TREES);
+    let up_to = ColumnWidth::up_to(measures::TREES);
+    let block = || block(40.0, 200.0).into_part();
+    let within = || {
+        let tides = Group::new(Kind::SettingsSection, "tides").items(
+            ["ebb", "flood", "pine"],
+            |tide| *tide,
+            |_| block(),
+        );
+        let list = list(&inner, Message::Trees).groups([tides]);
+        list.in_one_column(up_to).up_to(Extent::lines(4))
+    };
+    let shows = |at: &str| {
+        let harbour = match at {
+            "in an item" => column(Kind::GroupRelated, [within().named("inner")]),
+            "as an item" => within().into_part(),
+            _ => block(),
+        };
+        let heading = if at == "in a heading" {
+            column(Kind::GroupRelated, [within().named("inner")])
+        } else {
+            Label::new("wood").into()
+        };
+        // Pine is an item of each list, once.
+        let wood = Group::new(Kind::SettingsSection, "wood")
+            .heading(heading)
+            .items(
+                ["elm", "harbour", "pine"],
+                |tree| *tree,
+                |tree| match tree {
+                    "harbour" => Some(harbour.clone()),
+                    _ => Some(block()),
+                },
+            );
+        let outer = list(&outer, Message::Trees).groups([wood]);
+        stages(
+            [] as [Part<'_, Message>; 0],
+            outer.in_one_column(alone).named("trees"),
+        )
+    };
+    let renderer = renderer();
+    let room = Size::new(600.0, 300.0);
+    for (at, named) in [
+        ("nowhere", None),
+        ("in an item", Some("wood/harbour/inner")),
+        ("as an item", Some("wood/harbour")),
+        ("in a heading", Some("wood/inner")),
+    ] {
+        let found = shows(at).problems(&renderer, room).into_iter();
+        let found: Vec<_> = found.map(|found| (found.part, found.mistake)).collect();
+        let expected = named.map(|name| {
+            let part = format!("trees/columns/column-1/{name}");
+            (part, Mistake::ListInAList)
+        });
+        assert_eq!(found, Vec::from_iter(expected), "{at}");
+    }
+}
+
+// The boxes of a list are those of its own items that are shown: one of a list
+// in it is not found, nor one whose part the layout hides.
+#[test]
+fn only_an_item_of_the_list_that_is_shown_is_gone_to() {
+    let (mut outer, inner) = (ListState::new(), ListState::new());
+    let view = |outer: &ListState| {
+        let tides = Group::new(Kind::SettingsSection, "tides").items(
+            ["ebb", "flood"],
+            |tide| *tide,
+            |_| block(40.0, 200.0).into_part(),
+        );
+        let within = list(&inner, Message::Trees)
+            .groups([tides])
+            .in_one_column(ColumnWidth::up_to(measures::TREES))
+            .up_to(Extent::lines(4));
+        let gone = crate::layout::child(|_| cosmic::widget::Space::new().height(20).into());
+        let gone = part::unconverted(gone.hidden_when(|_| true));
+        let hill = Group::new(Kind::SettingsSection, "hill").items(
+            ["pine", "elm"],
+            |tree| *tree,
+            |_| block(40.0, 300.0).into_part(),
+        );
+        let shore = Group::new(Kind::SettingsSection, "shore")
+            .heading(column(Kind::GroupRelated, [within.named("inner")]))
+            .items(
+                ["willow", "gone", "cedar"],
+                |tree| *tree,
+                |tree| match tree {
+                    "gone" => Some(gone.clone()),
+                    _ => Some(block(40.0, 300.0).into_part()),
+                },
+            );
+        let trees = list(outer, Message::Trees).groups([hill, shore]);
+        let alone = ColumnWidth::between(measures::ALONE, measures::TREES);
+        stages(
+            [] as [Part<'_, Message>; 0],
+            trees.in_one_column(alone).named("trees"),
+        )
+    };
+    let mut window = Mounted::new(ONE);
+    let mut top = |outer: &ListState| {
+        let shown = || view(outer).into();
+        window.frame(&shown, Instant::now());
+        let mut read = Scrolls::default();
+        window.operate(&shown, &mut read);
+        read.found.last().expect("the list scrolls").y
+    };
+    outer.reveal("elm", Reveal::Start);
+    let elm = top(&outer);
+    assert!(elm > 200.0, "{elm}");
+    for key in ["flood", "gone"] {
+        outer.reveal(key, Reveal::Start);
+        assert_eq!(top(&outer), elm, "{key}");
+    }
+    outer.reveal("willow", Reveal::Start);
+    assert!(top(&outer) > elm);
 }
 
 // An item is kept under what no other item and nothing in one can be taken for.

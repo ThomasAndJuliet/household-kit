@@ -6,10 +6,11 @@
 use super::*;
 use crate::list_navigation::Axis;
 use crate::scroll_list::Probe;
-use crate::view::Mistake;
 use crate::view::list::{Boxes, ScrolledList};
+use crate::view::{Mistake, Name};
 use cosmic::iced::Point;
 use cosmic::iced::widget::Scrollable;
+use std::collections::{HashMap, HashSet};
 
 /// The boxes of the list in `content`, which `plan` lays out at `level` and
 /// which stands at `corner` in what the list's scroller scrolls.
@@ -26,7 +27,7 @@ pub(super) fn boxes<'a, Message: 'a>(
 
 /// Tell `found` of what the node of `plan` at `path` is in the list, and then
 /// of the nodes in it. `top` is where the node stands. Nothing in an item is
-/// looked at.
+/// looked at, nor in another list's scroller, and what is hidden has no box.
 fn collect<'a, Message: 'a>(
     content: &Part<'a, Message>,
     level: Level,
@@ -35,6 +36,9 @@ fn collect<'a, Message: 'a>(
     path: &mut Vec<usize>,
     found: &mut Boxes,
 ) {
+    if plan.hidden {
+        return;
+    }
     let Some(part) = content.part_at(level, path) else {
         return;
     };
@@ -44,9 +48,12 @@ fn collect<'a, Message: 'a>(
             found.item(item.key.clone(), reach());
             return;
         }
-        Some(InList::Column) => found.column(),
+        Some(InList::Column { .. }) => found.column(),
         Some(InList::Group(id)) => found.group(id.clone(), reach()),
-        Some(InList::Scroller(_)) | None => {}
+        None => {}
+    }
+    if part.note().list.is_some() {
+        return;
     }
     for placed in &plan.children {
         path.push(placed.index);
@@ -85,7 +92,7 @@ struct LastLayout {
     /// How the scrollable stood when this widget saw it last.
     scrolled: Scrolled,
     /// The groups in view that were sent last.
-    sent: Option<Arc<[crate::view::Name]>>,
+    sent: Option<Arc<[Name]>>,
 }
 
 /// How a scrollable stands.
@@ -259,7 +266,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
         let now = self.list.reader.borrow().groups_at(last.scrolled.top);
-        let known = |groups: &[crate::view::Name]| *groups == *now;
+        let known = |groups: &[Name]| *groups == *now;
         if !known(&self.list.told) && !last.sent.as_deref().is_some_and(known) {
             let now: Arc<[_]> = now.into();
             last.sent = Some(now.clone());
@@ -274,45 +281,85 @@ impl<'a, Message: 'a> From<Listed<'a, Message>> for Element<'a, Message> {
     }
 }
 
+/// A list that a plan shows, as the check reads it: each part by its path.
+struct ShownList<'a, Message> {
+    list: ScrolledList<'a, Message>,
+    scroller: Vec<usize>,
+    /// The groups shown, by their ids, and the items shown, by their keys.
+    groups: Vec<(Name, Vec<usize>)>,
+    items: Vec<(Name, Vec<usize>)>,
+}
+
+/// The names that are given more than once in `all`, each once.
+fn given_twice(all: &[Name]) -> impl Iterator<Item = &Name> {
+    let (mut met, mut again) = (HashSet::new(), HashSet::new());
+    all.iter()
+        .filter(move |name| !met.insert(*name) && again.insert(*name))
+}
+
 impl<'a, Message: 'a> Child<'a, Message> {
     /// The mistakes in what `plan`, which this child made at `level`, shows of
-    /// lists, each with the names of the part it is about: a list shown by a
-    /// second scroller, and an item's key or a group's id that another before
-    /// it in its list has.
+    /// lists, each with the names of the part it is about.
     pub(crate) fn list_mistakes(
         &self,
         level: Level,
         plan: &household_layout::Plan,
     ) -> Vec<(Names, Mistake)> {
         let mut found = Vec::new();
-        let mut lists = Vec::new();
-        // Those of the list being visited.
-        let (mut keys, mut ids) = (Vec::new(), Vec::new());
+        let mut lists: Vec<ShownList<'a, Message>> = Vec::new();
+        let mut numbers = HashSet::new();
+        // The depths of the lists' scrollers on the way down to the node being
+        // visited. What is in a list in a list is not looked at: it is neither
+        // the outer one's nor worth a word before that is mended.
+        let mut scrollers: Vec<usize> = Vec::new();
         self.part.walk(level, plan, |visit| {
-            let mut given = |mistake: Mistake, again: bool| {
-                if again {
-                    found.push((self.names_at(level, visit.path), mistake));
-                }
-            };
-            match &visit.part.note().in_list {
-                Some(InList::Scroller(list)) => {
-                    keys.clear();
-                    ids.clear();
-                    given(Mistake::ListShownTwice, lists.contains(&list.number()));
-                    lists.push(list.number());
-                }
-                Some(InList::Item(item)) => {
-                    given(Mistake::KeyGivenTwice, keys.contains(&item.key));
-                    keys.push(item.key.clone());
-                }
-                Some(InList::Group(id)) => {
-                    given(Mistake::KeyGivenTwice, ids.contains(id));
-                    ids.push(id.clone());
-                }
-                Some(InList::Column) | None => {}
+            let depth = visit.path.len();
+            scrollers.retain(|at| *at < depth);
+            if scrollers.len() > 1 {
+                return;
             }
+            let path = || visit.path.to_vec();
+            if let Some(outer) = lists.last_mut() {
+                match &visit.part.note().in_list {
+                    Some(InList::Item(item)) => outer.items.push((item.key.clone(), path())),
+                    Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
+                    Some(InList::Column { .. }) | None => {}
+                }
+            }
+            let Some(list) = &visit.part.note().list else {
+                return;
+            };
+            if !numbers.insert(list.number()) {
+                found.push((path(), Mistake::ListShownTwice));
+            }
+            if scrollers.is_empty() {
+                lists.push(ShownList {
+                    list: list.clone(),
+                    scroller: path(),
+                    groups: Vec::new(),
+                    items: Vec::new(),
+                });
+            } else {
+                found.push((path(), Mistake::ListInAList));
+            }
+            scrollers.push(depth);
         });
-        found
+        for shown in lists {
+            let both = [
+                (&shown.list.keys, &shown.items),
+                (&shown.list.groups, &shown.groups),
+            ];
+            for (all, shown_parts) in both {
+                let parts: HashMap<_, _> =
+                    shown_parts.iter().map(|(name, at)| (name, at)).collect();
+                for name in given_twice(all) {
+                    let at = parts.get(name).copied().unwrap_or(&shown.scroller);
+                    found.push((at.clone(), Mistake::KeyGivenTwice));
+                }
+            }
+        }
+        let named = |(path, mistake): (Vec<usize>, _)| (self.names_at(level, &path), mistake);
+        found.into_iter().map(named).collect()
     }
 
     /// What needs more width than the list's column it is in is said to come
@@ -323,56 +370,71 @@ impl<'a, Message: 'a> Child<'a, Message> {
         level: Level,
         renderer: &Renderer,
     ) -> Vec<(Names, Mistake)> {
-        let mut columns = Vec::new();
+        let mut found = Vec::new();
+        let needs = |part: &Part<'a, Message>, level| part.query(level, renderer).minimum.width;
         each_part(
             &self.part,
             level,
             &mut Vec::new(),
-            &mut |part, level, path| {
-                let least = match (&part.note().in_list, part.note().words.width) {
-                    (Some(InList::Column), Some(crate::view::Width::Shrinks { floor, .. })) => {
-                        floor.pixels()
-                    }
-                    _ => return,
+            &mut |column, level, path| {
+                let Some(InList::Column { least: Some(least) }) = &column.note().in_list else {
+                    return Below::Visited;
                 };
-                let needs =
-                    |part: &Part<'a, Message>, level| part.query(level, renderer).minimum.width;
+                let least = least.pixels();
                 let too_wide = |needs: f32| needs > least + FIT_EPSILON;
-                if !too_wide(needs(part, level)) {
-                    return;
+                let column_needs = needs(column, level);
+                if !too_wide(column_needs) {
+                    return Below::Visited;
                 }
                 let mut wide = Vec::new();
-                each_part(part, level, &mut path.to_vec(), &mut |part, level, path| {
-                    if matches!(part.note().in_list, Some(InList::Item(_))) {
+                each_part(
+                    column,
+                    level,
+                    &mut path.to_vec(),
+                    &mut |part, level, path| {
+                        if !matches!(part.note().in_list, Some(InList::Item(_))) {
+                            return Below::Visited;
+                        }
                         let needs = needs(part, level);
                         if too_wide(needs) {
                             wide.push((path.to_vec(), needs));
                         }
-                    }
-                });
+                        Below::PassedOver
+                    },
+                );
                 if wide.is_empty() {
-                    wide.push((path.to_vec(), needs(part, level)));
+                    wide.push((path.to_vec(), column_needs));
                 }
-                columns.extend(wide.into_iter().map(|(path, needs)| {
+                found.extend(wide.into_iter().map(|(path, needs)| {
                     let names = self.names_at(level, &path);
                     (names, Mistake::WiderThanItsColumn { least, needs })
                 }));
+                Below::Visited
             },
         );
-        columns
+        found
     }
 }
 
+/// Whether [`each_part`] visits the parts in the one it was just at.
+enum Below {
+    Visited,
+    PassedOver,
+}
+
 /// Call `visit` with `part`, which is at `path` and planned at `level`, and
-/// with every part in it: with each stage of an own root, whichever is shown,
-/// but of a family of forms the one form that `level` has.
+/// with every part in it, but for what is in a part that `visit` says to pass
+/// over: with each stage of an own root, whichever is shown, but of a family of
+/// forms the one form that `level` has.
 fn each_part<'a, Message: 'a>(
     part: &Part<'a, Message>,
     level: Level,
     path: &mut Vec<usize>,
-    visit: &mut impl FnMut(&Part<'a, Message>, Level, &[usize]),
+    visit: &mut impl FnMut(&Part<'a, Message>, Level, &[usize]) -> Below,
 ) {
-    visit(part, level, path);
+    if matches!(visit(part, level, path), Below::PassedOver) {
+        return;
+    }
     let mut below = |step: usize, part: &Part<'a, Message>, level: Level| {
         path.push(step);
         each_part(part, level, path, visit);
