@@ -4,7 +4,7 @@
 
 use crate::layout::{
     self, Alignment, AnchorCandidate, Attachment, Level, Presentation, PresentationFamily,
-    PresentationRequest, Side, Stage, UnsupportedPresentation,
+    PresentationRequest, Side, Stage,
 };
 use crate::menu::{FindIcon, Menu, MenuMark, Row, RowTone};
 use crate::menu_parts::{self, RowContour, RowSlots, TooltipChoice};
@@ -182,13 +182,12 @@ impl<M> Clone for Disclosure<M> {
     }
 }
 
-pub struct MenuSurface<M> {
+pub(crate) struct MenuSurface<M> {
     menu: Menu<M>,
     find_icon: FindIcon,
     owner: Owner,
     namespace: String,
     candidates: Vec<AnchorCandidate>,
-    presentation: Presentation,
     /// Exclusive choices are shown by their whole row and have no radio
     /// glyph ([`Self::choice_rows`])
     whole_row_choices: bool,
@@ -217,31 +216,21 @@ impl<M> Clone for Hover<M> {
 }
 
 impl<M: Clone + 'static> MenuSurface<M> {
-    /// With an explicit registry, for the host tests; windows use
-    /// [`crate::window::menu_surface`].
-    #[cfg(test)]
+    /// The cards of `menu`, whose rows are sources of the registry `owner`
+    /// names: the window's, or for the host tests an explicit one
     pub(crate) fn new(
         menu: Menu<M>,
         find_icon: FindIcon,
-        anchors: Anchors,
+        owner: impl Into<Owner>,
         namespace: String,
     ) -> Self {
-        Self::owned(menu, find_icon, Owner::Anchors(anchors), namespace)
-    }
-
-    pub(crate) fn owned(
-        menu: Menu<M>,
-        find_icon: FindIcon,
-        owner: Owner,
-        namespace: String,
-    ) -> Self {
+        let owner = owner.into();
         Self {
             menu,
             find_icon,
             owner,
             namespace,
             candidates: Attachment::below(Rectangle::default()).candidates,
-            presentation: Presentation::default(),
             whole_row_choices: false,
             row_gap: RowSlots::default().gap,
             preferred_width: None,
@@ -253,10 +242,9 @@ impl<M: Clone + 'static> MenuSurface<M> {
     }
 
     /// The session's disclosure state for the menu's [`Row::More`] rows:
-    /// `expanded` is the set of expansion keys the window chain holds
-    /// ([`ChainRequest::expanded`](crate::window::ChainRequest::expanded)) and
-    /// `on_expand` makes the message that expands or collapses one
-    /// ([`ChainRequest::on_expand`](crate::window::ChainRequest::on_expand)).
+    /// `expanded` is the set of expansion keys ([`expansion_key`]) the window
+    /// chain holds and `on_expand` makes the message that expands or
+    /// collapses one.
     ///
     /// How a More flows through the window: the row is drawn as a Tertiary
     /// action; activating it publishes `on_expand(expansion_key(path, key),
@@ -295,8 +283,7 @@ impl<M: Clone + 'static> MenuSurface<M> {
     }
 
     /// Submenus open beside their menu when the pointer rests on their row
-    /// for [`SUBMENU_DELAY`], with `on_path` (the window's
-    /// [`ChainRequest::on_hover_path`](crate::window::ChainRequest::on_hover_path));
+    /// for [`SUBMENU_DELAY`], with `on_path`;
     /// resting on another row of that menu closes them again. Never in a
     /// menu that shows a submenu inline: an inline expansion opens and
     /// closes only explicitly (Juliet, 12 Nov 2026). `level` is the panel
@@ -313,16 +300,6 @@ impl<M: Clone + 'static> MenuSurface<M> {
             level,
         });
         self
-    }
-
-    /// Menus currently support their ordinary concise presentation only.
-    pub fn presentation(
-        mut self,
-        instance: PresentationRequest,
-        immediate_defaults: PresentationRequest,
-    ) -> Result<Self, UnsupportedPresentation> {
-        self.presentation = menu_family().resolve(instance, immediate_defaults)?;
-        Ok(self)
     }
 
     /// Show exclusive choices through their whole-row appearance (the chosen
@@ -390,7 +367,6 @@ impl<M: Clone + 'static> MenuSurface<M> {
             open: path.clone(),
             on_path: Rc::new(on_path),
             on_action: Rc::new(on_action),
-            presentation: self.presentation,
             whole_row_choices: self.whole_row_choices,
             row_gap: self.row_gap,
             source: source.clone(),
@@ -489,7 +465,6 @@ struct Content<M> {
     open: Vec<usize>,
     on_path: Rc<dyn Fn(Vec<usize>) -> M>,
     on_action: Rc<dyn Fn(M) -> M>,
-    presentation: Presentation,
     whole_row_choices: bool,
     row_gap: f32,
     /// What the whole menu is opened from: the root card's source
@@ -724,7 +699,7 @@ impl<M: Clone + 'static> Content<M> {
                 Level::Preferred,
                 menu_family()
                     .prepare(
-                        self.presentation.into(),
+                        Presentation::default().into(),
                         PresentationRequest::default(),
                         move |_| {
                             let child = layout::child(move |_| normal.view(false, embedded));
@@ -738,7 +713,7 @@ impl<M: Clone + 'static> Content<M> {
                 Level::Mild,
                 menu_family()
                     .prepare(
-                        self.presentation.into(),
+                        Presentation::default().into(),
                         PresentationRequest::default(),
                         move |_| {
                             let child = layout::scroll_child_with_minimum(
@@ -1674,7 +1649,6 @@ mod presentation_tests {
             open: vec![row_key("Effort", true, 0)],
             on_path: Rc::new(|_| ()),
             on_action: Rc::new(|_| ()),
-            presentation: Presentation::default(),
             whole_row_choices: true,
             row_gap: RowSlots::default().gap,
             source: Id::new("source"),
@@ -1760,7 +1734,6 @@ mod presentation_tests {
             open: vec![row_key("View", true, 0)],
             on_path: Rc::new(|_| ()),
             on_action: Rc::new(|_| ()),
-            presentation: Presentation::default(),
             whole_row_choices: false,
             row_gap: RowSlots::default().gap,
             source: Id::new("source"),

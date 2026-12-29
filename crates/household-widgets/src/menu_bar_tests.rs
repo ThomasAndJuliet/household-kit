@@ -12,7 +12,7 @@ use crate::menu::{Menu, MenuItem};
 use crate::menu_surface::row_key;
 use crate::popup::{FocusProbe, Panel};
 use crate::test_renderer::renderer;
-use crate::window::{UiEvent, WindowAction, WindowUi};
+use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
@@ -39,10 +39,6 @@ enum Message {
 }
 
 type Ev = UiEvent<Root, Message>;
-
-fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
-    cosmic::widget::icon::from_name(name).handle()
-}
 
 fn item(label: &'static str) -> MenuItem<Ev> {
     MenuItem {
@@ -83,23 +79,15 @@ fn source(root: Root) -> Id {
 /// The app's panels: the open root's menu below its title, with Left and
 /// Right to the bar's neighbours
 fn panels(window: &WindowUi<Root>) -> Vec<Panel<'_, Ev>> {
-    use crate::layout::{Alignment, AnchorCandidate, Side};
     let Some(request) = window.chain() else {
         return Vec::new();
     };
     let root = *request.root();
-    let mut panels = crate::window::menu_surface(menu(root), icon, format!("{root:?}"))
-        .root_candidates(vec![AnchorCandidate::new(
-            Side::Below,
-            Alignment::StartBounded,
-        )])
-        .hover(request.on_hover_path(), request.hover_level())
-        .panels(
-            source(root),
-            request.path().to_vec(),
-            request.on_path(),
-            |m| m,
-        );
+    let place = MenuPlace::Beside {
+        side: crate::layout::Side::Below,
+        width: None,
+    };
+    let mut panels = request.menu_panels(menu(root), format!("{root:?}"), source(root), place);
     if let Some((previous, next)) = MenuBar::lateral(&MENUS, &request) {
         let first = panels.remove(0).lateral(previous, next);
         panels.insert(0, first);

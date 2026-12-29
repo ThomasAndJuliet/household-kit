@@ -7,7 +7,7 @@ use crate::menu::MenuItem;
 use crate::menu_surface::{row_id, row_key};
 use crate::popup::{INFORMATION_DELAY, Panel};
 use crate::test_renderer::renderer;
-use crate::window::{UiEvent, WindowAction, WindowUi};
+use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::window as native_window;
@@ -205,12 +205,8 @@ fn item(tab: TabId) -> MenuItem<Ev> {
     }
 }
 
-fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
-    cosmic::widget::icon::from_name(name).handle()
-}
-
 fn panels<'w>(window: &'w WindowUi<Root>, model: &TabStripModel) -> Vec<Panel<'w, Ev>> {
-    use crate::layout::{Alignment, AnchorCandidate, Side};
+    use crate::layout::Side;
     let Some(request) = window.chain() else {
         return Vec::new();
     };
@@ -220,18 +216,15 @@ fn panels<'w>(window: &'w WindowUi<Root>, model: &TabStripModel) -> Vec<Panel<'w
     } else {
         Overflow::Right
     };
-    crate::window::menu_surface(model.overflow_menu(side, item), icon, format!("{root:?}"))
-        .root_candidates(vec![AnchorCandidate::new(
-            Side::Below,
-            Alignment::StartBounded,
-        )])
-        .hover(request.on_hover_path(), request.hover_level())
-        .panels(
-            TabStrip::<Message, Root>::overflow_id(NS, side),
-            request.path().to_vec(),
-            request.on_path(),
-            |m| m,
-        )
+    request.menu_panels(
+        model.overflow_menu(side, item),
+        format!("{root:?}"),
+        TabStrip::<Message, Root>::overflow_id(NS, side),
+        MenuPlace::Beside {
+            side: Side::Below,
+            width: None,
+        },
+    )
 }
 
 fn view<'w>(window: &'w WindowUi<Root>, model: &'w TabStripModel) -> Element<'w, Ev> {

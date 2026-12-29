@@ -3912,7 +3912,7 @@ mod kit_menu {
     use super::*;
     use crate::menu::{Menu, MenuItem};
     use crate::popup::Panel;
-    use crate::window::{Toggle, UiEvent, WindowUi};
+    use crate::window::{MenuPlace, Toggle, UiEvent, WindowUi};
     use cosmic::iced::widget as native;
     use cosmic::iced::window as native_window;
     use std::time::Instant;
@@ -3925,10 +3925,6 @@ mod kit_menu {
 
     /// The name of the button, as a widget and as a part.
     pub(super) const BUTTON: &str = "opens";
-
-    fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
-        cosmic::widget::icon::from_name(name).handle()
-    }
 
     fn panels(window: &WindowUi<Opened>) -> Vec<Panel<'_, Ev>> {
         let Some(request) = window.chain() else {
@@ -3944,12 +3940,7 @@ mod kit_menu {
             destructive: false,
             detail: None,
         });
-        crate::window::menu_surface(menu, icon, "menu".into()).panels(
-            widget::Id::new(BUTTON),
-            request.path().to_vec(),
-            request.on_path(),
-            |message| message,
-        )
+        request.menu_panels(menu, "menu", widget::Id::new(BUTTON), MenuPlace::Below)
     }
 
     /// The page: 200 of something, the button, 300 of something more.

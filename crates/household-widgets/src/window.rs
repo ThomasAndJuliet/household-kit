@@ -26,6 +26,7 @@
 use crate::forward::InChild;
 use crate::layout::{Alignment, AnchorCandidate, Side};
 use crate::menu::{FindIcon, Menu};
+use crate::menu_surface::MenuSurface;
 use crate::popup::{Anchors, Panel};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -358,7 +359,11 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     ///
     /// `lift` says how a message of a menu that is declared in the view
     /// (`V`) becomes one of the window's: the identity where the view is in
-    /// the window's own message type. The app's views are all in one type
+    /// the window's own message type. It is said beside `content`, and
+    /// `content` is not taken in `V`, since a window's view can hold messages
+    /// of the window's own type that come from no `V`: libcosmic gives an
+    /// application its main view already in `cosmic::Action`, with the
+    /// actions of its own header bar in it. The app's views are all in one type
     /// `V`, and a menu declared in any other cannot be opened
     /// ([`MenuMistake::ForeignMessages`]). So a view that declares menus is
     /// not mapped (`Element::map`): a component is given the constructors of
@@ -517,7 +522,7 @@ impl<R: Clone + 'static> Session<R> {
         place: MenuPlace,
     ) -> Vec<Panel<'a, UiEvent<R, X>>> {
         let own_width = f32::from(menu.width());
-        let surface = menu_surface(menu, find_icon, namespace)
+        let surface = MenuSurface::new(menu, find_icon, Owner::Window, namespace)
             .hover(self.on_path(true), self.hover)
             .disclosures(self.expanded.clone(), self.on_expand());
         let surface = match place {
@@ -568,7 +573,9 @@ impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
         self.chain
             .menu_panels(self.find_icon, menu, namespace, source, place)
     }
-    /// The open submenus' row keys, as [`MenuSurface`](crate::menu_surface::MenuSurface) uses them.
+    /// The keys of the rows whose submenus are open, from the root's down
+    /// ([`row_key`](crate::menu_surface::row_key)). For a root whose cards
+    /// are not a menu's, and which the app makes itself.
     pub fn path(&self) -> &'w [usize] {
         &self.chain.path
     }
@@ -576,29 +583,13 @@ impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
     pub fn is_expanded(&self, row: usize) -> bool {
         self.chain.expanded.contains(&row)
     }
-    /// The session's expanded disclosures, as expansion keys
-    /// ([`expansion_key`](crate::menu_surface::expansion_key)), for
-    /// [`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures).
-    pub fn expanded(&self) -> BTreeSet<usize> {
-        self.chain.expanded.clone()
-    }
     pub fn entry(&self) -> Entry {
         self.chain.entry
     }
-    /// The message a row sends to change the open submenus' path, for
-    /// `MenuSurface::panels`.
+    /// The message a row of such a root sends to change the open path
+    /// ([`Self::path`])
     pub fn on_path<M>(&self) -> impl Fn(Vec<usize>) -> UiEvent<R, M> + Clone + 'static {
         self.chain.on_path(false)
-    }
-    /// The message the pointer resting on a submenu's row sends to open it
-    /// beside its parent ([`MenuSurface::hover`](crate::menu_surface::MenuSurface::hover)).
-    pub fn on_hover_path<M>(&self) -> impl Fn(Vec<usize>) -> UiEvent<R, M> + Clone + 'static {
-        self.chain.on_path(true)
-    }
-    /// The panel index of the open level the pointer's resting opened, if
-    /// the last level is one.
-    pub fn hover_level(&self) -> Option<usize> {
-        self.chain.hover
     }
     /// The message that opens `root`'s chain in place of this one, as a
     /// menu bar's Left and Right open its neighbours ([`Panel::lateral`]).
@@ -607,12 +598,6 @@ impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
             root: Root::Application(root),
             entry,
         }))
-    }
-    /// The message a menu's disclosure row sends to expand or collapse itself,
-    /// for `MenuSurface::disclosures`: like [`Self::expand`], but owning the
-    /// session, so a surface can hold it.
-    pub fn on_expand<M>(&self) -> impl Fn(usize, bool) -> UiEvent<R, M> + Clone + 'static {
-        self.chain.on_expand()
     }
     /// The message that expands or collapses the disclosure `row`; it is
     /// session state, gone when the chain closes.
@@ -790,6 +775,13 @@ pub(crate) enum Owner {
     /// in views that no window owner mounts (a native popup's menu, the
     /// file chooser), where it shows nothing.
     WindowIfAny,
+}
+
+#[cfg(test)]
+impl From<Anchors> for Owner {
+    fn from(anchors: Anchors) -> Self {
+        Self::Anchors(anchors)
+    }
 }
 
 impl Owner {
@@ -1035,8 +1027,8 @@ pub fn reported_anchor<'a, M: 'a>(
 /// is the open one; opening it replaces any other chain in the window. Its
 /// content publishes [`Toggle`] where it would otherwise publish the
 /// opening message. Give the content's focusable control the same `id`, so
-/// that focus returns to it when the chain closes, and anchor the provided
-/// root panel at it with `Panel::source(id)`.
+/// that focus returns to it when the chain closes, and give `id` as the
+/// source of the root's cards ([`ChainRequest::menu_panels`]).
 pub fn trigger<'a, M: 'a, R: Clone + 'static>(
     id: impl Into<Id>,
     root: R,
@@ -1111,16 +1103,6 @@ pub fn focus_regions<'a, M: Clone + 'a>(
     groups: Vec<crate::focus_regions::Group>,
 ) -> Element<'a, M> {
     crate::focus_regions::regions_owned(content.into(), editor, groups, Owner::Window)
-}
-
-/// A menu's panels whose rows are the window's sources; see
-/// [`MenuSurface`](crate::menu_surface::MenuSurface).
-pub fn menu_surface<M: Clone + 'static>(
-    menu: crate::menu::Menu<M>,
-    find_icon: crate::menu::FindIcon,
-    namespace: String,
-) -> crate::menu_surface::MenuSurface<M> {
-    crate::menu_surface::MenuSurface::owned(menu, find_icon, Owner::Window, namespace)
 }
 
 // --- Triggers ---------------------------------------------------------------

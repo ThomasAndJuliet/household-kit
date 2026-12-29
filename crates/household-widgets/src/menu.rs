@@ -243,7 +243,7 @@ pub enum Row<M> {
     /// is a second disclosure.
     ///
     /// Built by [`Menu::more`]. For the expansion state to reach the menu, the
-    /// surface needs [`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures);
+    /// surface needs `MenuSurface::disclosures`;
     /// without it the rows are simply shown.
     More(String, Menu<M>),
 }
@@ -577,7 +577,7 @@ fn width<M>(rows: &[Row<M>]) -> f32 {
 impl<M: Clone + 'static> Menu<M> {
     /// The menu as libcosmic's own menu rows. Only a text box's menu
     /// ([`crate::text_menu`]) opens as libcosmic's popup; every other menu
-    /// is a window's chain ([`crate::window::menu_surface`]).
+    /// is a window's chain ([`crate::window`]).
     pub(crate) fn trees(self, find_icon: FindIcon) -> Vec<widget::menu::Tree<M>> {
         // libcosmic's tree has no disclosure state: a text box's menu shows
         // every row

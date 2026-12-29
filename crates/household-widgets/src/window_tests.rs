@@ -765,18 +765,17 @@ fn a_menus_disclosure_state_flows_through_the_chain() {
     window.open(Root::A, Entry::Pointer);
     let key =
         crate::menu_surface::expansion_key(&[], crate::menu_surface::more_key(None, "Rest", 0));
-    assert!(window.chain().unwrap().expanded().is_empty());
-    let expand = window.chain().unwrap().on_expand::<()>()(key, true);
+    assert!(!window.chain().unwrap().is_expanded(key));
+    let expand = window.chain().unwrap().expand::<()>(key, true);
     let UiEvent::Internal(expand) = expand else {
         unreachable!()
     };
     window.apply(expand);
-    assert!(window.chain().unwrap().expanded().contains(&key));
     assert!(window.chain().unwrap().is_expanded(key));
     window.close();
     window.open(Root::A, Entry::Pointer);
     assert!(
-        window.chain().unwrap().expanded().is_empty(),
+        !window.chain().unwrap().is_expanded(key),
         "the menu opens collapsed every time"
     );
 }
