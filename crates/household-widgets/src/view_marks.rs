@@ -25,7 +25,7 @@ use super::Value;
 use crate::forward::InChild;
 use cosmic::iced::advanced::renderer::{self, Quad};
 use cosmic::iced::advanced::text::{Affinity, Paragraph as _, Renderer as TextRenderer};
-use cosmic::iced::advanced::widget::{Operation, Tree, text::State};
+use cosmic::iced::advanced::widget::{Operation, Tree, text::State, tree};
 use cosmic::iced::advanced::{
     Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay,
 };
@@ -177,14 +177,18 @@ struct Marked<'a, Message> {
 
 impl<Message> Marked<'_, Message> {
     /// The boxes of the marks, each a full line high, where the text is laid
-    /// out in `bounds`; none reaches out of it, where the text is cut.
+    /// out in `bounds`; none reaches out of it, where the text is cut. There
+    /// are none where `text` does not hold the state of a text widget.
     fn boxes(&self, text: &Tree, bounds: Rectangle) -> Vec<Rectangle> {
         type Paragraph = <Renderer as TextRenderer>::Paragraph;
-        let paragraph = text
-            .state
-            .downcast_ref::<State<Paragraph>>()
-            .paragraph
-            .raw();
+        let state = match &text.state {
+            tree::State::Some(state) => state.downcast_ref::<State<Paragraph>>(),
+            tree::State::None => None,
+        };
+        let Some(state) = state else {
+            return Vec::new();
+        };
+        let paragraph = state.paragraph.raw();
         // Where the text widget draws the paragraph
         let anchor = bounds.anchor(
             paragraph.min_bounds(),
