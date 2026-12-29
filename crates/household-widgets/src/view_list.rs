@@ -5,8 +5,9 @@
 //! What a list gives is parts of a view like any other: a scroller, in it the
 //! columns, in a column its groups, and in a group its heading and a column of
 //! its items. Names, tips, menus and [`View::problems`](super::View::problems)
-//! work in a list as they do anywhere, and the layout knows nothing of lists.
-//! What a list adds is that it knows its items by their keys:
+//! work in a list as they do anywhere, and the layout's engine
+//! (`household-layout`) knows nothing of lists. What a list adds is that it
+//! knows its items by their keys:
 //!
 //! - **The reader keeps their place.** The item at the top of the view stays
 //!   there when the width changes, when two columns become one, when another
@@ -20,7 +21,7 @@
 //!
 //! ```
 //! use household_widgets::view::{
-//!     Column, Group, IntoPart, Kind, Label, ListAction, ListState, Reveal, View, list, measures,
+//!     ColumnWidth, Group, IntoPart, Kind, Label, ListAction, ListState, Reveal, View, list, measures,
 //!     stages,
 //! };
 //!
@@ -54,7 +55,7 @@
 //!                     |tree| tree.contains(&self.filter).then(|| Label::new(*tree).into_part()),
 //!                 )
 //!         }));
-//!         let column = Column::between(measures::LABEL, measures::LABEL);
+//!         let column = ColumnWidth::between(measures::LABEL, measures::LABEL);
 //!         stages(
 //!             [trees.in_two_columns("harbour", column).named("trees")],
 //!             trees.in_one_column(column).named("trees"),
@@ -79,7 +80,7 @@
 //!
 //! # Widths
 //!
-//! How wide a column may become is said by the view ([`Column`]) and not by
+//! How wide a column may become is said by the view ([`ColumnWidth`]) and not by
 //! the items in it. So a search that hides the widest item changes neither a
 //! column's width nor the view's stage. A column whose groups are all hidden
 //! keeps its room for the same reason; one that was given no group is not
@@ -98,7 +99,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod place;
 pub use place::Reveal;
 use place::Target;
-pub(crate) use place::{Boxes, Kept};
+pub(crate) use place::{Boxes, Reader};
 
 /// The next number to give a list ([`ListState::new`]).
 static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
@@ -113,7 +114,7 @@ static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
 pub struct ListState {
     number: u64,
     /// Shared with the list's widget, which lays the list out.
-    kept: Rc<RefCell<Kept>>,
+    reader: Rc<RefCell<Reader>>,
     groups_in_view: Arc<[Name]>,
 }
 
@@ -128,7 +129,7 @@ impl ListState {
     pub fn new() -> Self {
         Self {
             number: NEXT_LIST.fetch_add(1, Ordering::Relaxed),
-            kept: Rc::default(),
+            reader: Rc::default(),
             groups_in_view: Arc::default(),
         }
     }
@@ -152,13 +153,14 @@ impl ListState {
     }
 
     fn go_to(&mut self, target: Target, reveal: Reveal) {
-        self.kept.borrow_mut().go_to(target, reveal);
+        self.reader.borrow_mut().go_to(target, reveal);
     }
 
     /// The ids of the groups being read, for a navigation to mark: in each
     /// column, the first group that reaches below the top of the view. Empty
-    /// before the list was shown. The list sends a [`ListAction`] whenever it
-    /// changes, so a view that reads it is up to date.
+    /// before the list was shown. When they change the list sends a
+    /// [`ListAction`] with the frame that shows it, and these are the new ones
+    /// once that is taken in ([`ListState::update`]).
     pub fn groups_in_view(&self) -> &[Name] {
         &self.groups_in_view
     }
@@ -173,18 +175,12 @@ pub struct ListAction {
 
 /// A list being written: its groups, to be set in columns by
 /// [`List::in_one_column`] and [`List::in_two_columns`]. A view that has both
-/// arrangements, in two of its stages, asks one list for each, and every
-/// item's part is made once.
+/// arrangements, in two of its stages, asks one list for each: every item's
+/// part is made once, and each arrangement has a copy of it.
 pub struct List<'a, Message> {
-    scrolls: Scrolls<'a, Message>,
-    groups: Vec<Made<'a, Message>>,
-}
-
-/// A group as the list holds it: its part, or none where nothing in it is
-/// shown.
-struct Made<'a, Message> {
-    id: Name,
-    part: Option<Part<'a, Message>>,
+    list: ScrolledList<'a, Message>,
+    /// Each group's id, and its part, or none where nothing in it is shown.
+    groups: Vec<(Name, Option<Part<'a, Message>>)>,
 }
 
 /// A list of nothing yet, that keeps its place in `state` and sends its
@@ -194,9 +190,9 @@ pub fn list<'a, Message: 'a>(
     send: impl Fn(ListAction) -> Message + 'a,
 ) -> List<'a, Message> {
     List {
-        scrolls: Scrolls {
+        list: ScrolledList {
             number: state.number,
-            kept: state.kept.clone(),
+            reader: state.reader.clone(),
             told: state.groups_in_view.clone(),
             keys: Rc::default(),
             send: Rc::new(send),
@@ -210,26 +206,23 @@ impl<'a, Message: 'a> List<'a, Message> {
     /// in the whole list, and a group's id once
     /// ([`Mistake::KeyGivenTwice`](super::Mistake::KeyGivenTwice)).
     pub fn groups(mut self, groups: impl IntoIterator<Item = Group<'a, Message>>) -> Self {
-        let number = self.scrolls.number;
+        let number = self.list.number;
         let mut keys = Vec::new();
         self.groups = groups
             .into_iter()
             .map(|group| {
                 keys.extend(group.items.iter().map(|(key, _)| key.clone()));
-                Made {
-                    id: group.id.clone(),
-                    part: group.into_part(number),
-                }
+                (group.id.clone(), group.into_part(number))
             })
             .collect();
-        self.scrolls.keys = keys.into();
+        self.list.keys = keys.into();
         self
     }
 
     /// The list in one column, in a scroller. The scroller is a part like any
     /// other: it takes the height it is given, from one line up unless the
     /// view says ([`Scroller::ranges_from`]).
-    pub fn in_one_column(&self, width: Column) -> Scroller<'a, Message, High> {
+    pub fn in_one_column(&self, width: ColumnWidth) -> Scroller<'a, Message, High> {
         self.in_columns([self.groups.as_slice(), &[]], width)
     }
 
@@ -240,26 +233,26 @@ impl<'a, Message: 'a> List<'a, Message> {
     pub fn in_two_columns(
         &self,
         second: impl Into<Name>,
-        width: Column,
+        width: ColumnWidth,
     ) -> Scroller<'a, Message, High> {
         let second = second.into();
-        let at = self.groups.iter().position(|group| group.id == second);
+        let at = self.groups.iter().position(|(id, _)| *id == second);
         let (first, second) = self.groups.split_at(at.unwrap_or(self.groups.len()));
         self.in_columns([first, second], width)
     }
 
     fn in_columns(
         &self,
-        columns: [&[Made<'a, Message>]; 2],
-        width: Column,
+        columns: [&[(Name, Option<Part<'a, Message>>)]; 2],
+        width: ColumnWidth,
     ) -> Scroller<'a, Message, High> {
         let columns = columns
             .into_iter()
             .filter(|groups| !groups.is_empty())
             .enumerate()
             .map(|(at, groups)| {
-                let mut shown: Vec<_> =
-                    groups.iter().filter_map(|made| made.part.clone()).collect();
+                let parts = groups.iter().map(|(_, part)| part);
+                let mut shown: Vec<_> = parts.flatten().cloned().collect();
                 if shown.is_empty() {
                     shown.push(Nothing.into());
                 }
@@ -267,7 +260,7 @@ impl<'a, Message: 'a> List<'a, Message> {
                 in_list(part.named(format!("column-{}", at + 1)), InList::Column)
             });
         let columns = row_top_aligned(Kind::GroupSeparate, columns).named("columns");
-        scroller(columns).of_list(self.scrolls.clone())
+        scroller(columns).of_list(self.list.clone())
     }
 }
 
@@ -349,18 +342,19 @@ impl<'a, Message: 'a> Group<'a, Message> {
     }
 }
 
-/// How wide a list's column is. It is as wide as the most it may be wherever
-/// there is room, whatever is in it, and two columns are always of one width.
+/// How wide a list's column is: as wide as the most it may be wherever there is
+/// room, whatever is in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Column {
+pub struct ColumnWidth {
     least: Option<Extent<Wide>>,
     most: Measure,
 }
 
-impl Column {
+impl ColumnWidth {
     /// A column that can be as narrow as `least` and no wider than `most`.
     /// Every item must fit `least`, in the last of its arrangements
     /// ([`Mistake::WiderThanItsColumn`](super::Mistake::WiderThanItsColumn)).
+    /// Two columns of this width are then as wide as one another in every room.
     pub fn between(least: impl Into<Extent<Wide>>, most: Measure) -> Self {
         Self {
             least: Some(least.into()),
@@ -371,7 +365,7 @@ impl Column {
     /// A column no wider than `most` that can be as narrow as the items in it
     /// can. It is for the arrangement that is shown where no other fits: here,
     /// and only here, hiding an item can change how narrow the column may
-    /// become.
+    /// become, and of two columns in a narrow room one can be the narrower.
     pub fn up_to(most: Measure) -> Self {
         Self { least: None, most }
     }
@@ -406,7 +400,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Nothing {
 /// part is rendered in a view (`layout::listed`).
 pub(crate) enum InList<'a, Message> {
     /// The list's scroller.
-    Scroller(Scrolls<'a, Message>),
+    Scroller(ScrolledList<'a, Message>),
     /// A column of the list.
     Column,
     /// The group of this id.
@@ -419,7 +413,7 @@ pub(crate) enum InList<'a, Message> {
 impl<Message> Clone for InList<'_, Message> {
     fn clone(&self) -> Self {
         match self {
-            Self::Scroller(scrolls) => Self::Scroller(scrolls.clone()),
+            Self::Scroller(list) => Self::Scroller(list.clone()),
             Self::Column => Self::Column,
             Self::Group(id) => Self::Group(id.clone()),
             Self::Item(item) => Self::Item(item.clone()),
@@ -459,10 +453,10 @@ fn kept_under(list: u64) -> String {
     format!("list-{list:016x}")
 }
 
-/// What the scroller of a list has of it.
-pub(crate) struct Scrolls<'a, Message> {
+/// A list as its scroller knows it.
+pub(crate) struct ScrolledList<'a, Message> {
     number: u64,
-    pub(crate) kept: Rc<RefCell<Kept>>,
+    pub(crate) reader: Rc<RefCell<Reader>>,
     /// The groups in view that the application was told last.
     pub(crate) told: Arc<[Name]>,
     /// The keys of every item, hidden or not, in their order.
@@ -470,11 +464,11 @@ pub(crate) struct Scrolls<'a, Message> {
     send: Rc<dyn Fn(ListAction) -> Message + 'a>,
 }
 
-impl<Message> Clone for Scrolls<'_, Message> {
+impl<Message> Clone for ScrolledList<'_, Message> {
     fn clone(&self) -> Self {
         Self {
             number: self.number,
-            kept: self.kept.clone(),
+            reader: self.reader.clone(),
             told: self.told.clone(),
             keys: self.keys.clone(),
             send: self.send.clone(),
@@ -482,7 +476,7 @@ impl<Message> Clone for Scrolls<'_, Message> {
     }
 }
 
-impl<Message> Scrolls<'_, Message> {
+impl<Message> ScrolledList<'_, Message> {
     /// Which list it is.
     pub(crate) fn number(&self) -> u64 {
         self.number

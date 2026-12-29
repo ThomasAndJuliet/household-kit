@@ -126,14 +126,14 @@ impl App {
             let trees = trees.ranges_from(Extent::lines(6)).grows().named("trees");
             column(Kind::Page, [search.clone(), trees]).named("page")
         };
-        let beside = Column::between(measures::BESIDE, measures::TREES);
-        let alone = Column::between(measures::ALONE, measures::TREES);
+        let beside = ColumnWidth::between(measures::BESIDE, measures::TREES);
+        let alone = ColumnWidth::between(measures::ALONE, measures::TREES);
         stages(
             [
                 page(list.in_two_columns("shore", beside)),
                 page(list.in_one_column(alone)),
             ],
-            list.in_one_column(Column::up_to(measures::TREES))
+            list.in_one_column(ColumnWidth::up_to(measures::TREES))
                 .within(|columns| {
                     column(
                         Kind::Page,
@@ -673,7 +673,7 @@ fn an_item_and_a_group_are_found_by_a_name_that_was_worked_out() {
     window.frame();
     assert!(window.top() > 100.0 && window.seen("dale").abs() <= 1.0);
     let list = window.app.list();
-    let beside = Column::between(measures::BESIDE, measures::TREES);
+    let beside = ColumnWidth::between(measures::BESIDE, measures::TREES);
     let two = list.in_two_columns("shore".to_owned(), beside);
     let shown = stages([] as [Part<'_, Message>; 0], two).shown(&window.renderer, TWO);
     let columns = |(path, _): &(String, Rectangle)| path.ends_with("column-2");
@@ -694,7 +694,7 @@ fn the_mistakes_of_a_list_are_reported() {
             |(_, width)| block(*width, 20.0).into_part(),
         )])
     };
-    let alone = Column::between(measures::ALONE, measures::TREES);
+    let alone = ColumnWidth::between(measures::ALONE, measures::TREES);
     let found = |view: View<'_, Message>| {
         let found = view.problems(&renderer, room).into_iter();
         found

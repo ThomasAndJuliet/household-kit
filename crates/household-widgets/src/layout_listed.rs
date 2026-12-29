@@ -7,7 +7,7 @@ use super::*;
 use crate::list_navigation::Axis;
 use crate::scroll_list::Probe;
 use crate::view::Mistake;
-use crate::view::list::{Boxes, Scrolls};
+use crate::view::list::{Boxes, ScrolledList};
 use cosmic::iced::Point;
 use cosmic::iced::widget::Scrollable;
 
@@ -57,8 +57,8 @@ fn collect<'a, Message: 'a>(
 }
 
 /// The scroller of a list: the toolkit's scrollable, which stands where the
-/// reader is after every layout (`crate::view::list`'s `Kept` has the rule for
-/// where that is), and which tells the application when other groups are being
+/// reader is after every layout (`crate::view::list`'s `Reader` has the rule
+/// for where that is), and which tells the application when other groups are being
 /// read.
 ///
 /// The scrollable is what is scrolled. It moves how far it is scrolled by
@@ -71,34 +71,41 @@ pub(super) struct Listed<'a, Message> {
     /// The scrollable's. It is the list's own and the same in every build: the
     /// toolkit gives a widget with any other the one that was there before.
     id: widget::Id,
-    list: Scrolls<'a, Message>,
+    list: ScrolledList<'a, Message>,
     boxes: Boxes,
 }
 
-/// The state of the list's scrollable that this widget keeps beside it. None
-/// until it was laid out: how far a new scrollable is scrolled says nothing of
+/// What this widget keeps in the tree: the last layout of its scrollable. None
+/// until there was one: how far a new scrollable is scrolled says nothing of
 /// the reader, and is not read.
 #[derive(Default)]
-struct Stands(Option<LaidOut>);
+struct Last(Option<LastLayout>);
 
-struct LaidOut {
-    /// How far the scrollable was scrolled when this widget saw it last.
-    top: f32,
-    /// The scrollable's size, and that of what it scrolls.
-    view: Size,
-    content: Size,
+struct LastLayout {
+    /// How the scrollable stood when this widget saw it last.
+    scrolled: Scrolled,
     /// The groups in view that were sent last.
     sent: Option<Arc<[crate::view::Name]>>,
 }
 
-impl Stands {
+/// How a scrollable stands.
+#[derive(Clone, Copy)]
+struct Scrolled {
+    /// How far down it is scrolled, in whole pixels, as it says itself.
+    top: f32,
+    /// Its size, and that of what it scrolls.
+    view: Size,
+    content: Size,
+}
+
+impl Last {
     /// This widget's state in `tree`, and the trees of what it holds.
     fn of(tree: &mut Tree) -> (Option<&mut Self>, &mut [Tree]) {
-        let stands = match &mut tree.state {
+        let last = match &mut tree.state {
             tree::State::Some(state) => state.downcast_mut(),
             tree::State::None => None,
         };
-        (stands, &mut tree.children)
+        (last, &mut tree.children)
     }
 }
 
@@ -107,7 +114,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
     /// at `boxes`.
     pub(super) fn new(
         scrollable: Scrollable<'a, Message, Theme, Renderer>,
-        list: Scrolls<'a, Message>,
+        list: ScrolledList<'a, Message>,
         boxes: Boxes,
     ) -> Self {
         let id = list.scroller();
@@ -119,53 +126,50 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         }
     }
 
-    /// How far the scrollable is scrolled as it is laid out in `layout`, once
-    /// it is scrolled to `to` where that is said, with its size and its
-    /// content's.
-    fn stands(
+    /// How the scrollable stands as it is laid out in `layout`. Where
+    /// `scroll_to` is said it is scrolled there after.
+    fn probe(
         &mut self,
         children: &mut [Tree],
         layout: Layout<'_>,
         renderer: &Renderer,
-        to: Option<f32>,
-    ) -> Option<(f32, Size, Size)> {
-        let mut read = |scroll_to| {
-            let mut probe = Probe {
-                id: self.id.clone(),
-                axis: Axis::Vertical,
-                found: None,
-                scroll_to,
-                snap_end: false,
-            };
-            crate::forward::InChild::operate_in(
-                self.content.as_widget_mut(),
-                children,
-                layout,
-                renderer,
-                &mut probe,
-            );
-            probe.found
+        scroll_to: Option<f32>,
+    ) -> Option<Scrolled> {
+        let mut probe = Probe {
+            id: self.id.clone(),
+            axis: Axis::Vertical,
+            found: None,
+            scroll_to,
+            snap_end: false,
         };
-        if to.is_some() {
-            read(to);
-        }
-        read(None).map(|(view, content, by)| (by.y, view.size(), content.size()))
+        crate::forward::InChild::operate_in(
+            self.content.as_widget_mut(),
+            children,
+            layout,
+            renderer,
+            &mut probe,
+        );
+        probe.found.map(|(view, content, by)| Scrolled {
+            top: by.y,
+            view: view.size(),
+            content: content.size(),
+        })
     }
 
-    /// Take the place from where the scrollable stands in `layout`, where it
-    /// was moved since `before`.
+    /// Take the place from how the scrollable stands in `layout`, where it was
+    /// moved since `last`.
     fn read(
         &mut self,
-        before: &mut LaidOut,
+        last: &mut LastLayout,
         children: &mut [Tree],
         layout: Layout<'_>,
         renderer: &Renderer,
     ) {
-        if let Some((top, _, _)) = self.stands(children, layout, renderer, None)
-            && top != before.top
+        if let Some(now) = self.probe(children, layout, renderer, None)
+            && now.top != last.scrolled.top
         {
-            before.top = top;
-            self.list.kept.borrow_mut().moved_to(top);
+            last.scrolled.top = now.top;
+            self.list.reader.borrow_mut().moved_to(now.top);
         }
     }
 }
@@ -174,11 +178,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
     forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, draw, operate, a11y_nodes, mouse_interaction, overlay, drag_destinations);
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Stands>()
+        tree::Tag::of::<Last>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Stands::default())
+        tree::State::new(Last::default())
     }
 
     fn layout(
@@ -188,45 +192,45 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         limits: &layout::Limits,
     ) -> layout::Node {
         use crate::forward::InChild;
-        let (stands, children) = Stands::of(tree);
+        let (last, children) = Last::of(tree);
         // A layout that only measures moves neither the reader nor the
         // scrollable.
-        let stands = stands.filter(|_| !is_speculative());
-        let Some(stands) = stands else {
+        let Some(last) = last.filter(|_| !is_speculative()) else {
             return self
                 .content
                 .as_widget_mut()
                 .layout_in(children, renderer, limits);
         };
-        let mut before = stands.0.take();
+        let mut before = last.0.take();
         if let Some(before) = &mut before {
             // As it was laid out: how far a scrollable is scrolled is
             // reckoned from its size and its content's.
-            let node =
-                layout::Node::with_children(before.view, vec![layout::Node::new(before.content)]);
+            let content = layout::Node::new(before.scrolled.content);
+            let node = layout::Node::with_children(before.scrolled.view, vec![content]);
             self.read(before, children, Layout::new(&node), renderer);
         }
         let node = self
             .content
             .as_widget_mut()
             .layout_in(children, renderer, limits);
-        let Some((_, view, content)) = self.stands(children, Layout::new(&node), renderer, None)
-        else {
+        let layout = Layout::new(&node);
+        let Some(mut scrolled) = self.probe(children, layout, renderer, None) else {
             return node;
         };
-        let most = (content.height - view.height).max(0.0);
-        let top = self.list.kept.borrow_mut().laid_out(
+        let most = (scrolled.content.height - scrolled.view.height).max(0.0);
+        let top = self.list.reader.borrow_mut().laid_out(
             self.list.keys.clone(),
             self.boxes.clone(),
-            view.height,
+            scrolled.view.height,
             most,
         );
+        self.probe(children, layout, renderer, Some(top));
         // What it says after it was moved, which it may have rounded.
-        let stood = self.stands(children, Layout::new(&node), renderer, Some(top));
-        stands.0 = Some(LaidOut {
-            top: stood.map_or(top, |(top, _, _)| top),
-            view,
-            content,
+        if let Some(moved) = self.probe(children, layout, renderer, None) {
+            scrolled = moved;
+        }
+        last.0 = Some(LastLayout {
+            scrolled,
             sent: before.and_then(|before| before.sent),
         });
         node
@@ -244,21 +248,21 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         viewport: &Rectangle,
     ) {
         use crate::forward::InChild;
-        let (stands, children) = Stands::of(tree);
+        let (last, children) = Last::of(tree);
         self.content.as_widget_mut().update_in(
             children, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        let Some(before) = stands.and_then(|stands| stands.0.as_mut()) else {
+        let Some(last) = last.and_then(|last| last.0.as_mut()) else {
             return;
         };
-        self.read(before, children, layout, renderer);
+        self.read(last, children, layout, renderer);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
-        let now = self.list.kept.borrow().groups_at(before.top);
+        let now = self.list.reader.borrow().groups_at(last.scrolled.top);
         let known = |groups: &[crate::view::Name]| *groups == *now;
-        if !known(&self.list.told) && !before.sent.as_deref().is_some_and(known) {
+        if !known(&self.list.told) && !last.sent.as_deref().is_some_and(known) {
             let now: Arc<[_]> = now.into();
-            before.sent = Some(now.clone());
+            last.sent = Some(now.clone());
             shell.publish(self.list.groups_in_view(now));
         }
     }

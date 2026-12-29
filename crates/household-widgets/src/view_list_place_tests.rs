@@ -34,71 +34,71 @@ fn boxes(shown: &[&'static str], height: f32) -> Boxes {
     boxes
 }
 
-/// Lay `kept` out with `shown` of the trees, in a view 100 high that can begin
+/// Lay `reader` out with `shown` of the trees, in a view 100 high that can begin
 /// anywhere.
-fn laid_out(kept: &mut Kept, shown: &[&'static str], height: f32) -> f32 {
-    kept.laid_out(names(&TREES), boxes(shown, height), 100.0, 10_000.0)
+fn laid_out(reader: &mut Reader, shown: &[&'static str], height: f32) -> f32 {
+    reader.laid_out(names(&TREES), boxes(shown, height), 100.0, 10_000.0)
 }
 
 // The item at the top stays there, the same pixels into it, whatever the
 // heights are.
 #[test]
 fn the_item_at_the_top_stays_when_every_height_changes() {
-    let mut kept = Kept::default();
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 0.0);
+    let mut reader = Reader::default();
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 0.0);
     // 30 to 130 is pine, 130 to 230 elm.
-    kept.moved_to(150.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 40.0), 30.0 + 40.0 + 20.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 150.0);
+    reader.moved_to(150.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 40.0), 30.0 + 40.0 + 20.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 150.0);
     // At the very top it stays at the top, also where the first tree goes.
-    kept.moved_to(0.0);
-    assert_eq!(laid_out(&mut kept, &TREES[1..], 100.0), 0.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 0.0);
+    reader.moved_to(0.0);
+    assert_eq!(laid_out(&mut reader, &TREES[1..], 100.0), 0.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 0.0);
 }
 
 // The place outlives a layout that cannot show it: the view is at its end
 // there, and is where it was once there is room again.
 #[test]
 fn a_view_that_cannot_begin_at_the_place_keeps_it() {
-    let mut kept = Kept::default();
-    laid_out(&mut kept, &TREES, 100.0);
-    kept.moved_to(350.0);
-    let short = kept.laid_out(names(&TREES), boxes(&TREES, 100.0), 500.0, 60.0);
+    let mut reader = Reader::default();
+    laid_out(&mut reader, &TREES, 100.0);
+    reader.moved_to(350.0);
+    let short = reader.laid_out(names(&TREES), boxes(&TREES, 100.0), 500.0, 60.0);
     assert_eq!(short, 60.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 350.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 350.0);
 }
 
 // While the item being read is hidden the next one shown stands at the top, or
 // the last where none comes after; shown again, it is where it was.
 #[test]
 fn the_next_item_shown_stands_for_a_hidden_one() {
-    let mut kept = Kept::default();
-    laid_out(&mut kept, &TREES, 100.0);
-    kept.moved_to(150.0);
+    let mut reader = Reader::default();
+    laid_out(&mut reader, &TREES, 100.0);
+    reader.moved_to(150.0);
     let hidden = ["pine", "willow", "cedar", "alder"];
-    assert_eq!(laid_out(&mut kept, &hidden, 100.0), 130.0);
-    assert_eq!(laid_out(&mut kept, &["pine"], 100.0), 30.0);
-    assert_eq!(laid_out(&mut kept, &[], 100.0), 0.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 150.0);
+    assert_eq!(laid_out(&mut reader, &hidden, 100.0), 130.0);
+    assert_eq!(laid_out(&mut reader, &["pine"], 100.0), 30.0);
+    assert_eq!(laid_out(&mut reader, &[], 100.0), 0.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 150.0);
 }
 
 // An item that is gone from the list is followed by the one after it, or
 // before it where it was the last.
 #[test]
 fn the_next_item_takes_the_place_of_one_that_went() {
-    let without = |kept: &mut Kept, trees: &[&'static str]| {
-        kept.laid_out(names(trees), boxes(trees, 100.0), 100.0, 10_000.0)
+    let without = |reader: &mut Reader, trees: &[&'static str]| {
+        reader.laid_out(names(trees), boxes(trees, 100.0), 100.0, 10_000.0)
     };
-    let mut kept = Kept::default();
-    laid_out(&mut kept, &TREES, 100.0);
-    kept.moved_to(150.0);
-    assert_eq!(without(&mut kept, &["pine", "willow", "cedar"]), 130.0);
+    let mut reader = Reader::default();
+    laid_out(&mut reader, &TREES, 100.0);
+    reader.moved_to(150.0);
+    assert_eq!(without(&mut reader, &["pine", "willow", "cedar"]), 130.0);
     // Willow is the place now, and stays so when elm comes back.
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 230.0);
-    let mut kept = Kept::default();
-    laid_out(&mut kept, &TREES, 100.0);
-    kept.moved_to(480.0);
-    assert_eq!(without(&mut kept, &["pine", "elm"]), 130.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 230.0);
+    let mut reader = Reader::default();
+    laid_out(&mut reader, &TREES, 100.0);
+    reader.moved_to(480.0);
+    assert_eq!(without(&mut reader, &["pine", "elm"]), 130.0);
 }
 
 // A link brings its item to the top and is what is being read after; the
@@ -106,23 +106,23 @@ fn the_next_item_takes_the_place_of_one_that_went() {
 // what is not shown moves nothing, and is not gone to later.
 #[test]
 fn a_jump_is_made_by_the_next_layout_alone() {
-    let mut kept = Kept::default();
-    kept.go_to(Target::Item("willow".into()), Reveal::Start);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 230.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 40.0), 110.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 230.0);
+    let mut reader = Reader::default();
+    reader.go_to(Target::Item("willow".into()), Reveal::Start);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 230.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 40.0), 110.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 230.0);
 
-    kept.go_to(Target::Group("shore".into()), Reveal::Start);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 330.0);
+    reader.go_to(Target::Group("shore".into()), Reveal::Start);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 330.0);
     // Cedar, 360 to 460, ends 30 below a view that begins at 330.
-    kept.go_to(Target::Item("cedar".into()), Reveal::Nearest);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 360.0);
-    kept.go_to(Target::Item("cedar".into()), Reveal::Nearest);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 360.0);
+    reader.go_to(Target::Item("cedar".into()), Reveal::Nearest);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 360.0);
+    reader.go_to(Target::Item("cedar".into()), Reveal::Nearest);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 360.0);
 
-    kept.go_to(Target::Item("elm".into()), Reveal::Start);
-    assert_eq!(laid_out(&mut kept, &["cedar", "alder"], 100.0), 30.0);
-    assert_eq!(laid_out(&mut kept, &TREES, 100.0), 360.0);
+    reader.go_to(Target::Item("elm".into()), Reveal::Start);
+    assert_eq!(laid_out(&mut reader, &["cedar", "alder"], 100.0), 30.0);
+    assert_eq!(laid_out(&mut reader, &TREES, 100.0), 360.0);
 }
 
 // With two columns the place is in the first, until that has ended above the

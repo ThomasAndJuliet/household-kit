@@ -10,9 +10,9 @@
 //!
 //! 1. where the scroller was moved since the layout before, the place is
 //!    taken from where it stands, among the boxes of that layout
-//!    ([`Kept::moved_to`]);
+//!    ([`Reader::moved_to`]);
 //! 2. the list is laid out, and the scroller is put where the place stands
-//!    among the boxes of this layout ([`Kept::laid_out`]).
+//!    among the boxes of this layout ([`Reader::laid_out`]).
 //!
 //! So nothing that changes the boxes moves the reader: another width, one
 //! column where there were two, another stage of the view, items that come and
@@ -128,9 +128,10 @@ pub(crate) enum Target {
     Group(Name),
 }
 
-/// What a list keeps from one layout to the next.
+/// The reader of a list: their place, and what it is read among. A list keeps
+/// it from one layout to the next.
 #[derive(Debug, Default)]
-pub(crate) struct Kept {
+pub(crate) struct Reader {
     /// None at the very top. A reader who has scrolled nowhere stays there
     /// whatever comes first, a page's title or a new item.
     place: Option<Place>,
@@ -143,7 +144,7 @@ pub(crate) struct Kept {
     boxes: Boxes,
 }
 
-impl Kept {
+impl Reader {
     /// Go to `target` in the next layout.
     pub(crate) fn go_to(&mut self, target: Target, reveal: Reveal) {
         self.jump = Some((target, reveal));

@@ -12,7 +12,7 @@
 use super::kept::KeepsState;
 use super::listed::{self, Listed};
 use super::*;
-use crate::view::list::Scrolls;
+use crate::view::list::ScrolledList;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use household_layout::Way;
 
@@ -24,7 +24,7 @@ pub(super) struct Keeps<'r, 'a, Message> {
     /// keeps its state by its place in the tree of widgets.
     pub(super) kept_under: Option<String>,
     /// The list it scrolls, where it is a list's.
-    pub(super) list: Option<&'r Scrolls<'a, Message>>,
+    pub(super) list: Option<&'r ScrolledList<'a, Message>>,
 }
 
 /// What a holder holds for the scroller (`placing::Held`), rendered from

@@ -303,7 +303,7 @@
 //! }
 //! ```
 
-use super::list::{InList, Scrolls};
+use super::list::{InList, ScrolledList};
 use super::{Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
 use crate::layout::faults::Differs;
 use crate::layout::shown::Shown;
@@ -407,7 +407,7 @@ pub struct Words {
     /// ([`IntoPart::centred`]).
     pub centred: bool,
     /// Whether it prefers to be as wide as its cap, whatever is in it: a
-    /// column of a list is ([`Column`](super::Column)). Any other part prefers
+    /// column of a list is ([`ColumnWidth`](super::ColumnWidth)). Any other part prefers
     /// what is in it, no wider than its cap.
     pub prefers_its_cap: bool,
     /// What the parts in it do that it follows.
@@ -1185,7 +1185,7 @@ pub struct Scroller<'a, Message, Axis> {
     most: Option<Extent<Axis>>,
     /// The list it scrolls, where it is a list's
     /// ([`List::in_one_column`](super::List::in_one_column)).
-    list: Option<Scrolls<'a, Message>>,
+    list: Option<ScrolledList<'a, Message>>,
 }
 
 /// `part` in a scroller: it takes the height it is given, from its floor
@@ -1294,11 +1294,11 @@ impl<'a, Message: 'a> Scroller<'a, Message, High> {
     ///
     /// ```
     /// use household_widgets::view::{
-    ///     Column, High, IntoPart, Kind, Label, List, Scroller, column, measures,
+    ///     ColumnWidth, High, IntoPart, Kind, Label, List, Scroller, column, measures,
     /// };
     ///
     /// fn whole<'a, Message: 'a>(list: &List<'a, Message>) -> Scroller<'a, Message, High> {
-    ///     list.in_one_column(Column::up_to(measures::LABEL)).within(|columns| {
+    ///     list.in_one_column(ColumnWidth::up_to(measures::LABEL)).within(|columns| {
     ///         column(Kind::Page, [Label::new("Trees").named("title"), columns])
     ///     })
     /// }
@@ -1309,7 +1309,7 @@ impl<'a, Message: 'a> Scroller<'a, Message, High> {
     }
 
     /// This scroller as the scroller of a list.
-    pub(super) fn of_list(mut self, list: Scrolls<'a, Message>) -> Self {
+    pub(super) fn of_list(mut self, list: ScrolledList<'a, Message>) -> Self {
         self.list = Some(list);
         self
     }
@@ -1745,7 +1745,7 @@ pub enum Mistake {
     MenuOfItsHoldersName,
     /// The part, in a list's column, can be no narrower than `needs`, where
     /// the column is said to come down to `least`
-    /// ([`Column::between`](super::Column::between)). The column is then never
+    /// ([`ColumnWidth::between`](super::ColumnWidth::between)). The column is then never
     /// narrower than the part, and hiding the part changes that, and with it
     /// the stage the view shows. It is found for every stage, whatever the
     /// room, among the items that are not hidden.

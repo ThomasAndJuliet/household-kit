@@ -508,7 +508,7 @@ impl App {
         list: &List<'a, Message>,
         columns: Columns,
     ) -> Scroller<'a, Message, High> {
-        let column = |least| Column::between(least, measures::CARD);
+        let column = |least| ColumnWidth::between(least, measures::CARD);
         match columns {
             Columns::Two => {
                 // The section the first stage draws at the top of its second
@@ -518,7 +518,7 @@ impl App {
                 list.in_two_columns(second, column(measures::CARD_COLUMN))
             }
             Columns::One => list.in_one_column(column(measures::CARD_BESIDE)),
-            Columns::Under => list.in_one_column(Column::up_to(measures::CARD)),
+            Columns::Under => list.in_one_column(ColumnWidth::up_to(measures::CARD)),
         }
     }
 
