@@ -93,8 +93,8 @@ pub struct PageWords {
 /// [`State`]; the page arranges them, filters them, marks what was searched for
 /// and shows which sections are being read.
 ///
-/// It is given **every section, always**, each with at least one item: what a
-/// filter hides is the page's to say. An id is given once in the whole page, a
+/// It is given **every section, always**: what a filter hides is the page's to
+/// say. A section with no item is not on the page. An id is given once in the whole page, a
 /// setting's among the items and a section's among the sections, so a link
 /// needs no more than the setting's ([`State::open_at`]).
 ///
@@ -265,6 +265,7 @@ impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, 
         let filter = page.state.filter();
         let sections: Vec<_> = std::mem::take(&mut page.sections)
             .into_iter()
+            .filter(|section| !section.items.is_empty())
             .map(|section| {
                 section
                     .filtered(&filter)

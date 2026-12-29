@@ -99,6 +99,25 @@ struct App {
     reset: ResetWords,
     /// The settings that are on, which is not their default.
     on: Vec<&'static str>,
+    shape: Shape,
+}
+
+/// What a test's page has otherwise than the page most of them have.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// The section the second column begins at.
+    second: &'static str,
+    /// This section is given no item.
+    empty: Option<&'static str>,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self {
+            second: SECOND,
+            empty: None,
+        }
+    }
 }
 
 impl App {
@@ -117,6 +136,15 @@ impl App {
                 changed: "Changed from its default".to_owned(),
             },
             on: Vec::new(),
+            shape: Shape::default(),
+        }
+    }
+
+    /// The application with a page of this shape.
+    fn shaped(shape: Shape) -> Self {
+        Self {
+            shape,
+            ..Self::new()
         }
     }
 }
@@ -133,7 +161,11 @@ impl Application for App {
             (id, row)
         };
         let sections = PAGE.map(|(id, heading, rows)| {
-            let section = SettingsSection::new(id, heading).rows(rows.iter().copied().map(row));
+            let section = SettingsSection::new(id, heading);
+            if self.shape.empty == Some(id) {
+                return section;
+            }
+            let section = section.rows(rows.iter().copied().map(row));
             if id == "s5" {
                 section.part("e2", ["Ledger"], block(80.0, 20.0)).part(
                     "e3",
@@ -146,7 +178,7 @@ impl Application for App {
         });
         SettingsPage::new(&self.state, Message::Settings, &self.words)
             .header(PageHeader::new("Settings").back(Message::Close, "Back"))
-            .second_column_from(SECOND)
+            .second_column_from(self.shape.second)
             .sections(sections)
             .into()
     }
@@ -296,6 +328,18 @@ impl<A: Application> Window<A> {
     fn press_entry(&mut self, section: usize) {
         let at = self.entry(section);
         self.press_at(at);
+    }
+
+    /// Press where the entry of this place is, and say which sections the page
+    /// asked its application for.
+    fn asked_by_entry(&mut self, section: usize) -> Vec<&str> {
+        self.sent.clear();
+        self.press_entry(section);
+        let asked = self.sent.iter().filter_map(|message| match message {
+            Message::Settings(Action(Done::ReadSection(id))) => Some(id.as_str()),
+            _ => None,
+        });
+        asked.collect()
     }
 
     fn press_at(&mut self, at: Point) {
@@ -505,6 +549,27 @@ fn each_room_has_its_stage_whatever_the_filter_leaves() {
         window.changed_only();
         is_sound(&window, "changed only");
     }
+}
+
+// A section that is given no item is not on the page: it has no entry and no
+// group, with a filter and without.
+#[test]
+fn a_section_with_no_items_is_not_on_the_page() {
+    let shape = Shape {
+        empty: Some("s2"),
+        ..Shape::default()
+    };
+    let mut window = Window::new(App::shaped(shape), ROOMS[1]);
+    let boxes = window.boxes();
+    assert!(!boxes.iter().any(|(path, _)| path.contains("/s2")));
+    // The entries are the other sections', with nothing after the last
+    let entries = [Some("s1"), Some("s3"), Some("s4"), Some("s5"), None];
+    for (entry, id) in entries.into_iter().enumerate() {
+        assert_eq!(window.asked_by_entry(entry), Vec::from_iter(id), "{entry}");
+    }
+    // Its heading finds nothing
+    window.search("harbour");
+    assert_eq!(window.items(), [] as [&str; 0]);
 }
 
 // A row is found by its title, its description and its section's heading, and
@@ -718,15 +783,8 @@ fn an_entry_whose_section_shows_nothing_cannot_be_pressed() {
     let mut window = Window::new(App::new(), ROOMS[1]);
     window.search("harbour");
     for (section, id) in [(0, None), (1, Some("s2")), (4, None)] {
-        window.sent.clear();
-        window.press_entry(section);
-        let read: Vec<_> = (window.sent.iter())
-            .filter_map(|message| match message {
-                Message::Settings(Action(Done::ReadSection(id))) => Some(id.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(read, Vec::from_iter(id), "the entry of {section}");
+        let asked = window.asked_by_entry(section);
+        assert_eq!(asked, Vec::from_iter(id), "the entry of {section}");
     }
 }
 
