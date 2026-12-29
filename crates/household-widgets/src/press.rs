@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! What a press of a control is: said once, for every control that is pressed
-//! (the [`switch`](crate::switch)).
+//! (the [`switch`](crate::switch), and [`Pressable`](crate::pressable), which
+//! is every button).
 //!
 //! A person presses a control with the mouse, with a finger, with a key while
 //! the control has the keyboard's focus, or through assistive technology.

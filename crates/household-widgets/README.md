@@ -109,6 +109,14 @@ look an app's own colours (a window behind others). Borders, and the
 household keyboard-target outline for focus, are drawn inside the button's
 edge and take no layout room.
 
+A button is pressed where the pointer went down on it and comes up on it, and
+by Space or Enter while it has the focus, once however long the key is held; a
+key with a modifier is the application's. A button disabled while it has the
+focus keeps it until the focus leaves, so a button that disables itself does
+not lose the keyboard's place; otherwise Tab passes a disabled one. To
+assistive technology a button is one node with its name, and one that is told
+`.selected(..)`, either way, says whether it is on.
+
 `SplitButton<M, R>` joins a button's action to a menu opener in one pill of
 the same look, with a divider between the parts. The menu part is a trigger of
 the window's menu chain, so its menu opens below it; pointer on it lights the
@@ -581,8 +589,8 @@ It forwards accessibility and existing native scrolling behavior; touch,
 keyboard browsing and general interaction ownership are not supplied by this
 observer. Geometry reporting itself never implies user browsing.
 
-`navigation_style::NavigationButton` pairs native button interaction with the
-fixed-section navigation presentation and keyboard-target contour. Consumers
+`navigation_style::NavigationButton` is a button with the fixed-section
+navigation presentation, which `navigation_style::paint` gives for a state. Consumers
 supply semantic content and current state, choosing `Prominent` for orienting
 panel navigation or `NonProminent` for Settings-style navigation. Text labels
 use semibold; this component is distinct from content tabs and quick-access
@@ -591,6 +599,8 @@ resolves contrast against the displayed solid fill and its state overlay, and
 uses adjacent white/dark strokes where required. Both strokes are drawn inside
 the entry's own edge: a border is part of its box and takes no layout room, so
 the entry is the same size focused or not and no footprint is reserved.
+`.name(..)` names an entry to assistive technology, which an entry that is an
+icon alone needs; without it the words in its content do.
 This presentation adapter does not supply general interaction ancestry or the
 complete keyboard navigation/window-return policy.
 

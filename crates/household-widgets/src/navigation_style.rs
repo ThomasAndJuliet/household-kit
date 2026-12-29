@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+
 //! Presentation for navigation between fixed sections. Content tabs and action
 //! buttons have different selection and typography rules.
 //!
-//! # The keyboard target is drawn inside the entry
-//!
-//! A border is part of its box and takes no layout room (household padding
-//! system, section 4a). The entry's keyboard-target outline is drawn on the
-//! entry's own edge, inside it: a single 1 px stroke, or, on a solid fill
-//! dark enough for that stroke to be indistinct, 1 px of white nearest the
-//! fill and 1 px of the dark stroke outside it, both inside the edge. The
-//! entry is the same size focused or not, and nothing is drawn outside it.
+//! [`NavigationButton`] is one entry: a [`Pressable`] with the content the
+//! application gives it, drawn by [`paint`]. What pressing is, and the
+//! keyboard's outline inside the entry's own edge, are every button's
+//! (`pressable.rs`).
 
-use cosmic::iced::{Background, Color, Vector};
-use cosmic::{theme, widget::button};
+use crate::button::{Paint, State};
+use crate::pressable::{Pressable, Said, Standing};
+use cosmic::iced::{Alignment, Color, Length, Padding};
+use cosmic::{Element, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Prominence {
@@ -20,167 +19,156 @@ pub enum Prominence {
     NonProminent,
 }
 
-#[derive(Clone, Copy)]
-enum State {
-    Rest,
-    Hovered,
-    Pressed,
-    Disabled,
-}
-
-/// Native button class. Hover is supplied by the button, never inferred from
-/// selection or cached separately. An entry's words are in the
-/// `InterfaceEmphasised` style (`text_style`), current or not, so that being
-/// current moves nothing.
-fn button_style(prominence: Prominence, current: bool, fallback_focus: bool) -> theme::Button {
-    let style = move |state: State, focused: bool, theme: &theme::Theme| {
-        let c = theme.cosmic();
-        let hovered = matches!(state, State::Hovered | State::Pressed);
-        let disabled = matches!(state, State::Disabled);
-        let mut wash: Color = c.palette.neutral_5.into();
-        wash.a = if hovered { 0.30 } else { 0.20 };
-        let (mut fill, on) = crate::muted_colours(theme);
-        if disabled {
-            fill.a *= 0.5;
-            wash.a *= 0.5;
-        }
-        let prominent = prominence == Prominence::Prominent && current;
-        let ink: Color = if prominent {
-            on
-        } else if current {
-            c.accent_text_color().into()
-        } else {
-            c.on_bg_color().into()
-        };
-        let mut ink = ink;
-        if disabled {
-            ink.a *= 0.5;
-        }
-        let mut result = button::Style {
-            shadow_offset: Vector::default(),
-            background: if prominent {
-                Some(Background::Color(fill))
-            } else if current || hovered {
-                Some(Background::Color(wash))
-            } else {
-                None
-            },
-            overlay: if prominent && hovered {
-                Some(Background::Color(wash))
-            } else {
-                None
-            },
-            border_radius: c.corner_radii.radius_s.into(),
-            border_width: 0.0,
-            border_color: Color::TRANSPARENT,
-            outline_width: 0.0,
-            outline_color: Color::TRANSPARENT,
-            icon_color: Some(ink),
-            text_color: Some(ink),
-        };
-        if focused && fallback_focus {
-            let border = crate::menu_parts::RowContour::Rounded.target_border(theme);
-            result.border_width = border.width;
-            result.border_color = border.color;
-        }
-        result
+/// The paint of an entry in `state`: `current` where it is the place being
+/// read. An entry's words are in the `InterfaceEmphasised` style
+/// (`text_style`), current or not, so that being current moves nothing.
+pub fn paint(prominence: Prominence, current: bool, state: State, theme: &Theme) -> Paint {
+    let c = theme.cosmic();
+    let hovered = matches!(state, State::Hovered | State::Pressed);
+    let mut wash: Color = c.palette.neutral_5.into();
+    wash.a = if hovered { 0.30 } else { 0.20 };
+    let (mut fill, on) = crate::muted_colours(theme);
+    let prominent = prominence == Prominence::Prominent && current;
+    let mut ink: Color = if prominent {
+        on
+    } else if current {
+        c.accent_text_color().into()
+    } else {
+        c.on_bg_color().into()
     };
-    theme::Button::Custom {
-        active: Box::new(move |f, t| style(State::Rest, f, t)),
-        hovered: Box::new(move |f, t| style(State::Hovered, f, t)),
-        pressed: Box::new(move |f, t| style(State::Pressed, f, t)),
-        disabled: Box::new(move |t| style(State::Disabled, false, t)),
+    if state == State::Disabled {
+        fill.a *= 0.5;
+        wash.a *= 0.5;
+        ink.a *= 0.5;
+    }
+    Paint {
+        background: if prominent {
+            Some(fill)
+        } else {
+            (current || hovered).then_some(wash)
+        },
+        overlay: (prominent && hovered).then_some(wash),
+        text: Some(ink),
+        icon: Some(ink),
+        border: None,
+        corners: c.radius_s(),
     }
 }
 
-/// Standalone native style with a single neutral focus border. Prefer `NavigationButton`
-/// for the full adaptive target contour.
-pub fn button(prominence: Prominence, current: bool) -> theme::Button {
-    button_style(prominence, current, true)
-}
+/// The space round the content of an entry that is told no padding
+const PADDING: f32 = 5.0;
 
-/// A fixed-section button. The builder keeps the native button and its target
-/// decoration paired, including when the consumer configures activation.
+/// A button that goes to a fixed section
 pub struct NavigationButton<'a, M> {
-    inner: button::Button<'a, M>,
+    content: Element<'a, M>,
     prominence: Prominence,
     current: bool,
-    press_enabled: bool,
-    press_down_enabled: bool,
+    id: Option<cosmic::widget::Id>,
+    padding: Padding,
+    width: Length,
+    height: Length,
+    on_press: Option<M>,
+    on_press_down: Option<M>,
+    name: Option<String>,
+    reason: Option<String>,
 }
 
 impl<'a, M: Clone + 'a> NavigationButton<'a, M> {
-    pub fn new(
-        content: impl Into<cosmic::Element<'a, M>>,
-        prominence: Prominence,
-        current: bool,
-    ) -> Self {
+    pub fn new(content: impl Into<Element<'a, M>>, prominence: Prominence, current: bool) -> Self {
         Self {
-            inner: button::custom(content).class(button_style(prominence, current, false)),
+            content: content.into(),
             prominence,
             current,
-            press_enabled: false,
-            press_down_enabled: false,
+            id: None,
+            padding: Padding::new(PADDING),
+            width: Length::Shrink,
+            height: Length::Shrink,
+            on_press: None,
+            on_press_down: None,
+            name: None,
+            reason: None,
         }
     }
-    pub fn id(mut self, id: cosmic::iced::advanced::widget::Id) -> Self {
-        self.inner = self.inner.id(id);
+    pub fn id(mut self, id: cosmic::widget::Id) -> Self {
+        self.id = Some(id);
         self
     }
-    pub fn padding(mut self, padding: impl Into<cosmic::iced::Padding>) -> Self {
-        self.inner = self.inner.padding(padding);
+    pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
+        self.padding = padding.into();
         self
     }
-    pub fn on_press(mut self, message: M) -> Self {
-        self.press_enabled = true;
-        self.inner = self.inner.on_press(message);
-        self
-    }
-    pub fn on_press_down(mut self, message: M) -> Self {
-        self.press_down_enabled = true;
-        self.inner = self.inner.on_press_down(message);
-        self
+    /// What a press does: by a pointer when it comes up, by a key, and
+    /// through assistive technology. An entry with neither this nor
+    /// [`on_press_down`](Self::on_press_down) is disabled
+    pub fn on_press(self, message: M) -> Self {
+        self.on_press_maybe(Some(message))
     }
     pub fn on_press_maybe(mut self, message: Option<M>) -> Self {
-        self.press_enabled = message.is_some();
-        self.inner = self.inner.on_press_maybe(message);
+        self.on_press = message;
         self
     }
-    pub fn width(mut self, width: impl Into<cosmic::iced::Length>) -> Self {
-        self.inner = self.inner.width(width);
+    /// What the pointer's going down does: an entry that can be taken hold
+    /// of and dragged is gone to then. A key does not send it
+    pub fn on_press_down(mut self, message: M) -> Self {
+        self.on_press_down = Some(message);
+        self
+    }
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = width.into();
         self
     }
     /// A height of its own, with the content in the middle of it, in place
     /// of the content's and its padding's.
-    pub fn height(mut self, height: impl Into<cosmic::iced::Length>) -> Self {
-        self.inner = (self.inner.height(height)).align_y(cosmic::iced::Alignment::Center);
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        self.height = height.into();
+        self
+    }
+    /// Its name to assistive technology. Without one the words in its
+    /// content name it; an entry that is an icon alone has none and is to be
+    /// told.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+    /// Why it is disabled, said to assistive technology while it is. A
+    /// person who sees it is told by its tip, which is the caller's.
+    pub fn reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
         self
     }
 }
 
-impl<'a, M: Clone + 'a> From<NavigationButton<'a, M>> for cosmic::Element<'a, M> {
-    fn from(button: NavigationButton<'a, M>) -> Self {
-        cosmic::Element::new(Target {
-            content: button.inner.into(),
-            class: button_style(button.prominence, button.current, false),
-            enabled: button.press_enabled || button.press_down_enabled,
+impl<'a, M: Clone + 'a> From<NavigationButton<'a, M>> for Element<'a, M> {
+    fn from(entry: NavigationButton<'a, M>) -> Self {
+        let (prominence, current) = (entry.prominence, entry.current);
+        let mut button = Pressable::new(entry.content, move |state, theme| {
+            paint(prominence, current, state, theme)
         })
+        .padding(entry.padding)
+        .width(entry.width)
+        .height(entry.height)
+        .align_x(Alignment::Start)
+        .on_press_maybe(entry.on_press)
+        .on_press_down_maybe(entry.on_press_down)
+        .said(Said {
+            name: entry.name,
+            standing: Standing::Current(current),
+            reason: entry.reason,
+        });
+        if let Some(id) = entry.id {
+            button = button.id(id);
+        }
+        button.into()
     }
 }
-
-use crate::keyboard_target::Target;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keyboard_target::{TargetState, displayed_solid};
     use crate::test_renderer::renderer;
     use cosmic::iced::advanced::widget::{Operation, Tree, operation};
     use cosmic::iced::advanced::{Layout, layout, mouse, renderer};
-    use cosmic::iced::{Length, Rectangle, Size};
-    use cosmic::widget::button::Catalog;
-    use cosmic::{Element, Theme};
-    use operation::Focusable as _;
+    use cosmic::iced::{Rectangle, Size};
 
     #[test]
     fn native_hover_replaces_the_current_wash_and_keeps_prominent_fill() {
@@ -189,59 +177,41 @@ mod tests {
             current.a = 0.20;
             let mut hover = current;
             hover.a = 0.30;
-            let ordinary = button(Prominence::NonProminent, false);
-            assert_eq!(theme.active(false, false, &ordinary).background, None);
-            assert_eq!(
-                theme.hovered(false, false, &ordinary).background,
-                Some(Background::Color(hover))
-            );
-            let selected = button(Prominence::NonProminent, true);
-            assert_eq!(
-                theme.active(false, false, &selected).background,
-                Some(Background::Color(current))
-            );
-            let hovered = theme.hovered(false, false, &selected);
-            assert_eq!(hovered.background, Some(Background::Color(hover)));
-            assert_eq!(hovered.overlay, None);
-            let prominent = button(Prominence::Prominent, true);
-            let rest = theme.active(false, false, &prominent);
-            let hovered = theme.hovered(false, false, &prominent);
-            assert_eq!(
-                rest.background,
-                Some(Background::Color(crate::muted_colours(&theme).0))
-            );
+            let ordinary = |state| paint(Prominence::NonProminent, false, state, &theme);
+            assert_eq!(ordinary(State::Rest).background, None);
+            assert_eq!(ordinary(State::Hovered).background, Some(hover));
+            let selected = |state| paint(Prominence::NonProminent, true, state, &theme);
+            assert_eq!(selected(State::Rest).background, Some(current));
+            assert_eq!(selected(State::Hovered).background, Some(hover));
+            assert_eq!(selected(State::Hovered).overlay, None);
+            let prominent = |state| paint(Prominence::Prominent, true, state, &theme);
+            let (rest, hovered) = (prominent(State::Rest), prominent(State::Hovered));
+            assert_eq!(rest.background, Some(crate::muted_colours(&theme).0));
             assert_eq!(hovered.background, rest.background);
-            assert_eq!(hovered.overlay, Some(Background::Color(hover)));
-            assert_eq!(hovered.text_color, rest.text_color);
+            assert_eq!(hovered.overlay, Some(hover));
+            assert_eq!(hovered.text, rest.text);
         }
     }
     #[test]
     fn solid_fill_resolution_uses_overlay_and_ignores_translucent_surfaces() {
-        let mut style = button::Style {
-            background: Some(Background::Color(Color::from_rgb(0.1, 0.1, 0.1))),
-            overlay: Some(Background::Color(Color {
-                r: 1.0,
-                g: 1.0,
-                b: 1.0,
-                a: 0.3,
-            })),
-            ..Default::default()
-        };
-        let shown = displayed_solid(&style).unwrap();
-        assert!((shown.r - 0.37).abs() < 0.001);
-        style.background = Some(Background::Color(Color {
+        let mut shown = paint(Prominence::Prominent, true, State::Hovered, &Theme::light());
+        shown.background = Some(Color::from_rgb(0.1, 0.1, 0.1));
+        shown.overlay = Some(Color {
+            a: 0.3,
+            ..Color::WHITE
+        });
+        let solid = shown.solid().expect("a solid fill");
+        assert!((solid.r - 0.37).abs() < 0.001);
+        shown.background = Some(Color {
             a: 0.2,
             ..Color::BLACK
-        }));
-        assert_eq!(displayed_solid(&style), None);
+        });
+        assert_eq!(shown.solid(), None);
         for theme in [Theme::light(), Theme::dark()] {
-            let class = button(Prominence::Prominent, true);
-            let disabled = theme.disabled(&class);
-            let Some(Background::Color(fill)) = disabled.background else {
-                panic!("current fill")
-            };
+            let disabled = paint(Prominence::Prominent, true, State::Disabled, &theme);
+            let fill = disabled.background.expect("the current fill");
             assert_eq!(fill.a, crate::muted_colours(&theme).0.a * 0.5);
-            assert!(displayed_solid(&disabled).is_none());
+            assert_eq!(disabled.solid(), None);
         }
     }
 
@@ -251,12 +221,12 @@ mod tests {
             NavigationButton::new(cosmic::widget::text("Section"), Prominence::Prominent, true)
                 .on_press_down(())
                 .on_press_maybe(None);
-        assert!(!button.press_enabled && button.press_down_enabled);
+        assert!(button.on_press.is_none() && button.on_press_down.is_some());
         let button =
             NavigationButton::new(cosmic::widget::text("Section"), Prominence::Prominent, true)
                 .on_press_maybe(None)
                 .on_press_down(());
-        assert!(!button.press_enabled && button.press_down_enabled);
+        assert!(button.on_press.is_none() && button.on_press_down.is_some());
     }
 
     /// The target is drawn on the entry's own edge, inside it: a focused
@@ -360,7 +330,15 @@ mod tests {
             .as_widget_mut()
             .layout(&mut tree, &renderer, &limits);
         let before = node.size();
-        assert!(!tree.state.downcast_ref::<TargetState>().is_focused());
+        let focused = |element: &mut Element<'_, ()>, tree: &mut Tree| {
+            let mut probe = crate::popup::FocusProbe::default();
+            let layout = Layout::new(&node);
+            element
+                .as_widget_mut()
+                .operate(tree, layout, &renderer, &mut probe);
+            probe.focused_bounds()
+        };
+        assert_eq!(focused(&mut element, &mut tree), None);
         struct Focus;
         impl Operation for Focus {
             fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation)) {
@@ -378,7 +356,8 @@ mod tests {
         element
             .as_widget_mut()
             .operate(&mut tree, Layout::new(&node), &renderer, &mut Focus);
-        assert!(tree.state.downcast_ref::<TargetState>().is_focused());
+        let entry = Layout::new(&node).bounds();
+        assert_eq!(focused(&mut element, &mut tree), Some(entry));
         let after = element
             .as_widget_mut()
             .layout(&mut tree, &renderer, &limits)

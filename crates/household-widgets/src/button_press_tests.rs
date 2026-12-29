@@ -15,6 +15,7 @@ use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, mous
 use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::button::{Button, ButtonLook};
+use crate::navigation_style::{NavigationButton, Prominence};
 use crate::switch_tests::{Flip, Heard, Window, alone, enter, key, space};
 use crate::toggler;
 
@@ -421,12 +422,41 @@ fn a_content_larger_than_the_button_is_cut_to_it() {
 // ---------------------------------------------------------------------------
 // Assistive technology
 
+/// An entry that is taken hold of and dragged sends its message as the
+/// pointer goes down on it, and none when it comes up; a key sends none. Told
+/// a press as well, it sends each in its turn
+#[test]
+fn an_entry_can_send_a_message_as_the_pointer_goes_down() {
+    let entry = || {
+        NavigationButton::new(
+            widget::Space::new().width(40.0).height(20.0),
+            Prominence::Prominent,
+            false,
+        )
+        .on_press_down(("held", true))
+    };
+    let mut window = Window::new(move || entry().into());
+    let at = Point::new(10.0, 10.0);
+    window.move_to(at);
+    let down = window.press();
+    assert!(down.captured);
+    assert_eq!(down.messages, [("held", true)]);
+    assert!(release(&mut window).messages.is_empty());
+    window.tab();
+    assert!(enter_alone(&mut window).messages.is_empty());
+
+    window.show(move || entry().on_press(("pressed", true)).into());
+    assert_eq!(click(&mut window, at), [("held", true), ("pressed", true)]);
+}
+
 #[cfg(feature = "a11y")]
 mod accessibility {
     use super::*;
     use crate::test_renderer::renderer;
     use iced_accessibility::A11yNode;
-    use iced_accessibility::accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId};
+    use iced_accessibility::accesskit::{
+        Action, ActionRequest, AriaCurrent, NodeId, Role, Toggled, TreeId,
+    };
 
     /// `element` and its tree, laid out by hand, as the toolkit gives its
     /// nodes only in a build with a feature the kit does not turn on
@@ -540,5 +570,34 @@ mod accessibility {
             let node = only(button("pine", true).selected(chosen));
             assert_eq!(node.node().toggled(), Some(Toggled::from(chosen)));
         }
+    }
+
+    /// A navigation entry says whether it is the current one, and why it
+    /// cannot be pressed; one that is given no name is named by its words,
+    /// which are under it
+    #[test]
+    fn a_navigation_entry_says_whether_it_is_current_and_why_it_is_disabled() {
+        let entry = |current| {
+            NavigationButton::new(widget::text("Tides"), Prominence::NonProminent, current)
+        };
+        for current in [false, true] {
+            let node = only(entry(current).name("Tides").on_press(("tides", true)));
+            assert_eq!(node.node().label(), Some("Tides"));
+            let said = node.node().aria_current();
+            let wanted = if current {
+                AriaCurrent::True
+            } else {
+                AriaCurrent::False
+            };
+            assert_eq!(said, Some(wanted));
+        }
+        let node = only(entry(false).name("Tides").reason("Nothing here is changed"));
+        assert!(node.node().is_disabled());
+        assert_eq!(node.node().description(), Some("Nothing here is changed"));
+
+        let nodes = View::new(entry(false).on_press(("tides", true))).nodes();
+        assert_eq!(nodes.len(), 2, "the entry, and its words");
+        assert_eq!(nodes[0].node().role(), Role::Button);
+        assert_eq!(nodes[0].node().label(), None);
     }
 }

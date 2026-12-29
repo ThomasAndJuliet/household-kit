@@ -157,11 +157,9 @@ const ROOM: Size = Size::new(240.0, 220.0);
 fn an_entry_is_pressed_by_pointer_and_by_key() {
     let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
     let view = list(2);
+    let mut window = Mounted::new(ROOM);
+    window.frame(&view, Instant::now());
     for (at, message) in [(0, 1), (1, 2)] {
-        // A window each: the toolkit's button is held down by Enter until the
-        // pointer's next release, which it takes for itself.
-        let mut window = Mounted::new(ROOM);
-        window.frame(&view, Instant::now());
         let entry = entry_box(at);
         // Its far end, where there are no words
         let end = Point::new(entry.width - 4.0, entry.center_y());
@@ -171,8 +169,9 @@ fn an_entry_is_pressed_by_pointer_and_by_key() {
     }
 }
 
-// A disabled one sends nothing, by pointer or by key, and its tip says why:
-// the others have none, since their words are whole.
+// A disabled one sends nothing by pointer, is passed over by the keyboard's
+// focus, and its tip says why: the others have none, since their words are
+// whole.
 #[test]
 fn a_disabled_entry_sends_nothing_and_says_why() {
     let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
@@ -184,7 +183,7 @@ fn a_disabled_entry_sends_nothing_and_says_why() {
         window.press(&view, disabled.center(), mouse::Button::Left),
         Vec::<u8>::new()
     );
-    assert_eq!(window.focus_at(&view, disabled), Some(disabled));
+    assert_eq!(window.focus_at(&view, disabled), None);
     assert_eq!(window.key(&view, Named::Enter), Vec::<u8>::new());
     for (at, says) in [(0, false), (1, false), (2, true)] {
         window.point(&view, entry_box(at).center());

@@ -155,7 +155,12 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
             .padding([0.0, SPACE_XS])
             .width(width)
             .height(height)
-            .on_press_maybe(self.press.get());
+            .on_press_maybe(self.press.get())
+            .name(self.words.clone());
+        let entry = match &self.reason {
+            Some(reason) => entry.reason(reason.clone()),
+            None => entry,
+        };
         // The reason it is disabled, whenever it is; else the words whole,
         // while they are cut.
         let tip = self.reason.as_ref().unwrap_or(&self.words);

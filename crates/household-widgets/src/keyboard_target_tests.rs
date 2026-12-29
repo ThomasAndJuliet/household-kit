@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The keyboard's outline round a native button ([`super::Target`]), and the
-//! key that activates a focus target ([`super::activation`]). The switch,
-//! which has the focus itself, has its own tests of the same two rules
-//! (`switch_tests.rs`).
+//! The keyboard's outline on a button ([`super::TargetState`]), and the key
+//! that activates a focus target ([`super::activation`]). The switch has its
+//! own tests of the same two rules (`switch_tests.rs`).
 
 use cosmic::iced::{Point, keyboard};
 
@@ -14,7 +13,7 @@ use crate::switch_tests::{Window, alone, enter, key, space};
 /// the keyboard, and a frame is asked for each change of that, once. With no
 /// focus there is nothing to draw, and nothing is asked
 #[test]
-fn a_native_buttons_outline_goes_and_comes_with_the_window() {
+fn a_buttons_outline_goes_and_comes_with_the_window() {
     let mut window = Window::new(|| Button::primary("Send").on_press(("send", true)).into());
     let away = Point::new(200.0, 40.0);
     window.move_to(away);

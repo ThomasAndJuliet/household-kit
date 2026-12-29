@@ -28,8 +28,10 @@
 //!
 //! The content hears an event first, and what it takes is not the button's to
 //! act on. Then [`Press`] says whether the button acts, and to act is to
-//! publish the message. A frame is asked when the state or the outline is not
-//! what it was at the last event.
+//! publish the message. An entry that can be dragged has another message for
+//! the moment the pointer goes down on it
+//! ([`on_press_down_maybe`](Pressable::on_press_down_maybe)). A frame is asked
+//! when the state or the outline is not what it was at the last event.
 //!
 //! One case shows where the state comes from the pointer and not from the
 //! press alone. A layer over the window can take the release of a press, and
@@ -137,6 +139,8 @@ pub(crate) enum Standing {
     Plain,
     /// It can be chosen, or on, and now is or is not
     Chosen(bool),
+    /// It goes to a place, which is the one being read or is not
+    Current(bool),
 }
 
 type Look<'a> = Box<dyn Fn(State, &Theme) -> Paint + 'a>;
@@ -146,8 +150,11 @@ pub(crate) struct Pressable<'a, M> {
     id: Id,
     content: Element<'a, M>,
     look: Look<'a>,
-    /// What a press publishes. Without it, it is disabled
+    /// What a press publishes
     message: Option<M>,
+    /// What the pointer's going down on it publishes. With neither message
+    /// it is disabled
+    on_down: Option<M>,
     padding: Padding,
     width: Length,
     height: Length,
@@ -163,6 +170,7 @@ impl<'a, M> Pressable<'a, M> {
             content,
             look: Box::new(look),
             message: None,
+            on_down: None,
             padding: Padding::ZERO,
             width: Length::Shrink,
             height: Length::Shrink,
@@ -178,6 +186,11 @@ impl<'a, M> Pressable<'a, M> {
 
     pub(crate) fn on_press_maybe(mut self, message: Option<M>) -> Self {
         self.message = message;
+        self
+    }
+
+    pub(crate) fn on_press_down_maybe(mut self, message: Option<M>) -> Self {
+        self.on_down = message;
         self
     }
 
@@ -208,7 +221,7 @@ impl<'a, M> Pressable<'a, M> {
     }
 
     fn is_enabled(&self) -> bool {
-        self.message.is_some()
+        self.message.is_some() || self.on_down.is_some()
     }
 
     /// The state it is in while the pointer is `over` it or is not
@@ -338,9 +351,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
         let enabled = self.is_enabled();
         let heard = (kept.press).hear(event, bounds, cursor, enabled, free, &self.id);
-        if heard == Heard::Acted
-            && let Some(message) = &self.message
-        {
+        let message = match heard {
+            Heard::Began => self.on_down.as_ref(),
+            Heard::Acted => self.message.as_ref(),
+            Heard::Passed | Heard::Taken => None,
+        };
+        if let Some(message) = message {
             shell.publish(message.clone());
         }
         if heard != Heard::Passed {
@@ -366,7 +382,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
-        if self.is_enabled() && cursor.is_over(layout.bounds()) {
+        // One that is only taken hold of keeps the ordinary pointer
+        if self.message.is_some() && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -466,7 +483,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Action, Node, Rect, Role};
+        use iced_accessibility::accesskit::{Action, AriaCurrent, Node, Rect, Role};
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
         let mut node = Node::new(Role::Button);
@@ -479,6 +496,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         match self.said.standing {
             Standing::Plain => {}
             Standing::Chosen(chosen) => node.set_toggled(chosen.into()),
+            Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
+            Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
         }
         if self.message.is_some() {
             node.add_action(Action::Click);
