@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The one widget under every button of the kit: something that is pressed
+//! ([`Press`]), with a content, a box and a look.
+//!
+//! [`Button`](crate::button::Button) and
+//! [`NavigationButton`](crate::navigation_style::NavigationButton) are this
+//! widget with different contents, boxes and looks. They decide those and
+//! nothing of how a button behaves, which is all here.
+//!
+//! # What it is made of
+//!
+//! It has **one child**, its content, inside a padding. The child has the
+//! size it wants in the room it is given. In a box larger than that it stands
+//! at the start or in the middle ([`align_x`](Pressable::align_x)), and in
+//! the middle of the height. The whole box is the target.
+//!
+//! Its **look** is a function from its [`State`] and the theme to a
+//! [`Paint`]. The state is worked out from what is so now (whether it has a
+//! message, where the pointer is, whether a press stands on it) and is
+//! nowhere set. A press by a key has no pressed look: it is over as the key
+//! goes down.
+//!
+//! Without a message it is **disabled**: it is drawn so, and nothing acts on
+//! it.
+//!
+//! # Events
+//!
+//! The content hears an event first, and what it takes is not the button's to
+//! act on. Then [`Press`] says whether the button acts, and to act is to
+//! publish the message. A frame is asked when the state or the outline is not
+//! what it was at the last event.
+//!
+//! One case shows where the state comes from the pointer and not from the
+//! press alone. A layer over the window can take the release of a press, and
+//! the button never hears it. The press then stands, and the button looks
+//! pressed whenever the pointer is over it, until the pointer goes down again
+//! or leaves the window.
+//!
+//! # How it is drawn
+//!
+//! The fill, the wash over it, the content, the border over the content, and
+//! where the keyboard's focus shows the household's outline over that
+//! ([`keyboard_target`]), chosen against the fill just drawn. All of it is
+//! inside the box, and the content is cut to the box.
+//!
+//! # Assistive technology
+//!
+//! It is one node: a button, its name, whether it is chosen or current
+//! ([`Standing`]), whether it is disabled and why ([`Said`]). Its content
+//! adds no node of its own, or its words would be read twice. Only where it
+//! was given no name is its content under it, whose words name it then.
+
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
+use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
+use cosmic::iced::advanced::{layout, mouse, overlay, renderer};
+use cosmic::iced::{Alignment, Background, Border, Color, Event, Length, Padding};
+use cosmic::iced::{Rectangle, Size, Vector, window};
+use cosmic::{Element, Renderer, Theme};
+
+use crate::forward::InChild;
+use crate::frames::{self, Kind};
+use crate::keyboard_target;
+use crate::press::{Heard, Press};
+
+/// A button's state as its paint shows it. None of these changes its size
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum State {
+    Rest,
+    Hovered,
+    Pressed,
+    Disabled,
+}
+
+/// What a button's look draws in one state. An application's tests read it
+/// to say what they expect ([`button::paint`](crate::button::paint),
+/// [`navigation_style::paint`](crate::navigation_style::paint))
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paint {
+    /// The fill inside the button's box: a filled look's fill, or a wash
+    pub background: Option<Color>,
+    /// A wash laid over the fill (a selected Icon's hover and press)
+    pub overlay: Option<Color>,
+    /// The words' colour; `None` leaves the one the button is drawn in
+    pub text: Option<Color>,
+    /// The symbolic icons' colour; `None` leaves the one the button is
+    /// drawn in
+    pub icon: Option<Color>,
+    /// A border drawn inside the box (Secondary's)
+    pub border: Option<Stroke>,
+    /// The radii of the box's corners: top left, top right, bottom right,
+    /// bottom left
+    pub corners: [f32; 4],
+}
+
+/// A border: its colour, and how far in from the box's edge it reaches
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stroke {
+    pub color: Color,
+    pub width: f32,
+}
+
+impl Paint {
+    /// The one colour the box shows, its wash laid over its fill, or `None`
+    /// where the fill is none or lets what is under it through. The
+    /// keyboard's outline is chosen against it
+    pub(crate) fn solid(&self) -> Option<Color> {
+        let fill = self.background.filter(|fill| fill.a >= 1.0)?;
+        Some(self.overlay.map_or(fill, |wash| {
+            crate::kept::flat(Background::Color(wash), fill)
+        }))
+    }
+}
+
+/// What a button says to assistive technology beside being a button
+#[derive(Default)]
+#[cfg_attr(
+    not(feature = "a11y"),
+    expect(dead_code, reason = "only assistive technology reads it")
+)]
+pub(crate) struct Said {
+    pub(crate) name: Option<String>,
+    pub(crate) standing: Standing,
+    /// Why it is disabled, where it is
+    pub(crate) reason: Option<String>,
+}
+
+/// What a button is among others, beside what it does
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(
+    not(feature = "a11y"),
+    expect(dead_code, reason = "only assistive technology reads it")
+)]
+pub(crate) enum Standing {
+    /// It does something and is neither on nor off
+    #[default]
+    Plain,
+    /// It can be chosen, or on, and now is or is not
+    Chosen(bool),
+}
+
+type Look<'a> = Box<dyn Fn(State, &Theme) -> Paint + 'a>;
+
+/// Something that is pressed (see the module's documentation)
+pub(crate) struct Pressable<'a, M> {
+    id: Id,
+    content: Element<'a, M>,
+    look: Look<'a>,
+    /// What a press publishes. Without it, it is disabled
+    message: Option<M>,
+    padding: Padding,
+    width: Length,
+    height: Length,
+    align_x: Alignment,
+    said: Said,
+}
+
+impl<'a, M> Pressable<'a, M> {
+    /// `content` in a box of its own size, disabled, drawn by `look`
+    pub(crate) fn new(content: Element<'a, M>, look: impl Fn(State, &Theme) -> Paint + 'a) -> Self {
+        Self {
+            id: Id::unique(),
+            content,
+            look: Box::new(look),
+            message: None,
+            padding: Padding::ZERO,
+            width: Length::Shrink,
+            height: Length::Shrink,
+            align_x: Alignment::Start,
+            said: Said::default(),
+        }
+    }
+
+    pub(crate) fn id(mut self, id: Id) -> Self {
+        self.id = id;
+        self
+    }
+
+    pub(crate) fn on_press_maybe(mut self, message: Option<M>) -> Self {
+        self.message = message;
+        self
+    }
+
+    pub(crate) fn padding(mut self, padding: Padding) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    pub(crate) fn width(mut self, width: Length) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub(crate) fn height(mut self, height: Length) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Where the content stands in a box wider than it
+    pub(crate) fn align_x(mut self, align_x: Alignment) -> Self {
+        self.align_x = align_x;
+        self
+    }
+
+    pub(crate) fn said(mut self, said: Said) -> Self {
+        self.said = said;
+        self
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.message.is_some()
+    }
+
+    /// The state it is in while the pointer is `over` it or is not
+    fn state_now(&self, press: &Press, over: bool) -> State {
+        if !self.is_enabled() {
+            State::Disabled
+        } else if !over {
+            State::Rest
+        } else if press.is_down() {
+            State::Pressed
+        } else {
+            State::Hovered
+        }
+    }
+}
+
+/// What it remembers from one view to the next
+struct Kept {
+    press: Press,
+    /// Its state at the last event: only to know when that changes, and a
+    /// frame is due. What is drawn goes by what is so then
+    shown: State,
+}
+
+/// The content's place in the button's `layout`
+fn content_in(layout: Layout<'_>) -> Option<Layout<'_>> {
+    let content = layout.children().next()?;
+    Some(content.with_virtual_offset(layout.virtual_offset()))
+}
+
+impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
+    forward_widget!(M, Theme, Renderer; children);
+
+    fn id(&self) -> Option<Id> {
+        Some(self.id.clone())
+    }
+
+    fn set_id(&mut self, id: Id) {
+        self.id = id;
+    }
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Kept>()
+    }
+
+    fn state(&self) -> tree::State {
+        let press = Press::default();
+        let shown = self.state_now(&press, false);
+        tree::State::new(Kept { press, shown })
+    }
+
+    fn diff(&mut self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_mut(&mut self.content));
+        if !self.is_enabled() {
+            tree.state.downcast_mut::<Kept>().press.let_go();
+        }
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let Self {
+            content, align_x, ..
+        } = self;
+        layout::positioned(
+            limits,
+            self.width,
+            self.height,
+            self.padding,
+            |limits| {
+                let content = content.as_widget_mut();
+                content.layout_in(&mut tree.children, renderer, &limits.loose())
+            },
+            |content, room| content.align(*align_x, Alignment::Center, room),
+        )
+    }
+
+    /// The button is a stop, then what is in it
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let press = &mut tree.state.downcast_mut::<Kept>().press;
+        press.operate(self.is_enabled(), &self.id, layout.bounds(), operation);
+        if let Some(inside) = content_in(layout) {
+            operation.traverse(&mut |operation| {
+                let content = self.content.as_widget_mut();
+                content.operate_in(&mut tree.children, inside, renderer, operation);
+            });
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        if let Some(inside) = content_in(layout) {
+            self.content.as_widget_mut().update_in(
+                &mut tree.children,
+                event,
+                inside,
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+        }
+        let kept = tree.state.downcast_mut::<Kept>();
+        let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
+        let enabled = self.is_enabled();
+        let heard = (kept.press).hear(event, bounds, cursor, enabled, free, &self.id);
+        if heard == Heard::Acted
+            && let Some(message) = &self.message
+        {
+            shell.publish(message.clone());
+        }
+        if heard != Heard::Passed {
+            shell.capture_event();
+        }
+
+        let now = self.state_now(&kept.press, cursor.is_over(bounds));
+        let new_state = std::mem::replace(&mut kept.shown, now) != now;
+        let new_outline = kept.press.outline_changed();
+        // What changed in a frame is drawn in that frame
+        if (new_state || new_outline)
+            && !matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+        {
+            frames::redraw(shell, Kind::Change);
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if self.is_enabled() && cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let Some(visible) = viewport.intersection(&bounds) else {
+            return;
+        };
+        let press = &tree.state.downcast_ref::<Kept>().press;
+        let paint = (self.look)(self.state_now(press, cursor.is_over(bounds)), theme);
+        let radius = paint.corners.into();
+        for colour in [paint.background, paint.overlay].into_iter().flatten() {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds,
+                    border: Border {
+                        radius,
+                        ..Border::default()
+                    },
+                    ..renderer::Quad::default()
+                },
+                colour,
+            );
+        }
+        if let Some(inside) = content_in(layout) {
+            let style = renderer::Style {
+                text_color: paint.text.unwrap_or(style.text_color),
+                icon_color: paint.icon.unwrap_or(style.icon_color),
+                ..*style
+            };
+            let content = self.content.as_widget();
+            content.draw_in(
+                &tree.children,
+                renderer,
+                theme,
+                &style,
+                inside,
+                cursor,
+                &visible,
+            );
+        }
+        if let Some(Stroke { color, width }) = paint.border {
+            // In a layer of its own, which lies over the content's text
+            renderer.with_layer(visible, |renderer| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: Border {
+                            color,
+                            width,
+                            radius,
+                        },
+                        ..renderer::Quad::default()
+                    },
+                    Color::TRANSPARENT,
+                );
+            });
+        }
+        if press.outlined() {
+            keyboard_target::draw_outline(renderer, bounds, radius, paint.solid(), theme);
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        self.content.as_widget_mut().overlay_in(
+            &mut tree.children,
+            content_in(layout)?,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{Action, Node, Rect, Role};
+        use iced_accessibility::{A11yNode, A11yTree};
+        let bounds = layout.bounds();
+        let mut node = Node::new(Role::Button);
+        node.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        match self.said.standing {
+            Standing::Plain => {}
+            Standing::Chosen(chosen) => node.set_toggled(chosen.into()),
+        }
+        if self.message.is_some() {
+            node.add_action(Action::Click);
+        }
+        if !self.is_enabled() {
+            node.set_disabled();
+            if let Some(reason) = &self.said.reason {
+                node.set_description(reason.clone());
+            }
+        }
+        if let Some(name) = &self.said.name {
+            node.set_label(name.clone());
+            return A11yTree::leaf(node, self.id.clone());
+        }
+        let words = content_in(layout).map_or_else(A11yTree::default, |inside| {
+            let content = self.content.as_widget();
+            content.a11y_nodes_in(inside, &tree.children, cursor)
+        });
+        A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), words)
+    }
+}
+
+impl<'a, M: Clone + 'a> From<Pressable<'a, M>> for Element<'a, M> {
+    fn from(pressable: Pressable<'a, M>) -> Self {
+        Element::new(pressable)
+    }
+}

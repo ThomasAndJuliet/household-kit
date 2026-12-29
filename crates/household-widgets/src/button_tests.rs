@@ -78,7 +78,7 @@ fn the_icon_look_is_the_square_with_a_letter_sized_icon() {
     ] {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
         let icon = widget::icon::from_name("edit-copy-symbolic").icon();
-        let (button, tip) = Button::icon(icon, "Copy", tip()).on_press(()).into_native();
+        let (button, tip, _) = Button::icon(icon, "Copy", tip()).on_press(()).assemble();
         assert!(tip.is_some(), "an icon button carries its tooltip");
         let node = layout_of(button, &renderer);
         assert_eq!(node.size(), Size::new(square, square), "{size:?}");
@@ -193,10 +193,10 @@ fn size_never_depends_on_selection_enablement_or_which_label_is_shown() {
         assert_eq!(copy, alone, "{look:?}: as wide as its widest label");
     }
     let icon = |selected: bool, enabled: bool| {
-        let (button, _) = Button::icon_with(sized_mark(16.0), "Pin", tip())
+        let (button, ..) = Button::icon_with(sized_mark(16.0), "Pin", tip())
             .selected(selected)
             .on_press_maybe(enabled.then_some(()))
-            .into_native();
+            .assemble();
         layout_of(button, &renderer).size()
     };
     for (selected, enabled) in [(true, true), (false, false), (true, false)] {
@@ -446,8 +446,7 @@ fn a_labelled_tertiary_responds_to_a_click_on_its_label() {
     assert_eq!(messages.len(), 1, "the label does not swallow the click");
 }
 
-/// Every look in every state: nothing is drawn outside the box (no outline
-/// field is used), and no border is thicker than the look's thickest, which
+/// Every look in every state: no border is thicker than the look's thickest, which
 /// its side inset covers, so a border never meets the content
 #[test]
 fn every_looks_borders_are_inside_and_within_its_inset() {
@@ -471,31 +470,13 @@ fn every_looks_borders_are_inside_and_within_its_inset() {
         );
         for selected in [false, true] {
             for state in [State::Rest, State::Hovered, State::Pressed, State::Disabled] {
-                let style = style(look, selected, None, state, None, false, &theme);
-                assert_eq!(
-                    style.outline_width, 0.0,
-                    "{look:?} {state:?}: no outline outside"
-                );
+                let border = paint(look, selected, None, state, &theme).border;
                 assert!(
-                    style.border_width <= look.thickest_border(),
+                    border.is_none_or(|border| border.width <= look.thickest_border()),
                     "{look:?} {state:?}"
                 );
             }
         }
-    }
-    // Focus is the shared target outline, not a border of the button's own:
-    // the libcosmic class the button draws with changes nothing when focused
-    use cosmic::widget::button::Catalog;
-    for look in [ButtonLook::Primary, ButtonLook::Secondary, ButtonLook::Icon] {
-        let class = class(look, false, None, None, false, None);
-        assert_eq!(
-            format!("{:?}", theme.active(true, false, &class)),
-            format!("{:?}", theme.active(false, false, &class))
-        );
-        assert_eq!(
-            format!("{:?}", theme.hovered(true, false, &class)),
-            format!("{:?}", theme.hovered(false, false, &class))
-        );
     }
 }
 
@@ -563,7 +544,8 @@ fn a_focused_button_is_the_shared_outline_inside_its_box() {
             focused[y * 96 + x],
             focused[y * 96 + x + 1]
         );
-        let double = displayed_fill(look, false, State::Rest, None, &theme)
+        let double = paint(look, false, None, State::Rest, &theme)
+            .solid()
             .is_some_and(|fill| household_tones::lighter_on(Srgb::new(fill.r, fill.g, fill.b)));
         if double {
             assert!(
@@ -591,10 +573,10 @@ fn a_focused_icon_button_wears_the_shared_outline_inside_its_square() {
     let dark = target_colours(&theme);
     for selected in [false, true] {
         let build = || -> Element<'static, ()> {
-            let (button, _) = Button::icon_with(sized_mark(16.0), "Pin", tip())
+            let (button, ..) = Button::icon_with(sized_mark(16.0), "Pin", tip())
                 .selected(selected)
                 .on_press(())
-                .into_native();
+                .assemble();
             button
         };
         let size = layout_of(build(), &renderer).size();
@@ -615,7 +597,8 @@ fn a_focused_icon_button_wears_the_shared_outline_inside_its_square() {
             focused[y * 96 + x],
             focused[y * 96 + x + 1]
         );
-        let double = displayed_fill(ButtonLook::Icon, selected, State::Rest, None, &theme)
+        let double = paint(ButtonLook::Icon, selected, None, State::Rest, &theme)
+            .solid()
             .is_some_and(|fill| household_tones::lighter_on(Srgb::new(fill.r, fill.g, fill.b)));
         assert_eq!(
             is_rgb(focused[y * 96 + x + 1], [255, 255, 255]),

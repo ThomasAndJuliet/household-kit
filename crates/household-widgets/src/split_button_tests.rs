@@ -828,7 +828,7 @@ fn the_menu_parts_tip_is_its_name_in_the_interface_style() {
     use crate::text_style::TextStyle;
     let renderer = renderer();
     for look in LOOKS {
-        let (_, tip) = super::menu_part(look, "Choose a machine".into()).into_native();
+        let (_, tip, _) = super::menu_part(look, "Choose a machine".into()).assemble();
         let (tip, position) = tip.expect("the menu part has a tooltip");
         assert_eq!(position, Position::Bottom);
         let said =

@@ -74,7 +74,7 @@
 //! # let _ = button;
 //! ```
 
-use crate::button::{Button, ButtonLook, State, part_corners};
+use crate::button::{Button, ButtonLook, State, Stroke, part_corners};
 use crate::tooltip::Tip;
 use crate::window::Toggle;
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
@@ -496,46 +496,37 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
         let bounds = layout.bounds();
         let radius = theme.cosmic().corner_radii.radius_xl;
         let look = self.look;
-        let secondary = crate::button::paint(look, false, None, State::Rest, theme)
-            .border
-            .is_some();
+        let paint = |state| crate::button::paint(look, false, None, state, theme);
         // Secondary's outline, each part's in its own state's colour (a
         // disabled action fades as a button's border does)
-        if secondary {
-            for (n, part) in [action, menu].into_iter().enumerate() {
-                let colour = crate::button::paint(
-                    look,
-                    false,
-                    None,
-                    if n == 0 && !self.enabled {
-                        State::Disabled
-                    } else {
-                        State::Rest
-                    },
-                    theme,
-                )
-                .border
-                .unwrap_or(Color::TRANSPARENT);
-                renderer.with_layer(part, |renderer| {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds,
-                            border: Border {
-                                radius: radius.into(),
-                                width: crate::button::SECONDARY_BORDER,
-                                color: colour,
-                            },
-                            ..renderer::Quad::default()
+        for (n, part) in [action, menu].into_iter().enumerate() {
+            let state = if n == 0 && !self.enabled {
+                State::Disabled
+            } else {
+                State::Rest
+            };
+            let Some(Stroke { color, width }) = paint(state).border else {
+                continue;
+            };
+            renderer.with_layer(part, |renderer| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: Border {
+                            radius: radius.into(),
+                            width,
+                            color,
                         },
-                        Background::Color(Color::TRANSPARENT),
-                    );
-                });
-            }
+                        ..renderer::Quad::default()
+                    },
+                    Background::Color(Color::TRANSPARENT),
+                );
+            });
         }
         // The divider, on whole pixels at the join
-        let rest = crate::button::paint(look, false, None, State::Rest, theme);
+        let rest = paint(State::Rest);
         let (colour, width, inset) = if let Some(border) = rest.border {
-            (border, crate::button::SECONDARY_BORDER, 0.0)
+            (border.color, border.width, 0.0)
         } else {
             let colour = if let Some(on) = rest.text.filter(|_| look.filled()) {
                 on
@@ -567,13 +558,7 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
             renderer,
             part,
             corners.into(),
-            crate::button::displayed_fill(
-                look,
-                false,
-                self.state_of(n, over),
-                Some(corners),
-                theme,
-            ),
+            paint(self.state_of(n, over)).solid(),
             theme,
         );
     }
