@@ -79,7 +79,7 @@ pub(super) struct Listed<'a, Message> {
     /// toolkit gives a widget with any other the one that was there before.
     id: widget::Id,
     list: ScrolledList<'a, Message>,
-    boxes: Boxes,
+    boxes: Rc<Boxes>,
 }
 
 /// What this widget keeps in the tree: the last layout of its scrollable. None
@@ -91,6 +91,9 @@ struct Last(Option<LastLayout>);
 struct LastLayout {
     /// How the scrollable stood when this widget saw it last.
     scrolled: Scrolled,
+    /// Whether other groups may be read now than when they were looked at
+    /// last: since this layout, or since the scrollable was moved.
+    groups_due: bool,
     /// The groups in view that were sent last.
     sent: Option<Arc<[Name]>>,
 }
@@ -129,7 +132,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             content: scrollable.id(id.clone()).into(),
             id,
             list,
-            boxes,
+            boxes: Rc::new(boxes),
         }
     }
 
@@ -176,6 +179,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             && now.top != last.scrolled.top
         {
             last.scrolled.top = now.top;
+            last.groups_due = true;
             self.list.reader.borrow_mut().moved_to(now.top);
         }
     }
@@ -242,6 +246,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         }
         last.0 = Some(LastLayout {
             scrolled,
+            groups_due: true,
             sent: before.and_then(|before| before.sent),
         });
         node
@@ -267,6 +272,9 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             return;
         };
         self.read(last, children, layout, renderer);
+        if !std::mem::take(&mut last.groups_due) {
+            return;
+        }
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
         let now = self.list.reader.borrow().groups_read(last.scrolled.top);

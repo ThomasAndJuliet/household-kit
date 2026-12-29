@@ -42,7 +42,7 @@ fn boxes_under(head: f32, shown: &[&'static str], height: f32) -> Boxes {
 /// Lay `reader` out with `shown` of the trees, in a view 100 high that can begin
 /// anywhere.
 fn laid_out(reader: &mut Reader, shown: &[&'static str], height: f32) -> f32 {
-    reader.laid_out(names(&TREES), boxes(shown, height), 100.0, 10_000.0)
+    reader.laid_out(names(&TREES), boxes(shown, height).into(), 100.0, 10_000.0)
 }
 
 // The item at the top stays there, the same pixels into it, whatever the
@@ -68,7 +68,7 @@ fn a_view_that_cannot_begin_at_the_place_keeps_it() {
     let mut reader = Reader::default();
     laid_out(&mut reader, &TREES, 100.0);
     reader.moved_to(350.0);
-    let short = reader.laid_out(names(&TREES), boxes(&TREES, 100.0), 500.0, 60.0);
+    let short = reader.laid_out(names(&TREES), boxes(&TREES, 100.0).into(), 500.0, 60.0);
     assert_eq!(short, 60.0);
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 350.0);
 }
@@ -92,7 +92,7 @@ fn the_next_item_shown_stands_for_a_hidden_one() {
 #[test]
 fn the_next_item_takes_the_place_of_one_that_went() {
     let without = |reader: &mut Reader, trees: &[&'static str]| {
-        reader.laid_out(names(trees), boxes(trees, 100.0), 100.0, 10_000.0)
+        reader.laid_out(names(trees), boxes(trees, 100.0).into(), 100.0, 10_000.0)
     };
     let mut reader = Reader::default();
     laid_out(&mut reader, &TREES, 100.0);
@@ -154,7 +154,7 @@ fn the_first_column_that_reaches_the_view_has_the_place() {
     let mut reader = Reader::default();
     reader.laid_out(
         names(&["pine", "elm", "willow", "cedar"]),
-        boxes,
+        boxes.into(),
         100.0,
         384.0,
     );
@@ -194,7 +194,7 @@ fn no_more_is_read_of_an_item_than_there_is() {
 fn a_reader_above_the_list_stays_there() {
     let lay = |reader: &mut Reader, head| {
         let boxes = boxes_under(head, &TREES, 100.0);
-        reader.laid_out(names(&TREES), boxes, 100.0, 10_000.0)
+        reader.laid_out(names(&TREES), boxes.into(), 100.0, 10_000.0)
     };
     let mut reader = Reader::default();
     lay(&mut reader, 100.0);
@@ -204,7 +204,10 @@ fn a_reader_above_the_list_stays_there() {
     assert_eq!(lay(&mut reader, 100.0), 60.0);
     // A filter that hides every item leaves the page above the list.
     let nothing = Boxes::default();
-    assert_eq!(reader.laid_out(names(&TREES), nothing, 100.0, 80.0), 60.0);
+    assert_eq!(
+        reader.laid_out(names(&TREES), nothing.into(), 100.0, 80.0),
+        60.0
+    );
     lay(&mut reader, 100.0);
     reader.moved_to(110.0);
     assert_eq!(lay(&mut reader, 200.0), 210.0);
@@ -230,7 +233,7 @@ fn a_group_that_cannot_come_to_the_top_is_being_read() {
     let mut reader = Reader::default();
     reader.go_to(Jump::Group("shore".into()));
     let all = boxes(&TREES, 20.0);
-    let top = reader.laid_out(names(&TREES), all, 500.0, 0.0);
+    let top = reader.laid_out(names(&TREES), all.into(), 500.0, 0.0);
     assert_eq!(top, 0.0);
     assert_eq!(reader.groups_read(top), ["shore".into()]);
     reader.moved_to(0.0);

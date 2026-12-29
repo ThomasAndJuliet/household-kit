@@ -30,7 +30,7 @@
 
 use super::super::Name;
 use crate::scroll_list;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -61,6 +61,9 @@ pub(crate) struct Boxes {
     /// The items shown, in the list's order: the first column's and then the
     /// second's.
     items: Vec<ItemBox>,
+    /// The number of the item of each key among them, and of two of one key the
+    /// first's.
+    numbers: HashMap<Name, usize>,
     /// The groups shown, in the same order.
     groups: Vec<GroupBox>,
     /// How many columns there are.
@@ -103,11 +106,13 @@ impl Boxes {
     /// An item is shown at `reach`.
     pub(crate) fn item(&mut self, key: Name, reach: Range<f32>) {
         let group = self.groups.len().saturating_sub(1);
+        let number = self.items.len();
+        self.numbers.entry(key.clone()).or_insert(number);
         self.items.push(ItemBox { key, reach, group });
     }
 
     fn of(&self, key: &Name) -> Option<&ItemBox> {
-        self.items.iter().find(|item| item.key == *key)
+        self.items.get(*self.numbers.get(key)?)
     }
 
     /// The box of the group of this id, and that of its first item.
@@ -180,7 +185,8 @@ pub(crate) struct Reader {
     jump: Option<Jump>,
     /// The keys of every item in the last layout, the hidden ones among them.
     keys: Rc<[Name]>,
-    boxes: Boxes,
+    /// Those of the last layout, shared with the widget it laid out.
+    boxes: Rc<Boxes>,
 }
 
 impl Reader {
@@ -223,7 +229,13 @@ impl Reader {
     /// a view `page` high that can begin at `most` at the furthest. The answer
     /// is where it must begin: where the place stands now, or where a jump
     /// that waited goes.
-    pub(crate) fn laid_out(&mut self, keys: Rc<[Name]>, boxes: Boxes, page: f32, most: f32) -> f32 {
+    pub(crate) fn laid_out(
+        &mut self,
+        keys: Rc<[Name]>,
+        boxes: Rc<Boxes>,
+        page: f32,
+        most: f32,
+    ) -> f32 {
         self.boxes = boxes;
         self.follow_one_that_went(&keys);
         self.keys = keys;

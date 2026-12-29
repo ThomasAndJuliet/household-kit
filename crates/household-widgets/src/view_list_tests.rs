@@ -561,6 +561,69 @@ fn the_wheel_moves_the_reader() {
     assert_eq!(window.top(), top);
 }
 
+// Two frames of one view, which is laid out once, and what each event sends: the
+// first frame, a move of the pointer, and the wheel, which moves the list to
+// other groups.
+#[test]
+fn a_scroll_is_told_with_its_own_event() {
+    let mut window = Window::new(App::new(Holds::TextBox), ONE);
+    let wheel = mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -5000.0 },
+    };
+    let at = Point::new(200.0, 300.0);
+    let events = [
+        Event::Window(window::Event::RedrawRequested(Instant::now())),
+        Event::Mouse(mouse::Event::CursorMoved { position: at }),
+        Event::Mouse(wheel),
+    ];
+    let sent = window.with_ui(|ui, renderer| {
+        events.map(|event| {
+            let mut sent = Vec::new();
+            let _ = ui.update(
+                &[event],
+                mouse::Cursor::Available(at),
+                renderer,
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut sent,
+            );
+            sent.len()
+        })
+    });
+    assert_eq!(sent, [0, 0, 1]);
+}
+
+// An application that takes in nothing of what a list sends is told each change
+// once, however many frames follow.
+#[test]
+fn an_application_that_does_not_listen_is_told_once() {
+    let mut deaf = ListState::new();
+    let view = |state: &ListState| {
+        let woods = [("hill", "pine"), ("shore", "willow")].map(|(wood, tree)| {
+            Group::new(Kind::SettingsSection, wood).items(
+                [tree],
+                |tree| *tree,
+                |_| block(40.0, 900.0).into_part(),
+            )
+        });
+        let trees = list(state, Message::Trees).groups(woods);
+        let trees = trees.in_one_column(ColumnWidth::up_to(measures::TREES));
+        stages([] as [Part<'_, Message>; 0], trees.named("trees"))
+    };
+    let mut window = Mounted::new(ONE);
+    let mut frames = |state: &ListState| {
+        let shown = || view(state).into();
+        let mut sent = 0;
+        for _ in 0..3 {
+            sent += window.frame(&shown, Instant::now()).len();
+        }
+        sent
+    };
+    assert_eq!(frames(&deaf), 1);
+    assert_eq!(frames(&deaf), 0);
+    deaf.reveal_group("shore");
+    assert_eq!(frames(&deaf), 1);
+}
+
 // A slow scroll goes by less than a pixel for each event, and after each the
 // view is built and laid out again. It adds up.
 #[test]
