@@ -5,6 +5,7 @@
 //! and what the check of a view finds wrong in it.
 use super::*;
 use crate::list_navigation::Axis;
+use crate::popup::Loan;
 use crate::scroll_list::Probe;
 use crate::view::list::{Boxes, Controls, Item, ScrolledList, Stop};
 use crate::view::{Mistake, Name};
@@ -95,7 +96,8 @@ fn collect<'a, Message: 'a>(
 /// once, and a reader who scrolls away from the control is left alone. After a
 /// press of the pointer it looks at once and moves nothing: what was pressed is
 /// under the pointer. A frame with none of these before it, as each is while a busy
-/// mark turns, looks at nothing.
+/// mark turns, looks at nothing. A menu that opens borrows the focus and gives it
+/// back as it closes, and says so ([`Loan`]): nothing moves for either.
 ///
 /// Of a list that leaves items out (`crate::view::list`'s `window`) it does three
 /// things more, none of which a layout can do:
@@ -514,10 +516,21 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
     ) {
         use crate::forward::InChild;
         let (last, children) = Last::of(tree);
+        let mut loan = Loan::default();
+        operation.custom(Some(&self.id), layout.bounds(), &mut loan);
         let content = self.content.as_widget_mut();
         content.operate_in(children, layout, renderer, operation);
-        if let Some(last) = last.and_then(|last| last.0.as_mut()) {
-            last.focus_due = true;
+        let Some(last) = last.and_then(|last| last.0.as_mut()) else {
+            return;
+        };
+        match loan {
+            Loan::None => last.focus_due = true,
+            Loan::Taken => self.list.reader.borrow_mut().focus_is_borrowed(),
+            Loan::GivenBack => {
+                let controls = self.controls(children, layout, renderer, None).found;
+                let mut reader = self.list.reader.borrow_mut();
+                reader.focus_is_given_back(&controls);
+            }
         }
     }
 

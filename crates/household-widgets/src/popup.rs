@@ -442,10 +442,19 @@ impl<'a, Message: 'a> Host<'a, Message> {
             && is_leaving_key(event)
             && let Some(base) = tree.children.first_mut()
         {
-            let (content, zero) = (&mut self.content, Vector::ZERO);
-            move_focus(content, base, layout, renderer, viewport, zero, |shown| {
-                state.opener(state.active_source.as_ref(), shown, &self.anchors)
-            });
+            let target = |shown: &FocusProbe| {
+                let opener = state.opener(state.active_source.as_ref(), shown, &self.anchors);
+                (Loan::GivenBack, opener)
+            };
+            move_focus(
+                &mut self.content,
+                base,
+                layout,
+                renderer,
+                viewport,
+                Vector::ZERO,
+                target,
+            );
         }
         // Only keys need the focus. A protected input (an embedded page
         // that gets the keys the tree leaves) takes every key.
@@ -522,10 +531,12 @@ impl<'a, Message: 'a> Host<'a, Message> {
 
 /// Give the focus to what `target` says, of all that `content` shows: the
 /// content and the pop-ups over it, whatever they are and at any depth.
-/// `target` is told what can have the focus and what has it, and where it says
-/// nothing the focus stays. The pop-ups are laid out and traversed for it,
-/// once, before it is asked, so that what they hold is in the registry then.
-/// This is done only as a chain opens and closes.
+/// `target` is told what can have the focus and what has it, and says whether
+/// this lends the focus or gives it back, and to what. Where that is nothing the
+/// focus stays, and what remembers who has it is told of the [`Loan`] all the
+/// same. The pop-ups are laid out and traversed for it, once, before it is asked,
+/// so that what they hold is in the registry then. This is done only as a chain
+/// opens and closes.
 fn move_focus<Message>(
     content: &mut Element<'_, Message>,
     tree: &mut Tree,
@@ -533,7 +544,7 @@ fn move_focus<Message>(
     renderer: &Renderer,
     viewport: &Rectangle,
     translation: Vector,
-    target: impl FnOnce(&FocusProbe) -> Option<Id>,
+    target: impl FnOnce(&FocusProbe) -> (Loan, Option<Id>),
 ) {
     let content = content.as_widget_mut();
     let mut shown = FocusProbe::default();
@@ -547,12 +558,11 @@ fn move_focus<Message>(
     if let Some((over, node)) = &mut over {
         over.operate(Layout::new(node), renderer, &mut shown);
     }
-    let Some(target) = target(&shown) else {
-        return;
-    };
+    let (loan, target) = target(&shown);
     let mut focus = GiveFocus {
-        focus: operation::focusable::focus::<()>(target.clone()),
+        focus: target.clone().map(operation::focusable::focus::<()>),
         target,
+        loan,
     };
     if let Some((over, node)) = &mut over {
         over.operate(Layout::new(node), renderer, &mut focus);
@@ -575,11 +585,34 @@ fn move_focus<Message>(
 #[derive(Default)]
 pub(crate) struct Wanted(pub(crate) Option<Id>);
 
-/// The toolkit's operation that gives the focus to `target`, which says so to
-/// what asks ([`Wanted`])
+/// Whether an operation lends the focus, as what remembers who has it asks of
+/// the operation it is handed ([`Operation::custom`]): a list, which brings into
+/// view what takes the focus.
+///
+/// An open menu has the focus for as long as it is open, and what had it has it
+/// again after. To what is under the menu nothing has happened: nobody went away
+/// from the control that had the focus, and nobody went to it. By the focus alone
+/// that cannot be told from a person who does both. Every operation leaves this
+/// as it is but the one by which a menu takes the focus and gives it back
+/// ([`GiveFocus`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Loan {
+    /// It does not: what has the focus after it has it for good
+    #[default]
+    None,
+    /// It takes the focus for a menu
+    Taken,
+    /// The menu has done with the focus. It goes to what is to have it after the
+    /// menu, or stays where it is if that is nothing
+    GivenBack,
+}
+
+/// The toolkit's operation that gives the focus to `target`, if there is one,
+/// which says so to what asks ([`Wanted`], [`Loan`])
 struct GiveFocus<O> {
-    target: Id,
-    focus: O,
+    target: Option<Id>,
+    focus: Option<O>,
+    loan: Loan,
 }
 impl<O: Operation> Operation for GiveFocus<O> {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
@@ -587,7 +620,9 @@ impl<O: Operation> Operation for GiveFocus<O> {
     }
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(wanted) = state.downcast_mut::<Wanted>() {
-            wanted.0 = Some(self.target.clone());
+            wanted.0.clone_from(&self.target);
+        } else if let Some(loan) = state.downcast_mut::<Loan>() {
+            *loan = self.loan;
         }
     }
     fn focusable(
@@ -596,7 +631,9 @@ impl<O: Operation> Operation for GiveFocus<O> {
         bounds: Rectangle,
         state: &mut dyn operation::Focusable,
     ) {
-        self.focus.focusable(id, bounds, state);
+        if let Some(focus) = &mut self.focus {
+            focus.focusable(id, bounds, state);
+        }
     }
 }
 
@@ -935,10 +972,13 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             let target = |shown: &FocusProbe| match &focus {
                 FocusMove::Take => {
                     state.return_focus.clone_from(&shown.focused);
-                    Some(Id::unique())
+                    (Loan::Taken, Some(Id::unique()))
                 }
-                FocusMove::ToOpener(source) => state.opener(source.as_ref(), shown, &anchors),
-                FocusMove::GiveBack(_) => state.return_focus.clone(),
+                FocusMove::ToOpener(source) => {
+                    let opener = state.opener(source.as_ref(), shown, &anchors);
+                    (Loan::GivenBack, opener)
+                }
+                FocusMove::GiveBack(_) => (Loan::GivenBack, state.return_focus.clone()),
             };
             move_focus(
                 content,

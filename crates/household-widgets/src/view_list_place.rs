@@ -386,6 +386,9 @@ pub(crate) struct Reader {
     /// The control that had the focus when that was looked at last. The item it is
     /// in is built wherever it is.
     pub(super) focused: Option<Control>,
+    /// A menu is open, which has the focus until it closes. While no control in
+    /// the list has it, the one that had it is still `focused`.
+    pub(super) is_borrowed: bool,
     /// Tab looking for a control among items that are left out, while it does.
     pub(super) search: Option<Search>,
 }

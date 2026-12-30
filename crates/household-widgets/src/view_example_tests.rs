@@ -1215,8 +1215,9 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     // switches of the settings, the page's own, the search box and the 10
     // entries. One thing that can be typed in, the search box. 61 texts. And
     // what no part here knows: the 10 entries are buttons of the kit's, and
-    // each hands over its place for whether the menu it opens is open.
-    assert_eq!(tally.native, [23 * 18, 18, 61 * 18, 10 * 18]);
+    // each hands over its place for whether the menu it opens is open; and the
+    // list of the page asks whether the focus is lent to a menu.
+    assert_eq!(tally.native, [23 * 18, 18, 61 * 18, 11 * 18]);
     // At 685 points nothing answers the pointer, and two are on a
     // scrollbar. At 357 the pointer is over a leaf, which
     // answers as the leaf's own view answers laid out by itself, at the same

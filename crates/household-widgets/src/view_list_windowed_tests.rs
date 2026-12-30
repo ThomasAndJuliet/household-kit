@@ -23,6 +23,8 @@ use std::time::Instant;
 
 #[path = "view_list_bench.rs"]
 mod bench;
+#[path = "view_list_menus_tests.rs"]
+mod menus;
 
 #[expect(
     clippy::disallowed_methods,
