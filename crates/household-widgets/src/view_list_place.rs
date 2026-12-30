@@ -34,7 +34,7 @@
 //! where the place says. All lengths are down from the top of what the scroller scrolls.
 
 use super::super::Name;
-use super::window::{Control, Item, Known};
+use super::window::{Control, Item, Known, Search};
 use crate::scroll_list;
 use cosmic::iced::Point;
 use std::collections::{HashMap, HashSet};
@@ -214,13 +214,13 @@ impl Boxes {
         &self,
         between: Range<f32>,
         forward: bool,
-        but: &HashSet<Name>,
+        but: Option<&HashSet<Name>>,
     ) -> Option<&Name> {
         let is_there = |item: &&ItemBox| {
             !item.built
                 && item.reach.start >= between.start
                 && item.reach.end <= between.end
-                && !but.contains(&item.key)
+                && but.is_none_or(|but| !but.contains(&item.key))
         };
         let mut items = self.items.iter();
         let item = if forward {
@@ -356,9 +356,8 @@ pub(crate) struct Reader {
     /// The control that had the focus when that was looked at last. The item it is
     /// in is built wherever it is.
     pub(super) focused: Option<Control>,
-    /// The item that was left out in which Tab looks for a control next, and
-    /// whether it goes forward.
-    pub(super) sought: Option<(Name, bool)>,
+    /// Tab looking for a control among items that are left out, while it does.
+    pub(super) search: Option<Search>,
 }
 
 impl Reader {

@@ -347,6 +347,12 @@ impl Window {
         assert_eq!(self.focused().as_deref(), Some(name));
     }
 
+    /// Go to the tree `name` and give its control the focus.
+    fn focus_far(&mut self, name: &str) {
+        self.go_to(name);
+        self.focus(name);
+    }
+
     fn scroll_to(&mut self, top: f32) {
         self.look(Look {
             scroll_to: Some(top),
@@ -946,17 +952,36 @@ fn tab_goes_past_items_with_no_control_and_back() {
 
 // The trees after the last control, and before the first, were never built, so
 // the list has to look through them. It finds nothing, and one press has left the
-// list all the same, to what is after it or before it. Again among trees that are
-// known to have none.
+// list all the same, to what is after it or before it. It is so each time: what one
+// search found out is not kept for the next.
 #[test]
 fn one_tab_leaves_a_list_that_ends_with_no_control() {
     let mut window = with_controls(&[200]);
-    for what in ["it looks", "it knows"] {
+    for what in ["once", "again"] {
         for (forward, beside) in [(true, "after"), (false, "before")] {
             window.go_to("tree-200");
             window.focus("tree-200");
             assert_eq!(window.tab(forward).as_deref(), Some(beside), "{what}");
         }
+    }
+}
+
+// A tree was built and had no control, by itself or for a Tab that looked in it, and
+// is given one while it is far away. The next Tab goes to it.
+#[test]
+fn tab_finds_a_control_that_came_later() {
+    for looked_in_before in [false, true] {
+        let mut window = with_controls(&[2, 390]);
+        window.go_to("tree-200");
+        window.focus_far("tree-2");
+        if looked_in_before {
+            assert_eq!(window.tab(true).as_deref(), Some("tree-390"));
+            assert_eq!(window.tab(false).as_deref(), Some("tree-2"));
+        }
+        let tree = window.app.trees().nth(200).expect("there is such a tree");
+        tree.has_a_control = true;
+        window.settle();
+        assert_eq!(window.tab(true).as_deref(), Some("tree-200"));
     }
 }
 

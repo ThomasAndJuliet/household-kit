@@ -94,8 +94,18 @@ impl Item {
 pub(super) struct Known {
     /// How long each was when it was laid out last.
     lengths: HashMap<Name, f32>,
-    /// Those that had no control in them when they were built last: Tab goes
-    /// past them.
+}
+
+/// Tab looking for the next control among items that are left out. What it has
+/// found out is kept no longer than the search: an item with no control may have
+/// one the next time.
+#[derive(Debug)]
+pub(super) struct Search {
+    /// The item to look in next.
+    item: Name,
+    forward: bool,
+    /// Those that were built for this search, or were when it began, and have no
+    /// control in them.
     without: HashSet<Name>,
 }
 
@@ -118,7 +128,6 @@ impl Known {
         }
         let there: HashSet<_> = items.iter().map(|item| &item.key).collect();
         self.lengths.retain(|key, _| there.contains(key));
-        self.without.retain(|key| there.contains(key));
     }
 
     /// Say of each of `items` how long it is taken to be.
@@ -239,10 +248,10 @@ impl Reader {
         if let Some(at) = focused.and_then(at) {
             wanted.push(at..at + 1);
         }
-        if let Some((sought, forward)) = &self.sought
-            && let Some(at) = at(sought)
+        if let Some(search) = &self.search
+            && let Some(at) = at(&search.item)
         {
-            wanted.push(if *forward {
+            wanted.push(if search.forward {
                 at..self.down(items, at, margin).0
             } else {
                 self.up(items, at + 1, margin)..at + 1
@@ -357,7 +366,7 @@ impl Reader {
             })
         });
         if focused.is_none() {
-            self.sought = None;
+            self.search = None;
         }
         let has_moved = focused.is_some() && focused != self.focused;
         self.focused = focused;
@@ -383,20 +392,20 @@ impl Reader {
         true
     }
 
-    /// `controls` were found in the list as it was laid out last: note which items
-    /// that are built have none. It is asked of a list that leaves items out, so
-    /// there are few.
+    /// `controls` were found in the list as it was laid out last: if Tab is looking
+    /// for one, note which of the items that are built have none.
     pub(crate) fn looked(&mut self, controls: &Controls) {
-        let boxes = self.boxes.clone();
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        let boxes = &self.boxes;
         for item in self.items.iter().filter(|item| item.shown && item.built) {
             let has = boxes.reach(&item.key).is_some_and(|reach| {
                 let mut controls = controls.boxes.iter();
                 controls.any(|control| reach.contains(&control.center_y()))
             });
-            if has {
-                self.known.without.remove(&item.key);
-            } else if !self.known.without.contains(&item.key) {
-                self.known.without.insert(item.key.clone());
+            if !has && !search.without.contains(&item.key) {
+                search.without.insert(item.key.clone());
             }
         }
     }
@@ -422,9 +431,8 @@ impl Reader {
         let from = middle(here).unwrap_or(far);
         let to = next.and_then(middle).unwrap_or(far);
         let between = from.min(to)..from.max(to);
-        let left_out = self
-            .boxes
-            .left_out_in(between, forward, &self.known.without);
+        let without = self.search.as_ref().map(|search| &search.without);
+        let left_out = self.boxes.left_out_in(between, forward, without);
         match (left_out, next) {
             (Some(key), _) => Stop::LeftOut(key.clone()),
             (None, Some(at)) => Stop::Control(at),
@@ -435,18 +443,24 @@ impl Reader {
     /// Have the item of this key built, and those after it, or before it where
     /// Tab does not go `forward`, to look for a control in them.
     pub(crate) fn seek(&mut self, key: Name, forward: bool) {
-        self.sought = Some((key, forward));
+        let before = self.search.take();
+        let same_way = before.filter(|search| search.forward == forward);
+        self.search = Some(Search {
+            item: key,
+            forward,
+            without: same_way.map(|search| search.without).unwrap_or_default(),
+        });
     }
 
     /// Whether Tab is looking for a control among items that were left out, and
     /// if so whether it goes forward.
     pub(crate) fn is_seeking(&self) -> Option<bool> {
-        self.sought.as_ref().map(|(_, forward)| *forward)
+        self.search.as_ref().map(|search| search.forward)
     }
 
     /// The search is over, whether a control was found or not.
     pub(crate) fn seek_no_more(&mut self) {
-        self.sought = None;
+        self.search = None;
     }
 }
 

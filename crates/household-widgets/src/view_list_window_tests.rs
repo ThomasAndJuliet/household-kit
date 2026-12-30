@@ -110,15 +110,18 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
 }
 
 // The next stop is an item that is left out where one may have a control before
-// the next control there is; one that is known to have none is passed over.
+// the next control there is. One in which the search has looked is passed over, and
+// the next search looks in it again.
 #[test]
 fn the_next_stop_passes_over_items_with_no_control() {
     let mut reader = Reader::default();
     let mut all = items(6, &[]);
-    for at in [2, 3] {
-        all[at].built = false;
-        all[at].length = 10.0;
-    }
+    let leave_out = |all: &mut [Item], is_left_out: bool| {
+        for item in &mut all[2..4] {
+            (item.built, item.length) = (!is_left_out, 10.0);
+        }
+    };
+    leave_out(&mut all, true);
     lay_out(&mut reader, &all, 10.0);
     // One in tree 1, one in tree 4.
     let at = |focused| Controls {
@@ -127,30 +130,22 @@ fn the_next_stop_passes_over_items_with_no_control() {
             .into(),
         focused: Some(focused),
     };
-    reader.looked(&at(0));
     assert!(reader.focus_moved(&at(0)));
     assert!(!reader.focus_moved(&at(0)), "it is where it was");
-    assert_eq!(reader.focused, Some(first_in("tree-1")));
-    assert_eq!(
-        reader.next_stop(&at(0), true),
-        Stop::LeftOut("tree-2".into())
-    );
-    assert_eq!(
-        reader.next_stop(&at(1), false),
-        Stop::LeftOut("tree-3".into())
-    );
+    let first = Stop::LeftOut("tree-2".into());
+    assert_eq!(reader.next_stop(&at(0), true), first);
+    let last = Stop::LeftOut("tree-3".into());
+    assert_eq!(reader.next_stop(&at(1), false), last);
     assert_eq!(reader.next_stop(&at(0), false), Stop::End);
     assert_eq!(reader.next_stop(&at(1), true), Stop::End);
-    // They are built once, and have none.
-    for item in &mut all {
-        item.built = true;
-    }
+    // They are built for the search, and have none.
+    reader.seek("tree-2".into(), true);
+    leave_out(&mut all, false);
     lay_out(&mut reader, &all, 10.0);
     reader.looked(&at(0));
-    for at in [2, 3] {
-        all[at].built = false;
-    }
+    leave_out(&mut all, true);
     lay_out(&mut reader, &all, 10.0);
     assert_eq!(reader.next_stop(&at(0), true), Stop::Control(1));
-    assert_eq!(reader.next_stop(&at(1), false), Stop::Control(0));
+    reader.seek_no_more();
+    assert_eq!(reader.next_stop(&at(0), true), first);
 }
