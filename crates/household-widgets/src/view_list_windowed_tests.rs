@@ -6,8 +6,11 @@
 use super::part_tests::block;
 use super::*;
 use crate::test_renderer::renderer;
+use cosmic::iced::advanced::layout::{Limits, Node};
+use cosmic::iced::advanced::renderer::Style;
 use cosmic::iced::advanced::widget::operation::{Focusable, Scrollable, focusable};
-use cosmic::iced::advanced::widget::{Id, Operation, operation::Outcome};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree as WidgetTree, operation::Outcome};
+use cosmic::iced::advanced::{Layout, Widget};
 use cosmic::iced::futures::executor;
 use cosmic::iced::runtime;
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
@@ -47,6 +50,50 @@ struct TextBox(String);
 impl<'a> Leaf<'a, Message> for TextBox {
     fn view(&self, _: Level) -> Element<'a, Message> {
         text_box(self.0.clone())
+    }
+}
+
+thread_local! {
+    /// How many times something went through the controls of a list's items.
+    static VISITS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Draws nothing, and counts in [`VISITS`] each operation that goes through it.
+#[derive(Clone, Copy, Value)]
+struct Counted;
+
+impl<'a> Leaf<'a, Message> for Counted {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        Element::new(Self)
+    }
+}
+
+impl Widget<Message, cosmic::Theme, cosmic::Renderer> for Counted {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+    fn layout(&mut self, _: &mut WidgetTree, _: &cosmic::Renderer, _: &Limits) -> Node {
+        Node::new(Size::new(1.0, 1.0))
+    }
+    fn draw(
+        &self,
+        _: &WidgetTree,
+        _: &mut cosmic::Renderer,
+        _: &cosmic::Theme,
+        _: &Style,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+    }
+    fn operate(
+        &mut self,
+        _: &mut WidgetTree,
+        _: Layout<'_>,
+        _: &cosmic::Renderer,
+        _: &mut dyn Operation,
+    ) {
+        VISITS.set(VISITS.get() + 1);
     }
 }
 
@@ -132,7 +179,10 @@ impl App {
                         let (width, height) = tree.size;
                         let words =
                             (tree.words > 0).then(|| Label::new("pine ".repeat(tree.words)).into());
-                        let control = tree.has_a_control.then(|| TextBox(tree.name).into());
+                        let control = tree.has_a_control.then(|| {
+                            let counted = Counted.into_part();
+                            column(Kind::GroupRelated, [TextBox(tree.name).into(), counted])
+                        });
                         let block = block(width, height).into();
                         let parts = if tree.is_under {
                             [Some(block), words, control]
@@ -1183,6 +1233,38 @@ fn a_control_in_the_second_column_is_shown() {
         stayed_for_a_cut_tree |= stays && tree.y + tree.height > foot + 1.0;
     }
     assert!(stayed_for_a_cut_tree);
+}
+
+// A window is drawn again and again while something in it is busy. The list looks
+// for no control in such a frame, whether one has the focus or not.
+#[test]
+fn a_frame_that_changes_nothing_looks_at_nothing() {
+    let trees = |_| (100.0, 60.0);
+    for mut window in both(|| with_all_controls(App::new(300, 300, trees))) {
+        for focused in [false, true] {
+            if focused {
+                window.focus("tree-1");
+            }
+            let visits = window.with_ui(|ui, renderer| {
+                let mut frame = || {
+                    let drawn = window::Event::RedrawRequested(Instant::now());
+                    let _ = ui.update(
+                        &[Event::Window(drawn)],
+                        mouse::Cursor::Unavailable,
+                        renderer,
+                        &mut cosmic::iced::advanced::clipboard::Null,
+                        &mut Vec::new(),
+                    );
+                };
+                // The first takes in the layout.
+                frame();
+                VISITS.set(0);
+                (0..5).for_each(|_| frame());
+                VISITS.get()
+            });
+            assert_eq!(visits, 0, "focused: {focused}");
+        }
+    }
 }
 
 // The tree that has the focus is scrolled far away and keeps it. Another that was

@@ -94,15 +94,16 @@ fn collect<'a, Message: 'a>(
 /// focus, and brings it into view if that is another than before. So it is done
 /// once, and a reader who scrolls away from the control is left alone. After a
 /// press of the pointer it looks at once and moves nothing: what was pressed is
-/// under the pointer.
+/// under the pointer. A frame with none of these before it, as each is while a busy
+/// mark turns, looks at nothing.
 ///
 /// Of a list that leaves items out (`crate::view::list`'s `window`) it does three
 /// things more, none of which a layout can do:
 ///
 /// - it asks for a view where the one there is has too little built round the
 ///   reader;
-/// - it looks which control has the focus each time the window is drawn, so that
-///   the next view has its item built;
+/// - it looks which control has the focus after each layout and scroll as well, so
+///   that the next view has its item built;
 /// - it takes Tab where the next control may be in an item that is left out. The
 ///   items there are built, a view's height of them at a time, until one has a
 ///   control, and that is given the focus. Where none has one, it tells the
@@ -278,7 +279,8 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             event,
             Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed { .. })
         );
-        let looks = is_drawn && (is_windowed || last.focus_due);
+        let is_seeking = self.list.reader.borrow().is_seeking().is_some();
+        let looks = is_windowed && last.due || is_drawn && (last.focus_due || is_seeking);
         if !looks && !by_pointer && pressed.is_none() {
             return false;
         }
@@ -539,12 +541,14 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             return;
         };
         self.read(last, children, layout, renderer);
-        let is_due = std::mem::take(&mut last.due);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
         let needs_a_view = self.mind_the_focus(last, children, event, layout, renderer, shell);
-        let is_short =
-            needs_a_view || self.list.windowed && is_due && self.list.reader.borrow().is_short();
+        let is_due = std::mem::take(&mut last.due);
+        let is_short = needs_a_view
+            || self.list.windowed
+                && is_due
+                && self.list.reader.borrow().is_short(last.scrolled.top);
         let asks = is_short && !self.asked;
         self.asked |= is_short;
         if !is_due && !asks {

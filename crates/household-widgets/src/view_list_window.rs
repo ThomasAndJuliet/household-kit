@@ -30,9 +30,9 @@
 //!
 //! **When the view is built again.** After each layout and each scroll the list
 //! asks whether an item within half a view's height of the view is left out
-//! ([`Reader::is_short`]), and if so it asks the application for a view. The two
-//! questions are one reckoning ([`Reader::wanted`]) with two margins, a whole
-//! height and a half. So a scroll of less than half a height builds nothing. A
+//! ([`Reader::is_short`]), and if so it asks the application for a view. It is
+//! asked of the boxes, and the choice is reckoned with a whole height, from lengths
+//! that are too short rather than too long. So a scroll of less than half a height builds nothing. A
 //! new view has everything that was missing, and the lengths of what it built
 //! are known after it: each time it is asked for, more is known, and it is not
 //! asked for without end.
@@ -209,18 +209,18 @@ impl Reader {
     /// built, and how long it is taken to be if it is not.
     pub(super) fn choose(&self, items: &mut [Item]) {
         self.known.estimate(items);
-        let wanted = self.wanted(items, self.page());
+        let wanted = self.wanted(items);
         for (at, item) in items.iter_mut().enumerate() {
             item.built = wanted.iter().any(|run| run.contains(&at));
         }
     }
 
     /// Whether the list as it was laid out last leaves out what the reader is
-    /// about to see.
-    pub(crate) fn is_short(&self) -> bool {
-        let wanted = self.wanted(&self.items, self.page() / 2.0);
-        let mut wanted = wanted.into_iter().filter_map(|run| self.items.get(run));
-        wanted.any(|run| run.iter().any(Item::is_left_out))
+    /// about to see, in a view that begins at `top`.
+    pub(crate) fn is_short(&self, top: f32) -> bool {
+        let page = self.page();
+        let near = top - page / 2.0..top + page + page / 2.0;
+        self.boxes.leaves_out(near)
     }
 
     /// How high the view is, as far as is known.
@@ -228,13 +228,14 @@ impl Reader {
         self.page.unwrap_or(LIKELY_PAGE)
     }
 
-    /// The runs of `items` that are to be built, with `margin` above the view
-    /// and below it.
+    /// The runs of `items` that are to be built: with a view's height above the
+    /// view and below it.
     ///
     /// The headings and the gaps between the items are not reckoned, so the
     /// items are taken to reach less far than they do, and a few more of them are
     /// built than the margin asks for.
-    fn wanted(&self, items: &[Item], margin: f32) -> Vec<Range<usize>> {
+    fn wanted(&self, items: &[Item]) -> Vec<Range<usize>> {
+        let margin = self.page();
         let mut wanted = Vec::new();
         if let Some(view) = self.view_among(items) {
             let (end, short) = self.down(items, view.at, view.below + margin);
@@ -398,14 +399,11 @@ impl Reader {
         let Some(search) = &mut self.search else {
             return;
         };
-        let boxes = &self.boxes;
-        for item in self.items.iter().filter(|item| item.shown && item.built) {
-            let has = boxes.reach(&item.key).is_some_and(|reach| {
-                let mut controls = controls.boxes.iter();
-                controls.any(|control| reach.contains(&control.center_y()))
-            });
-            if !has && !search.without.contains(&item.key) {
-                search.without.insert(item.key.clone());
+        for (key, reach) in self.boxes.built() {
+            let mut controls = controls.boxes.iter();
+            let has = controls.any(|control| reach.contains(&control.center_y()));
+            if !has && !search.without.contains(key) {
+                search.without.insert(key.clone());
             }
         }
     }

@@ -52,8 +52,8 @@ fn lay_out(reader: &mut Reader, items: &[Item], length: f32) -> f32 {
 fn settle(reader: &mut Reader, items: &mut [Item], length: f32) -> usize {
     for views in 1..100 {
         reader.choose(items);
-        lay_out(reader, items, length);
-        if !reader.is_short() {
+        let top = lay_out(reader, items, length);
+        if !reader.is_short(top) {
             return views;
         }
     }

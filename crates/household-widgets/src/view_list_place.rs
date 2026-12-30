@@ -68,6 +68,9 @@ pub(crate) struct Boxes {
     /// The items shown, in the list's order: the first column's and then the
     /// second's.
     items: Vec<ItemBox>,
+    /// The numbers among them of those that are built. In a list that leaves items
+    /// out these are few, and what is asked of the built is asked of them alone.
+    built: Vec<usize>,
     /// The number of the item of each key among them, and of two of one key the
     /// first's.
     numbers: HashMap<Name, usize>,
@@ -95,6 +98,8 @@ struct GroupBox {
     reach: Range<f32>,
     /// The number of its column.
     column: usize,
+    /// The number of its first item among the items shown.
+    first: usize,
 }
 
 impl Boxes {
@@ -109,6 +114,7 @@ impl Boxes {
             id,
             reach,
             column: self.columns.len().saturating_sub(1),
+            first: self.items.len(),
         });
     }
 
@@ -126,6 +132,9 @@ impl Boxes {
         let group = self.groups.len().saturating_sub(1);
         let number = self.items.len();
         self.numbers.entry(key.clone()).or_insert(number);
+        if built {
+            self.built.push(number);
+        }
         self.items.push(ItemBox {
             key,
             reach,
@@ -143,10 +152,25 @@ impl Boxes {
         self.of(key).map(|item| &item.reach)
     }
 
-    /// Whether an item that reaches into `seen` is left out.
+    /// The items that are built, in the list's order.
+    pub(super) fn built(&self) -> impl Iterator<Item = (&Name, &Range<f32>)> {
+        let built = self.built.iter().filter_map(|at| self.items.get(*at));
+        built.map(|item| (&item.key, &item.reach))
+    }
+
+    /// Whether an item that reaches into `seen` is left out. A list that leaves
+    /// items out has one column, so its items stand in their order and the first
+    /// that reaches so far is found with no look at those before it.
     pub(super) fn leaves_out(&self, seen: Range<f32>) -> bool {
-        let mut items = self.items.iter();
-        items.any(|item| !item.built && item.reach.start < seen.end && item.reach.end > seen.start)
+        if self.built.len() == self.items.len() {
+            return false;
+        }
+        let from = self
+            .items
+            .partition_point(|item| item.reach.end <= seen.start);
+        let items = self.items.iter().skip(from);
+        let mut seen = items.take_while(|item| item.reach.start < seen.end);
+        seen.any(|item| !item.built)
     }
 
     /// The part of the list that has what is `at` this point.
@@ -159,7 +183,7 @@ impl Boxes {
         if let Some((column, across)) = column {
             let is_here = |group: &GroupBox| group.column == column;
             let of = |item: &ItemBox| self.groups.get(item.group);
-            let mut items = self.items.iter();
+            let mut items = self.built.iter().filter_map(|at| self.items.get(*at));
             let item =
                 items.find(|item| item.reach.contains(&at.y) && of(item).is_some_and(is_here));
             if let Some(item) = item {
@@ -234,8 +258,9 @@ impl Boxes {
     /// The box of the group of this id, and that of its first item.
     fn of_group(&self, id: &Name) -> Option<(&GroupBox, &ItemBox)> {
         let at = self.groups.iter().position(|group| group.id == *id)?;
-        let first = self.items.iter().find(|item| item.group == at)?;
-        Some((self.groups.get(at)?, first))
+        let group = self.groups.get(at)?;
+        let first = self.items.get(group.first)?;
+        (first.group == at).then_some((group, first))
     }
 
     /// Where the list begins, which is where its first group does. None where
@@ -419,9 +444,8 @@ impl Reader {
         page: f32,
         most: f32,
     ) -> f32 {
-        for item in boxes.items.iter().filter(|item| item.built) {
-            let length = item.reach.end - item.reach.start;
-            self.known.laid_out(&item.key, length);
+        for (key, reach) in boxes.built() {
+            self.known.laid_out(key, reach.end - reach.start);
         }
         self.known.forget_all_but(&items);
         self.boxes = boxes;
