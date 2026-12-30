@@ -261,12 +261,15 @@ impl<'a, Message, Held> TextEntry<'a, Message, Held> {
 
     /// The box, which knows what is said under it, and the line that says it
     fn said(mut self) -> (Entry<'a, Message>, Option<Under>) {
-        let status = self.status.filter(|_| !self.entry.reason.0.disables());
-        self.entry.meaning = Unmeasured(status.as_ref().map(|status| status.meaning));
-        let under = match status {
+        // What was said of it is as true while it is disabled, and calls for nothing
+        let is_enabled = !self.entry.reason.0.disables();
+        let meaning = (self.status.as_ref()).map(|status| status.meaning);
+        let meaning = meaning.filter(|_| is_enabled);
+        self.entry.meaning = Unmeasured(meaning);
+        let under = match self.status {
             Some(status) => Some(Under {
                 words: status.words,
-                meaning: Some(status.meaning),
+                meaning,
             }),
             None => self.helper.map(|words| Under {
                 words,

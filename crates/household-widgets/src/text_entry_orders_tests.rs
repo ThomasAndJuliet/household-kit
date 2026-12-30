@@ -55,6 +55,9 @@ enum Does {
     Backspace,
     BackspaceByWords,
     Left,
+    /// Shift with the arrow: one more character is selected
+    SelectLeft,
+    SelectAll,
     Undo,
     Redo,
     Enter,
@@ -83,6 +86,13 @@ fn event(does: Does) -> (Event, Point) {
             None,
         ),
         Does::Left => named(Named::ArrowLeft, Code::ArrowLeft),
+        Does::SelectLeft => key(
+            Key::Named(Named::ArrowLeft),
+            Code::ArrowLeft,
+            Modifiers::SHIFT,
+            None,
+        ),
+        Does::SelectAll => ctrl("a", Code::KeyA),
         Does::Undo => ctrl("z", Code::KeyZ),
         Does::Redo => ctrl("y", Code::KeyY),
         Does::Enter => named(Named::Enter, Code::Enter),
@@ -215,41 +225,72 @@ fn view<'a>(which: Which, held: &'a Held, events: &Rc<Cell<usize>>) -> Element<'
 struct Plain {
     held: Held,
     text: Vec<char>,
-    caret: usize,
+    span: Span,
 }
 
 impl Plain {
+    fn new(which: Which) -> Self {
+        Self {
+            held: Held::new(which),
+            text: Vec::new(),
+            span: Span::at(0),
+        }
+    }
+
+    /// Another like it, with no steps
+    fn copy(&self, which: Which) -> Self {
+        let mut copy = Self::new(which);
+        copy.replace(&self.text.iter().collect::<String>());
+        copy.span = self.span;
+        copy
+    }
+
     /// `with` in place of the characters `replaced`
     fn edit(&mut self, replaced: Range<usize>, with: &str, by: By) {
-        let before = Span::at(self.caret);
+        let before = self.span;
         self.text.splice(replaced.clone(), with.chars());
-        self.caret = replaced.start + with.chars().count();
+        self.span = Span::at(replaced.start + with.chars().count());
         let edit = super::edit(self.held.place(), replaced, with, before, by);
         self.held.perform(Action::Edit(edit));
         assert_eq!(self.held.value(), self.text.iter().collect::<String>());
     }
 
     fn does(&mut self, which: Which, does: Does, enter: Option<&str>) {
+        let Span { anchor, caret } = self.span;
         match does {
+            Does::Left if self.span.selects() => self.span = Span::at(anchor.min(caret)),
+            Does::SelectLeft => self.span.caret = caret.saturating_sub(1),
+            Does::SelectAll => {
+                self.span = Span {
+                    anchor: 0,
+                    caret: self.text.len(),
+                };
+            }
+            Does::Backspace if self.span.selects() => {
+                self.edit(self.span.range(), "", By::Deleted);
+            }
+            Does::BackspaceByWords if self.span.selects() => {
+                self.edit(self.span.range(), "", By::Other);
+            }
             Does::Letter(text) | Does::Word(text) => {
                 let space = text.ends_with(' ');
-                self.edit(self.caret..self.caret, text, By::Typed { space });
+                self.edit(self.span.range(), text, By::Typed { space });
             }
-            Does::Backspace if self.caret > 0 => {
-                self.edit(self.caret - 1..self.caret, "", By::Deleted);
+            Does::Backspace if caret > 0 => {
+                self.edit(caret - 1..caret, "", By::Deleted);
             }
             // All before the caret, where the words of a secret are not told; and the last
             // word, with the spaces after it
-            Does::BackspaceByWords if self.caret > 0 => {
-                let text: String = self.text[..self.caret].iter().collect();
+            Does::BackspaceByWords if caret > 0 => {
+                let text: String = self.text[..caret].iter().collect();
                 let from = match which {
                     Which::Secret => 0,
                     _ => cosmic::iced::widget::text_input::Value::new(&text)
-                        .previous_start_of_word(self.caret),
+                        .previous_start_of_word(caret),
                 };
-                self.edit(from..self.caret, "", By::Other);
+                self.edit(from..caret, "", By::Other);
             }
-            Does::Left => self.caret = self.caret.saturating_sub(1),
+            Does::Left => self.span = Span::at(caret.saturating_sub(1)),
             Does::Undo | Does::Redo => {
                 let Held::Text(short) = &mut self.held else {
                     return;
@@ -264,7 +305,7 @@ impl Plain {
                         _ => Action::Redo,
                     });
                     self.text = short.value().chars().collect();
-                    self.caret = short.place.span.caret;
+                    self.span = short.place.span;
                 }
             }
             Does::Enter => {
@@ -283,7 +324,7 @@ impl Plain {
         if self.held.value() != text || matches!(self.held, Held::Secret(_)) {
             self.held.replace(text);
             self.text = text.chars().collect();
-            self.caret = self.text.len();
+            self.span = Span::at(self.text.len());
         }
     }
 }
@@ -308,11 +349,7 @@ fn wrong(which: Which, also: Also, seed: u64) -> Option<String> {
     let enter = [None, Some(""), Some("pine")][random.below(3)];
     let refuses = also.refusals && random.one_in(2);
     let mut app = Held::new(which);
-    let mut plain = Plain {
-        held: Held::new(which),
-        text: Vec::new(),
-        caret: 0,
-    };
+    let mut plain = Plain::new(which);
     let events = Rc::new(Cell::new(0));
     let mut window = Window::new();
     let far = Point::new(300.0, 16.0);
@@ -330,12 +367,17 @@ fn wrong(which: Which, also: Also, seed: u64) -> Option<String> {
         // The box cannot know what the application made of a message before the next view:
         // where an arrow goes from there, and what a word is, is not asked
         let mut is_known = true;
+        // What the box has in it as it sees that itself, without what it cannot know
+        let mut seen = plain.copy(which);
         for _ in 0..random.below(6) {
             // Nor is it what a press of Backspace takes, unless something was typed before it:
             // a box that seems empty has nothing to take
-            let takes =
-                is_known || matches!(all.last(), Some((Does::Letter(_) | Does::Word(_), _)));
-            let does = match random.below(16) {
+            let takes = is_known
+                || matches!(
+                    all.last(),
+                    Some((Does::Letter(_) | Does::Word(_) | Does::SelectAll, _))
+                );
+            let does = match random.below(19) {
                 0..6 => Does::Letter(LETTERS[random.below(LETTERS.len())]),
                 6 => Does::Word(WORDS[random.below(WORDS.len())]),
                 7 | 8 if takes => Does::Backspace,
@@ -344,19 +386,29 @@ fn wrong(which: Which, also: Also, seed: u64) -> Option<String> {
                 11 if also.changes && which != Which::Secret => Does::Undo,
                 12 if also.changes && which != Which::Secret => Does::Redo,
                 13 if also.changes && which != Which::Search => Does::Enter,
-                13 if also.changes
-                    && is_known
-                    && !plain_after(&plain, &all, which, enter).is_empty() =>
-                {
-                    Does::Escape
-                }
+                13 if also.changes && is_known && !seen.text.is_empty() => Does::Escape,
+                14 | 15 if is_known => Does::SelectLeft,
+                // All that is there by then, whatever it is
+                16 if !seen.text.is_empty() => Does::SelectAll,
                 _ if also.layouts => Does::LaysOut,
                 _ => continue,
             };
-            let is_edit = !matches!(does, Does::LaysOut | Does::Left);
+            let is_edit = !matches!(
+                does,
+                Does::LaysOut | Does::Left | Does::SelectLeft | Does::SelectAll
+            );
+            if !matches!(does, Does::Undo | Does::Redo | Does::Enter) {
+                seen.does(which, does, None);
+            }
             let is_refused = refuses && is_edit && does != Does::Enter && random.one_in(6);
             is_known &= !is_refused && !matches!(does, Does::Undo | Does::Redo | Does::Enter);
             all.push((does, is_refused));
+            if does == Does::SelectAll && !is_known {
+                // The next view ends what the box does not know, and a selection with it
+                let letter = Does::Letter("s");
+                seen.does(which, letter, None);
+                all.push((letter, false));
+            }
         }
         if batch == 6 {
             all = vec![(Does::Letter("z"), false)];
@@ -404,21 +456,6 @@ fn wrong(which: Which, also: Also, seed: u64) -> Option<String> {
         let _ = window.send(view(which, &app, &events), &[(now, IN_FIELD)]);
     }
     None
-}
-
-/// What the plain text is after `all`, which is without anything that the box cannot know
-fn plain_after(plain: &Plain, all: &[(Does, bool)], which: Which, enter: Option<&str>) -> String {
-    let mut after = Plain {
-        held: Held::new(which),
-        text: Vec::new(),
-        caret: 0,
-    };
-    after.replace(&plain.text.iter().collect::<String>());
-    after.caret = plain.caret;
-    for (does, _) in all {
-        after.does(which, *does, enter);
-    }
-    after.text.iter().collect()
 }
 
 /// `also` in every kind of box, from many seeds

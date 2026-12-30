@@ -3,10 +3,11 @@
 //! What a key asks of the box that has the focus (`text_entry.rs`, "Keys"). Nothing is done
 //! here.
 
-use super::{State, TextEntry};
+use super::{State, TextEntry, characters};
 use crate::short_text_box::Action;
 use crate::text_box::{self, history_key};
 use cosmic::iced::keyboard::{self, Key, key::Named};
+use zeroize::Zeroizing;
 
 /// What a key asks of the box
 pub(super) enum Asked {
@@ -30,7 +31,7 @@ pub(super) enum Asked {
         forward: bool,
         by_words: bool,
     },
-    Type(String),
+    Type(Zeroizing<String>),
 }
 
 impl<M> TextEntry<'_, M> {
@@ -75,9 +76,11 @@ impl<M> TextEntry<'_, M> {
                 Named::Enter | Named::Escape if ctrl || elsewhere => return Asked::Nothing,
                 Named::Escape if shift => return Asked::Nothing,
                 // The word that an input method has is not in the value yet
-                Named::Enter if !own.composing.is_empty() => return Asked::Taken,
+                Named::Enter if own.is_composing => return Asked::Taken,
                 // Before what comes of the first press: the box may be disabled by now
-                Named::Enter if *repeat && self.on_submit.is_some() => return Asked::Taken,
+                Named::Enter if *repeat && (own.has_submitted || self.on_submit.is_some()) => {
+                    return Asked::Taken;
+                }
                 Named::Enter if self.on_submit.is_none() || !self.is_enabled => {
                     return Asked::Nothing;
                 }
@@ -105,9 +108,7 @@ impl<M> TextEntry<'_, M> {
         if ctrl || elsewhere {
             return Asked::Nothing;
         }
-        let typed: String = (text.iter().flat_map(|text| text.chars()))
-            .filter(|c| !c.is_control())
-            .collect();
+        let typed = characters(text.as_deref().unwrap_or_default());
         match typed.is_empty() {
             true => Asked::Nothing,
             false if self.takes(&typed) => changes(Asked::Type(typed)),

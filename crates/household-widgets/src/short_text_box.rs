@@ -106,7 +106,13 @@ pub(crate) enum By {
 
 /// An edit the widget made, as it reports it: the characters that went, what
 /// is there now, what it was made on, and the key that made it. What
-/// it brings is wiped when it is let go of, also where nobody did it
+/// it brings is wiped when it is let go of, also where nobody did it.
+///
+/// Where keys outrun the application's answer to an Undo, an Enter or an edit that it
+/// refused, the widget knows nothing of what is there now. An arrow, a click or a
+/// selection is then one in what was there and is lost with the next view, a word deleted
+/// takes as many characters as the old word had, and Backspace in a box that seems empty
+/// takes nothing
 #[derive(Clone, PartialEq)]
 pub struct Edit {
     /// In characters of the value that it was made on
@@ -227,8 +233,15 @@ impl Place {
         let was = edit.since.before.last().copied().unwrap_or(self.span);
         let follows = edit.since.done() == self.made + 1;
         let here = edit.since.refused_at(self).unwrap_or(self.span);
-        let (replaced, before) = if follows || self.is_new || edit.replaced == Edit::ALL {
+        let (replaced, before) = if follows || self.is_new {
             (edit.replaced.clone(), was)
+        } else if edit.replaced == Edit::ALL {
+            // All was selected, of whatever there was
+            let all = Span {
+                anchor: 0,
+                caret: count,
+            };
+            (Edit::ALL, if was.selects() { all } else { was })
         } else if here.selects() {
             (here.range(), here)
         } else {

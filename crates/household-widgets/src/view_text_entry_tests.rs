@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::short_text_box::Caret;
-use crate::spacing::{SPACE_XS, control_height, toggle_height};
+use crate::spacing::{SPACE_M, SPACE_XS, control_height, toggle_height};
 use crate::text_style::tests::WithInterfaceSize;
 use crate::view::{InterfaceSize, Kind, SearchBox, check, column, stages};
 use crate::window::fixture::{Mounted, blank};
@@ -264,18 +264,29 @@ fn enter_and_escape_with_a_modifier_go_on() {
 // its repeats are the same press, and no one else's.
 #[test]
 fn enter_that_is_held_is_the_boxs_also_once_it_is_disabled() {
-    let app = App::new("elm");
-    let mut window = pressed(&app);
-    let view = app.view();
-    let sent = window.send(&view, &[named(Named::Enter)]);
-    assert_eq!(sent, [Sent::Submitted]);
-    app.0.disabled.set(true);
-    window.frame(&view, Instant::now());
+    let submitted = || {
+        let app = App::new("elm");
+        let mut window = pressed(&app);
+        let sent = window.send(&app.view(), &[named(Named::Enter)]);
+        assert_eq!(sent, [Sent::Submitted]);
+        (app, window)
+    };
     let mut again = named(Named::Enter);
     if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut again {
         *repeat = true;
     }
-    assert!(!window.leaves(&view, again));
+    let (app, mut window) = submitted();
+    app.0.disabled.set(true);
+    window.frame(&app.view(), Instant::now());
+    assert!(!window.leaves(&app.view(), again.clone()));
+    // Or the box submits nothing any more. Pressed once more, Enter is the form's,
+    // and so are its repeats
+    let (app, mut window) = submitted();
+    app.0.submits.set(false);
+    window.frame(&app.view(), Instant::now());
+    assert!(!window.leaves(&app.view(), again.clone()));
+    assert!(window.leaves(&app.view(), named(Named::Enter)));
+    assert!(window.leaves(&app.view(), again));
 }
 
 // Escape lets go of the box while the button is down. The pointer that moves on selects
@@ -610,23 +621,87 @@ fn an_input_method_is_told_that_a_secret_is_one() {
     }
 }
 
-// The focus leaves in the middle of a word that an input method has not given. The word was
-// typed, and is put in once; the box that has the focus again does not show it as unfinished.
+// The focus goes to another box in the middle of a word. The input method has the word still,
+// and gives all of it to the box that has the focus then: it is there once, and whole.
 #[test]
-fn an_unfinished_word_is_put_in_as_the_focus_leaves() {
-    use input_method::{Event::Preedit, InputMethod};
-    let entry = || TextEntry::new(kept(ShortTextBox::starting_with("elm")), Sent::Did);
-    let word = || Event::InputMethod(Preedit("wil".into(), None));
-    let events = [PRESS, word(), named(Named::Escape), PRESS, redraws()];
-    let (_, sent, asks) = heard(entry().into(), &events);
-    let [Sent::Did(Action::Edit(edit))] = sent.as_slice() else {
-        panic!("one edit: {sent:?}");
+fn an_unfinished_word_is_whole_in_the_box_that_the_focus_goes_to() {
+    use input_method::Event::{Commit, Preedit};
+    let view = || -> Element<'static, (usize, Sent)> {
+        let entry = |at: usize| -> Part<'static, _> {
+            let typed = kept(ShortTextBox::new());
+            TextEntry::new(typed, move |action| (at, Sent::Did(action))).into()
+        };
+        stages(
+            [] as [Part<'_, _>; 0],
+            column(Kind::GroupSeparate, [entry(0), entry(1)]),
+        )
+        .into()
     };
-    assert_eq!((edit.replaced.clone(), edit.with.as_str()), (3..3, "wil"));
+    let mut window = Mounted::new(ROOM);
+    window.frame(&view, Instant::now());
+    window.press(&view, IN_BOX, mouse::Button::Left);
+    let word = |event| Event::InputMethod(event);
+    let mut sent = window.send(&view, &[word(Preedit("wil".into(), None))]);
+    let second = Point::new(IN_BOX.x, IN_BOX.y + control_height() + SPACE_M);
+    sent.extend(window.press(&view, second, mouse::Button::Left));
+    let rest = [
+        Preedit("will".into(), None),
+        Preedit("".into(), None),
+        Commit("willow".into()),
+    ];
+    sent.extend(window.send(&view, &rest.map(word)));
+    let [(1, Sent::Did(Action::Edit(edit)))] = sent.as_slice() else {
+        panic!("one edit, in the second box: {sent:?}");
+    };
+    assert_eq!(edit.with.as_str(), "willow");
+}
+
+// The box that has the focus again does not show the word as unfinished.
+#[test]
+fn an_unfinished_word_goes_with_the_focus() {
+    use input_method::{Event::Preedit, InputMethod};
+    let entry = TextEntry::new(kept(ShortTextBox::starting_with("elm")), Sent::Did);
+    let word = Event::InputMethod(Preedit("wil".into(), None));
+    let events = [PRESS, word, named(Named::Escape), PRESS, redraws()];
+    let (_, sent, asks) = heard(entry.into(), &events);
+    assert_eq!(sent, []);
     assert!(matches!(asks, InputMethod::Enabled { preedit: None, .. }));
-    // What the box does not take is not put in in this way either
-    let digits = entry().accepts(|c| c.is_ascii_digit());
-    assert_eq!(heard(digits.into(), &events).1, []);
+}
+
+// The toolkit draws an unfinished word in a box of its own. Of a hidden secret it is given
+// dots, and no letter.
+#[test]
+fn an_unfinished_word_of_a_hidden_secret_is_dots() {
+    use input_method::{Event::Preedit, InputMethod};
+    for (shown, says) in [(false, "•••"), (true, "wil")] {
+        let entry = TextEntry::secret(secret("elm"), Sent::Did).shown(shown);
+        let word = Event::InputMethod(Preedit("wil".into(), Some(0..3)));
+        let (_, _, asks) = heard(entry.into(), &[PRESS, word, redraws()]);
+        let InputMethod::Enabled { preedit, .. } = asks else {
+            panic!("it asks for an input method");
+        };
+        assert_eq!(preedit.map(|word| word.content).as_deref(), Some(says));
+    }
+}
+
+// What was wrong is as wrong while the box is disabled: the words stay where they are, so
+// nothing under them moves. They have no colour then, as nobody can do anything about it.
+#[test]
+fn a_disabled_box_keeps_the_words_of_its_status() {
+    let entry = || {
+        let typed = kept(ShortTextBox::starting_with("elm"));
+        TextEntry::new(typed, Sent::Did)
+            .helper("Its name on the chart")
+            .status(Status::failure("No such tree"))
+    };
+    let (enabled, disabled) = (entry().said(), entry().disabled("Closed").said());
+    let said = |under: &Option<Under>| under.as_ref().map(|under| under.words.clone());
+    assert_eq!(said(&disabled.1).as_deref(), Some("No such tree"));
+    assert_eq!(said(&enabled.1), said(&disabled.1));
+    let meanings = [enabled, disabled].map(|(entry, under)| (entry.meaning.0, under));
+    let meanings = meanings.map(|(own, under)| (own, under.and_then(|under| under.meaning)));
+    let failure = Some(Meaning::Failure);
+    assert_eq!(meanings, [(failure, failure), (None, None)]);
 }
 
 // The toolkit's field is handed dots, so that no copy of a hidden secret is in what it
