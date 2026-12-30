@@ -40,12 +40,12 @@ use std::cell::Cell;
 /// An operation of the toolkit's or of an application's says nothing, and so may move
 /// it. Those of the kit's that only ask say that ([`LeavesTheFocus`]).
 ///
-/// An open menu has the focus for as long as it is open, and what had it has it
-/// again after. To what is under the menu nothing has happened: nobody went away
-/// from the control that had the focus, and nobody went to it. By the focus alone
-/// that cannot be told from a person who does both, so what a menu does says it
-/// ([`GiveFocus`]). Whether a menu has the focus now is asked of the window
-/// ([`has_open_menu`](crate::window::has_open_menu)).
+/// An open menu or dialog has the focus for as long as it is open, and what had it has
+/// it again after (`crate::window_layers`). To what is under it nothing has happened:
+/// nobody went away from the control that had the focus, and nobody went to it. By the
+/// focus alone that cannot be told from a person who does both, so whoever takes it and
+/// gives it back says so ([`GiveFocus`]). Whether it is lent now is asked of the window
+/// ([`focus_is_lent`](crate::window::focus_is_lent)).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FocusEffect {
     /// It may move it, and what has the focus after has it for good
@@ -57,9 +57,10 @@ pub(crate) enum FocusEffect {
     Moves,
     /// It leaves it where it is
     Leaves,
-    /// It takes it for a menu
+    /// It takes it for a menu or a dialog
     Lends,
-    /// It puts it where it belongs, though nobody went there: a menu has done with it,
+    /// It puts it where it belongs, though nobody went there: a menu or a dialog has done
+    /// with it,
     /// or the control that had it is gone and another stands in. Where that is
     /// nothing, the focus stays
     GivesBack,

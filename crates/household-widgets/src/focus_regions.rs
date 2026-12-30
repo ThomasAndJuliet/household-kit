@@ -109,9 +109,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
         viewport: &Rectangle,
     ) {
         let anchors = self.owner.resolve();
-        let menu_open = anchors
-            .as_ref()
-            .is_some_and(|anchors| !anchors.surfaces().is_empty());
+        let is_lent = crate::window::focus_is_lent();
         let target = |id: &Id| {
             if let Some(anchors) = &anchors {
                 anchors.keyboard_target(id);
@@ -161,7 +159,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             state.owned = probe.focused.clone();
         } else if probe.any_focused {
             state.owned = None;
-        } else if !menu_open && let Some(previous) = state.owned.clone() {
+        } else if !is_lent && let Some(previous) = state.owned.clone() {
             if !probe.present.contains(&previous) {
                 // Responsive forms may replace a whole group with one
                 // control. Repair focus only when no other native target

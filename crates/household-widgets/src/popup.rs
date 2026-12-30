@@ -23,7 +23,7 @@ use crate::layout::{
 };
 use crate::list_navigation::{Axis, EndPolicy, Navigation};
 use crate::window::SourceRegion;
-use crate::window_layers::{Act, State};
+use crate::window_layers::{Act, Asked, State};
 #[cfg(test)]
 pub(crate) use crate::window_layers::{Host, host};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
@@ -260,48 +260,48 @@ pub(crate) enum Open<'a, Message> {
     None,
     /// One is asked for, and its panels are not made yet
     Asked {
-        /// What the root panel hangs from, where that is a source
-        source: Option<Id>,
-        /// The control that asked for the chain, where one did
-        control: Option<Id>,
+        asked: Asked,
         panels: Provide<'a, Message>,
     },
     /// Its panels have been met ([`OpenChain::meet`]). Where there turned out
     /// to be none, no chain is open.
-    Met(Vec<Panel<'a, Message>>),
+    Met {
+        asked: Asked,
+        panels: Vec<Panel<'a, Message>>,
+    },
 }
 
 impl<'a, Message> Open<'a, Message> {
     pub(crate) fn is_some(&self) -> bool {
+        self.asked().is_some()
+    }
+    /// What asked for the chain, where one is open
+    pub(crate) fn asked(&self) -> Option<&Asked> {
         match self {
-            Self::None => false,
-            Self::Asked { .. } => true,
-            Self::Met(panels) => !panels.is_empty(),
+            Self::Asked { asked, .. } => Some(asked),
+            Self::Met { asked, panels } => (!panels.is_empty()).then_some(asked),
+            Self::None => None,
         }
     }
     pub(crate) fn panels(&self) -> &[Panel<'a, Message>] {
         match self {
-            Self::Met(panels) => panels,
+            Self::Met { panels, .. } => panels,
             Self::None | Self::Asked { .. } => &[],
         }
     }
     pub(crate) fn panels_mut(&mut self) -> &mut [Panel<'a, Message>] {
         match self {
-            Self::Met(panels) => panels,
+            Self::Met { panels, .. } => panels,
             Self::None | Self::Asked { .. } => &mut [],
         }
     }
     /// The sources its panels hang from, as far as they are known: the
     /// root's first
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Id> {
-        let asked = match self {
-            Self::Asked { source, .. } => source.as_ref(),
-            Self::None | Self::Met(_) => None,
-        };
-        let met = self.panels().iter();
-        asked
-            .into_iter()
-            .chain(met.filter_map(|panel| panel.source.as_ref()))
+        let root = self.asked().and_then(|asked| asked.source.as_ref());
+        let others = self.panels().iter().skip(1);
+        root.into_iter()
+            .chain(others.filter_map(|panel| panel.source.as_ref()))
     }
 }
 
@@ -315,7 +315,7 @@ pub(crate) struct ChainState {
     visible_count: usize,
     pending_focus: Option<Id>,
     /// What the chain sent its last message for, where that was a key. A view
-    /// is built after a message and takes this ([`Host::diff`]): a chain found
+    /// is built after a message and takes this (`Host::diff`): a chain found
     /// closed there was closed by the key, and one that closes later was not.
     pub(crate) act: Option<Act>,
 }
@@ -410,7 +410,10 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     /// layer has been laid out by the time the chain is over the last.
     pub(crate) fn meet(&mut self) {
         *self.open = match std::mem::take(self.open) {
-            Open::Asked { panels, .. } => Open::Met(panels()),
+            Open::Asked { asked, panels } => Open::Met {
+                asked,
+                panels: panels(),
+            },
             met => {
                 *self.open = met;
                 return;
@@ -418,8 +421,7 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
         };
         let panels = self.open.panels_mut();
         let state = &mut *self.state;
-        if let Some(root) = panels.first() {
-            state.active_source = root.source.clone();
+        if !panels.is_empty() {
             // The first panel that closed gives the focus back to the row it
             // was opened from, where that row had it, or a key has closed
             // the panel
@@ -479,7 +481,8 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
     }
     /// The chain over the last layer, its panels met
     pub(crate) fn stand(self) -> overlay::Element<'b, Message, Theme, Renderer> {
-        let asked = self.state.asked(self.open.sources().next(), self.anchors);
+        let asked = self.open.asked();
+        let asked = asked.and_then(|asked| asked.control_now(self.anchors));
         let sources = self.open.sources().chain(self.open_sources);
         self.anchors.set_open(sources.cloned().chain(asked));
         let levels = self
@@ -1236,8 +1239,8 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         };
         // The keys that move the target go on while they are held. Those that
         // open, close or choose act as they go down, and their repeats are
-        // taken and do nothing (`crate::press`). Escape's go on to what is
-        // under the menu once it has closed
+        // taken and do nothing (`crate::press`). Once the menu has closed the
+        // window takes them (`crate::window_layers`)
         let held = *repeat;
         use keyboard::key::Named;
         let key = match key {
@@ -1264,11 +1267,11 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             shell.capture_event();
             return;
         }
-        if key == Named::ArrowLeft && count > 1 && held {
-            shell.capture_event();
-            return;
-        }
         if matches!(key, Named::Escape) || (key == Named::ArrowLeft && count > 1) {
+            if held {
+                shell.capture_event();
+                return;
+            }
             self.anchors.leave_keyboard_target();
             if count > 1 {
                 // The row that opened it is the keyboard's target now

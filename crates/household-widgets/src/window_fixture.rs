@@ -20,6 +20,7 @@
 
 use super::*;
 use crate::popup::{FrozenClock, INFORMATION_DELAY};
+use crate::window_layers::Layer;
 use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -101,7 +102,12 @@ pub(crate) struct Mounted {
     cursor: mouse::Cursor,
     room: Size,
     theme: Theme,
+    /// What stands over the view, an [`Over`] of the view's messages
+    over: Box<dyn Any>,
 }
+
+/// Makes the layer that covers a view, where there is one
+type Over<M> = Box<dyn Fn() -> Option<Layer<'static, M>>>;
 
 impl Mounted {
     /// A window `room` large, with the pointer outside it.
@@ -114,7 +120,19 @@ impl Mounted {
             cursor: mouse::Cursor::Unavailable,
             room,
             theme: Theme::light(),
+            over: Box::new(()),
         }
+    }
+
+    /// A window whose view is covered by what `over` makes, where it makes something.
+    /// It is asked each time that the view is
+    pub(crate) fn covered_by<M: 'static>(
+        mut self,
+        over: impl Fn() -> Option<Layer<'static, M>> + 'static,
+    ) -> Self {
+        let over: Over<M> = Box::new(over);
+        self.over = Box::new(over);
+        self
     }
 
     /// The window under `theme` from now on: it is in the light one until it is
@@ -147,6 +165,8 @@ impl Mounted {
         let mut published = Vec::new();
         let result = {
             let root = self.window.mount(view(), Vec::new(), |message| message);
+            let over = self.over.downcast_ref::<Over<M>>();
+            let root = root.over(over.and_then(|over| over()));
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
             let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);

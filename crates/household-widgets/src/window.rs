@@ -654,6 +654,18 @@ impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
         self.host = self.host.protected_keys(protected);
         self
     }
+    /// `layer` stands over the view and covers it, where there is one
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the dialog itself comes next, and is made with it"
+        )
+    )]
+    pub(crate) fn over(mut self, layer: Option<crate::window_layers::Layer<'a, M>>) -> Self {
+        self.host = (self.host).over(layer.map(|layer| layer.map(UiEvent::Application)));
+        self
+    }
     /// Temporary adapter A1: see `Host::open_sources` (`crate::window_layers`).
     pub fn open_sources(mut self, sources: impl IntoIterator<Item = Id>) -> Self {
         self.host = self.host.open_sources(sources);
@@ -695,6 +707,10 @@ pub(crate) struct Context {
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
+    /// A layer of the window has the focus on loan ([`focus_is_lent`])
+    lent: Rc<Cell<bool>>,
+    /// The keys that are down in the window
+    keys: Rc<RefCell<crate::window_layers::Keys>>,
     /// What F10 opens: the first of the window's menu bar's menus, as the
     /// first menu bar traversed declares it
     first_menu: Rc<RefCell<Option<FirstMenu>>>,
@@ -755,13 +771,13 @@ pub(crate) fn is_open(id: &Id) -> bool {
     current().is_some_and(|context| context.anchors.is_open(id))
 }
 
-/// Whether a menu is open in the current window. It has the focus then, on loan
-/// ([`FocusEffect`](crate::focus::FocusEffect)). What remembers which of its controls has the
-/// focus asks this where it finds that none has: while a menu is open nobody has
-/// gone away from the control it remembers. It is asked at each look and not kept,
+/// Whether a menu or a dialog is open in the current window. It has the focus then, on
+/// loan ([`FocusEffect`](crate::focus::FocusEffect)). What remembers which of its controls
+/// has the focus asks this where it finds that none has: while the focus is lent nobody
+/// has gone away from the control it remembers. It is asked at each look and not kept,
 /// so that nothing goes on believing in a menu that has closed.
-pub(crate) fn has_open_menu() -> bool {
-    current().is_some_and(|context| context.anchors.has_open())
+pub(crate) fn focus_is_lent() -> bool {
+    current().is_some_and(|context| context.lent.get())
 }
 
 /// Open `root` in the current window unless it is the one open
@@ -874,6 +890,15 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     /// The window's frame state (`crate::frames`)
     pub(crate) fn frames(&self) -> Rc<crate::frames::Frames> {
         self.context.frames.clone()
+    }
+    /// The keys that are down in the window
+    pub(crate) fn keys(&self) -> std::cell::RefMut<'_, crate::window_layers::Keys> {
+        self.context.keys.borrow_mut()
+    }
+    /// The window has been traversed, and a layer of it has the focus on loan, or none
+    /// has ([`focus_is_lent`])
+    pub(crate) fn lend(&self, lent: bool) {
+        self.context.lent.set(lent);
     }
     /// An event begins: no right press is claimed yet
     pub(crate) fn begin_event(&self) {
@@ -991,6 +1016,10 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         shell: &mut Shell<'_, Message>,
     ) {
         let _scope = self.context.enter();
+        if self.context.keys.borrow_mut().hears(event) {
+            shell.capture_event();
+            return;
+        }
         // The window's frame policy, for its popups' frames as for its own
         let begun = self.context.frames.begin(event, shell);
         if matches!(

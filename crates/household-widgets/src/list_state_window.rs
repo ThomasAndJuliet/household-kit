@@ -291,10 +291,10 @@ impl Reader {
     /// another has the focus now, or none, somebody moved it meanwhile, and the search
     /// is let go of: it would take the focus away again.
     ///
-    /// Where a menu is open (`has_menu`) and no control has the focus, the menu has it
+    /// Where the focus is lent (`is_lent`) and no control has it, a menu or a dialog has it
     /// on loan. The control that had it is still the one that the list builds and
     /// remembers.
-    pub(crate) fn focus_moved(&mut self, controls: &Controls, has_menu: bool) -> bool {
+    pub(crate) fn focus_moved(&mut self, controls: &Controls, is_lent: bool) -> bool {
         let focused = controls.focused.and_then(|at| {
             let room = self.boxes.room_at(controls.boxes.get(at)?.center());
             let before = controls.boxes.iter().take(at);
@@ -306,7 +306,7 @@ impl Reader {
         if focused.is_none() || focused != self.focused {
             self.search = None;
         }
-        if focused.is_none() && has_menu {
+        if focused.is_none() && is_lent {
             return false;
         }
         let has_moved = focused.is_some() && focused != self.focused;

@@ -275,8 +275,8 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         }
         let controls = self.controls(children, layout, renderer);
         let reader = self.list.reader.clone();
-        let has_menu = crate::window::has_open_menu();
-        let has_moved = look != Look::No && reader.borrow_mut().focus_moved(&controls, has_menu);
+        let is_lent = crate::window::focus_is_lent();
+        let has_moved = look != Look::No && reader.borrow_mut().focus_moved(&controls, is_lent);
         let top = last.scrolled.top;
         let shows = has_moved && look == Look::Show;
         let is_short = shows && self.show_focus(&controls, top, shell);
