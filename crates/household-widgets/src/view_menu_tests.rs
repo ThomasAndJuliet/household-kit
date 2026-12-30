@@ -13,7 +13,8 @@ use crate::button::ButtonLook;
 use crate::menu::MenuItem;
 use crate::settings::{SettingRow, SettingsSection};
 use crate::test_renderer::renderer;
-use crate::window::fixture::Mounted;
+use crate::window::fixture::{Mounted, key_down};
+use cosmic::iced::advanced::widget::{Id, operation};
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::{Point, Rectangle, Size, mouse};
 use std::time::Instant;
@@ -705,4 +706,81 @@ fn the_menu_key_opens_the_rows_menu_at_the_focused_control() {
     assert!(starts_at(card, paper), "{card:?} under {paper:?}");
     window.key(&view, Named::Escape);
     assert_eq!(window.focused(&view), Some(paper));
+}
+
+/// A box to write in, whose identity is this name.
+#[derive(Clone, Value)]
+struct Writes(&'static str);
+
+impl<'a> Leaf<'a, Message> for Writes {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        cosmic::iced::widget::text_input("", "abc")
+            .id(Id::new(self.0))
+            .on_input(|words| Message::Chose("Typed", words))
+            .width(120)
+            .into()
+    }
+}
+
+// An application answers a menu's row by showing a box to write in and giving it
+// the focus; or it gives a box the focus while a menu is open, which closes
+// later. The box has the focus after: not what opened the menu, where a key
+// closed it, and not what had the focus before, where a press did.
+#[test]
+fn a_menu_that_closes_leaves_the_focus_where_the_application_put_it() {
+    let page = || {
+        let boxes = [
+            Writes("composer").named("composer"),
+            Writes("name").named("name"),
+        ];
+        let sheet = sheet("Kelp", Shown::default());
+        stages(
+            [] as [Part<'_, Message>; 0],
+            column(Kind::GroupSeparate, boxes.into_iter().chain([sheet])),
+        )
+    };
+    let view = || -> Element<'static, Message> { page().into() };
+    let boxes = page().shown(&renderer(), ROOM).boxes();
+    let [composer, name, title] =
+        ["composer", "name", "Kelp/title"].map(|path| named(&boxes, path));
+    let give = |window: &mut Mounted| {
+        let mut focus = operation::focusable::focus::<()>(Id::new("name"));
+        window.operate(&view, &mut focus);
+    };
+    for by_key in [false, true] {
+        let opened = || {
+            let mut window = window(&view, ROOM);
+            window.press(&view, composer.center(), LEFT);
+            assert_eq!(window.focused(&view), Some(composer));
+            window.press(&view, title.center(), RIGHT);
+            assert!(window.open_menu().is_some());
+            window
+        };
+        // The answer to a row. The runtime gives the focus on the first view
+        // after the row was chosen, before that view hears of anything.
+        let mut window = opened();
+        let sent = if by_key {
+            window.key(&view, Named::ArrowDown);
+            window.send(&view, &[key_down(Named::Enter)])
+        } else {
+            let copy = window.menu_row("Copy").expect("the row is shown");
+            window.point(&view, copy.center());
+            window.click(&view)
+        };
+        assert_eq!(sent, [Message::Chose("Copy", "Kelp".into())]);
+        assert_eq!(window.open_menu(), None);
+        give(&mut window);
+        assert_eq!(window.focused(&view), Some(name), "a row, {by_key}");
+        // While the menu is open
+        let mut window = opened();
+        give(&mut window);
+        if by_key {
+            window.key(&view, Named::Escape);
+        } else {
+            let beside = Point::new(ROOM.width - 2.0, ROOM.height - 2.0);
+            window.press(&view, beside, LEFT);
+        }
+        assert_eq!(window.open_menu(), None);
+        assert_eq!(window.focused(&view), Some(name), "while open, {by_key}");
+    }
 }

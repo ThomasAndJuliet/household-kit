@@ -144,8 +144,9 @@ is the same for every control that opens one. After a key (Escape, or Enter on a
 row) it is the control. After anything else (a press on a row or outside, the
 wheel, the application) it is what had the focus as the menu opened; a press on
 a control drops the focus, so after a menu worked with the pointer alone it is
-nothing. A menu that the pointer opened has no row for its target until an
-arrow gives it one.
+nothing. Where the application gave something the focus meanwhile, as a row
+"Rename" gives it to a box, that keeps it. A menu that the pointer opened has no
+row for its target until an arrow gives it one.
 
 The menu is known by the part's name path, so name the part from the thing's
 key. A menu that has nothing in it now is the empty menu, `Menu::new()`, and is

@@ -64,6 +64,22 @@ pub(crate) fn pressed<'a, M: Clone + 'a>(
     Element::new(button.id(id.into()).on_press_maybe(message).always_a_stop())
 }
 
+/// The key `key` goes down.
+pub(crate) fn key_down(key: cosmic::iced::keyboard::key::Named) -> Event {
+    use cosmic::iced::keyboard;
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: keyboard::Key::Named(key),
+        key: keyboard::Key::Named(key),
+        modifiers: keyboard::Modifiers::default(),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        text: None,
+        repeat: false,
+    })
+}
+
 /// The application's own menus of a window that has none: a type with no
 /// value, so no chain can be open in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -255,19 +271,7 @@ impl Mounted {
         view: &dyn Fn() -> Element<'static, M>,
         key: cosmic::iced::keyboard::key::Named,
     ) -> Vec<M> {
-        use cosmic::iced::keyboard;
-        let pressed = keyboard::Event::KeyPressed {
-            modified_key: keyboard::Key::Named(key),
-            key: keyboard::Key::Named(key),
-            modifiers: keyboard::Modifiers::default(),
-            physical_key: keyboard::key::Physical::Unidentified(
-                keyboard::key::NativeCode::Unidentified,
-            ),
-            location: keyboard::Location::Standard,
-            text: None,
-            repeat: false,
-        };
-        let mut sent = self.send(view, &[Event::Keyboard(pressed)]);
+        let mut sent = self.send(view, &[key_down(key)]);
         sent.extend(self.frame(view, Instant::now()));
         sent
     }

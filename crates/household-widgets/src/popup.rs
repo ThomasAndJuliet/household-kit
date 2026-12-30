@@ -740,7 +740,9 @@ enum Act {
     Left,
 }
 
-/// Who has the focus when a chain has closed goes by what closed it. A key of
+/// Who has the focus when a chain has closed goes by what closed it, unless the
+/// application has given it to something since the chain opened, which keeps it
+/// ([`Host::overlay`](Widget::overlay)). A key of
 /// the chain's: what opened the chain, so that the keyboard goes on from
 /// there. Anything else (a press, the wheel, the application, the window's
 /// losing the keyboard, a source that has gone): what had the focus as the
@@ -963,7 +965,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let content = &mut self.content;
         // The menu owns the keyboard's focus while it is open, and gives it
         // back when it closes: to something in the window's view, or in a
-        // pop-up over it
+        // pop-up over it. Where the application has given the focus to
+        // something meanwhile, the menu has none to give
         if let Some(focus) = state.focus.take() {
             // What opened a chain that has just closed still counts as open
             // here, and so can have the focus though the menu's own row has
@@ -976,6 +979,11 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                     state.return_focus.clone_from(&shown.focused);
                     (Loan::Taken, Some(Id::unique()))
                 }
+                // The menu took the focus from everything, so what has it now was
+                // given it since by the application (a box to write a new name in,
+                // which a row of the menu asked for). It keeps it, and a list
+                // shows it as it shows anything that is given the focus
+                _ if shown.focused.is_some() => (Loan::None, None),
                 FocusMove::ToOpener(source) => {
                     let opener = state.opener(source.as_ref(), shown, &anchors);
                     (Loan::GivenBack, opener)

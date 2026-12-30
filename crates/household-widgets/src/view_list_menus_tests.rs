@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::menu::MenuItem;
-use crate::window::fixture::Mounted;
+use crate::window::fixture::{Mounted, key_down};
+use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::keyboard::key::Named;
 use std::cell::RefCell;
 
@@ -269,5 +270,34 @@ fn what_is_being_written_outlasts_a_menu() {
         trees.close_the_menu(by_key);
         let typed = trees.type_a_letter();
         assert_eq!(typed, [Message::Typed("abcx".into())], "{by_key}");
+    }
+}
+
+// The application answers a menu's row by giving the focus to a box far above in
+// the list. The box has it, and the list brings it into view, as it does for
+// anything that is given the focus.
+#[test]
+fn a_box_that_a_menus_row_gives_the_focus_is_brought_into_view() {
+    for by_key in [false, true] {
+        let mut trees = Trees::new(false);
+        trees.scroll_to(5000.0);
+        trees.open_a_menu();
+        let copy = trees.window.menu_row("Copy").expect("the row is shown");
+        let sent = trees.does(|window, view| {
+            let sent = if by_key {
+                window.key(view, Named::ArrowDown);
+                window.send(view, &[key_down(Named::Enter)])
+            } else {
+                window.point(view, copy.center());
+                window.click(view)
+            };
+            // As the runtime does on the first view after the row was chosen
+            let mut focus = operation::focusable::focus::<()>(Id::new("tree-1"));
+            window.operate(view, &mut focus);
+            sent
+        });
+        assert_eq!(sent, [Message::Copy]);
+        assert_eq!(trees.writes_in().as_deref(), Some("tree-1"), "{by_key}");
+        assert!(trees.top() < 200.0, "{by_key}: {}", trees.top());
     }
 }
