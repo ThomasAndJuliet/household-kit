@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What takes the focus is seen, in every scroller of the kit's but a list's, which
+//! has tests of its own (`view_list_windowed_tests`). The views are mounted, and
+//! nothing is drawn.
+
+use super::*;
+use crate::layout::Level;
+use crate::menu::{Menu, MenuItem};
+use crate::view::{Kind, Leaf, Part, Value, column, row, scroller, sideways, stages};
+use crate::window::fixture::{Mounted, blank};
+use cosmic::iced::Point;
+use cosmic::iced::advanced::widget::{Id, operation};
+use cosmic::iced::keyboard::key::Named;
+use std::time::Instant;
+
+const ROOM: Size = Size::new(260.0, 200.0);
+/// Each control is so large, and there are so many in a row or a column
+const CONTROL: Size = Size::new(70.0, 60.0);
+const COUNT: usize = 8;
+
+/// A button, or a text box, which a press gives the focus to. Neither has a name
+#[derive(Clone, Copy, Debug, PartialEq, Value)]
+struct Control {
+    is_a_text_box: bool,
+}
+const BUTTON: Control = Control {
+    is_a_text_box: false,
+};
+const TEXT_BOX: Control = Control {
+    is_a_text_box: true,
+};
+
+impl<'a> Leaf<'a, ()> for Control {
+    fn view(&self, _: Level) -> Element<'a, ()> {
+        if self.is_a_text_box {
+            cosmic::iced::widget::text_input("", "oak")
+                .on_input(|_| ())
+                .padding(20)
+                .width(CONTROL.width)
+                .into()
+        } else {
+            blank(Id::unique(), CONTROL.width, CONTROL.height, Some(()))
+        }
+    }
+}
+
+fn controls(control: Control) -> Vec<Part<'static, ()>> {
+    vec![control.into(); COUNT]
+}
+
+type Page = fn(Control) -> Element<'static, ()>;
+
+fn shown(part: impl Into<Part<'static, ()>>) -> Element<'static, ()> {
+    stages(Vec::<Part<()>>::new(), part.into()).into()
+}
+
+/// Every way that the kit scrolls something, but in a list
+const PAGES: [(&str, Page); 4] = [
+    ("down", |control| {
+        shown(scroller(column(Kind::GroupRelated, controls(control))))
+    }),
+    ("across", |control| {
+        shown(sideways(row(Kind::GroupRelated, controls(control))))
+    }),
+    // The last stage of a view has more in it than there is room for
+    ("a view with too little room", |control| {
+        shown(column(Kind::GroupRelated, controls(control)))
+    }),
+    ("across, on its own", |control| {
+        let controls = (0..COUNT).map(|_| control.view(Level::Preferred));
+        horizontal_scroll(widget::row::with_children(controls).spacing(8).into())
+    }),
+];
+
+/// Where the control that has the focus is seen, and how the scrollers stand
+#[derive(Debug, Default)]
+struct Seen {
+    /// Where it is, as far as was gone through
+    at: Option<Rectangle>,
+    inside: Option<Rectangle>,
+    /// A scroller round it does not show all of it
+    is_cut: bool,
+    /// How far each scroller is moved, one in another first
+    moved: Vec<Vector>,
+    /// The bounds of the scroller that was gone through last
+    view: Rectangle,
+}
+
+impl Operation for Seen {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let before = self.at.take();
+        operate(self);
+        self.inside = self.at;
+        self.at = self.at.or(before);
+    }
+    fn focusable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        if state.is_focused() {
+            self.at = Some(bounds);
+        }
+    }
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        moved: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        self.moved.push(moved);
+        self.view = bounds;
+        if let Some(at) = self.inside {
+            let at = at - moved;
+            let past = |start: f32, length: f32, view: f32, page: f32| {
+                start < view - 0.5 || start + length > view + page + 0.5
+            };
+            self.is_cut |= past(at.x, at.width, bounds.x, bounds.width)
+                || past(at.y, at.height, bounds.y, bounds.height);
+            self.at = Some(at);
+        }
+    }
+}
+
+struct App<V> {
+    window: Mounted,
+    view: V,
+}
+
+impl<V: Fn() -> Element<'static, ()>> App<V> {
+    fn new(view: V) -> Self {
+        let window = Mounted::new(ROOM);
+        let mut app = Self { window, view };
+        app.frame();
+        app
+    }
+    fn frame(&mut self) {
+        self.window.frame(&self.view, Instant::now());
+    }
+    fn tab(&mut self, back: bool) {
+        self.window.tab(&self.view, back);
+        self.frame();
+    }
+    fn seen(&mut self) -> Seen {
+        let mut seen = Seen::default();
+        self.window.operate(&self.view, &mut seen);
+        seen
+    }
+    /// The wheel is turned over the page, which goes down or across by `by`
+    fn wheel(&mut self, by: f32) {
+        self.window.point(&self.view, Point::new(20.0, 20.0));
+        let before = self.seen().moved;
+        for delta in [(0.0, -by), (-by, 0.0)] {
+            let (x, y) = delta;
+            let delta = mouse::ScrollDelta::Pixels { x, y };
+            let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+            if self.seen().moved == before {
+                self.window.send(&self.view, &[wheel]);
+            }
+        }
+        self.frame();
+        assert_ne!(self.seen().moved, before, "it scrolls");
+    }
+}
+
+/// Tab goes to each control and back again, and each is seen whole. The view moves
+/// for one that is not, and by no more than it needs: it ends where the control ends,
+/// or begins where that begins
+#[test]
+fn what_tab_goes_to_is_seen() {
+    for (page, view) in PAGES {
+        for control in [BUTTON, TEXT_BOX] {
+            let mut app = App::new(move || view(control));
+            for back in [false, true] {
+                let mut times = 0;
+                for step in 0..COUNT - usize::from(back) {
+                    let before = app.seen().moved;
+                    app.tab(back);
+                    let seen = app.seen();
+                    let at = seen.at.expect("a control has the focus");
+                    assert!(!seen.is_cut, "{page}, {step}, {back}: {seen:?}");
+                    if seen.moved == before {
+                        continue;
+                    }
+                    times += 1;
+                    let view = seen.view;
+                    let edges = if back {
+                        [at.x - view.x, at.y - view.y]
+                    } else {
+                        [
+                            at.x + at.width - view.x - view.width,
+                            at.y + at.height - view.y - view.height,
+                        ]
+                    };
+                    let is_nearest = edges.iter().any(|edge| edge.abs() <= 1.0);
+                    assert!(is_nearest, "{page}, {step}, {back}: {seen:?}");
+                }
+                assert!((2..COUNT).contains(&times), "{page}, {back}: {times}");
+            }
+        }
+    }
+}
+
+/// A text box that is cut by the view's edge is pressed and has the focus. Nothing
+/// moves under the pointer
+#[test]
+fn a_press_moves_nothing() {
+    for (page, view) in PAGES {
+        let mut app = App::new(move || view(TEXT_BOX));
+        app.wheel(15.0);
+        let before = app.seen().moved;
+        let at = Point::new(8.0, 8.0);
+        app.window.press(&app.view, at, mouse::Button::Left);
+        app.frame();
+        let seen = app.seen();
+        assert!(seen.at.is_some() && seen.is_cut, "{page}: {seen:?}");
+        assert_eq!(seen.moved, before, "{page}");
+    }
+}
+
+/// A person scrolls away from the control that has the focus and presses a key that
+/// is not for it. The page stays where it is, view after view. It does also while a
+/// menu is opened and closed, by a key or by a press beside it. The next Tab is a move
+/// of the focus and shows where it went
+#[test]
+fn a_person_who_scrolls_away_is_left_alone() {
+    for (page, view) in PAGES {
+        for by_key in [true, false] {
+            let garden = move || -> Element<'static, ()> {
+                let menu = Menu::new().item(MenuItem::new("Water", ()));
+                let page = widget::container(view(BUTTON))
+                    .width(ROOM.width)
+                    .height(ROOM.height);
+                crate::window::context_menu("garden", menu, page)
+            };
+            let mut app = App::new(garden);
+            app.tab(false);
+            app.wheel(200.0);
+            let away = app.seen().moved;
+            app.window.key(&app.view, Named::F5);
+            app.frame();
+            let seen = app.seen();
+            assert!(seen.is_cut, "{page}: the first has the focus still");
+            assert_eq!(seen.moved, away, "{page}: a key");
+
+            let middle = Point::new(130.0, 30.0);
+            (app.window).press(&app.view, middle, mouse::Button::Right);
+            assert!(app.window.open_menu().is_some());
+            assert_eq!(app.seen().moved, away, "{page}: a menu is open");
+            if by_key {
+                app.window.key(&app.view, Named::Escape);
+            } else {
+                let beside = Point::new(5.0, 195.0);
+                (app.window).press(&app.view, beside, mouse::Button::Left);
+            }
+            app.frame();
+            assert!(app.window.open_menu().is_none());
+            let seen = app.seen();
+            assert!(seen.at.is_some() && seen.is_cut, "{page}, {by_key}");
+            assert_eq!(seen.moved, away, "{page}, {by_key}: it is closed");
+
+            app.tab(false);
+            assert!(!app.seen().is_cut, "{page}, {by_key}: and on");
+        }
+    }
+}
+
+/// The page is left with a press that takes the focus away, and scrolled. The control
+/// that is gone back to is shown, though it is the one that had the focus last
+#[test]
+fn what_is_gone_back_to_is_shown_again() {
+    for (page, view) in PAGES {
+        let mut app = App::new(move || view(BUTTON));
+        app.tab(false);
+        (app.window).press(&app.view, Point::new(255.0, 1.0), mouse::Button::Left);
+        assert!(app.seen().at.is_none(), "{page}: the press took the focus");
+        app.wheel(200.0);
+        app.tab(false);
+        let seen = app.seen();
+        assert!(!seen.is_cut, "{page}: {seen:?}");
+    }
+}
+
+/// Rows that scroll across in a page that scrolls down. Each does its own part, so a
+/// control that is out of sight in both is seen; and a row that is not gone to stays
+#[test]
+fn a_control_in_a_scroller_in_a_scroller_is_seen() {
+    let across = || sideways(row(Kind::GroupRelated, controls(BUTTON)));
+    let view = move || {
+        let rows: Vec<Part<()>> = (0..4).map(|_| across().into()).collect();
+        shown(scroller(column(Kind::GroupRelated, rows)))
+    };
+    let mut app = App::new(view);
+    let moved = |app: &mut App<_>| -> (Vec<f32>, f32) {
+        let mut moved = app.seen().moved;
+        let page = moved.pop().expect("the page");
+        (moved.iter().map(|by| by.x).collect(), page.y)
+    };
+    for at in 0..4 * COUNT {
+        app.tab(false);
+        let seen = app.seen();
+        assert!(seen.at.is_some() && !seen.is_cut, "{at}: {seen:?}");
+    }
+    let (rows, page) = moved(&mut app);
+    assert!(rows.iter().all(|by| *by > 100.0) && page > 50.0);
+    // Back from the last row's first control to the third row's last, which is seen
+    // in its row as it was left, and out of sight in the page
+    for _ in 0..COUNT {
+        app.tab(true);
+        assert!(!app.seen().is_cut);
+    }
+    let (after, _) = moved(&mut app);
+    assert_eq!(after[..3], rows[..3], "no other row moved");
+    assert_eq!(after[3], 0.0);
+}

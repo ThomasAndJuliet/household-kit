@@ -12,6 +12,7 @@
 use super::kept::KeepsState;
 use super::listed::{self, Listed};
 use super::*;
+use crate::scroll::Follows;
 use crate::view::list::ScrolledList;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use household_layout::Way;
@@ -98,7 +99,7 @@ pub(super) fn held<'a, Message: 'a>(
             );
             Listed::new(scrollable, list.clone(), boxes).into()
         }
-        None => scrollable.into(),
+        None => Follows::new(scrollable.into()).into(),
     };
     let element = match keeps.kept_under {
         Some(key) => Element::new(KeepsState::new(scrollable, key)),

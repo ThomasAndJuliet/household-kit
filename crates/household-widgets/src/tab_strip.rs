@@ -53,7 +53,7 @@
 //! application puts round a tab asks it in the same way ([`is_held`]).
 
 use crate::button::Button;
-use crate::focus::Loan;
+use crate::focus::{Follow, Look};
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
 use crate::list_navigation::Axis;
@@ -642,8 +642,9 @@ struct State {
     /// Tabs' starts and widths along the strip (not scrolled)
     spans: Vec<(f32, f32)>,
     drag: Option<Drag>,
-    /// The tab that had the focus at the last event, or was given it back by a menu
-    /// since: only to know when another has it, which is brought into view then
+    /// When the strip looks which tab has the focus, and brings it into view
+    follow: Follow,
+    /// The tab that had it at the last look
     focused: Option<TabId>,
 }
 
@@ -851,9 +852,8 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds());
-        let mut loan = Loan::default();
-        operation.custom(None, layout.bounds(), &mut loan);
-        let state = tree.state.downcast_ref::<State>();
+        let state = tree.state.downcast_mut::<State>();
+        let look = state.follow.operated(operation, layout.bounds());
         let (hidden_left, hidden_right) = self.hidden_counts(state);
         let overflowing = self.overflowing(state);
         let one_stop = self.one_stop();
@@ -870,9 +870,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 }
             }
         });
-        // Nobody moved the focus to where a menu gives it back: it is noted, and
-        // nothing is brought into view for it
-        if loan == Loan::GivenBack {
+        if look == Look::Note {
             let focused = self.tabs(&mut tree.children, layout, renderer).focused();
             let state = tree.state.downcast_mut::<State>();
             state.focused = focused.and_then(|at| self.ids.get(at)).copied();
@@ -926,14 +924,19 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         let one_stop = self.one_stop();
         let tabs = self.tabs(&mut tree.children, layout, renderer);
         let moved = one_stop.update(tabs, event, shell);
-        let focused = moved.or_else(|| self.tabs(&mut tree.children, layout, renderer).focused());
+        let look = tree.state.downcast_mut::<State>().follow.heard(event);
+        let focused = match look {
+            Look::No => None,
+            Look::Note | Look::Show => {
+                moved.or_else(|| self.tabs(&mut tree.children, layout, renderer).focused())
+            }
+        };
         let held = self.held(&tree.children);
         let state = tree.state.downcast_mut::<State>();
-        // Another tab has the focus, by one of those keys, by Tab or from the
-        // application: it is brought into view. One that has it back from a menu is
-        // noted already (see `operate`)
         let now = focused.and_then(|at| self.ids.get(at)).copied();
-        if std::mem::replace(&mut state.focused, now) != now
+        if look != Look::No
+            && std::mem::replace(&mut state.focused, now) != now
+            && look == Look::Show
             && let Some((start, width)) = focused.and_then(|at| state.spans.get(at)).copied()
         {
             let total = state

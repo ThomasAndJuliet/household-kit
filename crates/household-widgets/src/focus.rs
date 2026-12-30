@@ -15,15 +15,17 @@
 //! - [`Loan`] is asked by what remembers who has the focus: whether an operation
 //!   only lends it to a menu, or gives it back.
 //!
-//! What brings a thing into view is here too. How far a view moves for it is
-//! [`nearest`], whatever is moved and whoever moves it; [`RevealTarget`] does it to
-//! every scroller round a control, and [`ScrollProbe`] reads and moves one.
+//! **What takes the focus is brought into view**, by whatever it can be scrolled out
+//! of: a scroller ([`Follows`](crate::scroll::Follows)), a list, the tab strip. When
+//! that is due is one rule, [`Follow`]. How far a view moves is [`nearest`], whatever
+//! is moved and whoever moves it. [`RevealTarget`] does it to every scroller round a
+//! control, and [`ScrollProbe`] reads and moves one.
 //!
 //! The module knows neither the view nor the layout, nor which widgets there are.
 
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
-use cosmic::iced::{Rectangle, Vector};
+use cosmic::iced::{Event, Rectangle, Vector, keyboard, mouse, touch, window};
 
 /// Which controls can have the focus, and which has it
 #[derive(Default)]
@@ -31,13 +33,24 @@ pub(crate) struct FocusProbe {
     /// The one that has it, where it has an id
     pub(crate) focused: Option<Id>,
     pub(crate) ids: Vec<Id>,
-    focused_bounds: Option<Rectangle>,
+    /// How many controls were met, with an id or without
+    met: usize,
+    /// The number of the one that has the focus among those, and its bounds
+    focused_at: Option<(usize, Rectangle)>,
 }
 impl FocusProbe {
     /// The bounds of the control that has the focus, with an id or without, in its
     /// layout's coordinates
     pub(crate) fn focused_bounds(&self) -> Option<Rectangle> {
-        self.focused_bounds
+        self.focused_at.map(|(_, bounds)| bounds)
+    }
+    /// Which control has the focus, to be known again in a later view
+    pub(crate) fn held(&self) -> Option<Held> {
+        let (number, _) = self.focused_at?;
+        Some(Held {
+            id: self.focused.clone(),
+            number,
+        })
     }
 }
 impl Operation for FocusProbe {
@@ -55,7 +68,25 @@ impl Operation for FocusProbe {
         }
         if state.is_focused() {
             self.focused = id.cloned();
-            self.focused_bounds = Some(bounds);
+            self.focused_at = Some((self.met, bounds));
+        }
+        self.met += 1;
+    }
+}
+
+/// A control that had the focus, as it is known again in a later view: by its id,
+/// which the toolkit keeps from view to view, or where one of the two has none, by its
+/// place among the controls
+#[derive(Debug)]
+pub(crate) struct Held {
+    id: Option<Id>,
+    number: usize,
+}
+impl PartialEq for Held {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.id, &other.id) {
+            (Some(one), Some(other)) => one == other,
+            _ => self.number == other.number,
         }
     }
 }
@@ -136,6 +167,76 @@ impl<O: Operation> Operation for GiveFocus<O> {
     }
 }
 
+/// When what scrolls looks who has the focus, and whether it brings that into view.
+/// The holder says what goes through it, and does what the answer says:
+///
+/// - The keyboard or the application can move the focus: a widget by a key, the window
+///   or the application by an operation. After either the holder looks, and what has
+///   the focus is shown if it is another than at the last look. So it is shown once,
+///   and a person who scrolls away from it is left alone.
+/// - After a press of the pointer the holder looks and moves nothing: what was pressed
+///   is under the pointer. A press takes the focus away too, and what is gone back to
+///   after is shown again.
+/// - A menu only borrows the focus ([`Loan`]). What has it back is noted, and nothing
+///   moves.
+///
+/// An operation can ask for no frame, and one that comes after it can move the focus
+/// again. So the look for it is at the next frame. A frame with nothing before it, as
+/// each is while a busy mark turns, looks at nothing
+#[derive(Debug, Default)]
+pub(crate) struct Follow {
+    /// An operation may have moved the focus since the last look
+    is_due: bool,
+}
+/// What there is to do now about the focus ([`Follow`])
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Nothing: it was not moved
+    No,
+    /// Note who has it, and move nothing
+    Note,
+    /// Note who has it, and bring that into view if it is another than before
+    Show,
+}
+impl Follow {
+    /// `operation` is about to go through the holder. The answer is for when it has
+    #[must_use]
+    pub(crate) fn operated(&mut self, operation: &mut dyn Operation, bounds: Rectangle) -> Look {
+        let mut loan = Loan::default();
+        operation.custom(None, bounds, &mut loan);
+        match loan {
+            Loan::None => self.is_due = true,
+            Loan::Taken => {}
+            Loan::GivenBack => return Look::Note,
+        }
+        Look::No
+    }
+    /// What the holder shows has heard `event`
+    #[must_use]
+    pub(crate) fn heard(&mut self, event: &Event) -> Look {
+        let look = match event {
+            Event::Keyboard(keyboard::Event::KeyPressed { .. }) => Look::Show,
+            Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
+            | Event::Touch(
+                touch::Event::FingerPressed { .. } | touch::Event::FingerLifted { .. },
+            ) => Look::Note,
+            Event::Window(window::Event::RedrawRequested(_)) if self.is_due => Look::Show,
+            _ => return Look::No,
+        };
+        self.is_due = false;
+        look
+    }
+    /// The holder looks now, for a reason of its own
+    #[must_use]
+    pub(crate) fn now(&mut self) -> Look {
+        if std::mem::take(&mut self.is_due) {
+            Look::Show
+        } else {
+            Look::Note
+        }
+    }
+}
+
 /// Where a view that begins at `view` and is `page` long is to begin, to show what
 /// goes from `start` to `end` with the least movement: where it begins now if all of
 /// that is seen already. Of what is longer than the view, its beginning is shown.
@@ -161,12 +262,17 @@ pub(crate) struct RevealTarget {
 enum Target {
     /// The control of this name, wherever it is
     Named(Id),
+    /// The control that has the focus, wherever it is
+    Focused,
     /// What is at this place of the one scroller that is asked
     At(Rectangle),
 }
 impl RevealTarget {
     pub(crate) fn new(target: Id) -> Self {
         Self::of(Target::Named(target))
+    }
+    pub(crate) fn focused() -> Self {
+        Self::of(Target::Focused)
     }
     /// For what is no stop now, and so is not found by its name: its place in the
     /// layout that the operation is handed with, which has one scroller
@@ -185,14 +291,24 @@ impl Operation for RevealTarget {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let previous = self.found.take();
         match self.target {
-            Target::Named(_) => operate(self),
+            Target::Named(_) | Target::Focused => operate(self),
             Target::At(place) => self.found = Some(place),
         }
         self.subtree = self.found;
         self.found = self.found.or(previous);
     }
-    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn operation::Focusable) {
-        if matches!(&self.target, Target::Named(name) if id == Some(name)) {
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let is_it = match &self.target {
+            Target::Named(name) => id == Some(name),
+            Target::Focused => state.is_focused(),
+            Target::At(_) => false,
+        };
+        if is_it {
             self.found = Some(bounds);
         }
     }
@@ -271,7 +387,49 @@ impl Operation for ScrollProbe {
 
 #[cfg(test)]
 mod tests {
-    use super::nearest;
+    use super::*;
+
+    /// What goes through a scroller, and what it does then: what the keyboard or the
+    /// application gave the focus to is shown, once, and nothing else is
+    #[test]
+    fn a_view_follows_the_keyboard_and_the_application_alone() {
+        let frame = || Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let moved = Event::Mouse(mouse::Event::CursorLeft);
+        let key = crate::window::fixture::key_down(keyboard::key::Named::ArrowDown);
+        let mut follow = Follow::default();
+        let gives = |follow: &mut Follow, loan| {
+            follow.operated(&mut give_focus(None, loan), Rectangle::default())
+        };
+        assert_eq!(follow.heard(&frame()), Look::No);
+        assert_eq!(follow.heard(&key), Look::Show);
+        assert_eq!(follow.heard(&frame()), Look::No, "it is shown already");
+        assert_eq!(gives(&mut follow, Loan::None), Look::No);
+        assert_eq!(follow.heard(&moved), Look::No);
+        assert_eq!(follow.heard(&frame()), Look::Show);
+        assert_eq!(follow.heard(&frame()), Look::No, "once");
+        assert_eq!(gives(&mut follow, Loan::Taken), Look::No);
+        assert_eq!(follow.heard(&frame()), Look::No, "a menu has it");
+        assert_eq!(gives(&mut follow, Loan::GivenBack), Look::Note);
+        assert_eq!(follow.heard(&frame()), Look::No, "and gave it back");
+        assert_eq!(gives(&mut follow, Loan::None), Look::No);
+        assert_eq!(follow.heard(&press), Look::Note);
+        assert_eq!(follow.heard(&frame()), Look::No, "it is under the pointer");
+    }
+
+    /// A control is known again by its id where both have one, however many come
+    /// before it, and by its place otherwise
+    #[test]
+    fn a_control_is_known_again_in_a_later_view() {
+        let held = |id: Option<&'static str>, number| Held {
+            id: id.map(Id::new),
+            number,
+        };
+        assert_eq!(held(Some("oak"), 1), held(Some("oak"), 5));
+        assert_ne!(held(Some("oak"), 1), held(Some("elm"), 1));
+        assert_eq!(held(None, 1), held(Some("elm"), 1));
+        assert_ne!(held(None, 1), held(None, 2));
+    }
 
     /// A view of 100 that begins at 50 moves for what is not all in it, by no more
     /// than that needs, and shows the beginning of what it has no room for

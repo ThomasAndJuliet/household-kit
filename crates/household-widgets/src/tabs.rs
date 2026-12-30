@@ -31,12 +31,12 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 
-use crate::focus::{FocusProbe, Loan, RevealTarget};
+use crate::focus::RevealTarget;
 use crate::layout::{Child, Level, child};
 use crate::list_navigation::Axis;
 use crate::one_stop::{OneStop, Parts};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
-use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
+use crate::scroll::{Follows, SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 use crate::spacing::{Kind, SPACE_S};
 use crate::tab_strip::{Lined, content_colour};
 use crate::text_style::TextStyle;
@@ -222,8 +222,8 @@ pub fn strip<'a, Message: Clone + 'static>(
                 .width(Length::Fill)
                 .height(Length::Fixed(
                     f32::from(model.button_height) + SCROLLBAR_WIDTH + SCROLLBAR_GAP,
-                ))
-                .into();
+                ));
+            let content = Follows::new(content.into()).into();
             Element::new(Reveal { model, content })
         }
         (Overflow::Dropdown, _) => bar(model, level == Level::Strong, on_select),
@@ -392,36 +392,30 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
     }
 }
 
-/// What a [`Reveal`] last brought into view
+/// What a [`Reveal`] last brought into view: the current tab, which it was, where it was
+/// along the bar, and the room it had
 #[derive(Default)]
-struct RevealState {
-    /// The current tab: which it was, where it was along the bar, and the room it
-    /// had
-    last: Option<(usize, Rectangle, f32)>,
-    /// The tab that had the focus at the last event, or was given it back by a menu
-    /// since
-    focused: Option<Id>,
-}
+struct Revealed(Option<(usize, Rectangle, f32)>);
 
 /// The scrolling bar, which brings the current tab into view when another tab
 /// is current, and when the tab or the room has changed its size. The current tab
 /// is known by its place, since the bar shows an operation the one tab that is its
-/// stop, and that is another while another has the focus. It brings the tab that
-/// has the focus into view when another has it, by the arrows or by Tab. A person
-/// may scroll either out of view again
+/// stop, and that is another while another has the focus. The tab that has the focus
+/// is the scroller's to show ([`Follows`]). A person may scroll either out of view
+/// again
 struct Reveal<'a, Message> {
     model: &'a Model,
     content: Element<'a, Message>,
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, draw, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, operate, update, draw, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<RevealState>()
+        tree::Tag::of::<Revealed>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(RevealState::default())
+        tree::State::new(Revealed::default())
     }
 
     fn layout(
@@ -436,9 +430,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         let bar = node.children().first();
         let place = bar.and_then(|bar| bar.children().get(selected));
         let shown = place.map(|tab| (selected, tab.bounds(), node.size().width));
-        let state = tree.state.downcast_mut::<RevealState>();
-        if state.last != shown {
-            state.last = shown;
+        let Revealed(last) = tree.state.downcast_mut::<Revealed>();
+        if *last != shown {
+            *last = shown;
             if let Some((bar, tab)) = bar.zip(place) {
                 let within = bar.bounds().position() - Point::ORIGIN;
                 let mut reveal = RevealTarget::at(tab.bounds() + within);
@@ -447,62 +441,6 @@ impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
             }
         }
         node
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        let mut loan = Loan::default();
-        operation.custom(None, layout.bounds(), &mut loan);
-        let content = self.content.as_widget_mut();
-        content.operate_in(&mut tree.children, layout, renderer, operation);
-        // Nobody moved the focus to where a menu gives it back: it is noted, and
-        // nothing is brought into view for it
-        if loan == Loan::GivenBack {
-            let mut probe = FocusProbe::default();
-            content.operate_in(&mut tree.children, layout, renderer, &mut probe);
-            tree.state.downcast_mut::<RevealState>().focused = probe.focused;
-        }
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        let content = self.content.as_widget_mut();
-        content.update_in(
-            &mut tree.children,
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        let mut probe = FocusProbe::default();
-        content.operate_in(&mut tree.children, layout, renderer, &mut probe);
-        let state = tree.state.downcast_mut::<RevealState>();
-        if state.focused == probe.focused {
-            return;
-        }
-        state.focused.clone_from(&probe.focused);
-        if let Some(focused) = probe.focused {
-            let mut reveal = RevealTarget::new(focused);
-            content.operate_in(&mut tree.children, layout, renderer, &mut reveal);
-            crate::frames::redraw(shell, crate::frames::Kind::Change);
-        }
     }
 }
 

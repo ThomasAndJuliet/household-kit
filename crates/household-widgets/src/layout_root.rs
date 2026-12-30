@@ -560,14 +560,14 @@ fn bounded(size: Size, own: Size) -> Size {
 /// size and no bound either way, so the placing widget inside is always
 /// given limits that admit its size.
 fn in_a_scrollable<'a, Message: 'a>(stage: Element<'a, Message>) -> Element<'a, Message> {
-    cosmic::iced::widget::scrollable(stage)
+    let scrollable = cosmic::iced::widget::scrollable(stage)
         .direction(Direction::Both {
             vertical: Scrollbar::default(),
             horizontal: Scrollbar::default(),
         })
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    crate::scroll::Follows::new(scrollable.into()).into()
 }
 
 /// The stage numbered `index` of a view whose stages are `earlier` and

@@ -4,13 +4,13 @@
 //! from the plan; the widget of its scroller, which keeps the reader's place;
 //! and what the check of a view finds wrong in it.
 use super::*;
-use crate::focus::{Loan, ScrollProbe, ScrollTo};
+use crate::focus::{Follow, Look, ScrollProbe, ScrollTo};
 use crate::view::list::{Boxes, Controls, Items, ScrolledList, Stop};
 use crate::view::{Mistake, Name};
+use cosmic::iced::Point;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
 use cosmic::iced::widget::scrollable::AbsoluteOffset;
-use cosmic::iced::{Point, touch};
 use std::collections::HashSet;
 
 /// The boxes of the list of these `items` in `content`, which `plan` lays out at
@@ -80,16 +80,11 @@ fn collect<'a, Message: 'a>(
 /// event. What it reads is a place among the boxes of the layout before, so it
 /// is read before those are replaced.
 ///
-/// **What takes the focus is brought into view**, by the keyboard or by the
-/// application. The toolkit moves the focus with an operation, which passes
-/// through this widget (`operate`), and a widget in an item can move it with a key.
-/// After either, when the window is drawn, this widget looks which control has the
-/// focus, and brings it into view if that is another than before. So it is done
-/// once, and a reader who scrolls away from the control is left alone. After a
-/// press of the pointer it looks at once and moves nothing: what was pressed is
-/// under the pointer. A frame with none of these before it, as each is while a busy
-/// mark turns, looks at nothing. A menu that opens borrows the focus and gives it
-/// back as it closes, and says so ([`Loan`]): nothing moves for either.
+/// **What takes the focus is brought into view**, by the rule of every scroller
+/// ([`Follow`]). Where that is, the list says itself: all of the item that the control
+/// is in is shown, if there is room, and one that has nothing built round it is gone to
+/// in the next view. So it is a jump of the reader's, which a layout makes, and not the
+/// scroller's own ([`Follows`](crate::scroll::Follows)).
 ///
 /// Of a list that leaves items out (`crate::view::list`'s `window`) it does three
 /// things more, none of which a layout can do:
@@ -131,9 +126,8 @@ struct LastLayout {
     /// Whether the reader may see other things now than when that was looked
     /// at last: since this layout, or since the scrollable was moved.
     due: bool,
-    /// Whether the keyboard or the application may have moved the focus since that
-    /// was looked at last.
-    focus_due: bool,
+    /// When it is looked which control has the focus.
+    follow: Follow,
     /// The groups in view that were sent last.
     sent: Option<Arc<[Name]>>,
 }
@@ -262,24 +256,17 @@ impl<'a, Message: 'a> Listed<'a, Message> {
     ) -> bool {
         let leaves_out = self.list.leaves_out();
         let pressed = tab(event).filter(|_| leaves_out && !shell.is_event_captured());
-        let by_pointer = matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
-                | Event::Touch(
-                    touch::Event::FingerPressed { .. } | touch::Event::FingerLifted { .. }
-                )
-        );
+        let mut look = last.follow.heard(event);
         let is_drawn = matches!(
             event,
             Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
         );
-        last.focus_due |= matches!(
-            event,
-            Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed { .. })
-        );
         let is_seeking = self.list.reader.borrow().is_seeking().is_some();
-        let looks = leaves_out && last.due || is_drawn && (last.focus_due || is_seeking);
-        if !looks && !by_pointer && pressed.is_none() {
+        let is_wanted = leaves_out && last.due || is_drawn && is_seeking;
+        if look == Look::No && is_wanted {
+            look = last.follow.now();
+        }
+        if look == Look::No {
             return false;
         }
         let controls = self.controls(children, layout, renderer, None).found;
@@ -287,9 +274,8 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         let has_moved = reader
             .borrow_mut()
             .focus_moved(&controls, crate::window::has_open_menu());
-        let is_due = std::mem::take(&mut last.focus_due);
         let top = last.scrolled.top;
-        let shows = has_moved && is_due && !by_pointer;
+        let shows = has_moved && look == Look::Show;
         let is_short = shows && self.show_focus(&controls, top, shell);
         if !leaves_out {
             return false;
@@ -495,11 +481,13 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
                 scrolled = moved;
             }
         }
+        let (follow, sent) =
+            before.map_or_else(Default::default, |before| (before.follow, before.sent));
         last.0 = Some(LastLayout {
             scrolled,
             due: true,
-            focus_due: before.as_ref().is_some_and(|before| before.focus_due),
-            sent: before.and_then(|before| before.sent),
+            follow,
+            sent,
         });
         node
     }
@@ -513,22 +501,15 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
     ) {
         use crate::forward::InChild;
         let (last, children) = Last::of(tree);
-        let mut loan = Loan::default();
-        operation.custom(Some(&self.id), layout.bounds(), &mut loan);
+        let last = last.and_then(|last| last.0.as_mut());
+        let look = last.map_or(Look::No, |last| {
+            last.follow.operated(operation, layout.bounds())
+        });
         let content = self.content.as_widget_mut();
         content.operate_in(children, layout, renderer, operation);
-        let Some(last) = last.and_then(|last| last.0.as_mut()) else {
-            return;
-        };
-        match loan {
-            Loan::None => last.focus_due = true,
-            Loan::Taken => {}
-            Loan::GivenBack => {
-                // Nobody moved the focus there: it is noted, and nothing is
-                // brought into view for it.
-                let controls = self.controls(children, layout, renderer, None).found;
-                self.list.reader.borrow_mut().focus_moved(&controls, false);
-            }
+        if look == Look::Note {
+            let controls = self.controls(children, layout, renderer, None).found;
+            self.list.reader.borrow_mut().focus_moved(&controls, false);
         }
     }
 

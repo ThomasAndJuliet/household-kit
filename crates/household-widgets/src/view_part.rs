@@ -1389,6 +1389,10 @@ pub struct Scroller<'a, Message, Axis> {
 /// It needs a holder that has height to give: a view that fills its
 /// window, and columns on the way down that hold it.
 ///
+/// **What takes the focus in it is brought into view**, by the keyboard or by the
+/// application, and by no more than that needs. A person who scrolls away from it is
+/// left alone, and a press moves nothing.
+///
 /// **A scroller whose place matters must be named.** iced keeps how far a
 /// scroller is scrolled by the scroller's place in the tree of widgets,
 /// and each stage builds it in another place, so an unnamed scroller
