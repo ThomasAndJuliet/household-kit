@@ -909,11 +909,12 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     ///
     /// They are given always, open or not. So on a page a search finds one, and
     /// so does "Show changed only", also while the others are not shown, with
-    /// the setting they belong to over it; and a link to one shows that one.
+    /// the setting they belong to over it.
     ///
     /// **Open is the application's to say**, also for a link: nothing is sent
     /// for it. An application that goes to an inner setting opens the setting
-    /// it belongs to in the same `update` ([`State::open_at`]).
+    /// it belongs to in the same `update` ([`State::open_at`]); if it does not,
+    /// the link goes nowhere.
     ///
     /// ```
     /// use household_widgets::settings::{SettingRow, SettingsSection};

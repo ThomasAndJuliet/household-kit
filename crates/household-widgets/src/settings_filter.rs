@@ -11,7 +11,9 @@
 //!
 //! **A setting that belongs to another** ([`SettingsSection::inner`]) is there
 //! while that one is open. While something is asked for it is there if it is
-//! found, open or not; and the one a link went to is there.
+//! found, open or not. A link asks for nothing: the application opens the setting
+//! that the one it goes to belongs to ([`State::open_at`](super::State::open_at)),
+//! and what is closed is closed.
 //!
 //! **Where one is there, the setting it belongs to is there over it**, found or
 //! not, since "Captions" says nothing without "Size of the text". It is no result
@@ -39,8 +41,6 @@ pub(super) struct Filter {
     /// While only changed settings are shown, those that were changed when that
     /// was asked for.
     pub(super) changed_only: Option<Arc<[Name]>>,
-    /// The item a link went to, which is shown whatever it belongs to.
-    pub(super) linked: Option<Name>,
 }
 
 impl Filter {
@@ -56,8 +56,7 @@ impl Filter {
             Holds::Other { found_by, .. } => found_by.iter().map(|words| &**words).collect(),
         };
         let was_changed = |then: &Arc<[Name]>| item.is_changed() || then.contains(&item.id);
-        let is_asked_for = self.is_taken_up() || self.linked.as_ref() == Some(&item.id);
-        (is_asked_for || item.belongs.is_shown())
+        (self.is_taken_up() || item.belongs.is_shown())
             && self.changed_only.as_ref().is_none_or(was_changed)
             && self.words.find(std::iter::once(heading).chain(says))
     }

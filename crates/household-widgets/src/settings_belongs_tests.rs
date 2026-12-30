@@ -222,7 +222,7 @@ fn inner_settings_are_items_one_indent_in() {
 // one that is changed, and a link shows the one it went to; and each of these
 // leaves the others out, and shows the setting that the one belongs to over it.
 #[test]
-fn a_closed_settings_are_found_by_a_search_a_filter_and_a_link() {
+fn a_closed_settings_are_found_by_a_search_and_a_filter() {
     let shown = |filter: Filter| items(sizes(false).filtered(&filter));
     let searched = Filter {
         words: SearchWords::typed("tides"),
@@ -234,14 +234,6 @@ fn a_closed_settings_are_found_by_a_search_a_filter_and_a_link() {
         ..Filter::default()
     };
     assert_eq!(shown(changed), ["size", "captions"].map(Name::from));
-    let linked = Filter {
-        linked: Some("notes".into()),
-        ..Filter::default()
-    };
-    assert_eq!(
-        shown(linked),
-        ["before", "size", "notes", "after"].map(Name::from)
-    );
     let closed = ["before", "size", "after"].map(Name::from);
     assert_eq!(shown(Filter::default()), closed);
 }

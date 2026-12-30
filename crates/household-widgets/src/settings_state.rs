@@ -166,8 +166,8 @@ impl State {
     /// while the application says that its setting is open. So an application
     /// that follows a link to one opens that setting in the same `update`, and
     /// the view after it has both. The page sends nothing for this. Where the
-    /// application does not, the page shows the one item alone, under its
-    /// setting, whose control says that it is closed.
+    /// application does not, the item is not there, and the page stays where it
+    /// was.
     ///
     /// ```
     /// use household_widgets::settings::State;
@@ -206,7 +206,6 @@ impl State {
         Filter {
             words: SearchWords::typed(self.search.value()),
             changed_only: self.changed_only.clone(),
-            linked: self.opened_at.clone(),
         }
     }
 

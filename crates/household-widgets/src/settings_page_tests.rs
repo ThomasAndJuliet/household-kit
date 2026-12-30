@@ -1129,11 +1129,12 @@ fn a_link_opened_before_the_page_was_shown_goes_to_its_setting() {
     }
 }
 
-// A link to a setting of a setting that is closed: the page has it, highlighted
-// and under the setting it belongs to, and no other of them. It goes as the
-// reader goes to a section. In every stage.
+// A link to a setting of a setting that the application leaves closed goes
+// nowhere: what is closed is closed. Where the application opens it, the page has
+// it, highlighted, at the top; and when the reader closes it again it goes with
+// the others, though it was linked to. In every stage.
 #[test]
-fn a_link_to_a_setting_that_is_not_disclosed_shows_that_one() {
+fn a_link_to_a_setting_of_a_closed_one_shows_it_while_that_is_open() {
     let without = |hidden: &[&str]| -> Vec<&str> {
         let mut items = every_item();
         items.retain(|id| !hidden.contains(id));
@@ -1150,10 +1151,14 @@ fn a_link_to_a_setting_that_is_not_disclosed_shows_that_one() {
         assert_eq!(window.items(), without(&["b2", "b3"]), "{room:?}");
         window.app.state.open_at("b2");
         window.frame();
-        assert_eq!(window.items(), without(&["b3"]), "{room:?}");
+        assert_eq!(window.items(), without(&["b2", "b3"]), "{room:?}");
+        window.app.shape.closed = None;
+        window.app.state.open_at("b2");
+        window.frame();
+        assert_eq!(window.items(), without(&[]), "{room:?}");
         assert!(window.down("b2").abs() < 1.0, "{room:?}");
         assert!(window.highlights("b2"), "{room:?}");
-        window.app.state.open_section("s1");
+        window.app.shape.closed = Some("s2");
         window.frame();
         assert_eq!(window.items(), without(&["b2", "b3"]), "{room:?}");
     }
