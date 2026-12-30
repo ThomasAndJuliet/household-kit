@@ -218,9 +218,9 @@ fn inner_settings_are_items_one_indent_in() {
     }
 }
 
-// While it is closed a search finds one of them, "Show changed only" shows the
-// one that is changed, and a link shows the one it went to; and each of these
-// leaves the others out, and shows the setting that the one belongs to over it.
+// While it is closed a search finds one of them, and "Show changed only" shows the
+// one that is changed; and each of these leaves the others out, and shows the
+// setting that the one belongs to over it.
 #[test]
 fn a_closed_settings_are_found_by_a_search_and_a_filter() {
     let shown = |filter: Filter| items(sizes(false).filtered(&filter));

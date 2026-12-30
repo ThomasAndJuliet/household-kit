@@ -10,7 +10,7 @@
 //! every frame they see, and iced redraws the whole window for it. A busy
 //! mark shown for as long as an agent works (hours) kept a window and the
 //! compositor drawing 30 to 40 frames a second (measured 28 Nov 2026 on
-//! vulcan: about 60% of a low-clocked GPU, against 16% with nothing
+//! one desktop: about 60% of a low-clocked GPU, against 16% with nothing
 //! running).
 //!
 //! # How

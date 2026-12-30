@@ -489,7 +489,7 @@ own Enter and Space. `with_tooltip` adds a tip to a row through the toolkit's
 tooltip. `menu_surface` instead wraps its rows with `hover_card`, giving disabled
 explanations the engine-owned placement described below.
 
-`popup::host(base).chain(panels)` presents one application-owned menu chain
+The window (`window::WindowUi::mount`) presents one application-owned menu chain
 using an in-window Iced overlay. Each `Panel` takes an `Attachment` and staged
 `Child` representations. `layout::choose_attached` measures against each
 declared anchor offer and returns the complete `AttachedPlan`; committing uses
