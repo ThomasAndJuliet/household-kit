@@ -1026,15 +1026,17 @@ pub fn frame<'a, Message: 'a>(kind: Kind, part: impl Into<Part<'a, Message>>) ->
 
 /// The container of one part, as [`frame`] is, with a widget of the toolkit's
 /// round it that `decorate` makes: for a component whose box has a paint that
-/// is no kind's (`preview::on_ground`). `decorate` puts `kind`'s inset round
-/// what it is given and nothing else that takes room.
+/// is no kind's (`preview::on_ground`), or is pressed (`pressed`). The inset and
+/// the least height are the frame's own, so `decorate` puts nothing that takes
+/// room round what it is given.
 pub(super) fn decorated<'a, Message: 'a>(
     kind: Kind,
     part: Part<'a, Message>,
     decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
 ) -> Part<'a, Message> {
-    let inside = part.inside();
-    let child = layout::framed_child(part.into_child(), kind.inset(), decorate);
+    let framed = frame(kind, part);
+    let inside = framed.inside();
+    let child = layout::framed_child(framed.into_child(), 0.0, decorate);
     Part::holding(child, Made::Frame(kind), inside)
 }
 

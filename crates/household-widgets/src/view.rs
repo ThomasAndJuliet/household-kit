@@ -194,6 +194,10 @@ mod page_header;
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
+// Rows, headings that fold and information buttons are to be made with it
+#[cfg_attr(not(test), expect(dead_code, reason = "for the rows to come"))]
+#[path = "view_pressed.rs"]
+mod pressed;
 #[path = "view_preview.rs"]
 mod preview;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};

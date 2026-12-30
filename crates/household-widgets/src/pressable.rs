@@ -184,7 +184,7 @@ pub(crate) enum Ticks {
 }
 
 /// What a button is among others, beside what it does
-#[derive(Default)]
+#[derive(Clone, Default)]
 #[cfg_attr(
     not(feature = "a11y"),
     expect(dead_code, reason = "only assistive technology reads it")

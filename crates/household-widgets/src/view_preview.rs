@@ -76,7 +76,6 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Ground<'a, Message> {
         };
         decorated(Kind::Sample, part, move |content| {
             widget::container(content)
-                .padding(Kind::Sample.inset())
                 .class(theme::Container::custom(look))
                 .into()
         })
