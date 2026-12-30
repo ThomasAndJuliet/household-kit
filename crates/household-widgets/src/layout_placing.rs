@@ -281,6 +281,21 @@ impl<'a, Message> Held<'a, Message> {
         self
     }
 
+    /// This thing told to assistive technology as the item of this `number` of a
+    /// list's `items` (`told::ToldAsAnItem`). Nothing of how it is laid out changes.
+    #[cfg(feature = "a11y")]
+    pub(super) fn told_as_an_item(
+        mut self,
+        items: Rc<crate::view::list::Items>,
+        number: usize,
+    ) -> Self
+    where
+        Message: 'a,
+    {
+        self.element = Element::new(super::told::ToldAsAnItem::new(self.element, items, number));
+        self
+    }
+
     /// This thing, unseen or not, for a part that was told which
     /// (`unseen::Unseen`). Nothing of how it is laid out changes.
     pub(super) fn that_may_be_unseen(mut self, unseen: bool) -> Self

@@ -170,6 +170,9 @@ mod listed;
 mod navigation;
 #[path = "layout_scroller.rs"]
 mod scroller;
+#[cfg(feature = "a11y")]
+#[path = "layout_told.rs"]
+mod told;
 #[path = "layout_unseen.rs"]
 mod unseen;
 pub use frame::framed_child;
@@ -546,6 +549,18 @@ impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
     /// None outside a view.
     fn key_of(&self, at: &Path) -> Option<String> {
         Some(self.kept?.under(at.steps()))
+    }
+
+    /// The items of the list that the part that made the node at `at` is in: of the
+    /// innermost, where one list is in another. None outside a view.
+    #[cfg(feature = "a11y")]
+    fn items_round(&self, at: &Path) -> Option<Rc<crate::view::list::Items>> {
+        let kept = self.kept?;
+        let path = at.steps();
+        (0..path.len()).rev().find_map(|steps| {
+            let part = kept.stage.part.part_at(kept.level, path.get(..steps)?)?;
+            Some(part.note().list.as_ref()?.items.clone())
+        })
     }
 
     /// What the menus of the part that made the node at `at` are known by in
@@ -1935,6 +1950,8 @@ trait Commit<'a, Message> {
     ///    identity is what the part is known by in its view
     ///    (`Rendering::known_as`): a part known by none, or outside a view,
     ///    has none, and declares nothing.
+    ///    An item of a list is then wrapped as one for assistive technology
+    ///    (`told::ToldAsAnItem`), where the toolkit was built to tell it.
     /// 7. A part that was told whether it is unseen (`Child::unseen`) is
     ///    wrapped so that it can be, its tip and its menus with it, and the
     ///    same whether it is now (`unseen::Unseen`).
@@ -2175,6 +2192,16 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 }
                 _ => held,
             });
+        // An item of a list says to assistive technology that it is one, and
+        // which. It is round all that is in the item, and inside what may
+        // be unseen, of which nothing is told.
+        #[cfg(feature = "a11y")]
+        let held = match &note.in_list {
+            Some(InList::Item(_, number)) if let Some(items) = rendering.items_round(at) => {
+                held.told_as_an_item(items, *number)
+            }
+            _ => held,
+        };
         // 7. Unseen, or seen by one that may be unseen.
         let held = match note.unseen {
             Some(unseen) => held.that_may_be_unseen(unseen),

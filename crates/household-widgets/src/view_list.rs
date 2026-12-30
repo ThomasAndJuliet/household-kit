@@ -135,6 +135,9 @@
 //! - **An item starts afresh when it comes back into view**, unless it has the
 //!   focus, for which it is built wherever it is. What has to outlast that (what
 //!   is open, text half written) is the application's to keep.
+//! - **A screen reader is told how many items are shown, and of each that is built
+//!   which it is**, counted over the whole list. Where it reads on item by item it ends
+//!   at the last that is built, unless it moves the focus or scrolls.
 //! - **The list asks for a view as the reader scrolls**, with a [`ListAction`].
 //! - **Tab goes to the next control also where that is in an item far away**, and
 //!   leaves the list where no item that comes next has one. The list may have to
@@ -205,6 +208,10 @@ static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 pub struct ListState {
     number: u64,
+    /// The id of the toolkit's scrollable that scrolls the list. It is made once: an
+    /// id has a number beside its name, by which a screen reader knows the list from
+    /// one view to the next, and which is another each time one is made.
+    scroller: cosmic::widget::Id,
     /// Shared with the list's widget, which lays the list out.
     reader: Rc<RefCell<Reader>>,
     groups_in_view: Arc<[Name]>,
@@ -219,8 +226,10 @@ impl Default for ListState {
 impl ListState {
     /// The state of a list that was not shown yet. It opens at its top.
     pub fn new() -> Self {
+        let number = NEXT_LIST.fetch_add(1, Ordering::Relaxed);
         Self {
-            number: NEXT_LIST.fetch_add(1, Ordering::Relaxed),
+            number,
+            scroller: cosmic::widget::Id::new(format!("{}:scroller", kept_under(number))),
             reader: Rc::default(),
             groups_in_view: Arc::default(),
         }
@@ -235,7 +244,7 @@ impl ListState {
                 self.groups_in_view = groups;
                 Task::none()
             }
-            Said::TabGoesOn { forward } => window::go_on(scroller_of(self.number), forward),
+            Said::TabGoesOn { forward } => window::go_on(self.scroller.clone(), forward),
         }
     }
 
@@ -326,6 +335,7 @@ pub fn list<'a, Message: 'a>(
     NewList {
         list: ScrolledList {
             number: state.number,
+            scroller: state.scroller.clone(),
             reader: state.reader.clone(),
             told: state.groups_in_view.clone(),
             items: Rc::default(),
@@ -945,14 +955,10 @@ fn kept_under(list: u64) -> String {
     format!("list-{list:016x}")
 }
 
-/// The id of the toolkit's scrollable that scrolls the list of this number.
-fn scroller_of(list: u64) -> cosmic::widget::Id {
-    cosmic::widget::Id::new(format!("{}:scroller", kept_under(list)))
-}
-
 /// A list as its scroller knows it.
 pub(crate) struct ScrolledList<'a, Message> {
     number: u64,
+    scroller: cosmic::widget::Id,
     pub(crate) reader: Rc<RefCell<Reader>>,
     /// The groups in view that the application was told last.
     pub(crate) told: Arc<[Name]>,
@@ -975,6 +981,7 @@ impl<Message> Clone for ScrolledList<'_, Message> {
     fn clone(&self) -> Self {
         Self {
             number: self.number,
+            scroller: self.scroller.clone(),
             reader: self.reader.clone(),
             told: self.told.clone(),
             items: self.items.clone(),
@@ -1006,7 +1013,7 @@ impl<Message> ScrolledList<'_, Message> {
 
     /// The id of the toolkit's scrollable that scrolls it.
     pub(crate) fn scroller(&self) -> cosmic::widget::Id {
-        scroller_of(self.number)
+        self.scroller.clone()
     }
 
     /// The message that says these groups are in view now.

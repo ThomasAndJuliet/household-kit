@@ -540,7 +540,7 @@ impl Items {
     }
 
     /// How many there are.
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.groups.last().map_or(0, |group| group.items.end)
     }
 
@@ -650,6 +650,20 @@ impl Items {
         if let Some((block, at)) = self.spot(number) {
             block.keys.set_length(at, length);
         }
+    }
+
+    /// How many items are shown before the one of this number: which one of those it
+    /// is, counted from 0. For [`Self::len`], how many are shown in all.
+    #[cfg(feature = "a11y")]
+    pub(crate) fn shown_before(&self, number: usize) -> usize {
+        let counts = self.parts(0..number).map(|(_, block, its)| {
+            if its == (0..block.len()) {
+                block.shown.count
+            } else {
+                block.count_of(its)
+            }
+        });
+        counts.sum()
     }
 
     /// How long those of these items that are shown are together, with this `gap`

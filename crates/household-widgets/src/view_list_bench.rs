@@ -4,6 +4,10 @@
 //! setting's: all built, and given as rows, in sections of 20 and in one group. A measurement and no test:
 //! it prints times and holds none of them to a limit.
 //!
+//! One group is the shape of the long lists that applications have, and the one to
+//! read when asking whether a view is quick enough. The sections of 20 beside it say
+//! what groups cost.
+//!
 //! A pass is what an application waits for: the view made, and laid out over the
 //! widgets kept from the last one. An event and a frame are given to a view that
 //! is there already.

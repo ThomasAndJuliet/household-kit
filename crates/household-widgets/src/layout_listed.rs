@@ -104,6 +104,10 @@ fn collect<'a, Message: 'a>(
 ///   control, and that is given the focus. Where none has one, it tells the
 ///   application that Tab goes on (`ListState::update`). Any other Tab it leaves
 ///   to the window, which knows what comes before the list and after it.
+///
+/// **It tells assistive technology how many items the list shows**, built or not, on
+/// the scrollable's own node. Which of them an item is, the item says
+/// (`told::ToldAsAnItem`).
 pub(super) struct Listed<'a, Message> {
     content: Element<'a, Message>,
     /// The scrollable's. It is the list's own and the same in every build: the
@@ -433,7 +437,7 @@ impl widget::Operation for FindControls {
 }
 
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, draw, a11y_nodes, mouse_interaction, overlay, drag_destinations);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, draw, mouse_interaction, overlay, drag_destinations);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Last>()
@@ -567,6 +571,28 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             last.sent = Some(now.clone());
             shell.publish(self.list.groups_in_view(now));
         }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use crate::forward::InChild;
+        use iced_accessibility::accesskit::Role;
+        let content = self.content.as_widget();
+        let mut told = content.a11y_nodes_in(layout, &tree.children, cursor);
+        // The one node there is the scrollable's.
+        for scroller in told.root_mut() {
+            let node = scroller.node_mut();
+            // AccessKit passes on how many there are from a list box and not from a
+            // plain list (`selection_container` in its consumer).
+            node.set_role(Role::ListBox);
+            node.set_size_of_set(self.list.items.shown_before(self.list.items.len()));
+        }
+        told
     }
 }
 

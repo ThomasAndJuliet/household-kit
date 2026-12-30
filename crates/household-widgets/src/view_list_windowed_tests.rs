@@ -26,6 +26,9 @@ use std::time::Instant;
 mod bench;
 #[path = "view_list_menus_tests.rs"]
 mod menus;
+#[cfg(feature = "a11y")]
+#[path = "view_list_told_tests.rs"]
+mod told;
 
 #[expect(
     clippy::disallowed_methods,
