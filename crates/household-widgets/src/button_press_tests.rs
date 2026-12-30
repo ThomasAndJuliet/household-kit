@@ -475,10 +475,12 @@ fn at_once(name: &'static str) -> Element<'static, Flip> {
 
 const LOOK: ButtonLook = ButtonLook::Secondary;
 
-/// What acts at once acts as the pointer or a finger goes down on it, and not
-/// once more as it comes up, there or elsewhere. The release over it is its own
+/// What acts at once acts as the mouse goes down on it, and not once more as it
+/// comes up, there or elsewhere. The release over it is its own. A finger acts
+/// as it is lifted over it, as on any button, and not where it was lost to a
+/// scroll or lifted elsewhere
 #[test]
-fn what_acts_at_once_acts_as_the_pointer_goes_down() {
+fn what_acts_at_once_acts_as_the_mouse_goes_down() {
     let view = || row(vec![at_once("reed"), button("elm", true).into()]);
     let mut window = Window::new(view);
     for let_go_on in [on(0), on(1), AWAY] {
@@ -493,9 +495,19 @@ fn what_acts_at_once_acts_as_the_pointer_goes_down() {
     }
     let [down, up] = finger(1, on(0));
     let [other_down, _] = finger(2, on(0));
-    assert_eq!(window.send(down).messages, [("reed", true)]);
+    window.move_to(on(0));
+    let heard = window.send(down.clone());
+    assert_eq!(heard.messages, [], "a finger may be about to scroll");
+    assert!(heard.captured && heard.frame, "taken, and the pressed look");
     assert_eq!(window.send(other_down).messages, [], "a second finger");
-    assert_eq!(window.send(up).messages, []);
+    assert_eq!(window.send(up.clone()).messages, [("reed", true)]);
+    window.send(down.clone());
+    let (id, position) = (touch::Finger(1), on(0));
+    window.send(Event::Touch(touch::Event::FingerLost { id, position }));
+    assert_eq!(window.send(up.clone()).messages, [], "it scrolled");
+    window.send(down);
+    let [_, away] = finger(1, AWAY);
+    assert_eq!(window.send(away).messages, [], "lifted elsewhere");
 }
 
 /// By a key it is a button like any other: it is a stop, Space and Enter do
@@ -518,10 +530,10 @@ fn what_acts_at_once_is_pressed_by_a_key_as_a_button_is() {
     }
 }
 
-/// What holds a button is told by the button's tree whether a press stands on
-/// it, also while the pointer is away from it
+/// What holds a button is told by the button's tree whether the mouse holds it,
+/// also while the pointer is away from it. A finger on it does not hold it
 #[test]
-fn a_buttons_holder_is_told_while_a_press_stands() {
+fn a_buttons_holder_is_told_while_the_mouse_holds_it() {
     let renderer = crate::test_renderer::renderer();
     let mut tab = at_once("reed");
     let mut tree = Tree::new(tab.as_widget());
@@ -529,10 +541,10 @@ fn a_buttons_holder_is_told_while_a_press_stands() {
     let room = Rectangle::with_size(Size::new(240.0, 48.0));
     let limits = layout::Limits::new(Size::ZERO, room.size());
     let node = tab.as_widget_mut().layout(&mut tree, &renderer, &limits);
-    let mut down_after = |event: mouse::Event, at: Point| {
+    let mut held_after = |event: Event, at: Point| {
         tab.as_widget_mut().update(
             &mut tree,
-            &Event::Mouse(event),
+            &event,
             Layout::new(&node),
             mouse::Cursor::Available(at),
             &renderer,
@@ -540,16 +552,17 @@ fn a_buttons_holder_is_told_while_a_press_stands() {
             &mut Shell::new(&mut Vec::new()),
             &room,
         );
-        crate::pressable::is_down(&tree)
+        crate::pressable::is_held(&tree)
     };
+    let mut mouse_after = |event, at| held_after(Event::Mouse(event), at);
     let left = mouse::Button::Left;
-    assert!(!down_after(mouse::Event::ButtonPressed(left), AWAY));
-    assert!(down_after(mouse::Event::ButtonPressed(left), on(0)));
-    assert!(down_after(
-        mouse::Event::CursorMoved { position: AWAY },
-        AWAY
-    ));
-    assert!(!down_after(mouse::Event::ButtonReleased(left), AWAY));
+    assert!(!mouse_after(mouse::Event::ButtonPressed(left), AWAY));
+    assert!(mouse_after(mouse::Event::ButtonPressed(left), on(0)));
+    let moved = mouse::Event::CursorMoved { position: AWAY };
+    assert!(mouse_after(moved, AWAY));
+    assert!(!mouse_after(mouse::Event::ButtonReleased(left), AWAY));
+    let [down, _] = finger(1, on(0));
+    assert!(!held_after(down, on(0)), "a finger scrolls");
 }
 
 /// A row of the test's own that is a stop always, [`WIDE`] by 32

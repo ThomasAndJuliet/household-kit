@@ -32,7 +32,7 @@
 //! The content hears an event first, and what it takes is not the button's to
 //! act on. Then [`Press`] says whether the button acts, and to act is to
 //! publish the message. That is as the pointer comes up on it, or for one that
-//! acts [at once](Pressable::at_once) as the pointer goes down. An entry that
+//! acts [at once](Pressable::at_once) as the mouse goes down. An entry that
 //! can be dragged may have another message for the moment the pointer goes down
 //! on it ([`on_press_down_maybe`](Pressable::on_press_down_maybe)), and with
 //! that one alone it can be taken hold of and not pressed ([`Can`]). A frame is
@@ -194,7 +194,7 @@ pub(crate) struct Pressable<'a, M> {
     /// What the pointer's going down on it publishes. With neither message
     /// it is disabled
     on_down: Option<M>,
-    /// The pointer's going down is the press, and publishes the message
+    /// The mouse's going down is the press, and publishes the message
     at_once: bool,
     /// The focus can come to it though it is disabled
     always_a_stop: bool,
@@ -248,9 +248,10 @@ impl<'a, M> Pressable<'a, M> {
         self
     }
 
-    /// It acts as the pointer goes down on it, as a tab does, which is gone to
-    /// at once and can be dragged from there. A key and assistive technology do
-    /// the same as ever: each way of pressing it publishes the one message
+    /// It acts as the mouse goes down on it, as a tab does, which is gone to
+    /// at once and can be dragged from there. A finger, a key and assistive
+    /// technology do the same as ever: each way of pressing it publishes the
+    /// one message
     pub(crate) fn at_once(mut self) -> Self {
         self.at_once = true;
         self
@@ -399,10 +400,11 @@ pub(crate) fn outlined(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.outlined())
 }
 
-/// Whether a press stands on the button in `tree`: what holds the button drags
-/// it while one does
-pub(crate) fn is_down(tree: &Tree) -> bool {
-    kept(tree).is_some_and(|kept| kept.press.is_down())
+/// Whether the mouse went down on the button in `tree` and is not up again,
+/// wherever it is now: what holds the button drags it while that is so. A press
+/// that something in the button took for itself is not the button's
+pub(crate) fn is_held(tree: &Tree) -> bool {
+    kept(tree).is_some_and(|kept| kept.press.is_held())
 }
 
 /// Whether the menu that the button in `tree` opens is open

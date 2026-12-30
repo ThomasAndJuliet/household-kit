@@ -12,19 +12,20 @@
 //!
 //! The control tells it what there is to do there ([`Can`]). Most controls
 //! can be pressed, and act as the pointer comes up. One that acts at once (a
-//! tab, which is gone to as the pointer goes down and can be dragged from
-//! there) does by the pointer's going down what it does by a key and by a
-//! click of assistive technology. One that is only taken hold of (a handle) has
+//! tab, which is gone to as the mouse goes down and can be dragged from
+//! there) does by the mouse's going down what it does by a key and by a
+//! click of assistive technology. A finger acts on it as it is lifted, as on
+//! any other control. One that is only taken hold of (a handle) has
 //! done all it does when the press begins. One that can do nothing is disabled.
 //!
 //! # What it does
 //!
 //! | What happens | It can act | It acts at once | It can only be taken hold of | Disabled |
 //! |---|---|---|---|---|
-//! | the left button or a finger goes down on it | an earlier press by the same pointer is over and a new one has begun, taken; the keyboard's focus is dropped | the same, and it acts | as where it can act | the focus is dropped |
+//! | the left button or a finger goes down on it | an earlier press by the same pointer is over and a new one has begun, taken; the keyboard's focus is dropped | the same, and by the mouse it acts | as where it can act | the focus is dropped |
 //! | the same, anywhere else | an earlier press by the same pointer is over; the keyboard's focus is dropped | the same | the same | the focus is dropped |
 //! | the same, on it or elsewhere, while another pointer's press stands | that press is left as it is and none begins; the keyboard's focus is dropped | the same, and it does not act | the same | |
-//! | what began the press comes up: the button, or that finger | if the pointer is still over it: it acts, and the event is taken. The press is over either way | the same, but it does not act | the same, but it does not act | nothing |
+//! | what began the press comes up: the button, or that finger | if the pointer is still over it: it acts, and the event is taken. The press is over either way | the same, but by the mouse it does not act, which it did as it went down | the same, but it does not act | nothing |
 //! | the finger that began the press is lost | the press is over, and it does not act | the same | the same | nothing |
 //! | the mouse's pointer leaves the window | the press is over, the mouse's or a finger's, and it does not act | the same | the same | nothing |
 //! | Space or Enter, with the focus and no modifier | it acts, and the key is taken; a repeat is taken and does nothing | the same | the key is passed on, and so is a repeat | the key is taken, and it does not act |
@@ -50,6 +51,10 @@
 //! - *A repeat is taken.* A key held down is this control's key until it is
 //!   let go. If the repeats were passed on, the application would hear a
 //!   Space nobody meant for it.
+//! - *At once is for the mouse.* A finger that goes down on a tab may be about
+//!   to scroll what the tab stands in, and going to the tab would be a mistake
+//!   then. So it acts as it is lifted over the control, and a finger that was
+//!   lost to a scroll does nothing.
 //! - *What acts at once, or is only taken hold of, takes the release too.* The
 //!   press was its own from beginning to end. So a double click on a tab is two
 //!   presses of the tab, and not a double click on the strip it stands in.
@@ -97,7 +102,8 @@ pub(crate) enum Can {
     TakeHold,
     /// It can be pressed, and acts as the pointer comes up on it
     Act,
-    /// It can be pressed, and acts as the pointer goes down on it
+    /// It can be pressed, and acts as the mouse goes down on it, or as a finger
+    /// is lifted over it
     ActAtOnce,
 }
 
@@ -148,9 +154,9 @@ impl Press {
             if can != Can::Nothing && self.pointer.is_none_or(|earlier| earlier == pointer) {
                 self.pointer = (over && free).then_some(pointer);
                 if self.is_down() {
-                    return match can {
-                        Can::ActAtOnce => Heard::Acted,
-                        Can::Act | Can::TakeHold | Can::Nothing => Heard::Began,
+                    return match (can, pointer) {
+                        (Can::ActAtOnce, Pointer::Mouse) => Heard::Acted,
+                        _ => Heard::Began,
                     };
                 }
             }
@@ -159,9 +165,11 @@ impl Press {
         {
             self.pointer = None;
             if over && free {
-                return match can {
-                    Can::Act => Heard::Acted,
-                    Can::ActAtOnce | Can::TakeHold | Can::Nothing => Heard::Taken,
+                return match (can, pointer) {
+                    (Can::Act, _) | (Can::ActAtOnce, Pointer::Finger(_)) => Heard::Acted,
+                    (Can::ActAtOnce, Pointer::Mouse) | (Can::TakeHold | Can::Nothing, _) => {
+                        Heard::Taken
+                    }
                 };
             }
         } else if self.pointer.is_some_and(|pointer| pointer.is_lost(event)) {
@@ -185,6 +193,12 @@ impl Press {
     /// pointer is now. A key is over as it goes down, and is never this
     pub(crate) fn is_down(&self) -> bool {
         self.pointer.is_some()
+    }
+
+    /// Whether that press is the mouse's, which can drag the control from
+    /// there. A finger that moves on it scrolls what it stands in
+    pub(crate) fn is_held(&self) -> bool {
+        self.pointer == Some(Pointer::Mouse)
     }
 
     /// Hands `operation` the keyboard's focus of the control `id`, whose box

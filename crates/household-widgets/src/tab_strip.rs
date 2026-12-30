@@ -36,8 +36,9 @@
 //! sideways without selecting; Left and Right move the keyboard focus
 //! among the tabs in view, Enter and Space select.
 //!
-//! A tab is a button of the kit's (`pressable.rs`) which acts as the pointer
+//! A tab is a button of the kit's (`pressable.rs`) which acts as the mouse
 //! goes down on it, so a tab is gone to at once and can be dragged from there.
+//! A finger goes to it as it is lifted.
 //! Dragging reorders it among the visible tabs; dragging beyond them is not
 //! designed yet and does nothing. Which tab is held is that tab's own to say.
 //! The strip asks it, and itself knows only where the drag began.
@@ -646,10 +647,10 @@ impl<M> Strip<'_, M> {
         geometry::hidden(&state.spans, state.offset, state.lane.1)
     }
 
-    /// The tab that the pointer went down on and has not come up from. The tab
+    /// The tab that the mouse went down on and has not come up from. The tab
     /// says so itself
     fn held(&self, tabs: &[Tree]) -> Option<usize> {
-        tabs.iter().take(self.count).position(pressable::is_down)
+        tabs.iter().take(self.count).position(pressable::is_held)
     }
 
     /// The tab that is being dragged

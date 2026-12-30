@@ -5,7 +5,7 @@
 //! They are one queryable child of a recursive layout.
 //!
 //! **A tab** is a button of the kit's (`pressable.rs`) which acts as the
-//! pointer goes down on it. Its label is in the `InterfaceEmphasised` style,
+//! mouse goes down on it. Its label is in the `InterfaceEmphasised` style,
 //! current or not (the library's fixed-section navigation: every label
 //! semibold), and its icon is letter-sized beside it; a caller gives neither a
 //! size nor a font. It is 44 high, or as high as its caller says, at every
