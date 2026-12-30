@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A windowed list in a view that is mounted as an application's is. What it
-//! shows is compared with the same list whole wherever that can be.
+//! A list with rows in a view that is mounted as an application's is. What it
+//! shows is compared with the same list of items, which is whole, wherever that can be.
 
 use super::part_tests::block;
 use super::*;
@@ -15,8 +15,9 @@ use cosmic::iced::futures::executor;
 use cosmic::iced::runtime;
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
 use cosmic::iced::widget::scrollable::AbsoluteOffset;
-use cosmic::iced::{Event, Length, Point, Rectangle, Task, Vector, event, keyboard, mouse, window};
+use cosmic::iced::{Event, Length, Point, Rectangle, Task, event, keyboard, mouse, window};
 use cosmic::widget;
+use imbl::Vector;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -124,7 +125,8 @@ struct Tree {
 /// Trees in woods, between two controls that are not the list's.
 struct App {
     state: ListState,
-    woods: Vec<Vec<Tree>>,
+    woods: Vec<Vector<Tree>>,
+    /// Whether the trees are given as rows, or else as items.
     windowed: bool,
     /// The list is a page's, with its title in the scroller.
     is_a_page: bool,
@@ -151,7 +153,7 @@ impl App {
             .collect();
         Self {
             state: ListState::new(),
-            woods: trees.chunks(wood).map(<[_]>::to_vec).collect(),
+            woods: trees.chunks(wood).map(Vector::from).collect(),
             windowed: true,
             is_a_page: false,
             is_in_two: false,
@@ -164,36 +166,38 @@ impl App {
         self.woods.iter_mut().flatten()
     }
 
-    fn view(&self) -> View<'static, Message> {
+    fn view(&self) -> View<'_, Message> {
         let list = list(&self.state, Message::Trees);
-        let list = if self.windowed { list.windowed() } else { list };
         let list = list.groups(self.woods.iter().enumerate().map(|(at, trees)| {
             let made = self.made.clone();
-            Group::new(Kind::SettingsSection, format!("wood-{at}"))
+            let part = move |tree: &Tree| {
+                made.set(made.get() + 1);
+                let (width, height) = tree.size;
+                let words = (tree.words > 0).then(|| Label::new("pine ".repeat(tree.words)).into());
+                let control = tree.has_a_control.then(|| {
+                    let counted = Counted.into_part();
+                    column(
+                        Kind::GroupRelated,
+                        [TextBox(tree.name.clone()).into(), counted],
+                    )
+                });
+                let block = block(width, height).into();
+                let parts = if tree.is_under {
+                    [Some(block), words, control]
+                } else {
+                    [control, Some(block), words]
+                };
+                column(Kind::GroupRelated, parts.into_iter().flatten())
+            };
+            let wood = Group::new(Kind::SettingsSection, format!("wood-{at}"))
                 .heading(Label::new(format!("Wood {at}")))
-                .framed(Kind::SettingsCard, "card")
-                .items_where(
-                    trees.clone(),
-                    |tree| tree.name.clone(),
-                    |tree| !tree.hidden,
-                    move |tree| {
-                        made.set(made.get() + 1);
-                        let (width, height) = tree.size;
-                        let words =
-                            (tree.words > 0).then(|| Label::new("pine ".repeat(tree.words)).into());
-                        let control = tree.has_a_control.then(|| {
-                            let counted = Counted.into_part();
-                            column(Kind::GroupRelated, [TextBox(tree.name).into(), counted])
-                        });
-                        let block = block(width, height).into();
-                        let parts = if tree.is_under {
-                            [Some(block), words, control]
-                        } else {
-                            [control, Some(block), words]
-                        };
-                        column(Kind::GroupRelated, parts.into_iter().flatten())
-                    },
-                )
+                .framed(Kind::SettingsCard, "card");
+            if self.windowed {
+                let rows = Rows::of(trees, |tree| tree.name.clone());
+                wood.rows(rows.shown_by(&(), |(), tree| !tree.hidden), part)
+            } else {
+                wood.items_where(trees, |tree| tree.name.clone(), |tree| !tree.hidden, part)
+            }
         }));
         let width = ColumnWidth::between(LEAST, TREES);
         let last = [] as [Part<'_, Message>; 0];
@@ -247,7 +251,7 @@ impl Operation for Look {
         _: Option<&Id>,
         bounds: Rectangle,
         _: Rectangle,
-        at: Vector,
+        at: cosmic::iced::Vector,
         state: &mut dyn Scrollable,
     ) {
         if let Some(y) = self.scroll_to {
@@ -1297,20 +1301,117 @@ fn the_item_that_has_the_focus_stays_built() {
     window.assert_no_blank("far from the focus");
 }
 
-// A windowed list has one column, and says so where it was asked for two.
+// A list with rows has one column, and says so where it was asked for two. So it does
+// where the rows are all built, as a test has them that asks for mistakes.
 #[test]
-fn a_windowed_list_in_two_columns_is_a_mistake() {
+fn a_list_with_rows_in_two_columns_is_a_mistake() {
     let state = ListState::new();
-    let woods = ["hill", "shore"].map(|wood| {
-        Group::new(Kind::SettingsSection, wood).items([wood], |tree| *tree, |_| block(40.0, 20.0))
-    });
-    let trees = list(&state, Message::Trees).windowed().groups(woods);
-    let two = trees.in_two_columns("shore", ColumnWidth::between(LEAST, TREES));
-    let view = stages([] as [Part<'_, Message>; 0], two.named("trees"));
+    let trees = ["pine", "willow"].map(|tree| Vector::unit(tree));
+    for is_whole in [false, true] {
+        let woods = ["hill", "shore"]
+            .into_iter()
+            .zip(&trees)
+            .map(|(wood, trees)| {
+                let rows = Rows::of(trees, |tree| *tree);
+                Group::new(Kind::SettingsSection, wood).rows(rows, |_| block(40.0, 20.0))
+            });
+        let trees = list(&state, Message::Trees);
+        let trees = if is_whole { trees.whole() } else { trees };
+        let trees = trees.groups(woods);
+        let two = trees.in_two_columns("shore", ColumnWidth::between(LEAST, TREES));
+        let found = mistakes(two);
+        assert_eq!(found, [("trees".to_owned(), Mistake::RowsInTwoColumns)]);
+    }
+}
+
+/// What is wrong in a view of `list` alone.
+fn mistakes(list: Scroller<'_, Message, High>) -> Vec<(String, Mistake)> {
+    let view = stages([] as [Part<'_, Message>; 0], list.named("trees"));
     let found = view.problems(&renderer(), Size::new(900.0, 500.0));
-    let found: Vec<_> = found
-        .into_iter()
-        .map(|found| (found.part, found.mistake))
-        .collect();
-    assert_eq!(found, [("trees".to_owned(), Mistake::WindowedInTwoColumns)]);
+    let found = found.into_iter();
+    found.map(|found| (found.part, found.mistake)).collect()
+}
+
+// A list may be given 150 items and no more. Rows are not counted, however many there
+// are and whether they are built or not.
+#[test]
+fn more_items_than_can_be_built_each_time_are_a_mistake() {
+    let state = ListState::new();
+    let many: Vector<_> = (0..400).map(|at| format!("row-{at}")).collect();
+    let count = |items: usize| {
+        let rows = Rows::of(&many, String::clone);
+        let woods = [
+            Group::new(Kind::RowList, "hill").rows(rows, |_| block(40.0, 20.0)),
+            Group::new(Kind::RowList, "shore").items_where(
+                0..items,
+                |at| format!("item-{at}"),
+                |at| at % 2 == 0,
+                |_| block(40.0, 20.0),
+            ),
+        ];
+        let trees = list(&state, Message::Trees).whole().groups(woods);
+        mistakes(trees.in_one_column(ColumnWidth::between(LEAST, TREES)))
+    };
+    assert_eq!(count(150), []);
+    let too_many = Mistake::TooManyItems { items: 151 };
+    assert_eq!(count(151), [("trees".to_owned(), too_many)]);
+}
+
+// The last of 300 rows is wider than its column can be. A test that has the list built
+// whole is told, and one that has it as the reader does is not.
+#[test]
+fn a_mistake_in_a_row_far_away_is_found_in_the_whole_list() {
+    let state = ListState::new();
+    let trees: Vector<_> = (0..300).map(|at| format!("tree-{at}")).collect();
+    let found = |is_whole: bool| {
+        let rows = Rows::of(&trees, String::clone);
+        let part = |tree: &String| {
+            let width = if tree == "tree-299" { 260.0 } else { 40.0 };
+            block(width, 20.0)
+        };
+        let new = list(&state, Message::Trees);
+        let new = if is_whole { new.whole() } else { new };
+        let list = new.groups([Group::new(Kind::RowList, "wood").rows(rows, part)]);
+        mistakes(list.in_one_column(ColumnWidth::between(LEAST, TREES)))
+    };
+    let parts = |is_whole| found(is_whole).into_iter().map(|(part, _)| part);
+    assert_eq!(parts(false).count(), 0);
+    let wood = "trees/columns/column-1/wood";
+    assert_eq!(
+        parts(true).collect::<Vec<_>>(),
+        [format!("{wood}/tree-299")]
+    );
+}
+
+// A group of rows and one of items in one list: the items are built wherever the reader
+// is, and a jump goes from the one to the other.
+#[test]
+fn a_list_may_have_rows_and_items() {
+    let mut state = ListState::new();
+    let trees: Vector<_> = (0..500).map(|at| format!("tree-{at}")).collect();
+    let renderer = renderer();
+    let mut built = |to: &'static str| {
+        state.reveal(to, Reveal::Start);
+        let rows = Rows::of(&trees, String::clone);
+        let boats = ["sloop", "ketch"];
+        let list = list(&state, Message::Trees).groups([
+            Group::new(Kind::RowList, "wood").rows(rows, |_| block(40.0, 20.0)),
+            Group::new(Kind::RowList, "harbour").items(boats, |boat| *boat, |_| block(40.0, 20.0)),
+        ]);
+        let list = list.in_one_column(ColumnWidth::between(LEAST, TREES));
+        let view = stages([] as [Part<'_, Message>; 0], list.named("trees"));
+        let boxes = view.shown(&renderer, ROOM).boxes().into_iter();
+        let last = |(path, _): (String, _)| path.rsplit('/').next().map(str::to_owned);
+        boxes.filter_map(last).collect::<Vec<_>>()
+    };
+    for (to, far) in [
+        ("tree-250", "tree-0"),
+        ("sloop", "tree-250"),
+        ("tree-0", "tree-250"),
+    ] {
+        let built = built(to);
+        let has = |name: &str| built.iter().any(|part| part == name);
+        assert!(has(to) && has("sloop") && has("ketch"), "{to}: {built:?}");
+        assert!(!has(far), "{to}: {built:?}");
+    }
 }

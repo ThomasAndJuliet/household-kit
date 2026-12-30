@@ -9,6 +9,7 @@ use crate::window::fixture::{Mounted, key_down};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::keyboard::key::Named;
 use std::cell::RefCell;
+use std::sync::LazyLock;
 
 const LEFT: mouse::Button = mouse::Button::Left;
 const RIGHT: mouse::Button = mouse::Button::Right;
@@ -36,16 +37,25 @@ impl<'a> Leaf<'a, Message> for Note {
 
 /// A list of 300 trees, each with a box to write in, a menu, and a button that
 /// opens it.
-fn trees(state: &ListState, windowed: bool) -> Element<'static, Message> {
+fn trees(state: &ListState, has_rows: bool) -> Element<'static, Message> {
     let list = list(state, Message::Trees);
-    let list = if windowed { list.windowed() } else { list };
-    let tree = |name: String| {
+    let tree = |name: &String| {
         let more = MenuButton::more(format!("More about {name}"));
-        let parts = [Note(name).into(), block(60.0, 60.0).into(), more.into()];
+        let parts = [
+            Note(name.clone()).into(),
+            block(60.0, 60.0).into(),
+            more.into(),
+        ];
         row(Kind::GroupRelated, parts).menu(Menu::new().item(MenuItem::new("Copy", Message::Copy)))
     };
-    let names = (0..300).map(|at| format!("tree-{at}"));
-    let wood = Group::new(Kind::SettingsSection, "wood").items(names, String::clone, tree);
+    static NAMES: LazyLock<Vector<String>> =
+        LazyLock::new(|| (0..300).map(|at| format!("tree-{at}")).collect());
+    let wood = Group::new(Kind::SettingsSection, "wood");
+    let wood = if has_rows {
+        wood.rows(Rows::of(&NAMES, String::clone), tree)
+    } else {
+        wood.items(&*NAMES, |name| (*name).clone(), tree)
+    };
     let trees = list.groups([wood]);
     let trees = trees.in_one_column(ColumnWidth::between(LEAST, TREES));
     stages([] as [Part<'_, Message>; 0], trees.grows()).into()
@@ -71,7 +81,7 @@ impl Operation for Stops {
         _: Option<&Id>,
         bounds: Rectangle,
         _: Rectangle,
-        at: Vector,
+        at: cosmic::iced::Vector,
         _: &mut dyn Scrollable,
     ) {
         (self.view, self.top) = (bounds, at.y);
@@ -86,15 +96,15 @@ impl Operation for Stops {
 
 struct Trees {
     state: Rc<RefCell<ListState>>,
-    windowed: bool,
+    has_rows: bool,
     window: Mounted,
 }
 
 impl Trees {
-    fn new(windowed: bool) -> Self {
+    fn new(has_rows: bool) -> Self {
         let mut trees = Self {
             state: Rc::new(RefCell::new(ListState::new())),
-            windowed,
+            has_rows,
             window: Mounted::new(ROOM),
         };
         trees.does(|_, _| Vec::new());
@@ -107,8 +117,8 @@ impl Trees {
         &mut self,
         what: impl FnOnce(&mut Mounted, &dyn Fn() -> Element<'static, Message>) -> Vec<Message>,
     ) -> Vec<Message> {
-        let (state, windowed) = (self.state.clone(), self.windowed);
-        let view = move || trees(&state.borrow(), windowed);
+        let (state, has_rows) = (self.state.clone(), self.has_rows);
+        let view = move || trees(&state.borrow(), has_rows);
         let mut others = Vec::new();
         let mut sent = what(&mut self.window, &view);
         for _ in 0..50 {
@@ -221,8 +231,8 @@ impl Trees {
 // closed, the button has the focus, and the list is where it was.
 #[test]
 fn a_menu_of_a_button_half_in_view_does_not_move_the_list() {
-    for windowed in [false, true] {
-        let mut trees = Trees::new(windowed);
+    for has_rows in [false, true] {
+        let mut trees = Trees::new(has_rows);
         let (_, button) = trees.stops().all[9];
         let view = trees.stops().view;
         trees.scroll_to(button.y + 20.0 - view.y);
@@ -231,12 +241,12 @@ fn a_menu_of_a_button_half_in_view_does_not_move_the_list() {
         let under_the_edge = Point::new(button.center_x(), stops.view.y + 6.0);
         trees.press(under_the_edge, LEFT);
         assert!(trees.window.open_menu().is_some(), "the menu is open");
-        assert_eq!(trees.top(), top, "{windowed}: it is open");
+        assert_eq!(trees.top(), top, "{has_rows}: it is open");
         trees.close_the_menu(true);
         let stops = trees.stops();
         let focused = stops.focused.map(|at| stops.all[at].1);
-        assert_eq!(focused, Some(button), "{windowed}");
-        assert_eq!(stops.top, top, "{windowed}: it is closed");
+        assert_eq!(focused, Some(button), "{has_rows}");
+        assert_eq!(stops.top, top, "{has_rows}: it is closed");
     }
 }
 
@@ -245,15 +255,15 @@ fn a_menu_of_a_button_half_in_view_does_not_move_the_list() {
 // the control.
 #[test]
 fn a_menu_does_not_bring_back_a_reader_who_scrolled_away() {
-    for (windowed, by_key) in [(false, true), (false, false), (true, true), (true, false)] {
-        let mut trees = Trees::new(windowed);
+    for (has_rows, by_key) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut trees = Trees::new(has_rows);
         trees.write_and_scroll_away();
         let top = trees.top();
         assert!(top > 4000.0);
         trees.open_a_menu();
-        assert_eq!(trees.top(), top, "{windowed}, {by_key}: it is open");
+        assert_eq!(trees.top(), top, "{has_rows}, {by_key}: it is open");
         trees.close_the_menu(by_key);
-        assert_eq!(trees.top(), top, "{windowed}, {by_key}: it is closed");
+        assert_eq!(trees.top(), top, "{has_rows}, {by_key}: it is closed");
         assert_eq!(trees.writes_in().as_deref(), Some("tree-1"));
     }
 }

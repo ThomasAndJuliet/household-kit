@@ -1993,10 +1993,25 @@ pub enum Mistake {
     /// It is disabled all the same. Where nothing is in the way, say `None`
     /// ([`Reason`](super::Reason)).
     DisabledWithNoReason,
-    /// The scroller shows a list that builds only what is near the reader
-    /// ([`NewList::windowed`](super::NewList::windowed)) and was asked for in two
-    /// columns. There is one. Leave the word out, or ask for one column.
-    WindowedInTwoColumns,
+    /// The scroller shows a list that has rows ([`Group::rows`](super::Group::rows))
+    /// and was asked for in two columns. There is one, as what is built of the rows is
+    /// chosen down one column. Give the groups their items, or ask for one column.
+    RowsInTwoColumns,
+    /// The scroller shows a list that was given more items
+    /// ([`Group::items`](super::Group::items)) than can be built in every view without
+    /// the person noticing ([`Mistake::MOST_ITEMS`]). Give a group that can become long
+    /// its [`rows`](super::Group::rows).
+    TooManyItems {
+        /// How many it was given, the hidden ones among them.
+        items: usize,
+    },
+}
+
+impl Mistake {
+    /// The most items a list may be given that are no rows. Each is built in every
+    /// view, and an event has 4 ms for its view: a thousand rows like a setting's take
+    /// 29 ms, so 150 take what there is.
+    pub const MOST_ITEMS: usize = 150;
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -2223,10 +2238,17 @@ impl std::fmt::Display for Problem {
                 "{part} is disabled, or a choice or a menu's row of it is, by a text with nothing \
                  in it: say why, or `None` where nothing is in the way"
             ),
-            Mistake::WindowedInTwoColumns => write!(
+            Mistake::RowsInTwoColumns => write!(
                 formatter,
-                "{} shows a windowed list, which has one column, in two",
+                "{} shows a list with rows, which has one column, in two",
                 the("scroller")
+            ),
+            Mistake::TooManyItems { items } => write!(
+                formatter,
+                "{} shows a list of {items} items that are all built in every view: a list \
+                 has at most {} that are not given as rows",
+                the("scroller"),
+                Mistake::MOST_ITEMS
             ),
         }
     }

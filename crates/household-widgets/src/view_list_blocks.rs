@@ -137,6 +137,11 @@ where
     K: Into<Name> + 'static,
     W: Clone + PartialEq + 'static,
 {
+    /// How many there are, hidden or not.
+    pub(super) fn len(&self) -> usize {
+        self.of.len()
+    }
+
     /// The row of this number.
     pub(super) fn get(&self, number: usize) -> Option<&'a T> {
         self.of.get(number)

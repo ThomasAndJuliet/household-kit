@@ -257,8 +257,8 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
     ) -> bool {
-        let is_windowed = self.list.windowed;
-        let pressed = tab(event).filter(|_| is_windowed && !shell.is_event_captured());
+        let leaves_out = self.list.leaves_out();
+        let pressed = tab(event).filter(|_| leaves_out && !shell.is_event_captured());
         let by_pointer = matches!(
             event,
             Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
@@ -275,7 +275,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed { .. })
         );
         let is_seeking = self.list.reader.borrow().is_seeking().is_some();
-        let looks = is_windowed && last.due || is_drawn && (last.focus_due || is_seeking);
+        let looks = leaves_out && last.due || is_drawn && (last.focus_due || is_seeking);
         if !looks && !by_pointer && pressed.is_none() {
             return false;
         }
@@ -286,7 +286,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         let top = last.scrolled.top;
         let shows = has_moved && is_due && !by_pointer;
         let is_short = shows && self.show_focus(&controls, top, shell);
-        if !is_windowed {
+        if !leaves_out {
             return false;
         }
         reader.borrow_mut().looked();
@@ -336,11 +336,11 @@ impl<'a, Message: 'a> Listed<'a, Message> {
     /// is whether it needs one.
     fn show_focus(&self, controls: &Controls, top: f32, shell: &mut Shell<'_, Message>) -> bool {
         let moves = self.list.reader.borrow_mut().show_focus(controls, top);
-        if moves && !self.list.windowed {
+        if moves && !self.list.leaves_out() {
             shell.invalidate_layout();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
-        moves && self.list.windowed
+        moves && self.list.leaves_out()
     }
 }
 
@@ -551,7 +551,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         let needs_a_view = self.mind_the_focus(last, children, event, layout, renderer, shell);
         let is_due = std::mem::take(&mut last.due);
         let is_short = needs_a_view
-            || self.list.windowed
+            || self.list.leaves_out()
                 && is_due
                 && self.list.reader.borrow().is_short(last.scrolled.top);
         let asks = is_short && !self.asked;
@@ -649,13 +649,17 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 found.push((shown.scroller.clone(), Mistake::ListNotInItsPage));
             }
             if let Some(second) = &shown.list.second {
-                let mistake = if shown.list.windowed {
-                    Some(Mistake::WindowedInTwoColumns)
+                let mistake = if shown.list.has_rows {
+                    Some(Mistake::RowsInTwoColumns)
                 } else {
                     let begins = ids.iter().skip(1).any(|id| id == second);
                     (!begins).then_some(Mistake::SecondColumnAtNoGroup)
                 };
                 found.extend(mistake.map(|mistake| (shown.scroller.clone(), mistake)));
+            }
+            let items = shown.list.given_whole;
+            if items > Mistake::MOST_ITEMS {
+                found.push((shown.scroller.clone(), Mistake::TooManyItems { items }));
             }
             let mut again = |name: &Name, parts: &[(Name, Vec<usize>)]| {
                 // Of two of one name, the last shown.

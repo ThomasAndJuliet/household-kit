@@ -2,8 +2,8 @@
 
 //! Which items of a long list are built, and which are left out.
 //!
-//! A list that is windowed ([`NewList::windowed`](super::NewList::windowed))
-//! makes the parts of the items near what the reader sees and of no others.
+//! Of the rows of a group ([`Group::rows`](super::Group::rows)) a list makes the
+//! parts of those near what the reader sees and of no others.
 //! Each run of items that are left out is one empty part, as long as they are
 //! taken to be. So the list is laid out as every list is: one that is whole has
 //! no empty parts, and there is no other difference.

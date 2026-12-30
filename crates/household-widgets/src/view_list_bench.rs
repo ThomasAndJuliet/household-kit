@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! How long a list of 1,000 rows and one of 10,000 take, each row like a
-//! setting's, with the list whole and with it windowed. A measurement and no test:
+//! setting's: all built, and given as rows, in sections of 20 and in one group. A measurement and no test:
 //! it prints times and holds none of them to a limit.
 //!
 //! A pass is what an application waits for: the view made, and laid out over the
@@ -34,63 +34,82 @@ impl<'a> Leaf<'a, Message> for Turning {
     }
 }
 
-struct Rows {
+struct Settings {
     state: ListState,
-    windowed: bool,
-    /// Whether each row's setting is on.
-    on: Vec<bool>,
-    titles: Vec<String>,
-    descriptions: Vec<String>,
+    is_whole: bool,
+    sections: Vec<Vector<Setting>>,
+    /// The rows with this number or a lower one are shown.
+    to: usize,
 }
 
-impl Rows {
-    fn new(rows: usize, windowed: bool) -> Self {
+#[derive(Clone)]
+struct Setting {
+    at: usize,
+    key: Name,
+    title: String,
+    description: String,
+    is_on: bool,
+}
+
+impl Settings {
+    fn new(rows: usize, section: usize, is_whole: bool) -> Self {
         let words = ["pine", "elm", "harbour", "lamp", "tides", "bell", "rope"];
         let text = |from: usize, count: usize| {
             let word = |at: usize| words[(from * 3 + at * 5) % words.len()];
             (0..count).map(word).collect::<Vec<_>>().join(" ")
         };
+        let setting = |at: usize| Setting {
+            at,
+            key: format!("setting-{at}").into(),
+            title: format!("{} {at}", text(at, 2)),
+            description: text(at, [28, 0, 5][at % 3]),
+            is_on: false,
+        };
+        let sections = (0..rows).step_by(section);
         Self {
             state: ListState::new(),
-            windowed,
-            on: vec![false; rows],
-            titles: (0..rows)
-                .map(|at| format!("{} {at}", text(at, 2)))
+            is_whole,
+            sections: sections
+                .map(|from| (from..(from + section).min(rows)).map(setting).collect())
                 .collect(),
-            descriptions: (0..rows).map(|at| text(at, [28, 0, 5][at % 3])).collect(),
+            to: usize::MAX,
         }
+    }
+
+    fn change(&mut self, at: usize) -> &mut Setting {
+        let section = self.sections[0].len();
+        &mut self.sections[at / section][at % section]
     }
 
     fn view(&self) -> View<'_, Message> {
         let list = list(&self.state, Message::Trees);
-        let list = if self.windowed { list.windowed() } else { list };
-        let section = |section: usize| {
-            Group::new(Kind::SettingsSection, format!("section-{section}"))
+        let list = if self.is_whole { list.whole() } else { list };
+        let list = list.groups(self.sections.iter().enumerate().map(|(at, settings)| {
+            let rows = Rows::of(settings, |setting| setting.key.clone());
+            Group::new(Kind::SettingsSection, format!("section-{at}"))
                 .heading(Label::new("Harbours"))
                 .framed(Kind::SettingsCard, "card")
-                .items(
-                    section * 20..(section + 1) * 20,
-                    |at| format!("setting-{at}"),
-                    |at| {
-                        let control: Part<'_, Message> = if at % 3 == 0 {
+                .rows(
+                    rows.shown_by(&self.to, |to, setting| setting.at <= *to),
+                    |setting| {
+                        let control: Part<'_, Message> = if setting.at % 3 == 0 {
                             let choices = [Choice::new(0, "High"), Choice::new(1, "Low")];
                             Dropdown::new(choices, &0, |_| Message::Typed).into()
                         } else {
-                            Switch::new(self.on[at], |_| Message::Typed).into()
+                            Switch::new(setting.is_on, |_| Message::Typed).into()
                         };
                         // One that turns, in the first view.
-                        let control = if at == 1 {
+                        let control = if setting.at == 1 {
                             Turning.into_part()
                         } else {
                             control
                         };
-                        SettingRow::new(self.titles[at].as_str(), control)
-                            .description(self.descriptions[at].as_str())
+                        SettingRow::new(setting.title.as_str(), control)
+                            .description(setting.description.as_str())
                             .in_place(Place::Card, InItsCard::default())
                     },
                 )
-        };
-        let list = list.groups((0..self.on.len() / 20).map(section));
+        }));
         let width = ColumnWidth::between(LEAST, CARD);
         let last = list.in_one_column(width).grows().named("trees");
         stages([] as [Part<'_, Message>; 0], last)
@@ -117,16 +136,16 @@ fn print(list: &str, what: &str, times: &[[Duration; 2]]) {
 
 /// The rows in a window, with the widgets kept from one view to the next.
 struct Shown {
-    rows: Rows,
+    rows: Settings,
     owner: WindowUi<NoMenus>,
     cache: Cache,
     renderer: cosmic::Renderer,
 }
 
 impl Shown {
-    fn new(rows: usize, windowed: bool) -> Self {
+    fn new(rows: usize, section: usize, is_whole: bool) -> Self {
         Self {
-            rows: Rows::new(rows, windowed),
+            rows: Settings::new(rows, section, is_whole),
             owner: WindowUi::new(crate::window::fixture::icon),
             cache: Cache::default(),
             renderer: renderer(),
@@ -218,14 +237,15 @@ fn the_cost_of_a_pass_over_long_lists() {
     println!("|---|---|---|---|---|---|");
     // How many times each thing is timed: fewer where one takes a second.
     let lists = [
-        ("whole", 1000, 60),
-        ("windowed", 1000, 60),
-        ("windowed", 10_000, 60),
-        ("whole", 10_000, 10),
+        ("all built", 1000, 20, 60),
+        ("rows", 1000, 20, 60),
+        ("rows", 10_000, 20, 60),
+        ("rows in one group", 1000, 1000, 60),
+        ("rows in one group", 10_000, 10_000, 60),
     ];
-    for (kind, rows, times) in lists {
+    for (kind, rows, section, times) in lists {
         let name = format!("{kind}, {rows}");
-        let new = || Shown::new(rows, kind == "windowed");
+        let new = || Shown::new(rows, section, kind == "all built");
         let first = (0..13).map(|_| {
             crate::layout::drop_kept();
             new().pass()
@@ -244,7 +264,32 @@ fn the_cost_of_a_pass_over_long_lists() {
         time("nothing changed", &mut |shown, _| shown.pass());
         time("a switch turned", &mut |shown, at| {
             let seen = 2 + 3 * (at % 3);
-            shown.rows.on[seen] = !shown.rows.on[seen];
+            let setting = shown.rows.change(seen);
+            setting.is_on = !setting.is_on;
+            shown.pass()
+        });
+        time("one far away changed", &mut |shown, _| {
+            let setting = shown.rows.change(rows / 2);
+            setting.is_on = !setting.is_on;
+            shown.pass()
+        });
+        time("one added at the end", &mut |shown, at| {
+            let setting = Setting {
+                at: 0,
+                key: format!("new-{at}").into(),
+                ..shown.rows.change(rows - 1).clone()
+            };
+            let last = shown.rows.sections.last_mut();
+            last.expect("there is a section").push_back(setting);
+            shown.pass()
+        });
+        time("the filter changed", &mut |shown, at| {
+            shown.rows.to = [rows / 2, usize::MAX][at % 2];
+            shown.pass()
+        });
+        time("a new order", &mut |shown, _| {
+            let sections = shown.rows.sections.iter_mut();
+            sections.for_each(|section| *section = section.iter().rev().cloned().collect());
             shown.pass()
         });
         let frame = Event::Window(window::Event::RedrawRequested(Instant::now()));

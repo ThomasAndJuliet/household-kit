@@ -84,28 +84,49 @@
 //!
 //! # Long lists
 //!
-//! A list with one word more, [`windowed`](NewList::windowed), makes the parts
-//! of the items near what is seen, and of no others. It is for a list that can
-//! have hundreds of items. Nothing else that is written changes, and nothing
-//! that is said above.
+//! A group that can have hundreds of items is given its **rows**
+//! ([`Group::rows`]) and not its items. The list makes the parts of the rows near
+//! what is seen, and of no others. Nothing else that is written changes, and
+//! nothing that is said above.
 //!
 //! ```
 //! # use household_widgets::view::{ColumnWidth, Group, Kind, Label, ListAction, ListState,
-//! #     Scroller, High, list, measures};
+//! #     Rows, Scroller, High, list, measures};
 //! # #[derive(Clone)]
 //! # enum Message { Harbours(ListAction) }
-//! fn harbours<'a>(state: &ListState, names: &'a [String]) -> Scroller<'a, Message, High> {
-//!     let all = Group::new(Kind::RowList, "harbours").items(
-//!         names,
-//!         |name| (*name).clone(),
-//!         |name| Label::new(name.as_str()),
-//!     );
-//!     list(state, Message::Harbours)
-//!         .windowed()
-//!         .groups([all])
-//!         .in_one_column(ColumnWidth::between(measures::LABEL, measures::LABEL))
+//! struct App {
+//!     harbours: ListState,
+//!     /// Kept by the application, and changed where its data changes.
+//!     names: imbl::Vector<String>,
+//!     filter: String,
+//! }
+//!
+//! impl App {
+//!     fn view(&self) -> Scroller<'_, Message, High> {
+//!         let found = Rows::of(&self.names, |name| name.clone())
+//!             .shown_by(&self.filter, |filter, name| name.contains(filter));
+//!         let all = Group::new(Kind::RowList, "harbours")
+//!             .rows(found, |name| Label::new(name.as_str()));
+//!         list(&self.harbours, Message::Harbours)
+//!             .groups([all])
+//!             .in_one_column(ColumnWidth::between(measures::LABEL, measures::LABEL))
+//!     }
 //! }
 //! ```
+//!
+//! **What a view costs.** The rows are in an `imbl::Vector`, of which two that are
+//! nearly the same share what is the same. The list compares the one of this view
+//! with that of the view before, and asks for keys, and for what is shown, only where
+//! they differ. The application raises no number and says nothing of what it changed,
+//! so there is nothing for it to forget. A vector that is made anew each time is right
+//! too, and every row of it is asked again.
+//!
+//! **Which of the two.** `rows` for what can become long, and `items` for what is made
+//! in the view and stays short: a page of settings, the entries of a panel. More than
+//! 150 items in a list is a mistake ([`Mistake::TooManyItems`](super::Mistake::TooManyItems)).
+//! One list can have groups of both kinds.
+//!
+//! In a list that has rows:
 //!
 //! - **An item starts afresh when it comes back into view**, unless it has the
 //!   focus, for which it is built wherever it is. What has to outlast that (what
@@ -115,7 +136,7 @@
 //!   leaves the list where no item that comes next has one. The list may have to
 //!   build items to know that, and then moves the focus with the task that
 //!   [`ListState::update`] gives.
-//! - **It has one column** ([`Mistake::WindowedInTwoColumns`](super::Mistake::WindowedInTwoColumns)).
+//! - **There is one column** ([`Mistake::RowsInTwoColumns`](super::Mistake::RowsInTwoColumns)).
 //! - **Something in every group has to grow in width** ([`IntoPart::grows`]), as
 //!   every text and every setting's row does. A card is as wide as its column
 //!   because of what grows in it. One in which nothing grows is as wide as the
@@ -123,8 +144,11 @@
 //! - **Its column says its least width** ([`ColumnWidth::between`]). That of
 //!   [`ColumnWidth::up_to`] is what the items that are built can come down to, so in
 //!   a room narrower than that of the widest item it can change with scrolling.
-//! - **What is wrong in an item that is not built is not found.** So a test that
-//!   asks for a list's mistakes asks the list written without the word.
+//! - **What is wrong in a row that is not built is not found.** So a test that
+//!   asks for a list's mistakes has it built whole ([`NewList::whole`]).
+//! - **The list keeps the vector of the last view**, and with it the rows in it. An
+//!   application that lets go of the rows to have the memory back lets go of the
+//!   [`ListState`] too.
 //!
 //! # Widths
 //!
@@ -152,6 +176,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "view_list_blocks.rs"]
 mod blocks;
 pub(crate) use blocks::Items;
+pub use blocks::Rows;
 use blocks::{Block, KeptOf};
 #[path = "view_list_place.rs"]
 mod place;
@@ -263,10 +288,10 @@ pub struct ListAction(pub(super) Said);
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Said {
     /// These groups are being read now. It is sent when they change, and when a
-    /// list that is [`windowed`](NewList::windowed) needs items built that are
+    /// list that has rows ([`Group::rows`]) needs some built that are
     /// not: the view that follows every message has them.
     InView(Arc<[Name]>),
-    /// Tab was pressed in a list that is windowed, or Shift+Tab where it is not
+    /// Tab was pressed in a list that has rows, or Shift+Tab where it is not
     /// `forward`, and no item that comes next has a control: the focus goes on to
     /// what is beside the list.
     TabGoesOn { forward: bool },
@@ -302,18 +327,20 @@ pub fn list<'a, Message: 'a>(
             items: Rc::default(),
             groups: Rc::default(),
             second: None,
-            windowed: false,
+            has_rows: false,
+            is_whole: false,
+            given_whole: 0,
             send: Rc::new(send),
         },
     }
 }
 
 impl<'a, Message: 'a> NewList<'a, Message> {
-    /// The list with only the items near what is seen built (the module's "Long
-    /// lists"). It is said before the groups are given, as it decides which of
-    /// their items' parts are made.
-    pub fn windowed(mut self) -> Self {
-        self.list.windowed = true;
+    /// The list with every one of its rows built, wherever the reader is. It is for a
+    /// test that asks what is wrong in a view ([`View::problems`](super::View::problems)):
+    /// a mistake in a row is found where the row is built.
+    pub fn whole(mut self) -> Self {
+        self.list.is_whole = true;
         self
     }
 
@@ -337,12 +364,26 @@ impl<'a, Message: 'a> NewList<'a, Message> {
             (group.id.clone(), blocks)
         });
         let given = given.collect();
+        // Those that are built wherever the reader is.
+        let mut always = Vec::new();
+        let mut at = 0;
+        for given in groups.iter().flat_map(|group| &group.items) {
+            let its = at..at + given.len();
+            at = its.end;
+            match given {
+                Given::Rows(_) => list.has_rows = true,
+                Given::Whole(items) => {
+                    list.given_whole += items.len();
+                    always.push(its);
+                }
+            }
+        }
         let items = Rc::new(Items::after(&before, given));
         let mut reader = list.reader.borrow_mut();
         (reader.latest, reader.kept) = (items.clone(), now);
         let every = 0..items.len();
-        let built = if list.windowed {
-            reader.choose(&items, Vec::new())
+        let built = if list.leaves_out() {
+            reader.choose(&items, always)
         } else {
             Built::of(vec![every])
         };
@@ -350,7 +391,7 @@ impl<'a, Message: 'a> NewList<'a, Message> {
         list.items = items;
         let mut from = 0;
         let parts = groups.into_iter().map(|group| {
-            let its = from..from + group.items.len();
+            let its = from..from + group.items.iter().map(Given::len).sum::<usize>();
             from = its.end;
             group.into_part(&list, its, &built)
         });
@@ -395,7 +436,7 @@ impl<'a, Message: 'a> List<'a, Message> {
         let Columns { second, width } = columns.into();
         let begins = |second: &Name| self.list.groups.iter().position(|id| id == second);
         // What is built is chosen down one column.
-        let two = second.as_ref().filter(|_| !self.list.windowed);
+        let two = second.as_ref().filter(|_| !self.list.has_rows);
         let at = two.and_then(begins);
         let (first, rest) = self.parts.split_at(at.unwrap_or(self.parts.len()));
         let list = ScrolledList {
@@ -410,8 +451,8 @@ impl<'a, Message: 'a> List<'a, Message> {
     /// down the first and then down the second. A list that was given no such
     /// group, or has it first, has one column, which is a mistake
     /// ([`Mistake::SecondColumnAtNoGroup`](super::Mistake::SecondColumnAtNoGroup)).
-    /// So has one that is [`windowed`](NewList::windowed), which is a mistake too
-    /// ([`Mistake::WindowedInTwoColumns`](super::Mistake::WindowedInTwoColumns)).
+    /// So has one with rows ([`Group::rows`]), which is a mistake too
+    /// ([`Mistake::RowsInTwoColumns`](super::Mistake::RowsInTwoColumns)).
     pub fn in_two_columns(
         &self,
         second: impl Into<Name>,
@@ -454,14 +495,73 @@ pub struct Group<'a, Message> {
     heading: Option<Part<'a, Message>>,
     frame: Option<(Kind, Name)>,
     highlighted: Option<Name>,
+    /// In the order they were given.
     items: Vec<Given<'a, Message>>,
 }
 
-/// An item as its group was given it.
-struct Given<'a, Message> {
-    key: Name,
-    /// What makes its part, or none while it is hidden.
-    make: Option<Box<dyn FnOnce() -> Part<'a, Message> + 'a>>,
+/// Some of a group's items, as the group was given them.
+enum Given<'a, Message> {
+    /// Each with its key, and its part or none while it is hidden.
+    Whole(Vec<(Name, Option<Part<'a, Message>>)>),
+    /// Rows, whose parts are made where they are built.
+    Rows(Box<dyn MakesRows<'a, Message> + 'a>),
+}
+
+impl<Message> Given<'_, Message> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Whole(items) => items.len(),
+            Self::Rows(rows) => rows.len(),
+        }
+    }
+
+    /// The blocks of these items, and what to keep of them for the next view, where
+    /// `before` was kept in the last.
+    fn blocks(&self, before: Option<KeptOf>) -> (Vec<Block>, KeptOf) {
+        let items = match self {
+            Self::Whole(items) => items,
+            Self::Rows(rows) => return rows.blocks(before),
+        };
+        let before = before.and_then(|before| before.downcast::<Block>().ok());
+        let keys = items.iter().map(|(key, _)| key.clone()).collect();
+        let shown = items.iter().map(|(_, part)| part.is_some());
+        let block = Block::new(keys, shown, before.as_deref());
+        (vec![block.clone()], Box::new(block))
+    }
+}
+
+/// The rows of a group with what makes a row's part, whatever their type is.
+trait MakesRows<'a, Message> {
+    fn len(&self) -> usize;
+    /// What [`Given::blocks`] says of them.
+    fn blocks(&self, before: Option<KeptOf>) -> (Vec<Block>, KeptOf);
+    /// The part of the row of this number.
+    fn part(&self, number: usize) -> Option<Part<'a, Message>>;
+}
+
+struct RowParts<'a, T, K, W, F> {
+    rows: Rows<'a, T, K, W>,
+    part: F,
+}
+
+impl<'a, Message, T, K, W, F> MakesRows<'a, Message> for RowParts<'a, T, K, W, F>
+where
+    T: Clone + 'static,
+    K: Into<Name> + 'static,
+    W: Clone + PartialEq + 'static,
+    F: Fn(&'a T) -> Part<'a, Message>,
+{
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn blocks(&self, before: Option<KeptOf>) -> (Vec<Block>, KeptOf) {
+        self.rows.compare(before)
+    }
+
+    fn part(&self, number: usize) -> Option<Part<'a, Message>> {
+        self.rows.get(number).map(&self.part)
+    }
 }
 
 impl<'a, Message: 'a> Group<'a, Message> {
@@ -507,8 +607,8 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// given, or else the key. The key is what the item keeps its state by,
     /// so it is made from the thing (a setting's id) and not from its place.
     ///
-    /// `part` is called for the items that are built: every one, unless the list
-    /// is [`windowed`](NewList::windowed).
+    /// Every item is built, so this is for a group that stays short. One that can
+    /// become long is given its [`rows`](Self::rows).
     pub fn items<T: 'a, K: Into<Name>, P: Into<Part<'a, Message>>>(
         self,
         values: impl IntoIterator<Item = T>,
@@ -528,27 +628,64 @@ impl<'a, Message: 'a> Group<'a, Message> {
         shown: impl Fn(&T) -> bool,
         part: impl Fn(T) -> P + 'a,
     ) -> Self {
-        let part = Rc::new(part);
-        let given = values.into_iter().map(|value| Given {
-            key: key(&value).into(),
-            make: shown(&value).then(|| {
-                let part = part.clone();
-                Box::new(move || part(value).into()) as Box<dyn FnOnce() -> _ + 'a>
-            }),
+        let given = values.into_iter().map(|value| {
+            let key = key(&value).into();
+            (key, shown(&value).then(|| part(value).into()))
         });
-        self.items.extend(given);
+        self.items.push(Given::Whole(given.collect()));
+        self
+    }
+
+    /// With a row for each thing in a vector that the application keeps: the `part`
+    /// that shows it. It is for a group that can become long: only the rows near what
+    /// is seen are built, and a view asks only for what changed (the module's "Long
+    /// lists"). [`Rows`] says what a row's key is and which rows are shown.
+    ///
+    /// `part` can use all that the view can, and is called again for every row that is
+    /// built, in every view. So whatever a row shows is as it is now.
+    pub fn rows<T, K, W, P>(
+        mut self,
+        rows: Rows<'a, T, K, W>,
+        part: impl Fn(&'a T) -> P + 'a,
+    ) -> Self
+    where
+        T: Clone + 'static,
+        K: Into<Name> + 'static,
+        W: Clone + PartialEq + 'static,
+        P: Into<Part<'a, Message>>,
+    {
+        let part = move |row: &'a T| part(row).into();
+        self.items
+            .push(Given::Rows(Box::new(RowParts { rows, part })));
         self
     }
 
     /// The blocks of its items, and what to keep of them for the next view, where
     /// `before` was kept in the last.
     fn blocks(&self, before: Vec<KeptOf>) -> (Vec<Block>, Vec<KeptOf>) {
-        let before = before.into_iter().next();
-        let before = before.and_then(|before| before.downcast::<Block>().ok());
-        let keys = self.items.iter().map(|given| given.key.clone()).collect();
-        let shown = self.items.iter().map(|given| given.make.is_some());
-        let block = Block::new(keys, shown, before.as_deref());
-        (vec![block.clone()], vec![Box::new(block)])
+        let before = before
+            .into_iter()
+            .map(Some)
+            .chain(std::iter::repeat_with(|| None));
+        let given = self.items.iter().zip(before);
+        let (blocks, kept): (Vec<_>, _) = given.map(|(given, before)| given.blocks(before)).unzip();
+        (blocks.concat(), kept)
+    }
+
+    /// The part of the item of this number among the group's. None where it is hidden,
+    /// or was asked for before.
+    fn take(&mut self, number: usize) -> Option<Part<'a, Message>> {
+        let mut at = number;
+        for given in &mut self.items {
+            if at < given.len() {
+                return match given {
+                    Given::Whole(items) => items.get_mut(at)?.1.take(),
+                    Given::Rows(rows) => rows.part(at),
+                };
+            }
+            at -= given.len();
+        }
+        None
     }
 
     /// The group's part in `list`, whose items `its` are this group's, or none
@@ -560,7 +697,6 @@ impl<'a, Message: 'a> Group<'a, Message> {
         its: Range<usize>,
         built: &Built,
     ) -> Option<Part<'a, Message>> {
-        let mut given = std::mem::take(&mut self.items);
         list.items.first_shown(its.clone())?;
         let gap = self.holds_the_items().gap();
         let mut parts = Vec::new();
@@ -569,18 +705,16 @@ impl<'a, Message: 'a> Group<'a, Message> {
                 parts.extend(LeftOut::of(&list.items, run, gap).map(LeftOut::into_part));
                 continue;
             }
-            for number in run {
-                let given = given.get_mut(number - its.start);
-                let Some((key, make)) =
-                    given.and_then(|given| Some((given.key.clone(), given.make.take()?)))
-                else {
+            for number in run.filter(|number| list.items.is_shown(*number)) {
+                let key = list.items.key(number).cloned();
+                let Some((key, part)) = key.zip(self.take(number - its.start)) else {
                     continue;
                 };
                 let item = ItemOf {
                     list: list.number,
                     key,
                 };
-                parts.push(in_list(make().grows(), InList::Item(item, number)));
+                parts.push(in_list(part.grows(), InList::Item(item, number)));
             }
         }
         let id = self.id.clone();
@@ -596,8 +730,13 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// what is in it by its key, among the others of the group. A group that
     /// shows no item is its heading alone.
     pub(crate) fn alone(mut self) -> Part<'a, Message> {
-        let given = std::mem::take(&mut self.items).into_iter();
-        let made = given.filter_map(|given| Some(item(given.make?().grows(), given.key)));
+        let (blocks, _) = self.blocks(Vec::new());
+        let all = Items::after(&Items::default(), vec![(self.id.clone(), blocks)]);
+        let shown = (0..all.len()).filter(|number| all.is_shown(*number));
+        let made = shown.filter_map(|number| {
+            let part = self.take(number)?.grows();
+            Some(item(part, all.key(number)?.clone()))
+        });
         let items = made.collect();
         self.arranged(items)
     }
@@ -819,8 +958,12 @@ pub(crate) struct ScrolledList<'a, Message> {
     pub(crate) groups: Rc<[Name]>,
     /// The group its second column was said to begin at.
     pub(crate) second: Option<Name>,
-    /// Whether only the items near what is seen are built.
-    pub(crate) windowed: bool,
+    /// Whether one of its groups was given rows ([`Group::rows`]).
+    pub(crate) has_rows: bool,
+    /// Whether the rows are built wherever the reader is ([`NewList::whole`]).
+    is_whole: bool,
+    /// How many items it was given that are no rows ([`Group::items`]).
+    pub(crate) given_whole: usize,
     send: Rc<dyn Fn(ListAction) -> Message + 'a>,
 }
 
@@ -833,13 +976,20 @@ impl<Message> Clone for ScrolledList<'_, Message> {
             items: self.items.clone(),
             groups: self.groups.clone(),
             second: self.second.clone(),
-            windowed: self.windowed,
+            has_rows: self.has_rows,
+            is_whole: self.is_whole,
+            given_whole: self.given_whole,
             send: self.send.clone(),
         }
     }
 }
 
 impl<Message> ScrolledList<'_, Message> {
+    /// Whether only the rows near what is seen are built, and others are left out.
+    pub(crate) fn leaves_out(&self) -> bool {
+        self.has_rows && !self.is_whole
+    }
+
     /// Which list it is.
     pub(crate) fn number(&self) -> u64 {
         self.number
