@@ -27,9 +27,9 @@
 //! are known by one name (`Child::known_at`), and each has something to keep: how far
 //! the strip is scrolled, and the text in the box. The part has the key itself, so that
 //! it is the same one in a stage with no strip; what is round it has that key and
-//! `:round` (`Rendering::kept_under`).
+//! `:round` (`Keys::kept_under`).
 //!
-//! The key is made where the part is rendered (`Rendering::kept_under`).
+//! The key is made where the part is rendered (`Keys::kept_under`).
 //! For a part in no list it is the view's key, which says which view
 //! this is among the views of its window (`root::Root`), then `/`, then
 //! the part's name path from the stage's root. So the same part in
@@ -39,6 +39,7 @@
 //! their holders' names, so that is two siblings of one name, which is
 //! a mistake in the view.
 use super::*;
+use crate::forward::InChild;
 
 /// A view whose state is kept by a name and not by its place in the tree of widgets
 /// (the module's documentation).
@@ -87,10 +88,17 @@ pub(super) struct KeepsState<'a, Message> {
 /// tag is its own.
 struct KeptByName;
 
+/// The state of the child of a `KeepsState` until it is made (`KeepsState::make`).
+///
+/// `Tree::diff` asks a named widget for its `children` each time that it gives it back
+/// what was kept, and drops the answer. Were that the whole of what is inside, each part
+/// of a view would be made anew once for every named part round it, on every view.
+struct NotMade;
+
 impl<'a, Message> KeepsState<'a, Message> {
     /// `content`, with its state kept under `key`. The key is the whole of
     /// what tells this state from every other kept in the window, and the
-    /// caller makes it (`Rendering::kept_under`): nothing here adds to it.
+    /// caller makes it (`Keys::kept_under`): nothing here adds to it.
     pub(super) fn new(content: Element<'a, Message>, key: String) -> Self {
         Self {
             content,
@@ -98,15 +106,37 @@ impl<'a, Message> KeepsState<'a, Message> {
             name: key,
         }
     }
+
+    /// The child in `tree` made, where it is not yet (`NotMade`): as the tree is
+    /// reconciled, and as a new one is laid out without that. Nothing reads a tree before
+    /// the one or the other.
+    fn make(&self, tree: &mut Tree) {
+        for child in &mut tree.children {
+            if matches!(&child.state, tree::State::Some(state) if state.is::<NotMade>()) {
+                *child = Tree::new(&self.content);
+            }
+        }
+    }
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for KeepsState<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, size, layout, draw, update, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(Message, Theme, Renderer; size, draw, update, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<KeptByName>()
     }
     fn state(&self) -> tree::State {
         tree::State::new(KeptByName)
+    }
+    /// One child that is only marked as what it will be (`NotMade`): what was kept is put
+    /// in its place where the two are the same widget (`Tree::diff`).
+    fn children(&self) -> Vec<Tree> {
+        let content = self.content.as_widget();
+        vec![Tree {
+            id: content.id(),
+            tag: content.tag(),
+            state: tree::State::new(NotMade),
+            children: Vec::new(),
+        }]
     }
     fn diff(&mut self, tree: &mut Tree) {
         // Where the store cannot be had, nothing is taken, and what is
@@ -123,7 +153,18 @@ impl<Message> Widget<Message, Theme, Renderer> for KeepsState<'_, Message> {
                 }
             }
         }
+        self.make(tree);
         tree.diff_children(std::slice::from_mut(&mut self.content));
+    }
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.make(tree);
+        let content = self.content.as_widget_mut();
+        InChild::layout_in(content, &mut tree.children, renderer, limits)
     }
     fn id(&self) -> Option<widget::Id> {
         Some(self.id.clone())

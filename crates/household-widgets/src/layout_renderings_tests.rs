@@ -1387,6 +1387,59 @@ impl Tally {
     }
 }
 
+/// What the parts of `part` are kept under in a view known by `view`, in the order of the
+/// words. The rendering carries the keys down; here each is read from the part's path and
+/// its names (`Child::known_at`, `Child::names_at`), so the two share no code.
+fn keys_by_path<'a, Message: 'a>(
+    part: &Child<'a, Message>,
+    level: Level,
+    plan: &GeometryPlan,
+    view: &str,
+) -> Vec<String> {
+    let names = |path: &[usize]| part.names_at(level, path).part;
+    let mut keys = Vec::new();
+    let mut under = vec![(Vec::new(), plan)];
+    while let Some((path, plan)) = under.pop() {
+        // Nothing is held of what has no room
+        if plan.hidden {
+            continue;
+        }
+        under.extend(plan.children.iter().map(|placed| {
+            let path = [path.as_slice(), &[placed.index]].concat();
+            (path, &placed.geometry)
+        }));
+        let Some(made) = part.part.part_at(level, &path) else {
+            continue;
+        };
+        let note = made.note();
+        keys.extend(note.list.as_ref().map(|list| list.kept_under()));
+        let Some(known) = part.known_at(level, &path) else {
+            continue;
+        };
+        let item = (0..=known.len()).rev().find_map(|steps| {
+            let over = &known[..steps];
+            match &part.part.part_at(level, over)?.note().in_list {
+                Some(InList::Item(item, _)) => Some((item, names(over))),
+                _ => None,
+            }
+        });
+        let key = match item {
+            Some((item, over)) => {
+                let below = names(known);
+                format!("{}{}", item.kept_under(), &below[over.len()..])
+            }
+            None => format!("{view}/{}", names(known)),
+        };
+        if !shows_one_part(made.structure()) {
+            keys.push(key);
+        } else if note.name.is_some() {
+            keys.push(format!("{key}:round"));
+        }
+    }
+    keys.sort();
+    keys
+}
+
 /// Render `part` from `plan`, hold the rendering to the plan, and add
 /// what was compared to `tally`. `grid` is how many points each way the
 /// pointer is put at over the plan's box, besides the middle of every
@@ -1419,6 +1472,11 @@ fn compare<'a, Message: 'a>(
         &points,
         renderer,
     );
+    if placing.faults.is_empty() {
+        let mut kept = placing.kept.clone();
+        kept.sort();
+        assert_eq!(kept, keys_by_path(part, level, plan, "view"), "{whose}");
+    }
     tally.renderings += 1;
     tally.against_the_plan(whose, plan, &placing, &read, tried, &alone);
     // How many scrollables the wheel moved, over all its turns.
@@ -2992,4 +3050,51 @@ fn a_part_of_no_height_is_left_out_by_chrome_made_of_the_toolkits_column() {
         assert!(!tells_its_leaf, "{what}");
         assert_eq!(came.faults, left_out, "{what}");
     }
+}
+
+// Two neighbours of one name are a mistake that is reported, and have one key between them;
+// what is in each has that and its own name. A part in a strip that has the name, and one in
+// a strip with none, are known as the names of their path say.
+#[test]
+fn a_key_is_the_names_on_the_way_down() {
+    let named = |child: Child<'static, ()>, name: &'static str| child.named(name.into());
+    let twin = || named(column_child(vec![named(ok(1), "in"), ok(2)], 4.0), "twin");
+    let strip = |child| Child::scroller(child, Way::Down, |_, _, _| 10.0);
+    let part = column_child(
+        vec![
+            twin(),
+            twin(),
+            named(strip(ok(3)), "strip"),
+            strip(named(ok(4), "alone")),
+            named(strip(strip(ok(5))), "two"),
+        ],
+        4.0,
+    );
+    let renderer = renderer();
+    let plan = part
+        .query_at(Level::Preferred, &renderer, Size::new(300.0, 300.0))
+        .expect("a plan");
+    let kept = keys_by_path(&part, Level::Preferred, &plan, "view");
+    let expected = [
+        "view/alone",
+        "view/strip",
+        "view/strip:round",
+        "view/twin",
+        "view/twin",
+        "view/twin/in",
+        "view/twin/in",
+        "view/two",
+        "view/two:round",
+    ];
+    assert_eq!(kept, expected);
+    let mut tally = Tally::default();
+    compare(
+        "neighbours",
+        &part,
+        Level::Preferred,
+        &plan,
+        &renderer,
+        1,
+        &mut tally,
+    );
 }

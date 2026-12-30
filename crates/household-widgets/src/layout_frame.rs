@@ -184,7 +184,7 @@ pub(super) fn held<'a, Message: 'a>(
     plan: &GeometryPlan,
     position: cosmic::iced::Point,
     at: &Path,
-    rendering: &Rendering<'_, 'a, Message>,
+    rendering: &Rendering<'_>,
     surface: Option<crate::surface::Surface>,
 ) -> Result<Held<'a, Message>, Path> {
     let Some(Placement {

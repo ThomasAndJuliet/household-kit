@@ -55,7 +55,7 @@
 //! of menus, as it keeps two sets of reading positions and of items' state.
 //! What is said below of a view's scrollers is as true of its items. An item
 //! of a list is the exception: its key begins with which list it is
-//! (`Kept::under`), and a list is shown once in a window.
+//! (`Keys::of`), and a list is shown once in a window.
 //!
 //! With no word from the application, a view is known by its place in the
 //! window's tree of widgets. This widget's state in that tree is a number
@@ -234,7 +234,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
     }
 
     /// The view's key: what a named part's state is kept under and its
-    /// menus known by, before the part's name path (`Rendering::kept_under`, `known_as`). The view is
+    /// menus known by, before the part's name path (`Keys`). The view is
     /// known by the value the application told it (`instance`), or else
     /// by the identity kept in `tree`, this widget's own tree
     /// (`Identity`), and the key says which of the two (`Which::key`).
