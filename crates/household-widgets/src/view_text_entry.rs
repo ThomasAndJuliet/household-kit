@@ -10,7 +10,7 @@ use super::{
 use crate::Undoable;
 use crate::forward::untold;
 use crate::layout::Level;
-use crate::short_text_box::{Action, PasswordBox, ShortTextBox, Span};
+use crate::short_text_box::{Action, PasswordBox, Place, ShortTextBox};
 use crate::spacing::Kind;
 use crate::text_entry::{self, Secrecy};
 use crate::text_menu::{TextMenuWords, text_menu};
@@ -20,6 +20,7 @@ use cosmic::theme;
 use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A box that a line is typed into: an address, a name, a password.
 ///
@@ -51,9 +52,9 @@ use std::rc::Rc;
 /// setting's row that it stands in. A placeholder is an example, and no name.
 ///
 /// **A secret** is kept in a [`PasswordBox`], and [`secret`](Self::secret) takes nothing
-/// else: it is dots, it has no Undo, and is never told to assistive technology or left on
-/// the clipboard. An ordinary box cannot be shown as a secret, which would keep the steps
-/// of it:
+/// else: it is dots, it has no Undo, and is never told to assistive technology. It cannot be
+/// copied while it is dots; one that is [`shown`](Self::shown) can, as anything that is
+/// read. An ordinary box cannot be shown as a secret, which would keep the steps of it:
 ///
 /// ```compile_fail,E0308
 /// use household_widgets::ShortTextBox;
@@ -74,7 +75,8 @@ use std::rc::Rc;
 /// ```
 ///
 /// **Enter** sends [`on_submit`](Self::on_submit) once for each time it is pressed, however
-/// long it is held. **Escape** lets go of the box, and is the application's too.
+/// long it is held. **Escape** lets go of the box, and is the application's too. With Ctrl,
+/// Alt or Super they are not the box's.
 ///
 /// **In size** it is a control high, and takes the width it is given; it is squeezed no
 /// further than [`measures::ENTRY`], and what does not fit is scrolled sideways. A paste of
@@ -211,14 +213,6 @@ impl<'a, Message, Held> TextEntry<'a, Message, Held> {
         self
     }
 
-    /// Whether the window is behind another: the box that has the focus is then drawn as
-    /// one that waits for its window. It hears from the window when that goes behind; this
-    /// is for a box that is built while it is.
-    pub fn behind(mut self, behind: bool) -> Self {
-        self.entry.behind = Unmeasured(behind);
-        self
-    }
-
     /// Enter sends `message`. Without this Enter is not the box's, and goes on: to a form's
     /// or a dialog's main button.
     pub fn on_submit(mut self, message: Message) -> Self {
@@ -226,13 +220,14 @@ impl<'a, Message, Held> TextEntry<'a, Message, Held> {
         self
     }
 
-    /// `message` is sent when a press gives the box the focus.
+    /// `message` is sent when the box has the focus, whatever gave it: a press, Tab, the
+    /// application. What lost it says so before.
     pub fn on_focus(mut self, message: Message) -> Self {
         self.entry.sends.0.on_focus = Some(message);
         self
     }
 
-    /// `message` is sent when Tab or Escape takes the focus from the box.
+    /// `message` is sent when the focus has gone from the box, whatever took it.
     pub fn on_unfocus(mut self, message: Message) -> Self {
         self.entry.sends.0.on_unfocus = Some(message);
         self
@@ -363,16 +358,23 @@ type Accepts = fn(char) -> bool;
 struct Typed<'a> {
     value: &'a str,
     secrecy: Secrecy,
-    put: Option<(u64, Span)>,
+    place: Place,
+    /// Which view of the application's this is from
+    view: u64,
     /// Whether there is something to undo and to redo; nothing where no steps are kept
     steps: Option<(bool, bool)>,
+}
+
+/// Each time that an application says a box it is another view of it
+fn next_view() -> u64 {
+    static VIEWS: AtomicU64 = AtomicU64::new(1);
+    VIEWS.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What the box sends
 struct Sends<'a, Message> {
     on_action: OnAction<'a, Message>,
     on_submit: Option<Message>,
-    on_escape: Option<Message>,
     on_focus: Option<Message>,
     on_unfocus: Option<Message>,
 }
@@ -392,7 +394,6 @@ pub(super) struct Entry<'a, Message> {
     /// What stands under the box
     under: Unmeasured<Option<String>>,
     accepts: Unmeasured<Option<Accepts>>,
-    behind: Unmeasured<bool>,
     id: Unmeasured<Option<Id>>,
     icon: Unmeasured<Option<Icon>>,
     button: Unmeasured<Option<IconButton<Message>>>,
@@ -407,7 +408,8 @@ impl<'a, Message> Entry<'a, Message> {
                 true => Secrecy::Sensitive,
                 false => Secrecy::Open,
             },
-            put: typed.put,
+            place: typed.place,
+            view: next_view(),
             steps: Some((typed.can_undo(), typed.can_redo())),
         };
         Self::of(held, on_action)
@@ -417,7 +419,8 @@ impl<'a, Message> Entry<'a, Message> {
         let held = Typed {
             value: typed.value(),
             secrecy: Secrecy::Secret { shown: false },
-            put: typed.put,
+            place: typed.place,
+            view: next_view(),
             steps: None,
         };
         Self::of(held, on_action)
@@ -430,7 +433,6 @@ impl<'a, Message> Entry<'a, Message> {
             sends: Unmeasured(Sends {
                 on_action,
                 on_submit: None,
-                on_escape: None,
                 on_focus: None,
                 on_unfocus: None,
             }),
@@ -439,7 +441,6 @@ impl<'a, Message> Entry<'a, Message> {
             meaning: Unmeasured(None),
             under: Unmeasured(None),
             accepts: Unmeasured(None),
-            behind: Unmeasured(false),
             id: Unmeasured(None),
             icon: Unmeasured(None),
             button: Unmeasured(None),
@@ -466,8 +467,7 @@ impl<'a, Message> Entry<'a, Message> {
         // As every cross of the kit's. The themes' `edit-clear` is a key of the keyboard
         let cross = cosmic::widget::icon::from_name("window-close-symbolic");
         let button = |clear| IconButton::new(cross, "Clear", clear);
-        entry.button = Unmeasured(clear.clone().map(button));
-        entry.sends.0.on_escape = clear;
+        entry.button = Unmeasured(clear.map(button));
         entry
     }
 
@@ -492,7 +492,7 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Entry<'a, Message> {
         let mut entry = text_entry::TextEntry::new(
             held.value,
             held.secrecy,
-            held.put,
+            (held.place, held.view),
             self.placeholder.0.clone(),
             sends.on_action.clone(),
             !self.reason.0.disables(),
@@ -509,9 +509,8 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Entry<'a, Message> {
         entry.description = (!said.is_empty()).then(|| said.join("\n"));
         entry.meaning = self.meaning.0;
         entry.accepts = self.accepts.0;
-        entry.behind = self.behind.0;
         entry.on_submit.clone_from(&sends.on_submit);
-        entry.on_escape.clone_from(&sends.on_escape);
+        entry.is_emptied = self.searches;
         entry.on_focus.clone_from(&sends.on_focus);
         entry.on_unfocus.clone_from(&sends.on_unfocus);
         let size = TextStyle::Interface.letter_sized();

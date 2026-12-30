@@ -209,7 +209,7 @@ Household rule 25a (8 Nov 2026): a prominent text box, such as the composer, has
 
 Selected text on the solid accent is the text's own colour moved as far as reading needs, a grey going to the accent's on colour (rule 6, "What is drawn on a fill"). Both are rounded at libcosmic's `radius_s` and filled with the page's colour (rule 25d's light tone). A kept selection keeps the unfocused border. The rest colour is #5c5c5c on a dark theme and libcosmic's divider on a light one. The colour maths (`rest_border`, `hovered_border`, `faded_accent`, `muted_accent`) is household-tones'.
 
-Whether a window is behind others is the app's to say, per box, as it builds that window's view: `Look::behind(bool)` for an editor, `TextEntry::behind(bool)` for a one-line box, which also hears it from its window. A theme-level value would not do: libcosmic draws every window with the theme of the window in front, which is also why an app whose windows have accents of their own (the terminal's tab colours) gives a prominent box its window's own with `Look::accent(colour)`.
+Whether a window is behind others is the app's to say for an editor, as it builds that window's view: `Look::behind(bool)`. A one-line box knows it from its window (`WindowUi`), so nothing is said of it; in a window that is not the kit's it goes by the window's own events. A theme-level value would not do: libcosmic draws every window with the theme of the window in front, which is also why an app whose windows have accents of their own (the terminal's tab colours) gives a prominent box its window's own with `Look::accent(colour)`.
 
 ### The short text box
 
@@ -220,7 +220,7 @@ It shares much of its code with the text box, and is a widget of its own because
 | `ShortTextBox::new()`, `ShortTextBox::starting_with(text)` | a field's value with its undo history, nothing to undo yet; it derefs to the `str`, and `.value()`. A value that is where the field starts (a page number shown as the pages move) is a new box |
 | `ShortTextBox::sensitive()` | a box for values that are not secrets but must not linger (a card's name and expiry): Undo and Redo as ever, but the value it replaces, every step its history lets go of (past its bounds, Redo's when a new step is taken, parts forgotten) and all it holds when dropped are zeroized, and neither `Debug` nor its field's edits write its value out; `.is_sensitive()` |
 | `PasswordBox::new()` | a password's value, with no history, as in GTK: `.perform(action)` (Undo and Redo do nothing), `.set(text, caret)`, `.take()` (the value handed over, the box empty again); it derefs to the `str` and writes nothing of it in `Debug`. Nothing of a password stays in memory it lets go of: each change zeroizes the value it replaces, in its own buffer, and dropping it zeroizes its value |
-| `short.perform(action)` | does a `short_text_box::Action`: the field's `Edit`, `Undo`, `Redo`; a step with the app's part hands it back as `Turn` |
+| `short.perform(action)` | does a `short_text_box::Action`: the field's `Edit`, `Undo`, `Redo`. An `Edit` says what changed and not the whole value, and is done to what the box holds by then: a letter typed straight after Undo is put into what Undo left. An app that does not want an edit leaves it out, and the caret goes back. A step with the app's part hands it back as `Turn` |
 | `short.replace(text, caret)`, `short.replace_with(text, caret, part)` | the app's change of the value (clearing a search): one step Ctrl+Z takes back; the field puts its caret at `caret`, a `short_text_box::Caret` (`Start`, `End`, `At { anchor, caret }` in graphemes). The same value again by `replace` is nothing: no step, and the caret left where it is |
 | `short.undo_part()`, `short.redo_part()`, `short.forget_parts()`, `short.can_undo()`, `short.can_redo()` | as the text box's (`Undoable`) |
 | `short.perform_with(action, part)` | `perform`, a step the field's edit starts carrying the app's `part` (a search field's match, which its Undo brings back) |
@@ -232,11 +232,10 @@ It shares much of its code with the text box, and is a widget of its own because
 | `.placeholder(words)`, `.helper(words)` | an example in the empty box; a line under it |
 | `.status(Status::failure(words))`, `Status::warning`, `Status::success` | how it stands with what is in it: the box has the colours, and the words are under it in the helper's place and told to assistive technology. There is no status without words |
 | `.disabled(reason)` | nothing can be typed, and the tip says why. A box that has the focus keeps it, with its caret |
-| `.on_submit(m)` | Enter, once for each time it is pressed. Without it Enter goes on, to a form's main button |
-| `.on_focus(m)`, `.on_unfocus(m)` | a press gave it the focus; Tab or Escape took it away |
+| `.on_submit(m)` | Enter, or Shift+Enter, once for each time it is pressed. With another modifier, and without `on_submit`, Enter goes on, to a form's main button |
+| `.on_focus(m)`, `.on_unfocus(m)` | it has the focus, or lost it, whatever did that: a press, Tab, Escape, the app. The box that is left says so before the one that is come to |
 | `.accepts(fn(char) -> bool)` | only those characters are typed (a host takes no space, a number no letter), whatever the keys' timing; what is pasted is the app's to filter |
 | `.icon(icon)`, `.button(icon_button)` | before and after what is typed. A press on the button leaves the caret where it is |
-| `.behind(window_behind)` | its window is behind others: its focused border is the rest colour. The box hears from the window when it goes behind; this is for one that is built while it is |
 | `.menu(&words)`, `.id(id)` | the menu's words, where they are not English; the name that an operation of the toolkit finds it by |
 | `SearchBox::new(&short, "Search tides", Message::Search)` | the box with a magnifier, and a button that clears it. Escape clears it too, and lets it go when it is empty |
 

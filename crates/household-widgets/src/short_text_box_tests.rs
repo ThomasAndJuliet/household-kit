@@ -21,11 +21,12 @@ use cosmic::iced::{Color, Event, Length, Point, Size, mouse};
 use cosmic::widget::text_editor::{Cursor, Position};
 use cosmic::{Element, Theme, widget};
 use household_tones::{Srgb, tint};
+use std::ops::Range;
 
 use crate::Look;
 use crate::Undoable;
 use crate::short_text_box::Caret;
-use crate::short_text_box::{Action, By, Edit, PasswordBox, ShortTextBox, Span};
+use crate::short_text_box::{Action, By, Edit, PasswordBox, Place, ShortTextBox, Since, Span};
 use crate::text_box::{self, Turn};
 use crate::view::{Secret, TextEntry};
 use crate::{TextBox, TextMenuHistory};
@@ -38,7 +39,7 @@ fn span(anchor: usize, caret: usize) -> Span {
 /// field reports each key
 fn typed<P: Clone>(short: &mut ShortTextBox<P>, text: &str) {
     for c in text.chars() {
-        let at = short.span.caret;
+        let at = short.place.span.caret;
         let mut value: Vec<char> = short.value().chars().collect();
         value.insert(at, c);
         edited(
@@ -53,15 +54,34 @@ fn typed<P: Clone>(short: &mut ShortTextBox<P>, text: &str) {
     }
 }
 
+/// The edit made `by` a key where a box stands at `place`: `with` for the characters
+/// `replaced`
+fn edit(place: Place, replaced: Range<usize>, with: &str, before: Span, by: By) -> Edit {
+    Edit {
+        replaced,
+        with: with.to_string().into(),
+        by,
+        since: Since {
+            made: place.made,
+            before: vec![before],
+        },
+        hidden: false,
+    }
+}
+
 /// An edit made `by` a key, from `before` to `after`, leaving `value`
 fn edited<P: Clone>(short: &mut ShortTextBox<P>, value: &str, before: Span, after: Span, by: By) {
-    short.perform(Action::Edit(Edit {
-        value: value.into(),
-        before,
-        after,
-        by,
-        hidden: false,
-    }));
+    let (was, is): (Vec<char>, Vec<char>) =
+        (short.value().chars().collect(), value.chars().collect());
+    // What is after the caret stayed, and so did what is alike before it
+    let end = was.len() - (is.len() - after.caret);
+    let alike = was[..end].iter().zip(&is[..after.caret]);
+    let start = alike.take_while(|(was, is)| was == is).count();
+    let with: String = is[start..after.caret].iter().collect();
+    let edit = edit(short.place, start..end, &with, before, by);
+    short.perform(Action::Edit(edit));
+    assert_eq!(short.value(), value);
+    assert_eq!(short.place.span, after);
 }
 
 /// Undo pressed until nothing is left: the value after each
@@ -169,14 +189,13 @@ fn undo_asks_the_field_to_put_back_the_caret_and_selection() {
     );
     short.perform(Action::Undo);
     assert_eq!(short.value(), "hello world");
-    let put = |short: &ShortTextBox| short.put.map(|(_, span)| span);
     assert_eq!(
-        put(&short),
-        Some(span(0, 11)),
+        short.place.span,
+        span(0, 11),
         "the selection typed over is selected again"
     );
     short.perform(Action::Redo);
-    assert_eq!(put(&short), Some(span(1, 1)));
+    assert_eq!(short.place.span, span(1, 1));
 }
 
 #[test]
@@ -204,16 +223,19 @@ fn a_step_with_the_apps_part_hands_it_back() {
 #[test]
 fn a_password_keeps_no_history() {
     let mut password = PasswordBox::new();
-    let edit = |value: &str| {
+    let whole = |value: &str| {
         Action::Edit(Edit {
-            value: value.into(),
-            before: span(0, 0),
-            after: span(value.len(), value.len()),
-            by: By::Typed { space: false },
             hidden: true,
+            ..edit(
+                PasswordBox::new().place,
+                Edit::ALL,
+                value,
+                span(0, 0),
+                By::Other,
+            )
         })
     };
-    password.perform(edit("hunter2"));
+    password.perform(whole("hunter2"));
     password.perform(Action::Undo);
     assert_eq!(password.value(), "hunter2", "Undo does nothing");
     password.set("swordfish", Caret::End);
@@ -230,20 +252,23 @@ fn a_password_keeps_no_history() {
 /// grew, was zeroed too, but cannot be read once given back)
 #[test]
 fn a_passwords_change_leaves_nothing_of_the_old_one_in_its_buffer() {
-    let password_edit = |value: &str| {
+    let whole = |value: &str| {
         Action::Edit(Edit {
-            value: value.into(),
-            before: span(0, 0),
-            after: span(value.len(), value.len()),
-            by: By::Typed { space: false },
             hidden: true,
+            ..edit(
+                PasswordBox::new().place,
+                Edit::ALL,
+                value,
+                span(0, 0),
+                By::Other,
+            )
         })
     };
     let mut password = PasswordBox::new();
-    password.perform(password_edit("correct horse battery staple"));
+    password.perform(whole("correct horse battery staple"));
     // (shorter: written in the same buffer, which every change zeroes
     // first, so all of it can be read now)
-    password.perform(password_edit("tr0ub4dor"));
+    password.perform(whole("tr0ub4dor"));
     let buffer = password.buffer();
     assert_eq!(&buffer[..9], b"tr0ub4dor");
     assert!(
@@ -712,16 +737,11 @@ fn the_field_says_what_was_typed_and_where_and_enter_submits() {
     let (messages, _) = window.send(field(&short), &click(IN_FIELD));
     apply(&mut short, messages);
     let (messages, _) = window.send(field(&short), &[press("a", Code::KeyA, Modifiers::empty())]);
+    let on = short.place;
     let edits = apply(&mut short, messages);
     assert_eq!(
         edits,
-        [Edit {
-            value: "a".into(),
-            before: span(0, 0),
-            after: span(1, 1),
-            by: By::Typed { space: false },
-            hidden: false,
-        }]
+        [edit(on, 0..0, "a", span(0, 0), By::Typed { space: false })]
     );
     let (messages, _) = window.send(
         field(&short),
@@ -758,7 +778,7 @@ fn undo_puts_the_selection_back_in_the_field() {
     let (messages, _) = window.send(field(&short), &[press("y", Code::KeyY, Modifiers::empty())]);
     let edits = apply(&mut short, messages);
     assert_eq!(edits.len(), 1, "{edits:?}");
-    assert_eq!(edits[0].before, span(0, 11));
+    assert_eq!(edits[0].since.before[0], span(0, 11));
     assert_eq!(short.value(), "y");
 }
 
@@ -778,7 +798,7 @@ fn shift_click_extends_the_selection_from_where_it_was() {
     let edits = apply(&mut short, messages);
     assert_eq!(edits.len(), 1, "{edits:?}");
     assert_eq!(
-        edits[0].before,
+        edits[0].since.before[0],
         span(11, 0),
         "selected from the caret to the click"
     );
@@ -800,7 +820,7 @@ fn shift_click_twice_extends_the_selection_too() {
     let (messages, _) = window.send(field(&short), &[press("x", Code::KeyX, Modifiers::empty())]);
     let edits = apply(&mut short, messages);
     assert_eq!(edits.len(), 1, "{edits:?}");
-    assert_eq!(edits[0].before, span(11, 0));
+    assert_eq!(edits[0].since.before[0], span(11, 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -919,10 +939,11 @@ fn the_apps_same_value_again_moves_nothing() {
         span(5, 5),
         By::Typed { space: false },
     );
-    let before = short.put;
+    let before = short.place;
     // A reload putting the same term back: no step, and the caret left
     short.replace("terms", Caret::End);
-    assert_eq!(short.put, before, "no caret request");
+    let after = short.place;
+    assert_eq!((after.made, after.span), (before.made, before.span));
     assert_eq!(undone(&mut short), ["term"]);
 }
 
@@ -936,7 +957,7 @@ fn the_app_puts_the_caret_and_selection_by_graphemes() {
             caret: 10,
         },
     );
-    assert_eq!(short.put.map(|(_, at)| at), Some(span(6, 10)));
+    assert_eq!(short.place.span, span(6, 10));
     short.replace(
         "abc",
         Caret::At {
@@ -944,23 +965,25 @@ fn the_app_puts_the_caret_and_selection_by_graphemes() {
             caret: 99,
         },
     );
-    assert_eq!(
-        short.put.map(|(_, at)| at),
-        Some(span(1, 3)),
-        "kept inside the value"
-    );
+    assert_eq!(short.place.span, span(1, 3), "kept inside the value");
 }
 
 #[test]
 fn a_passwords_edit_is_not_written_out() {
     let edit = Edit {
-        value: "hunter2".into(),
-        before: span(0, 0),
-        after: span(7, 7),
-        by: By::Other,
         hidden: true,
+        ..edit(
+            PasswordBox::new().place,
+            3..14,
+            "hunter2",
+            span(3, 14),
+            By::Other,
+        )
     };
-    assert!(!format!("{edit:?}").contains("hunter2"));
+    let written = format!("{edit:?}");
+    assert!(!written.contains("hunter2"), "{written}");
+    // Nor how long it is, which where the caret was would tell
+    assert!(!written.contains(|c: char| c.is_ascii_digit()), "{written}");
 }
 
 #[test]
@@ -984,7 +1007,7 @@ fn what_an_input_method_commits_is_typing_and_a_paste_is_a_step_of_its_own() {
     let (messages, _) = window.send(field(&short), &[press("v", Code::KeyV, Modifiers::CTRL)]);
     assert!(
         matches!(&messages[..], [Message::Box(Action::Edit(edit))]
-            if edit.value == "pasted" && edit.by == By::Other),
+            if edit.with.as_str() == "pasted" && edit.by == By::Other),
         "{messages:?}"
     );
 }
@@ -1170,12 +1193,15 @@ fn looked(kind: Kind, is: Is, theme: &Theme) -> Shot {
         match kind {
             Kind::Prominent => editor_view(&selected, Look::prominent().behind(behind)),
             Kind::NormalEditor => editor_view(&selected, Look::normal().behind(behind)),
-            Kind::NormalField => field(&short).behind(behind).into(),
+            Kind::NormalField => field(&short).into(),
         }
     };
     let mut events = Vec::new();
     if matches!(is, Is::Focused | Is::Behind | Is::Kept) {
         events.extend(click(IN_FIELD));
+    }
+    if behind {
+        events.push(window_event(cosmic::iced::window::Event::Unfocused));
     }
     if is == Is::Kept {
         events.push(press("a", Code::KeyA, Modifiers::CTRL));
@@ -1291,25 +1317,14 @@ fn a_prominent_box_behind_fades_its_own_windows_accent() {
 #[test]
 fn a_fields_own_steps_carry_the_apps_part() {
     let mut short: ShortTextBox<usize> = ShortTextBox::starting_with("rule");
+    let typing = By::Typed { space: false };
     // Select all and type over it, the reader at match 2: one step
     short.perform_with(
-        Action::Edit(Edit {
-            value: "x".into(),
-            before: span(0, 4),
-            after: span(1, 1),
-            by: By::Typed { space: false },
-            hidden: false,
-        }),
+        Action::Edit(edit(short.place, 0..4, "x", span(0, 4), typing)),
         2,
     );
     short.perform_with(
-        Action::Edit(Edit {
-            value: "xy".into(),
-            before: span(1, 1),
-            after: span(2, 2),
-            by: By::Typed { space: false },
-            hidden: false,
-        }),
+        Action::Edit(edit(short.place, 1..1, "y", span(1, 1), typing)),
         0,
     );
     assert_eq!(short.undo_part(), Some(&2), "the part the step began with");
@@ -1780,7 +1795,7 @@ fn a_selection_that_was_dragged_as_the_window_went_behind_stays_as_it_was() {
     assert!(messages.is_empty());
     let (messages, _) = window.send(field(&short), &[press("x", Code::KeyX, Modifiers::empty())]);
     let edits = apply(&mut short, messages);
-    let chosen = edits[0].before;
+    let chosen = edits[0].since.before[0];
     assert!(
         chosen.anchor != chosen.caret && chosen.caret < 15,
         "{chosen:?}"
@@ -1800,3 +1815,6 @@ fn enter_that_is_held_submits_once() {
     let (messages, _) = window.send(field(&short), &[enter, held.clone(), held]);
     assert_eq!(messages, [Message::Submit]);
 }
+
+#[path = "text_entry_orders_tests.rs"]
+mod orders;

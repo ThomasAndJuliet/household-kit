@@ -1319,12 +1319,12 @@ fn a_filter_goes_to_the_first_result_and_lets_go_of_the_highlight() {
 
 /// The search box is told that it holds `value` now.
 fn edited(value: &str) -> crate::short_text_box::Action {
-    use crate::short_text_box::{By, Edit, Span};
+    use crate::short_text_box::{By, Edit, Since};
     crate::short_text_box::Action::Edit(Edit {
-        value: value.to_owned(),
-        before: Span::default(),
-        after: Span::default(),
+        replaced: Edit::ALL,
+        with: value.to_owned().into(),
         by: By::Other,
+        since: Since::default(),
         hidden: false,
     })
 }

@@ -19,11 +19,16 @@
 //!
 //! **Different**, as one-line boxes are:
 //!
-//! - The value derefs to its `str`. The caret is the widget's, so the widget
-//!   reports where it was and is with each edit ([`Edit`]), and puts back the
-//!   caret and selection an Undo restores: the box asks for it and the
-//!   widget does it when it is next built, so the app needs no task. Where
-//!   the app puts the caret is a [`Caret`] of this module, in graphemes.
+//! - The value derefs to its `str`. The caret is the widget's, which says
+//!   with each edit where it was ([`Edit`]). Where a change of the box's own
+//!   puts it (an Undo restores the caret and the selection), the widget has
+//!   it when it is next built, so the app needs no task. Where the app puts
+//!   the caret is a [`Caret`] of this module, in graphemes.
+//! - **An edit says what changed, and not what the value is then.** A person
+//!   is faster than an application: when Undo and a letter come together, the
+//!   letter is typed before the widget can know what Undo left. The box does
+//!   the edit to what it holds by then. Its changes are counted, and an edit
+//!   says which it was made on ([`Place`], [`Since`]).
 //! - A password is a [`PasswordBox`], which keeps no history, as in GTK
 //!   (nothing typed into it is kept for Undo, Ctrl+Z does nothing), and
 //!   nothing of it is written out by `Debug`.
@@ -39,13 +44,13 @@
 //! where the box starts (a page number shown as the pages move) is a new
 //! box, [`ShortTextBox::starting_with`], with nothing to undo.
 
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
+use crate::characters::{Characters, count_of};
 use crate::history::{History, Run, Turn, Undoable};
-use crate::text_entry::count_of;
 
 /// Where the app puts a field's caret when it sets the value, in graphemes
 /// of the value (what a reader takes for one character, as the toolkit's
@@ -99,37 +104,176 @@ pub(crate) enum By {
     Other,
 }
 
-/// An edit the field made, as it reports it: the new value, where the
-/// caret was before and is after, and the key that made it
+/// An edit the widget made, as it reports it: the characters that went, what
+/// is there now, what it was made on, and the key that made it. What
+/// it brings is wiped when it is let go of, also where nobody did it
 #[derive(Clone, PartialEq)]
 pub struct Edit {
-    pub(crate) value: String,
-    pub(crate) before: Span,
-    pub(crate) after: Span,
+    /// In characters of the value that it was made on
+    pub(crate) replaced: Range<usize>,
+    pub(crate) with: Zeroizing<String>,
     pub(crate) by: By,
-    /// A password's or a sensitive box's: its value is not written out
+    /// What it was made on: it is the last of these
+    pub(crate) since: Since,
+    /// A password's or a sensitive box's: nothing of it is written out
     pub(crate) hidden: bool,
+}
+
+impl Edit {
+    /// What an edit replaces that leaves nothing of what was there
+    pub(crate) const ALL: Range<usize> = 0..usize::MAX;
 }
 
 impl std::fmt::Debug for Edit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let value: &dyn std::fmt::Debug = match self.hidden {
-            true => &"(hidden)",
-            false => &self.value,
-        };
-        f.debug_struct("Edit")
-            .field("value", value)
-            .field("before", &self.before)
-            .field("after", &self.after)
+        let mut edit = f.debug_struct("Edit");
+        // Where the caret is in a password is mostly how long it is
+        if self.hidden {
+            return edit.field("with", &"(hidden)").finish_non_exhaustive();
+        }
+        edit.field("replaced", &self.replaced)
+            .field("with", &self.with.as_str())
+            .field("since", &self.since)
             .field("by", &self.by)
-            .finish()
+            .finish_non_exhaustive()
     }
+}
+
+/// The edits that a widget made since it was last given a value, which the application has
+/// not answered: where the caret was before each. Both sides read them. The box finds in
+/// them where an edit belongs that comes after one that was refused, and the widget where
+/// the caret goes back to
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Since {
+    /// The change of the box that the widget was given ([`Place::made`])
+    pub(crate) made: u64,
+    pub(crate) before: Vec<Span>,
+}
+
+impl Since {
+    /// The number of the box's change once it has done them all
+    pub(crate) fn done(&self) -> u64 {
+        self.made + self.before.len() as u64
+    }
+
+    /// Where the caret was before the first that is not done in a box at `place`. Nothing
+    /// where all are, and where the box changed in another way
+    pub(crate) fn refused_at(&self, place: Place) -> Option<Span> {
+        let done = usize::try_from(place.made.checked_sub(self.made)?).ok()?;
+        self.before.get(done).copied()
+    }
+}
+
+/// Where a box stands: at which of its changes, and with the caret where. The
+/// widget is given it with the value, and says it of each edit
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    /// The number of its last change. An edit made on the change before it
+    /// counts one up. A change that the widget did not make has a number that
+    /// follows from no other, and so has a new box
+    pub(crate) made: u64,
+    /// Where the caret was after that change
+    pub(crate) span: Span,
+    /// Nothing was done to the box yet: where the caret is in it is not its
+    /// to say
+    pub(crate) is_new: bool,
+}
+
+/// A number that follows from no other: this many edits can be counted
+/// between two of them
+fn unlike_any() -> u64 {
+    const EDITS: u64 = 1 << 32;
+    static LAST: AtomicU64 = AtomicU64::new(EDITS);
+    LAST.fetch_add(EDITS, Ordering::Relaxed)
+}
+
+/// What an edit makes of a value
+struct Edited {
+    value: Zeroizing<String>,
+    before: Span,
+    /// Where the box stands with it
+    place: Place,
+}
+
+impl Place {
+    /// Of a new box, with the caret at `span`
+    fn new(span: Span) -> Self {
+        Self {
+            made: unlike_any(),
+            span,
+            is_new: true,
+        }
+    }
+
+    /// After a change of the box's own, which puts the caret at `span`
+    fn changed(span: Span) -> Self {
+        Self {
+            is_new: false,
+            ..Self::new(span)
+        }
+    }
+
+    /// `edit` done to `text`, which the box holds here.
+    ///
+    /// Mostly the edit was made on this. If it was not (the box undid a step
+    /// since, or was emptied, or did not do the edit before), its numbers are
+    /// of another text, and a letter put where they say would be in a wrong
+    /// place. Then the edit is done where the caret was before the edit that
+    /// was refused, or else where the box has it, which is where the person
+    /// sees it with the next view
+    fn edited(self, edit: &Edit, text: &str) -> Edited {
+        let characters = Characters::of(text);
+        let count = characters.count();
+        let was = edit.since.before.last().copied().unwrap_or(self.span);
+        let follows = edit.since.done() == self.made + 1;
+        let here = edit.since.refused_at(self).unwrap_or(self.span);
+        let (replaced, before) = if follows || self.is_new || edit.replaced == Edit::ALL {
+            (edit.replaced.clone(), was)
+        } else if here.selects() {
+            (here.range(), here)
+        } else {
+            // As many characters before the caret, or after it, as the edit took
+            let (was, at) = (was.range(), here.caret);
+            let before = was.start.saturating_sub(edit.replaced.start);
+            let after = edit.replaced.end.saturating_sub(was.end);
+            (at.saturating_sub(before)..at + after, here)
+        };
+        let end = characters.byte_at(replaced.end);
+        let start = characters.byte_at(replaced.start).min(end);
+        let head = text.get(..start).unwrap_or_default();
+        let tail = text.get(end..).unwrap_or_default();
+        let value = joined([head, &edit.with, tail]);
+        let after = Span::at(Characters::of(&value).up_to(start + edit.with.len()));
+        Edited {
+            value,
+            before: Span {
+                anchor: before.anchor.min(count),
+                caret: before.caret.min(count),
+            },
+            place: Self {
+                made: if follows { self.made + 1 } else { unlike_any() },
+                span: after,
+                is_new: false,
+            },
+        }
+    }
+}
+
+/// `parts` as one text, in one piece from the start: a text that grows leaves
+/// copies behind
+pub(crate) fn joined(parts: [&str; 3]) -> Zeroizing<String> {
+    let length = parts.iter().map(|part| part.len()).sum();
+    let mut all = Zeroizing::new(String::with_capacity(length));
+    for part in parts {
+        all.push_str(part);
+    }
+    all
 }
 
 /// What a [`ShortTextBox`] is asked to do, by the widget or its menu
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// The field changed its value
+    /// The widget changed the value
     Edit(Edit),
     /// Back one step (Ctrl+Z)
     Undo,
@@ -151,10 +295,6 @@ impl Line {
     }
 }
 
-/// Each request to put the caret somewhere is newer than the last, so that
-/// a field puts it there once
-static REQUESTS: AtomicU64 = AtomicU64::new(1);
-
 /// A short text box's value and undo history, which the app keeps; see the
 /// module's description. It derefs to the value. Changes go through
 /// [`perform`](Self::perform), [`Undoable::replace`] and
@@ -171,11 +311,8 @@ static REQUESTS: AtomicU64 = AtomicU64::new(1);
 /// of it, nor do its field's edits
 pub struct ShortTextBox<P = ()> {
     value: String,
-    /// Where the caret was after the last change the box knows of
-    pub(crate) span: Span,
+    pub(crate) place: Place,
     history: History<Line, P>,
-    /// Where the field is to put its caret, and the request's number
-    pub(crate) put: Option<(u64, Span)>,
 }
 
 impl<P> Default for ShortTextBox<P> {
@@ -226,9 +363,8 @@ impl<P> ShortTextBox<P> {
     fn with_history(value: String, span: Span, history: History<Line, P>) -> Self {
         Self {
             value,
-            span,
+            place: Place::new(span),
             history,
-            put: None,
         }
     }
 }
@@ -270,13 +406,14 @@ impl<P: Clone> ShortTextBox<P> {
     }
 
     /// The edit that empties the box, a step of its own that Undo takes back:
-    /// what a search box's clear button does
+    /// what a search box's clear button does. It is the box's own change, which
+    /// the widget is not told of before the next view
     pub(crate) fn emptied(&self) -> Action {
         Action::Edit(Edit {
-            value: String::new(),
-            before: self.span,
-            after: Span::default(),
+            replaced: Edit::ALL,
+            with: Zeroizing::default(),
             by: By::Other,
+            since: Since::default(),
             hidden: self.is_sensitive(),
         })
     }
@@ -306,28 +443,25 @@ impl<P: Clone> ShortTextBox<P> {
         }
     }
 
-    /// The field's edit: part of the run going on, or a step of its own
+    /// The widget's edit: part of the run going on, or a step of its own
     fn edit(&mut self, edit: Edit, part: Option<P>) {
-        let Edit {
-            value,
+        let Edited {
+            mut value,
             before,
-            after,
-            by,
-            ..
-        } = edit;
-        if value == self.value {
+            place,
+        } = self.place.edited(&edit, &self.value);
+        let last = std::mem::replace(&mut self.place, place);
+        if *value == self.value {
             // A key that changed nothing (Backspace at the start) is no run
-            self.span = after;
             self.history.end_run();
-            self.let_go(value);
             return;
         }
         // The caret moved since the last edit: the run going on has ended
-        if before != self.span {
+        if before != last.span {
             self.history.end_run();
         }
         let selected = before.selects();
-        let run = match by {
+        let run = match edit.by {
             By::Typed { space } => Some(Run::Typing { space }),
             // Deleting a selection is a step of its own
             By::Deleted if !selected => Some(Run::Deleting),
@@ -339,8 +473,7 @@ impl<P: Clone> ShortTextBox<P> {
             self.history
                 .record(Line { text, span: before }, bytes, part);
         }
-        self.take_value(value);
-        self.span = after;
+        self.take_value(std::mem::take(&mut *value));
     }
 
     /// `value` in place of the value: what it replaces let go of
@@ -354,12 +487,6 @@ impl<P: Clone> ShortTextBox<P> {
         if self.history.is_sensitive() {
             text.zeroize();
         }
-    }
-
-    /// The caret is to go to `span`: the field puts it there when next built
-    fn put(&mut self, span: Span) {
-        self.span = span;
-        self.put = Some(request(span));
     }
 }
 
@@ -382,19 +509,19 @@ impl<P: Clone> Undoable for ShortTextBox<P> {
     fn state(&self) -> (Line, usize) {
         let line = Line {
             text: self.value.clone(),
-            span: self.span,
+            span: self.place.span,
         };
         (line, self.value.len())
     }
 
     fn restore(&mut self, mut line: Line) {
         self.take_value(std::mem::take(&mut line.text));
-        self.put(line.span);
+        self.place = Place::changed(line.span);
     }
 
     fn set(&mut self, text: &str, caret: Caret) {
         self.take_value(text.to_string());
-        self.put(span_for(text, caret));
+        self.place = Place::changed(span_for(text, caret));
         self.history.end_run();
     }
 
@@ -418,11 +545,6 @@ fn span_for(text: &str, caret: Caret) -> Span {
     }
 }
 
-/// A request to put a field's caret at `span`, newer than any before
-fn request(span: Span) -> (u64, Span) {
-    (REQUESTS.fetch_add(1, Ordering::Relaxed), span)
-}
-
 /// A password's value, which the app keeps, with no history: nothing typed
 /// into it is kept for Undo, as in GTK, and nothing of it is written out by
 /// `Debug`. Only [`TextEntry::secret`](crate::view::TextEntry::secret) shows it,
@@ -434,10 +556,18 @@ fn request(span: Span) -> (u64, Span) {
 /// the change brought once it is taken in; dropping the box zeroizes its
 /// value; [`take`](Self::take) hands the value over and leaves the box
 /// empty
-#[derive(Default)]
 pub struct PasswordBox {
     value: String,
-    pub(crate) put: Option<(u64, Span)>,
+    pub(crate) place: Place,
+}
+
+impl Default for PasswordBox {
+    fn default() -> Self {
+        Self {
+            value: String::new(),
+            place: Place::new(Span::default()),
+        }
+    }
 }
 
 impl PasswordBox {
@@ -451,11 +581,15 @@ impl PasswordBox {
         &self.value
     }
 
-    /// Does `action`: the field's edit sets the value; Undo and Redo do
-    /// nothing, there being no history
+    /// Does `action`: the widget's edit; Undo and Redo do nothing, there
+    /// being no history
     pub fn perform(&mut self, action: Action) {
         match action {
-            Action::Edit(edit) => replace_zeroized(&mut self.value, edit.value),
+            Action::Edit(edit) => {
+                let edited = self.place.edited(&edit, &self.value);
+                replace_zeroized(&mut self.value, &edited.value);
+                self.place = edited.place;
+            }
             Action::Undo | Action::Redo => {}
         }
     }
@@ -465,13 +599,13 @@ impl PasswordBox {
     pub fn set(&mut self, text: &str, caret: Caret) {
         self.value.zeroize();
         self.value.push_str(text);
-        self.put = Some(request(span_for(text, caret)));
+        self.place = Place::changed(span_for(text, caret));
     }
 
     /// The value, handed over (to what checks it): the box is empty again,
     /// keeping nothing of it, and the field's caret goes to its start
     pub fn take(&mut self) -> String {
-        self.put = Some(request(Span::at(0)));
+        self.place = Place::changed(Span::at(0));
         std::mem::take(&mut self.value)
     }
 
@@ -495,11 +629,10 @@ impl Drop for PasswordBox {
 
 /// `slot` holds `new` in place of what it held: what it held is zeroized
 /// first, the whole of its buffer, so that growing it leaves zeros behind;
-/// then `new` is copied in and its own buffer zeroized
-fn replace_zeroized(slot: &mut String, mut new: String) {
+/// then `new` is copied in, which is wiped where it is let go of
+fn replace_zeroized(slot: &mut String, new: &Zeroizing<String>) {
     slot.zeroize();
-    slot.push_str(&new);
-    new.zeroize();
+    slot.push_str(new);
 }
 
 impl Deref for PasswordBox {

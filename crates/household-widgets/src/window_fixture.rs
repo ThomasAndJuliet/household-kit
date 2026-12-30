@@ -133,11 +133,13 @@ impl Clipboard for Clip {
 type Over<M> = Box<dyn Fn() -> Option<Layer<'static, M>>>;
 
 impl Mounted {
-    /// A window `room` large, with the pointer outside it.
+    /// A window `room` large, in front of the others, with the pointer outside it.
     pub(crate) fn new(room: Size) -> Self {
+        let window = WindowUi::new(icon);
+        window.set_focused_for_tests(true);
         Self {
             clock: FrozenClock::new(),
-            window: WindowUi::new(icon),
+            window,
             renderer: crate::test_renderer::renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,

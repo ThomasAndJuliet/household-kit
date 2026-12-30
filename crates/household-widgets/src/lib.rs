@@ -86,6 +86,7 @@ struct Readme;
 mod forward;
 pub mod busy;
 pub mod button;
+mod characters;
 #[cfg(feature = "content")]
 pub mod content;
 pub mod dropdown;

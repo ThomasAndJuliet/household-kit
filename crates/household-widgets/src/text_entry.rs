@@ -6,8 +6,8 @@
 //! **Who does what.** Iced's field places the caret, selects with the pointer and
 //! the arrows, scrolls a long line sideways, blinks, and talks to the input method.
 //! *The box makes every edit itself*: a letter, a word deleted, a paste, what an
-//! input method gives. It says what it did with where the caret was and is
-//! ([`Edit`]), which the steps of Undo are made of
+//! input method gives. It says what it changed, and where the caret
+//! was ([`Edit`]), and the application's box does that to what it holds
 //! ([`ShortTextBox`](crate::ShortTextBox)). The field is then given what there is to
 //! show, and never says anything itself.
 //!
@@ -16,16 +16,22 @@
 //! answers is wiped as it goes. A secret that is shown is drawn, and what draws a
 //! text keeps it.
 //!
-//! **What there is between an edit and the application's answer** is in the box
-//! ([`TextEntry::edited`]): letters that come faster than views are built all count.
-//! The next view has what the application made of them.
+//! **What there is between an edit and the application's answer** is what the box
+//! believes ([`Belief`]): letters that come faster than views are built all count. It is
+//! in the tree, as the window can be laid out in between, which makes the widget anew.
+//! The next view of the application's has what became of them, and the caret goes where
+//! that says: back, where an edit was not done.
+//!
+//! **The focus** can come and go by a press, a key or the application. It is noted in one
+//! place, as an event comes and as it has been heard ([`TextEntry::note_focus`]), which
+//! tells the application and lets go of what only a box with the focus has.
 //!
 //! **Keys**, while the box has the focus:
 //!
 //! - Undo and Redo by [`history_key`]; a secret has none and takes them all the same.
-//! - Enter submits, once for each time it goes down. A key that was down as the focus
-//!   came is held back by the window (`window_layers`, "Keys").
-//! - Escape does what the box was given for it. If that is nothing it lets the focus
+//! - Enter submits, with Shift too, once for each time it goes down. A key that was down
+//!   as the focus came is held back by the window (`window_layers`, "Keys").
+//! - Escape empties a search. Elsewhere, and where nothing is typed, it lets the focus
 //!   go, and is the application's too.
 //! - Tab, Up, Down, and what is held with Alt, Super or Ctrl and is no key of a text,
 //!   are not the box's.
@@ -49,7 +55,7 @@ use cosmic::iced::advanced::{
     Clipboard, InputMethod, Layout, Renderer as _, Shell, Widget, clipboard, input_method, layout,
     mouse, overlay, renderer,
 };
-use cosmic::iced::keyboard::{self, Key, key::Named};
+use cosmic::iced::keyboard;
 use cosmic::iced::widget::text_input::{self, TextInput, Value, cursor};
 use cosmic::iced::{
     Alignment, Background, Border, Color, Event, Length, Point, Rectangle, Size, Vector, touch,
@@ -60,18 +66,22 @@ use cosmic::{Element, Renderer, Theme};
 use household_tones::Meaning;
 use zeroize::Zeroizing;
 
+use crate::characters::{Characters, count_of};
 use crate::focus;
 use crate::frames::{self, Kind};
 use crate::kept;
 use crate::look::{self, Look};
 use crate::press::IsControl;
-use crate::short_text_box::{Action, By, Edit, Span};
+use crate::short_text_box::{Action, By, Edit, Place, Since, Span, joined};
 use crate::spacing::{SPACE_XS, control_height, control_line_inset};
-use crate::text_box::{self, history_key};
 use crate::text_menu::TextMenuHistory;
 use crate::text_style::TextStyle;
 use crate::view::Measure;
 use crate::window as kit_window;
+
+#[path = "text_entry_keys.rs"]
+mod keys;
+use keys::Asked;
 
 type Paragraph = <Renderer as text::Renderer>::Paragraph;
 type FieldState = text_input::State<Paragraph>;
@@ -131,13 +141,16 @@ pub(crate) struct TextEntry<'a, M> {
     /// What the application holds
     value: &'a str,
     /// What the box made of it since the view was built
-    edited: Option<Zeroizing<String>>,
+    edited: Option<Rc<Zeroizing<String>>>,
     /// As many dots as the value has characters, which is what the toolkit counts a
     /// caret's place in
     dots: Value,
     secrecy: Secrecy,
-    /// Where the application's box asks for the caret, and the request's number
-    put: Option<(u64, Span)>,
+    /// Where the application's box stands
+    place: Place,
+    /// Which view of the application's this is from: it can be made several times, once for
+    /// each time that the window is laid out
+    view: u64,
     placeholder: Cow<'a, str>,
     on_action: Rc<dyn Fn(Action) -> M + 'a>,
     is_enabled: bool,
@@ -149,10 +162,9 @@ pub(crate) struct TextEntry<'a, M> {
     pub(crate) description: Option<String>,
     pub(crate) meaning: Option<Meaning>,
     pub(crate) accepts: Option<fn(char) -> bool>,
-    /// Whether the window is behind another
-    pub(crate) behind: bool,
     pub(crate) on_submit: Option<M>,
-    pub(crate) on_escape: Option<M>,
+    /// Escape empties it, while something is typed
+    pub(crate) is_emptied: bool,
     pub(crate) on_focus: Option<M>,
     pub(crate) on_unfocus: Option<M>,
     has_icon: bool,
@@ -173,49 +185,65 @@ struct State {
     room: Size,
     /// How far the words are moved to the left
     scrolled: f32,
-    /// The last request for the caret that was carried out
-    done: u64,
+    belief: Belief,
     /// The caret was put somewhere: the focus finds it there again. Until then it goes
     /// to the end
     is_placed: bool,
     /// Something was selected as the focus left, and is still
     keeps: bool,
+    /// What the window said last, for a box that is in no window of the kit's
     window_is_behind: bool,
-    /// An input method has a word that it has not given yet
-    is_composing: bool,
+    /// The word that an input method has not given yet
+    composing: Zeroizing<String>,
+    /// It had the focus as that was last noted
+    had_focus: bool,
+    /// It has the focus, and the application is not told yet
+    is_to_tell: bool,
     menu_at: Option<Point>,
     clipboard_has_text: bool,
     hovered: bool,
     shift_is_held: bool,
 }
 
-/// What a key asks of the box
-enum Asked {
-    /// Nothing: it goes on
-    Nothing,
-    /// Nothing, and it goes no further
-    Taken,
-    Publish(Action),
-    Submit,
-    Escape,
-    /// The caret or the selection moves, which the field does
-    Move,
-    SelectAll,
-    Copy,
-    Cut,
-    Paste,
-    Delete {
-        forward: bool,
-        by_words: bool,
-    },
-    Type(String),
+/// What the box takes for what is typed, from one view to the next
+#[derive(Default)]
+struct Belief {
+    /// The view that it began with
+    view: u64,
+    /// The edits made since
+    since: Since,
+    /// What they made of it
+    edited: Option<Rc<Zeroizing<String>>>,
+}
+
+impl Belief {
+    fn of(view: u64, place: Place) -> Self {
+        Self {
+            view,
+            since: Since {
+                made: place.made,
+                before: Vec::new(),
+            },
+            edited: None,
+        }
+    }
+
+    /// A new view has the application's box at `place`: where the caret is to go, if that is
+    /// elsewhere than the box has it
+    fn answered(&self, place: Place) -> Option<Span> {
+        if place.made == self.since.done() {
+            return None;
+        }
+        // A new box says nothing of the caret
+        (self.since.refused_at(place)).or_else(|| (!place.is_new).then_some(place.span))
+    }
 }
 
 impl<'a, M> TextEntry<'a, M> {
     pub(crate) fn new(
         value: &'a str,
         secrecy: Secrecy,
-        put: Option<(u64, Span)>,
+        (place, view): (Place, u64),
         placeholder: Cow<'a, str>,
         on_action: Rc<dyn Fn(Action) -> M + 'a>,
         is_enabled: bool,
@@ -233,7 +261,8 @@ impl<'a, M> TextEntry<'a, M> {
             edited: None,
             dots,
             secrecy,
-            put,
+            place,
+            view,
             placeholder,
             on_action,
             is_enabled,
@@ -242,9 +271,8 @@ impl<'a, M> TextEntry<'a, M> {
             description: None,
             meaning: None,
             accepts: None,
-            behind: false,
             on_submit: None,
-            on_escape: None,
+            is_emptied: false,
             on_focus: None,
             on_unfocus: None,
             has_icon: false,
@@ -282,7 +310,29 @@ impl<'a, M> TextEntry<'a, M> {
     }
 
     fn value(&self) -> &str {
-        self.edited.as_deref().map_or(self.value, String::as_str)
+        self.edited
+            .as_deref()
+            .map_or(self.value, |edited| edited.as_str())
+    }
+
+    /// It has `edited` in it from now on
+    fn holds(&mut self, edited: Rc<Zeroizing<String>>) {
+        self.dots = dots(count_of(&edited));
+        self.field = field(
+            &edited,
+            &self.dots,
+            self.secrecy,
+            &self.placeholder,
+            self.is_enabled,
+        );
+        self.edited = Some(edited);
+    }
+
+    /// Whether the window is behind another. A window of the kit's knows, also of a box that
+    /// is built while it is; what is in no such window goes by what it hears
+    fn is_behind(own: &State) -> bool {
+        kit_window::current_frames()
+            .map_or(own.window_is_behind, |frames| !frames.presence().focused())
     }
 
     /// How many characters it has, as a person counts them
@@ -306,7 +356,7 @@ impl<'a, M> TextEntry<'a, M> {
         if self.secrecy.is_hidden() {
             at.min(self.count()) * DOT.len_utf8()
         } else {
-            byte_at(self.value(), at)
+            Characters::of(self.value()).byte_at(at)
         }
     }
 
@@ -333,36 +383,29 @@ impl<'a, M> TextEntry<'a, M> {
         by: By,
         shell: &mut Shell<'_, M>,
     ) -> bool {
-        let before = self.span(field_state);
         let value = self.value();
-        let (from, to) = (byte_at(value, replaced.start), byte_at(value, replaced.end));
+        let characters = Characters::of(value);
+        let (from, to) = (
+            characters.byte_at(replaced.start),
+            characters.byte_at(replaced.end),
+        );
         if from == to && with.is_empty() {
             return false;
         }
         let (head, tail) = (value.get(..from), value.get(to..));
-        let (head, tail) = (head.unwrap_or_default(), tail.unwrap_or_default());
-        // In one piece from the start: a text that grows leaves copies behind
-        let mut new = Zeroizing::new(String::with_capacity(head.len() + with.len() + tail.len()));
-        for part in [head, with, tail] {
-            new.push_str(part);
-        }
-        let after = Span::at(characters_to(&new, from + with.len()));
+        let new = joined([head.unwrap_or_default(), with, tail.unwrap_or_default()]);
+        let after = Span::at(Characters::of(&new).up_to(from + with.len()));
+        own.belief.since.before.push(self.span(field_state));
         shell.publish((self.on_action)(Action::Edit(Edit {
-            value: String::clone(&new),
-            before,
-            after,
+            replaced,
+            with: Zeroizing::new(with.to_owned()),
             by,
+            since: own.belief.since.clone(),
             hidden: self.secrecy != Secrecy::Open,
         })));
-        self.dots = dots(count_of(&new));
-        self.field = field(
-            &new,
-            &self.dots,
-            self.secrecy,
-            &self.placeholder,
-            self.is_enabled,
-        );
-        self.edited = Some(new);
+        let new = Rc::new(new);
+        own.belief.edited = Some(new.clone());
+        self.holds(new);
         put(field_state, after);
         own.keeps = false;
         own.is_placed = true;
@@ -394,7 +437,8 @@ impl<'a, M> TextEntry<'a, M> {
     fn copy(&self, field: &FieldState, clipboard: &mut dyn Clipboard) -> bool {
         let selected = self.span(field).range();
         let value = self.value();
-        let bytes = byte_at(value, selected.start)..byte_at(value, selected.end);
+        let characters = Characters::of(value);
+        let bytes = characters.byte_at(selected.start)..characters.byte_at(selected.end);
         match value.get(bytes) {
             Some(text) if !text.is_empty() && !self.secrecy.is_hidden() => {
                 clipboard.write(clipboard::Kind::Standard, text.to_owned());
@@ -423,86 +467,6 @@ impl<'a, M> TextEntry<'a, M> {
         }
     }
 
-    /// What `event`, a key that goes down while the box has the focus, asks of it
-    fn asked(&self, own: &State, event: &keyboard::Event) -> Asked {
-        let keyboard::Event::KeyPressed {
-            key,
-            modified_key,
-            physical_key,
-            modifiers,
-            text,
-            repeat,
-            ..
-        } = event
-        else {
-            return Asked::Nothing;
-        };
-        let changes = |asked| match self.is_enabled {
-            true => asked,
-            false => Asked::Taken,
-        };
-        if let Some(action) = history_key(key, *physical_key, *modifiers) {
-            return match action {
-                _ if self.secrecy.is_secret() => Asked::Taken,
-                text_box::Action::Undo => changes(Asked::Publish(Action::Undo)),
-                _ => changes(Asked::Publish(Action::Redo)),
-            };
-        }
-        let (ctrl, shift) = (modifiers.control(), modifiers.shift());
-        let elsewhere = modifiers.alt() || modifiers.logo();
-        if ctrl && !elsewhere {
-            match key.to_latin(*physical_key) {
-                Some('a') => return Asked::SelectAll,
-                Some('c') => return Asked::Copy,
-                Some('x') => return changes(Asked::Cut),
-                Some('v') => return changes(Asked::Paste),
-                _ => {}
-            }
-        }
-        if let Key::Named(key) = modified_key {
-            match key {
-                // The word that an input method has is not in the value yet
-                Named::Enter if own.is_composing => return Asked::Taken,
-                Named::Enter if self.on_submit.is_none() || !self.is_enabled => {
-                    return Asked::Nothing;
-                }
-                Named::Enter if *repeat => return Asked::Taken,
-                Named::Enter => return Asked::Submit,
-                Named::Escape => return Asked::Escape,
-                _ if elsewhere => return Asked::Nothing,
-                Named::Insert if ctrl => return Asked::Copy,
-                Named::Insert if shift => return changes(Asked::Paste),
-                Named::Delete if shift => return changes(Asked::Cut),
-                Named::Backspace | Named::Delete => {
-                    return changes(Asked::Delete {
-                        forward: *key == Named::Delete,
-                        by_words: ctrl,
-                    });
-                }
-                Named::ArrowLeft | Named::ArrowRight | Named::Home | Named::End => {
-                    return Asked::Move;
-                }
-                _ => {}
-            }
-        }
-        if ctrl || elsewhere {
-            return Asked::Nothing;
-        }
-        let typed: String = (text.iter().flat_map(|text| text.chars()))
-            .filter(|c| !c.is_control())
-            .collect();
-        match typed.is_empty() {
-            true => Asked::Nothing,
-            false if self.takes(&typed) => changes(Asked::Type(typed)),
-            false => Asked::Taken,
-        }
-    }
-
-    fn takes(&self, typed: &str) -> bool {
-        self.accepts
-            .is_none_or(|accepts| typed.chars().all(accepts))
-    }
-
     /// Does what a key `asked`, and answers whether the key is the box's
     #[expect(clippy::too_many_arguments, reason = "a widget's `update` has as many")]
     fn act(
@@ -527,14 +491,14 @@ impl<'a, M> TextEntry<'a, M> {
                 shell.publish_maybe(&self.on_submit);
                 return true;
             }
-            Asked::Escape if self.on_escape.is_some() && self.is_enabled => {
-                shell.publish_maybe(&self.on_escape);
+            Asked::Empty => {
+                self.edit(own, field_mut(tree), Edit::ALL, "", By::Other, shell);
+                self.lay_out_again(own, tree, renderer);
             }
-            Asked::Escape => {
+            Asked::Leave => {
                 let field = field_mut(tree);
                 put(field, Span::at(self.span(field).caret));
                 self.leave(own, field);
-                shell.publish_maybe(&self.on_unfocus);
                 frames::redraw(shell, Kind::Change);
                 return false;
             }
@@ -610,8 +574,69 @@ impl<'a, M> TextEntry<'a, M> {
     /// The focus leaves, and what is selected stays
     fn leave(&self, own: &mut State, field: &mut FieldState) {
         own.keeps = self.span(field).selects();
-        own.is_composing = false;
         field.unfocus();
+    }
+
+    /// Notes whether the box has the focus, whatever gave it or took it, as an event `comes`
+    /// and again as it was heard. The one that lost the focus says so in the same event, and
+    /// the one that has it in the next, so that the application hears of the first before
+    /// the second, wherever the two stand in the view
+    #[expect(clippy::too_many_arguments, reason = "a widget's `update` has as many")]
+    fn note_focus(
+        &mut self,
+        comes: bool,
+        own: &mut State,
+        tree: &mut Tree,
+        at: Layout<'_>,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) where
+        M: Clone,
+    {
+        let has_focus = field_ref(tree).is_focused();
+        if comes && has_focus && std::mem::take(&mut own.is_to_tell) {
+            shell.publish_maybe(&self.on_focus);
+        }
+        if std::mem::replace(&mut own.had_focus, has_focus) == has_focus {
+            return;
+        }
+        if has_focus {
+            own.is_to_tell = true;
+            frames::redraw(shell, Kind::Change);
+            return;
+        }
+        self.let_go(own, tree, at, renderer, clipboard, shell);
+        if !std::mem::take(&mut own.is_to_tell) {
+            shell.publish_maybe(&self.on_unfocus);
+        }
+    }
+
+    /// Ends what only a box with the focus does. The word that an input method has not given
+    /// yet was typed, and is put in; the field forgets it. A selection that is being dragged
+    /// is as far as it is
+    fn let_go(
+        &mut self,
+        own: &mut State,
+        tree: &mut Tree,
+        at: Layout<'_>,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) {
+        let word = std::mem::take(&mut own.composing);
+        if self.is_enabled && !word.is_empty() && self.takes(&word) {
+            let by = By::Typed { space: false };
+            self.put_in(own, field_mut(tree), &word, by, shell);
+            self.lay_out_again(own, tree, renderer);
+        }
+        let away = mouse::Cursor::Unavailable;
+        for ends in [
+            Event::InputMethod(input_method::Event::Closed),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ] {
+            self.hand(&ends, tree, at, away, renderer, clipboard, shell);
+        }
     }
 
     /// Hands `event` to the field, and takes from it what it asks of the window. It answers
@@ -644,8 +669,13 @@ impl<'a, M> TextEntry<'a, M> {
             InputMethod::Enabled { cursor, .. } => Some(*cursor),
             InputMethod::Disabled => None,
         };
-        if !self.is_enabled {
-            *own.input_method_mut() = InputMethod::Disabled;
+        match own.input_method_mut() {
+            asked if !self.is_enabled => *asked = InputMethod::Disabled,
+            // The field says it of dots alone, and an input method learns what it is given
+            InputMethod::Enabled { purpose, .. } if self.secrecy.is_secret() => {
+                *purpose = input_method::Purpose::Secure;
+            }
+            _ => {}
         }
         kit_window::forward_status(&own, shell);
         caret
@@ -716,9 +746,6 @@ impl<'a, M> TextEntry<'a, M> {
             own.menu_at = Some(point);
             own.clipboard_has_text =
                 cosmic::iced::advanced::widget::text::clipboard_has_text(clipboard);
-        }
-        if !had_focus {
-            shell.publish_maybe(&self.on_focus);
         }
         frames::redraw(shell, Kind::Change);
         true
@@ -893,41 +920,6 @@ fn field(value: &str, dots: &Value, secrecy: Secrecy, placeholder: &str, enabled
         .width(Length::Fill)
 }
 
-/// Where each character of `text` ends, as a person counts characters. The toolkit counts
-/// them, on a text of the same shape: its copy of a secret would not be wiped, and which
-/// letter of ASCII a letter is does not matter to the count
-fn ends(text: &str) -> Vec<usize> {
-    let alike: String = (text.chars())
-        .map(|c| if c.is_ascii_graphic() { 'x' } else { c })
-        .collect();
-    let counted = Value::new(&alike);
-    (1..=counted.len())
-        .map(|at| counted.byte_index_at_grapheme(at))
-        .collect()
-}
-
-/// How many characters `text` has, as a person counts them
-pub(crate) fn count_of(text: &str) -> usize {
-    ends(text).len()
-}
-
-/// Where the character `at` of `text` begins, or its end
-fn byte_at(text: &str, at: usize) -> usize {
-    match at.checked_sub(1) {
-        None => 0,
-        Some(before) => ends(text).get(before).copied().unwrap_or(text.len()),
-    }
-}
-
-/// How many characters of `text` there are up to `byte`. A mark that joins the letter
-/// before it is one character with that
-fn characters_to(text: &str, byte: usize) -> usize {
-    match byte {
-        0 => 0,
-        _ => (ends(text).iter().position(|end| *end >= byte)).map_or(count_of(text), |at| at + 1),
-    }
-}
-
 /// `text` as one line: a new line or a tab between two words is a space, and what is at
 /// its end is nothing. A secret has no words, so there it is left out
 fn one_line(text: &str, is_secret: bool) -> String {
@@ -979,7 +971,6 @@ impl operation::Focusable for Stop<'_> {
     fn unfocus(&mut self) {
         if self.field.is_focused() {
             self.own.keeps = self.span.selects();
-            self.own.is_composing = false;
             self.field.unfocus();
         }
     }
@@ -1037,9 +1028,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        // A box shown anew does not carry out what was asked before
+        // A box shown anew does not go where the caret was before
         tree::State::new(State {
-            done: self.put.map_or(0, |(request, _)| request),
+            belief: Belief::of(self.view, self.place),
             ..State::default()
         })
     }
@@ -1054,13 +1045,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
             tree.children = self.children();
             return;
         };
+        let own = tree.state.downcast_mut::<State>();
+        let mut caret = None;
+        if own.belief.view != self.view {
+            caret = own.belief.answered(self.place);
+            own.belief = Belief::of(self.view, self.place);
+        } else if let Some(edited) = own.belief.edited.clone() {
+            // The same view, laid out again: the application has not answered
+            self.holds(edited);
+        }
         field.diff(&mut self.field as &mut dyn Widget<(), Paints, Renderer>);
         ends.diff_children(&mut self.ends);
-        let own = tree.state.downcast_mut::<State>();
-        if let Some((request, span)) = self.put
-            && request > own.done
-        {
-            own.done = request;
+        if let Some(span) = caret {
             own.is_placed = true;
             own.keeps = false;
             put(field_mut(field), span);
@@ -1168,28 +1164,19 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
                 tree, event, button_at, cursor, renderer, clipboard, shell, viewport,
             );
         }
-        if free && shell.is_event_captured() {
-            return;
-        }
+        let is_the_buttons = free && shell.is_event_captured();
         let own = tree.state.downcast_mut::<State>();
+        self.note_focus(true, own, field, at, renderer, clipboard, shell);
         let is_focused = field_ref(field).is_focused();
         let over = (cursor.position_over(layout.bounds())).filter(|_| free);
         match event {
+            _ if is_the_buttons => return,
             Event::Keyboard(keyboard::Event::ModifiersChanged(held)) => {
                 own.shift_is_held = held.shift();
                 self.hand(event, field, at, cursor, renderer, clipboard, shell);
             }
             Event::Keyboard(key) => {
                 if is_focused && free {
-                    if matches!(
-                        key,
-                        keyboard::Event::KeyPressed {
-                            key: Key::Named(Named::Tab),
-                            ..
-                        }
-                    ) {
-                        shell.publish_maybe(&self.on_unfocus);
-                    }
                     let asked = self.asked(own, key);
                     if self.act(asked, event, own, field, at, renderer, clipboard, shell) {
                         shell.capture_event();
@@ -1197,7 +1184,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
                 }
             }
             Event::InputMethod(input_method::Event::Commit(text)) => {
-                own.is_composing = false;
+                own.composing = Zeroizing::default();
                 if is_focused && free {
                     let typed: String = text.chars().filter(|c| !c.is_control()).collect();
                     if self.is_enabled && self.takes(&typed) {
@@ -1208,8 +1195,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
                 }
             }
             Event::InputMethod(said) => {
-                own.is_composing = is_focused
-                    && matches!(said, input_method::Event::Preedit(word, _) if !word.is_empty());
+                own.composing = match said {
+                    input_method::Event::Preedit(word, _) if is_focused => word.clone().into(),
+                    _ => Zeroizing::default(),
+                };
                 self.hand(event, field, at, cursor, renderer, clipboard, shell);
             }
             Event::Mouse(mouse::Event::ButtonPressed(
@@ -1229,7 +1218,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
                 frames::redraw(shell, Kind::Change);
             }
             Event::Window(window::Event::RedrawRequested(_)) => {
-                if own.window_is_behind {
+                if Self::is_behind(own) {
                     // The focus may have come since, and the field takes the window with it
                     let behind = Event::Window(window::Event::Unfocused);
                     self.hand(&behind, field, at, cursor, renderer, clipboard, shell);
@@ -1246,8 +1235,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
                 }
                 if let Some(text) = self.told(event) {
                     let text = Zeroizing::new(one_line(text, self.secrecy.is_secret()));
-                    let all = 0..self.count();
-                    self.edit(own, field_mut(field), all, &text, By::Other, shell);
+                    self.edit(own, field_mut(field), Edit::ALL, &text, By::Other, shell);
                     self.lay_out_again(own, field, renderer);
                     shell.capture_event();
                 } else {
@@ -1255,6 +1243,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
                 }
             }
         }
+        self.note_focus(false, own, field, at, renderer, clipboard, shell);
         let hovered = self.is_enabled && cursor.is_over(layout.bounds());
         if std::mem::replace(&mut own.hovered, hovered) != hovered {
             frames::redraw(shell, Kind::Change);
@@ -1312,7 +1301,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
             (false, true) => look::State::Hovered,
             (false, false) => look::State::Rest,
         };
-        let is_behind = self.behind || own.window_is_behind;
+        let is_behind = Self::is_behind(own);
         let look = Look::normal().behind(is_behind);
         let (mut border, mut fill) = (look.border(theme, is), look::page(theme));
         if let Some(meaning) = self.meaning.filter(|_| self.is_enabled) {
@@ -1371,7 +1360,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for TextEntry<'_, M> {
         if !selects {
             return;
         }
-        let (selected_fill, selected) = match is_focused && !self.behind {
+        let (selected_fill, selected) = match is_focused && !is_behind {
             true => kept::selection_colours(theme, words),
             false => kept::kept_selection_colours(theme, words, fill),
         };

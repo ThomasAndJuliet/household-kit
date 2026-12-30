@@ -263,7 +263,7 @@ fn entry(short: &crate::ShortTextBox) -> crate::text_entry::TextEntry<'_, ()> {
     TextEntry::new(
         short.value(),
         Secrecy::Open,
-        None,
+        (short.place, 0),
         "".into(),
         std::rc::Rc::new(|_| ()),
         true,

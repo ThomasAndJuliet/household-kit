@@ -9,7 +9,7 @@ use super::*;
 use crate::short_text_box::Caret;
 use crate::spacing::{SPACE_XS, control_height, toggle_height};
 use crate::text_style::tests::WithInterfaceSize;
-use crate::view::{InterfaceSize, SearchBox, check, stages};
+use crate::view::{InterfaceSize, Kind, SearchBox, check, column, stages};
 use crate::window::fixture::{Mounted, blank};
 use cosmic::iced::advanced::input_method;
 use cosmic::iced::keyboard::{self, Modifiers, key, key::Named};
@@ -22,6 +22,8 @@ enum Sent {
     Did(Action),
     Submitted,
     Pressed,
+    Came(u8),
+    Went(u8),
 }
 
 const ROOM: Size = Size::new(300.0, 160.0);
@@ -240,6 +242,134 @@ fn what_is_no_key_of_the_box_goes_on() {
     assert_eq!(window.focused(&view), None, "Escape let go of it");
 }
 
+// With a modifier Enter and Escape are the application's, but that Shift+Enter submits.
+#[test]
+fn enter_and_escape_with_a_modifier_go_on() {
+    let app = App::new("elm");
+    let mut window = pressed(&app);
+    let view = app.view();
+    for key in [Named::Enter, Named::Escape] {
+        for modifiers in [Modifiers::CTRL, Modifiers::ALT, Modifiers::LOGO] {
+            let event = held(keyboard::Key::Named(key), modifiers);
+            assert_eq!(window.send(&view, std::slice::from_ref(&event)), []);
+            assert!(window.leaves(&view, event), "{key:?} {modifiers:?}");
+        }
+    }
+    assert!(window.focused(&view).is_some());
+    let submits = held(keyboard::Key::Named(Named::Enter), Modifiers::SHIFT);
+    assert_eq!(window.send(&view, &[submits]), [Sent::Submitted]);
+}
+
+// Enter submits, and the application disables the box while it works. The key is still down:
+// its repeats are the same press, and no one else's.
+#[test]
+fn enter_that_is_held_is_the_boxs_also_once_it_is_disabled() {
+    let app = App::new("elm");
+    let mut window = pressed(&app);
+    let view = app.view();
+    let sent = window.send(&view, &[named(Named::Enter)]);
+    assert_eq!(sent, [Sent::Submitted]);
+    app.0.disabled.set(true);
+    window.frame(&view, Instant::now());
+    let mut again = named(Named::Enter);
+    if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut again {
+        *repeat = true;
+    }
+    assert!(!window.leaves(&view, again));
+}
+
+// Escape lets go of the box while the button is down. The pointer that moves on selects
+// nothing there, which the next letter would replace.
+#[test]
+fn a_drag_ends_as_the_focus_leaves() {
+    let app = App::new("elm");
+    let mut window = pressed(&app);
+    let view = app.view();
+    window.send(&view, &[PRESS]);
+    window.key(&view, Named::Escape);
+    window.point(&view, Point::new(3.0, 16.0));
+    assert!(window.tab(&view, false).is_some());
+    app.perform(window.send(&view, &[typing("s")]));
+    assert_eq!(app.value(), "elms");
+}
+
+// The application hears once that a box has the focus, and once that it lost it, whatever
+// gave it or took it; and of the box that is left before the box that is come to, wherever
+// the two stand.
+#[test]
+fn the_focus_is_told_whatever_moves_it() {
+    let [first, second] = [(), ()].map(|()| kept(ShortTextBox::new()));
+    let entry = |typed, number| {
+        TextEntry::new(typed, Sent::Did)
+            .on_focus(Sent::Came(number))
+            .on_unfocus(Sent::Went(number))
+            .called("Name")
+    };
+    let view = move || {
+        page(column(
+            Kind::GroupRelated,
+            [entry(first, 1), entry(second, 2)],
+        ))
+    };
+    let view: &dyn Fn() -> Element<'static, Sent> = &view;
+    let mut window = Mounted::new(ROOM);
+    let mut told = |does: &dyn Fn(&mut Mounted) -> Vec<Sent>| {
+        let mut sent = does(&mut window);
+        for _ in 0..2 {
+            sent.extend(window.send(view, &[redraws()]));
+        }
+        sent
+    };
+    let press = |at| move |window: &mut Mounted| window.press(view, at, mouse::Button::Left);
+    let tab = |back| {
+        move |window: &mut Mounted| {
+            window.tab(view, back);
+            Vec::new()
+        }
+    };
+    let (one, two) = (IN_BOX, Point::new(IN_BOX.x, IN_BOX.y + 40.0));
+    let below = Point::new(150.0, 150.0);
+    assert_eq!(told(&press(one)), [Sent::Came(1)]);
+    assert_eq!(told(&press(two)), [Sent::Went(1), Sent::Came(2)]);
+    assert_eq!(told(&press(one)), [Sent::Went(2), Sent::Came(1)]);
+    assert_eq!(told(&press(one)), [], "it has it already");
+    assert_eq!(told(&tab(false)), [Sent::Went(1), Sent::Came(2)]);
+    assert_eq!(told(&tab(true)), [Sent::Went(2), Sent::Came(1)]);
+    // For the tabs of a window: the box keeps the focus
+    let tabs = held(keyboard::Key::Named(Named::Tab), Modifiers::CTRL);
+    assert_eq!(
+        told(&|window| window.send(view, std::slice::from_ref(&tabs))),
+        []
+    );
+    assert_eq!(told(&press(below)), [Sent::Went(1)]);
+    assert_eq!(told(&press(one)), [Sent::Came(1)]);
+    assert_eq!(
+        told(&|window| window.key(view, Named::Escape)),
+        [Sent::Went(1)]
+    );
+}
+
+// A log that is pasted by mistake. Each step goes through the text a few times, and not once
+// for each of its characters.
+#[test]
+fn a_long_text_is_gone_through_a_few_times() {
+    use crate::characters::work_of;
+    let log = "é tide ".repeat(100_000 / 7);
+    let app = App::new("");
+    let mut window = pressed(&app);
+    let view = app.view();
+    let pasted = Event::InputMethod(input_method::Event::Commit(log.clone()));
+    let work = work_of(|| {
+        app.perform(window.send(&view, &[pasted]));
+        window.frame(&view, Instant::now());
+        app.perform(window.send(&view, &[typing("s")]));
+        window.frame(&view, Instant::now());
+    });
+    assert_eq!(app.value().len(), log.len() + 1);
+    assert!(work > log.len(), "it is counted");
+    assert!(work < 100 * log.len(), "{} times", work / log.len());
+}
+
 // The button in the box is pressed, and the caret is where it was.
 #[test]
 fn a_press_on_the_button_in_the_box_leaves_the_caret() {
@@ -421,38 +551,95 @@ fn a_secret_is_told_to_no_operation() {
     }
 }
 
-// The toolkit's field is handed dots, so that no copy of a hidden secret is in what it
-// keeps, before an edit or after, and nothing it could write out.
-#[test]
-fn the_toolkit_has_no_copy_of_a_hidden_secret() {
-    use cosmic::iced::advanced::widget::Tree;
-    use cosmic::iced::advanced::{Layout, Shell, clipboard, layout, widget::operation};
-    let password = secret("willow");
+const PRESS: Event = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+
+/// `element` by itself hears `events`, with the pointer in the box: what it keeps, what it
+/// sent, and what it asks of the input method at the last of them
+fn heard(
+    mut element: Element<'static, Sent>,
+    events: &[Event],
+) -> (
+    cosmic::iced::advanced::widget::Tree,
+    Vec<Sent>,
+    input_method::InputMethod,
+) {
+    use cosmic::iced::advanced::{Layout, Shell, clipboard, layout, widget::Tree};
     let renderer = crate::test_renderer::renderer();
-    let mut element: Element<'_, Sent> = TextEntry::secret(password, Sent::Did).into();
     let mut tree = Tree::new(element.as_widget());
     let limits = layout::Limits::new(Size::ZERO, ROOM);
-    let node = element
-        .as_widget_mut()
-        .layout(&mut tree, &renderer, &limits);
-    let mut sent = Vec::new();
-    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-    for event in [press, typing("s")] {
+    let node = (element.as_widget_mut()).layout(&mut tree, &renderer, &limits);
+    let (mut sent, mut asks) = (Vec::new(), input_method::InputMethod::Disabled);
+    for event in events {
+        let mut shell = Shell::new(&mut sent);
         element.as_widget_mut().update(
             &mut tree,
-            &event,
+            event,
             Layout::new(&node),
             mouse::Cursor::Available(IN_BOX),
             &renderer,
             &mut clipboard::Null,
-            &mut Shell::new(&mut sent),
+            &mut shell,
             &Rectangle::with_size(ROOM),
         );
+        asks = shell.input_method().clone();
     }
+    (tree, sent, asks)
+}
+
+fn redraws() -> Event {
+    Event::Window(window::Event::RedrawRequested(Instant::now()))
+}
+
+// What is typed into a secret is not learnt, also while it is shown.
+#[test]
+fn an_input_method_is_told_that_a_secret_is_one() {
+    use input_method::{InputMethod, Purpose};
+    let hidden = TextEntry::secret(secret("willow"), Sent::Did);
+    let shown = TextEntry::secret(secret("willow"), Sent::Did).shown(true);
+    let open = TextEntry::new(kept(ShortTextBox::starting_with("elm")), Sent::Did);
+    for (entry, is) in [
+        (hidden.into(), Purpose::Secure),
+        (shown.into(), Purpose::Secure),
+        (open.into(), Purpose::Normal),
+    ] {
+        let (_, _, asks) = heard(entry, &[PRESS, redraws()]);
+        let InputMethod::Enabled { purpose, .. } = asks else {
+            panic!("it asks for an input method");
+        };
+        assert_eq!(purpose, is);
+    }
+}
+
+// The focus leaves in the middle of a word that an input method has not given. The word was
+// typed, and is put in once; the box that has the focus again does not show it as unfinished.
+#[test]
+fn an_unfinished_word_is_put_in_as_the_focus_leaves() {
+    use input_method::{Event::Preedit, InputMethod};
+    let entry = || TextEntry::new(kept(ShortTextBox::starting_with("elm")), Sent::Did);
+    let word = || Event::InputMethod(Preedit("wil".into(), None));
+    let events = [PRESS, word(), named(Named::Escape), PRESS, redraws()];
+    let (_, sent, asks) = heard(entry().into(), &events);
     let [Sent::Did(Action::Edit(edit))] = sent.as_slice() else {
         panic!("one edit: {sent:?}");
     };
-    assert_eq!(edit.value, "willows");
+    assert_eq!((edit.replaced.clone(), edit.with.as_str()), (3..3, "wil"));
+    assert!(matches!(asks, InputMethod::Enabled { preedit: None, .. }));
+    // What the box does not take is not put in in this way either
+    let digits = entry().accepts(|c| c.is_ascii_digit());
+    assert_eq!(heard(digits.into(), &events).1, []);
+}
+
+// The toolkit's field is handed dots, so that no copy of a hidden secret is in what it
+// keeps, before an edit or after, and nothing it could write out.
+#[test]
+fn the_toolkit_has_no_copy_of_a_hidden_secret() {
+    use cosmic::iced::advanced::widget::operation;
+    let entry = TextEntry::secret(secret("willow"), Sent::Did);
+    let (tree, sent, _) = heard(entry.into(), &[PRESS, typing("s")]);
+    let [Sent::Did(Action::Edit(edit))] = sent.as_slice() else {
+        panic!("one edit: {sent:?}");
+    };
+    assert_eq!((edit.replaced.clone(), edit.with.as_str()), (6..6, "s"));
     type Field = cosmic::iced::widget::text_input::State<
         <cosmic::Renderer as cosmic::iced::advanced::text::Renderer>::Paragraph,
     >;
@@ -585,34 +772,31 @@ fn a_status_colours_the_contour_and_the_fill() {
 }
 
 // The box that has the focus waits for its window while that is behind another. The window
-// says so itself, to a search box too, and an application can.
+// says so itself, and a search box is told by it as any other.
 #[test]
 fn a_box_with_the_focus_waits_for_its_window() {
     use crate::look::{Look, State};
     let theme = cosmic::Theme::dark();
     let typed = kept(ShortTextBox::starting_with("elm"));
-    let entry = move |behind| {
-        move || {
-            page(
-                TextEntry::new(typed, Sent::Did)
-                    .behind(behind)
-                    .called("Name"),
-            )
-        }
-    };
+    let entry = move || page(TextEntry::new(typed, Sent::Did).called("Name"));
     let search = move || page(SearchBox::new(typed, "Search the tides", Sent::Did));
-    let views: [(&dyn Fn() -> Element<'static, Sent>, bool); 3] = [
-        (&entry(false), false),
-        (&entry(true), true),
-        (&search, false),
-    ];
-    for (view, is_told) in views {
+    // A box that is built, and given the focus, in a window that is behind waits too
+    let mut window = Mounted::new(ROOM).under(theme.clone());
+    let empty = || -> Element<'static, Sent> { cosmic::iced::widget::Space::new().into() };
+    window.frame(&empty, Instant::now());
+    window.send(&empty, &[Event::Window(window::Event::Unfocused)]);
+    assert!(window.tab(&entry, false).is_some());
+    let edge = Drawn(window.drawn(&entry)).at(0, 16);
+    let waits = Look::normal().behind(true).border(&theme, State::Focused);
+    assert!(near(edge, rgb(waits.color)), "{edge:?}");
+    let views: [&dyn Fn() -> Element<'static, Sent>; 2] = [&entry, &search];
+    for view in views {
         let mut window = Mounted::new(ROOM).under(theme.clone());
         window.press(view, IN_BOX, mouse::Button::Left);
         for (event, waits) in [
-            (None, is_told),
+            (None, false),
             (Some(window::Event::Unfocused), true),
-            (Some(window::Event::Focused), is_told),
+            (Some(window::Event::Focused), false),
         ] {
             window.send(
                 view,
@@ -654,8 +838,11 @@ fn a_selection_in_a_long_line_is_where_its_words_are() {
         end - wide
     );
     assert!((last - first - wide).abs() < 3.0, "{first} to {last}");
+    // There it is in the paler colour
     window.send(&view, &[Event::Window(window::Event::Unfocused)]);
-    assert_eq!(Drawn(window.drawn(&view)).columns(accent), columns);
+    let words = theme.cosmic().on_bg_color().into();
+    let (kept, _) = crate::kept::kept_selection_colours(&theme, words, crate::look::page(&theme));
+    assert_eq!(Drawn(window.drawn(&view)).columns(rgb(kept)), columns);
 }
 
 // ---------------------------------------------------------------------------
