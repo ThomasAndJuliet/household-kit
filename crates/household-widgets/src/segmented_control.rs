@@ -109,10 +109,25 @@ pub fn view<'a, M: Clone + 'static>(
     part_width: Option<f32>,
     reserve_icon: bool,
 ) -> Element<'a, M> {
+    view_called(choices, selected, part_width, reserve_icon, None)
+}
+
+/// [`view`], where the bar as a whole is `called` something to assistive
+/// technology: by the words that stand beside it on the screen. Nothing is
+/// drawn of it
+pub(crate) fn view_called<'a, M: Clone + 'static>(
+    choices: Vec<Choice<M>>,
+    selected: Option<usize>,
+    part_width: Option<f32>,
+    reserve_icon: bool,
+    called: Option<Rc<str>>,
+) -> Element<'a, M> {
     if choices.is_empty() {
         return widget::Space::new().width(0).height(toggle_height()).into();
     }
-    Element::new(Bar::new(choices, selected, part_width, reserve_icon))
+    let mut bar = Bar::new(choices, selected, part_width, reserve_icon);
+    bar.called = called;
+    Element::new(bar)
 }
 
 /// The room a label takes whether its part is chosen or not
@@ -286,6 +301,8 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Face {
 struct Bar<'a, M> {
     /// What assistive technology knows the group by
     id: Id,
+    /// The group's name, where it has one
+    called: Option<Rc<str>>,
     /// Each is a [`Pressable`] with its tip, which reaches out over the bar's
     /// outline, so that the parts' tips tile the whole bar
     parts: Vec<Element<'a, M>>,
@@ -346,6 +363,7 @@ impl<'a, M: Clone + 'static> Bar<'a, M> {
         };
         Self {
             id: Id::unique(),
+            called: None,
             parts: choices.into_iter().enumerate().map(part).collect(),
             enabled,
             chosen,
@@ -626,6 +644,9 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
             f64::from(bounds.x + bounds.width),
             f64::from(bounds.y + bounds.height),
         ));
+        if let Some(name) = &self.called {
+            group.set_label(&**name);
+        }
         let parts = self.parts.iter().zip(&tree.children);
         let parts = (parts.zip(layout.children()))
             .map(|((part, state), place)| part.as_widget().a11y_nodes(place, state, cursor));

@@ -5,7 +5,6 @@
 
 use super::{Leaf, On, Value};
 use crate::layout::Level;
-use crate::layout::told::Told;
 use cosmic::Element;
 use std::rc::Rc;
 
@@ -65,8 +64,9 @@ impl<Message> Switch<Message> {
     }
 }
 
-impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
+impl<Message: Clone + 'static> Switch<Message> {
+    /// The kit's switch that this is, `called` something or nothing
+    fn switch<'a>(&self, called: Option<Rc<str>>) -> Element<'a, Message> {
         // The kit's switch publishes the message for the value it is to
         // have; a view's switch was given that one message already.
         let press = self
@@ -75,10 +75,17 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
             .map(|message| move |_: bool| message.clone());
         crate::switch::toggler(self.on)
             .on_toggle_maybe(press)
+            .called(called)
             .into()
     }
+}
 
-    fn view_called(&self, form: Level, name: Rc<str>) -> Element<'a, Message> {
-        Element::new(Told::called(self.view(form), name))
+impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        self.switch(None)
+    }
+
+    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, Message> {
+        self.switch(Some(name))
     }
 }

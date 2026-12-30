@@ -7,6 +7,7 @@ use super::{Leaf, Unmeasured, Value};
 use crate::layout::Level;
 use crate::segmented_control::{self, Choice};
 use cosmic::Element;
+use std::rc::Rc;
 
 /// A choice of a few, all of them shown: a bar a toggle high, one segment for
 /// each, as wide as the widest needs. It is fixed. For more choices than fit
@@ -55,15 +56,26 @@ impl<Message> Segments<Message> {
     }
 }
 
-impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
+impl<Message: Clone + 'static> Segments<Message> {
+    /// The kit's segmented control that this is, `called` something or nothing
+    fn bar<'a>(&self, called: Option<Rc<str>>) -> Element<'a, Message> {
         let choices = (self.labels.iter().zip(&self.messages.0)).map(|(label, message)| Choice {
             label: label.clone(),
             icon: None,
             message: Some(message.clone()),
             tip: None,
         });
-        segmented_control::view(choices.collect(), self.selected.0, None, false)
+        segmented_control::view_called(choices.collect(), self.selected.0, None, false, called)
+    }
+}
+
+impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<Message> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        self.bar(None)
+    }
+
+    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, Message> {
+        self.bar(Some(name))
     }
 }
 

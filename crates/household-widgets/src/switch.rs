@@ -70,6 +70,7 @@
 //! while a pop-up of the window has the keyboard: the window is in front and
 //! a knob slides, and no key goes to the switch, so there is no outline.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
@@ -118,6 +119,7 @@ pub fn toggler<'a, M>(on: bool) -> Toggler<'a, M> {
         on,
         on_toggle: None,
         label: None,
+        called: None,
         width: Length::Shrink,
         track: Size::new(2.0 * toggle_height(), toggle_height()),
         gap: SPACE_XS,
@@ -132,6 +134,8 @@ pub struct Toggler<'a, M> {
     /// The message for the value it is given; `None` disables the switch
     on_toggle: Option<Box<dyn Fn(bool) -> M + 'a>>,
     label: Option<Label<'a, M>>,
+    /// Its name where it has no label
+    called: Option<Rc<str>>,
     width: Length,
     /// The track's size and the gap before it, read when the view is built,
     /// as the label's style is: the parts of one switch are of one interface
@@ -159,6 +163,14 @@ impl<'a, M> Toggler<'a, M> {
             words: words.clone(),
             text: TextStyle::Interface.text(words).into(),
         });
+        self
+    }
+
+    /// What a switch without a label is called to assistive technology: the
+    /// words that stand beside it on the screen. Nothing is drawn of it, and a
+    /// label is the name of a switch that has one
+    pub(crate) fn called(mut self, name: Option<Rc<str>>) -> Self {
+        self.called = name;
         self
     }
 
@@ -577,8 +589,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         }
     }
 
-    /// One node for the whole switch, named by the label's words; the label
-    /// adds none of its own, or its words would be read twice
+    /// One node for the whole switch, named by the label's words, or by what it
+    /// is called where it has no label; the label adds none of its own, or its
+    /// words would be read twice
     #[cfg(feature = "a11y")]
     fn a11y_nodes(
         &self,
@@ -601,8 +614,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         } else {
             node.set_disabled();
         }
-        if let Some(label) = &self.label {
-            node.set_label(label.words.clone());
+        let label = self.label.as_ref().map(|label| label.words.as_str());
+        if let Some(name) = label.or(self.called.as_deref()) {
+            node.set_label(name);
         }
         iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }
