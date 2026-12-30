@@ -1005,8 +1005,33 @@ fn a_reason_that_the_description_gives_is_said_once() {
             window.point(&view, control.center());
             window.wait(&view);
             // An icon's tip gives its name, whatever else it says
-            let says_more = at == AN_ICON || says_it;
-            assert_eq!(window.informing().is_some(), says_more, "control {at}");
+            let has_a_tip = at == AN_ICON || says_it;
+            assert_eq!(window.informing().is_some(), has_a_tip, "control {at}");
         }
+    }
+    // So an icon's is read: it is that of the icon that can be used, but where
+    // the reason is said by nothing else
+    let room = Size::new(700.0, 260.0);
+    let tip = |reason: Option<&'static str>, description| {
+        let pin = cosmic::widget::icon::from_name("view-pin-symbolic");
+        let icon = crate::view::IconToggle::new(pin, "Settings", true, |_| ());
+        let row = SettingRow::new("Glow", icon.disabled(reason)).description(description);
+        let row: Part<'static, ()> = SettingsSection::new("screen", "Screen")
+            .rows([("glow", row)])
+            .into();
+        let boxes = {
+            let _window = crate::window::Context::default().enter();
+            boxes_in(&row, room.width, room.height)
+        };
+        let control = boxes.iter().find(|(path, _)| path.ends_with("control"));
+        let (_, control) = control.expect("the row has its control");
+        let view = || -> Element<'static, ()> {
+            stages(Vec::<Part<'static, ()>>::new(), row.clone()).into()
+        };
+        Mounted::said_of(&view, room, *control)
+    };
+    for (description, says_it) in [(REASON, false), ("How bright it is.", true)] {
+        let says_more = tip(Some(REASON), description) != tip(None, description);
+        assert_eq!(says_more, says_it, "{description}");
     }
 }
