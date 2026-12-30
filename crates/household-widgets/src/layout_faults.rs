@@ -3,11 +3,12 @@
 //! What is not as planned in a rendering that was laid out (`Fault`), and
 //! the list its widgets share to record it (`Faults`).
 //!
-//! The two public types are the view layer's (`view::Fault`,
-//! `view::Differs`): a view gives its faults to an application's test
-//! (`Shown::faults`). They are declared here, in a module of the layout
-//! that is not public, because the layout's widgets make them; nothing of
-//! them can be named through `household_widgets::layout`:
+//! `Fault` is public in the view layer (`view::Fault`): a view gives its faults
+//! to an application's test (`Shown::faults`). It is declared here, in a module
+//! of the layout that is not public, because the layout's widgets make it. What
+//! it says of the part is beside the mistake that says it too
+//! (`problem::Differs`). Neither can be named through
+//! `household_widgets::layout`:
 //!
 //! ```
 //! use household_widgets::view::{Differs, Fault};
@@ -17,7 +18,7 @@
 //! use household_widgets::layout::{Differs, Fault};
 //! ```
 
-use cosmic::iced::Size;
+use crate::problem::Differs;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -85,70 +86,6 @@ pub struct Fault {
     pub(super) at: Path,
     /// How what was laid out differs from that node.
     pub differs: Differs,
-}
-
-/// How a part that was laid out differs from its plan ([`Fault`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Differs {
-    /// A native part came out `shown`, where its plan allows `least` to
-    /// `most`: the two are the same size but for a leaf that takes a range
-    /// of heights and was given one without being asked.
-    InSize {
-        least: Size,
-        most: Size,
-        shown: Size,
-    },
-    /// What decorates a part does not let it be its plan's size,
-    /// `planned`. The decoration gave the part limits of `least` to
-    /// `most`, and they do not admit that size: `most` is less room than
-    /// it (the decoration pads where the plan knows of no padding or of
-    /// less, or has a smaller size of its own), or `least` is more than it
-    /// (the decoration has a size of its own and pads less than its frame
-    /// declares, and hands what is left on as a least size). A way the
-    /// decoration leaves unbounded is infinite in `most`.
-    ///
-    /// The part itself is its plan's size whatever it is given, so what
-    /// follows from the fault is that it does not stand where its plan
-    /// says inside the decoration, or hangs out of it.
-    InRoom {
-        planned: Size,
-        least: Size,
-        most: Size,
-    },
-    /// A frame's chrome does not let what its padding leaves inside it be
-    /// the size its plan has there, `inside`. It is said of the frame, and
-    /// only where no part's own box is all that is inside the chrome.
-    /// That is a frame that spans the width it was given round content
-    /// that does not take all of it: a centred content, or the content of
-    /// a frame that grows where the content does not. What its chrome
-    /// goes round is then a box as wide as the frame less its padding,
-    /// with the content in it. The chrome gave that box limits of `least`
-    /// to `most`, which do not admit it, as [`Self::InRoom`] says of a
-    /// part's own box: the chrome pads more than the frame declares, or
-    /// less with a size of its own.
-    ///
-    /// The content may have room enough all the same. What follows from
-    /// the fault is that it does not stand where its plan says.
-    InPadding {
-        inside: Size,
-        least: Size,
-        most: Size,
-    },
-    /// A plan that is not this part's: it was not bound to the part, or
-    /// one of its placements names a part the part does not have, or it
-    /// lacks what the part's structure needs (the one placement of a
-    /// frame, a scroller or an own root, the sizes a leaf's view may
-    /// take). Nothing is laid out there. The same is said where the
-    /// tree of widgets has no place for what a part holds, which no
-    /// layout through this module makes.
-    ///
-    /// Not found: a composition's plan that places fewer parts than the
-    /// composition has. Each placement says which part it places, so
-    /// the parts it does place are rendered where it says, and a part it
-    /// leaves out is not rendered, as a hidden one is not. The engine
-    /// makes no such plan; one can be made through the plan's public
-    /// fields.
-    InShape,
 }
 
 /// What is done with a rendering in which something is not as planned.

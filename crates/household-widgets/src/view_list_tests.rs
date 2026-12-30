@@ -1162,7 +1162,7 @@ fn only_an_item_of_the_list_that_is_shown_is_gone_to() {
 fn no_two_items_are_kept_under_one_key() {
     let (here, there) = (ListState::new(), ListState::new());
     let kept = |state: &ListState, key: &'static str| {
-        list::ItemOf::for_test(state, key.into()).kept_under()
+        crate::list_state::ItemOf::for_test(state, key.into()).kept_under()
     };
     assert_ne!(kept(&here, "pine"), kept(&there, "pine"));
     // The strip `b` in the item `a`, and an item `a/b`.

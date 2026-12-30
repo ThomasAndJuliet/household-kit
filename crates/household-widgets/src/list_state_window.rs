@@ -2,7 +2,7 @@
 
 //! Which items of a long list are built, and which are left out.
 //!
-//! Of the rows of a group ([`Group::rows`](super::Group::rows)) a list makes the
+//! Of the rows of a group ([`Group::rows`](crate::view::Group::rows)) a list makes the
 //! parts of those near what the reader sees and of no others.
 //! Each run of items that are left out is one empty part, as long as they are
 //! taken to be. So the list is laid out as every list is: one that is whole has
@@ -37,9 +37,9 @@
 //! are known after it: each time it is asked for, more is known, and it is not
 //! asked for without end.
 
-use super::super::Name;
 use super::blocks::Items;
 use super::place::{Jump, Place, Reader, Reveal, RoomOf};
+use crate::said::Name;
 use cosmic::iced::advanced::widget::operation::{self, Operation, Outcome, focusable};
 use cosmic::iced::runtime::{Action, task};
 use cosmic::iced::{Rectangle, Task, Vector, window};
@@ -53,11 +53,11 @@ const LIKELY_PAGE: f32 = 1000.0;
 /// Which items of a list are built: runs of their numbers, in order, no two of which
 /// touch.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Built(Vec<Range<usize>>);
+pub(crate) struct Built(Vec<Range<usize>>);
 
 impl Built {
     /// The items in any of these runs.
-    pub(super) fn of(mut runs: Vec<Range<usize>>) -> Self {
+    pub(crate) fn of(mut runs: Vec<Range<usize>>) -> Self {
         runs.retain(|run| !run.is_empty());
         runs.sort_by_key(|run| run.start);
         let mut built: Vec<Range<usize>> = Vec::new();
@@ -72,7 +72,7 @@ impl Built {
 
     /// `items` cut where what is built begins and ends: each part, and whether it is
     /// built.
-    pub(super) fn cut(&self, items: Range<usize>) -> Vec<(Range<usize>, bool)> {
+    pub(crate) fn cut(&self, items: Range<usize>) -> Vec<(Range<usize>, bool)> {
         let mut parts = Vec::new();
         let mut at = items.start;
         for run in &self.0 {
@@ -149,7 +149,7 @@ impl Control {
 impl Reader {
     /// Which of `items`, a list's as its view is built now, are built. Those in
     /// `always` are, wherever the reader is.
-    pub(super) fn choose(&self, items: &Items, mut always: Vec<Range<usize>>) -> Built {
+    pub(crate) fn choose(&self, items: &Items, mut always: Vec<Range<usize>>) -> Built {
         always.extend(self.wanted(items));
         Built::of(always)
     }
@@ -474,5 +474,5 @@ struct View {
 }
 
 #[cfg(test)]
-#[path = "view_list_window_tests.rs"]
+#[path = "list_state_window_tests.rs"]
 mod tests;

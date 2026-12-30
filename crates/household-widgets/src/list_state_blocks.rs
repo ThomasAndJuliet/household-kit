@@ -25,10 +25,10 @@
 //! seen of it. A key and whether an item is shown are worked out from the item and one
 //! value beside it, by functions that can capture nothing, and that value is compared.
 //!
-//! A group's items that are given whole ([`Group::items`](super::Group::items)) make
+//! A group's items that are given whole ([`Group::items`](crate::view::Group::items)) make
 //! one block. So everything below is one thing for both ([`Items`]).
 
-use super::super::Name;
+use crate::said::Name;
 use imbl::Vector;
 use std::any::Any;
 use std::cell::Cell;
@@ -41,7 +41,7 @@ use std::rc::Rc;
 /// of them are built the first time than are needed.
 const LIKELY_LENGTH: f32 = 40.0;
 
-/// The rows of a long group ([`Group::rows`](super::Group::rows)): the
+/// The rows of a long group ([`Group::rows`](crate::view::Group::rows)): the
 /// application's vector, how a row's key is made, and which rows are shown.
 ///
 /// It borrows the vector for as long as the view lives. So the vector is one that the
@@ -152,7 +152,7 @@ struct Kept<T, K, W> {
 }
 
 /// What a list keeps of what one group was given, whatever its type is.
-pub(super) type KeptOf = Box<dyn Any>;
+pub(crate) type KeptOf = Box<dyn Any>;
 
 impl<'a, T, K, W> Rows<'a, T, K, W>
 where
@@ -161,19 +161,19 @@ where
     W: Clone + PartialEq + 'static,
 {
     /// How many there are, hidden or not.
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.of.len()
     }
 
     /// The row of this number.
-    pub(super) fn get(&self, number: usize) -> Option<&'a T> {
+    pub(crate) fn get(&self, number: usize) -> Option<&'a T> {
         self.of.get(number)
     }
 
     /// The blocks of these rows, where `before` is what was kept of them in the view
     /// before, and what to keep now. What was kept of rows of other types is no help,
     /// and all are asked.
-    pub(super) fn compare(&self, before: Option<KeptOf>) -> (Vec<Block>, KeptOf) {
+    pub(crate) fn compare(&self, before: Option<KeptOf>) -> (Vec<Block>, KeptOf) {
         let before = before.and_then(|before| before.downcast::<Kept<T, K, W>>().ok());
         let same_key = |kept: &Kept<T, K, W>| std::ptr::fn_addr_eq(kept.how.key, self.how.key);
         let before = before.filter(|kept| same_key(kept));
@@ -219,7 +219,7 @@ where
 /// Some items of a group that follow one another: those of one leaf of its vector, or
 /// all of them where they are given whole.
 #[derive(Clone, Debug)]
-pub(super) struct Block {
+pub(crate) struct Block {
     keys: Rc<Keys>,
     shown: Rc<Shown>,
 }
@@ -321,7 +321,7 @@ fn to_f64(count: usize) -> f64 {
 impl Block {
     /// The items of these `keys`, each `shown` or not. Where the block `there` says the
     /// same it is that one.
-    pub(super) fn new(
+    pub(crate) fn new(
         keys: Vec<Name>,
         shown: impl Iterator<Item = bool>,
         there: Option<&Self>,
@@ -452,7 +452,7 @@ impl Items {
     ///
     /// What is looked at is the number of blocks, and the items in those that are new
     /// or gone.
-    pub(super) fn after(before: &Self, given: Vec<(Name, Vec<Block>)>) -> Self {
+    pub(crate) fn after(before: &Self, given: Vec<(Name, Vec<Block>)>) -> Self {
         let mut items = Self::default();
         let mut end = 0;
         for (id, blocks) in given {
@@ -475,7 +475,7 @@ impl Items {
 
     /// One group of these keys, each shown or not.
     #[cfg(test)]
-    pub(super) fn for_test(id: &'static str, items: Vec<(Name, bool)>) -> Self {
+    pub(crate) fn for_test(id: &'static str, items: Vec<(Name, bool)>) -> Self {
         let keys = items.iter().map(|(key, _)| key.clone()).collect();
         let block = Block::new(keys, items.iter().map(|(_, is_shown)| *is_shown), None);
         Self::after(&Self::default(), vec![(id.into(), vec![block])])
@@ -600,12 +600,12 @@ impl Items {
     }
 
     /// The key of the item of this number.
-    pub(super) fn key(&self, number: usize) -> Option<&Name> {
+    pub(crate) fn key(&self, number: usize) -> Option<&Name> {
         let (block, at) = self.spot(number)?;
         block.keys.names.get(at)
     }
 
-    pub(super) fn is_shown(&self, number: usize) -> bool {
+    pub(crate) fn is_shown(&self, number: usize) -> bool {
         self.spot(number)
             .is_some_and(|(block, at)| block.is_shown(at))
     }
@@ -628,7 +628,7 @@ impl Items {
     }
 
     /// The number of the first of these items that is shown.
-    pub(super) fn first_shown(&self, items: Range<usize>) -> Option<usize> {
+    pub(crate) fn first_shown(&self, items: Range<usize>) -> Option<usize> {
         let mut parts = self.parts(items);
         parts.find_map(|(first, block, mut its)| {
             let at = (block.shown.count > 0).then(|| its.find(|at| block.is_shown(*at)))??;
@@ -658,7 +658,7 @@ impl Items {
 
     /// How long the item of this number is as far as is known. A hidden one has no
     /// length.
-    pub(super) fn length(&self, number: usize) -> f32 {
+    pub(crate) fn length(&self, number: usize) -> f32 {
         match self.spot(number) {
             Some((block, at)) if block.is_shown(at) => {
                 let known = block.keys.length(at);
@@ -691,7 +691,7 @@ impl Items {
 
     /// How long those of these items that are shown are together, with this `gap`
     /// between them. They are of one group.
-    pub(super) fn length_of(&self, items: Range<usize>, gap: f32) -> Length {
+    pub(crate) fn length_of(&self, items: Range<usize>, gap: f32) -> Length {
         let likely = self.likely(items.start);
         let (mut shown, mut length) = (0, 0.0);
         for (_, block, its) in self.parts(items) {
@@ -768,5 +768,5 @@ fn put_in(
 }
 
 #[cfg(test)]
-#[path = "view_list_blocks_tests.rs"]
+#[path = "list_state_blocks_tests.rs"]
 mod tests;

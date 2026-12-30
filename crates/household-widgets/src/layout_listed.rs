@@ -5,8 +5,9 @@
 //! and what the check of a view finds wrong in it.
 use super::*;
 use crate::focus::{Follow, Look, ScrollProbe, ScrollTo};
-use crate::view::list::{Boxes, Controls, Items, ScrolledList, Stop};
-use crate::view::{Mistake, Name};
+use crate::list_state::{Boxes, Controls, Items, ScrolledList, Stop};
+use crate::problem::Mistake;
+use crate::said::Name;
 use cosmic::iced::Point;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
@@ -70,7 +71,7 @@ fn collect<'a, Message: 'a>(
 }
 
 /// The scroller of a list: the toolkit's scrollable, which stands where the
-/// reader is after every layout (`crate::view::list`'s `Reader` has the rule
+/// reader is after every layout (`crate::list_state`'s `Reader` has the rule
 /// for where that is), and which tells the application when other groups are being
 /// read.
 ///
@@ -86,7 +87,7 @@ fn collect<'a, Message: 'a>(
 /// in the next view. So it is a jump of the reader's, which a layout makes, and not the
 /// scroller's own ([`Follows`](crate::scroll::Follows)).
 ///
-/// Of a list that leaves items out (`crate::view::list`'s `window`) it does three
+/// Of a list that leaves items out (`crate::list_state`'s `window`) it does three
 /// things more, none of which a layout can do:
 ///
 /// - it asks for a view where the one there is has too little built round the

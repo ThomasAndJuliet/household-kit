@@ -286,7 +286,7 @@ impl<'a, Message> Held<'a, Message> {
     #[cfg(feature = "a11y")]
     pub(super) fn told_as_an_item(
         mut self,
-        items: Rc<crate::view::list::Items>,
+        items: Rc<crate::list_state::Items>,
         number: usize,
     ) -> Self
     where

@@ -326,7 +326,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
     pub(crate) fn wider_than_their_columns(
         &self,
         renderer: &Renderer,
-    ) -> Vec<(usize, (Names, crate::view::Mistake))> {
+    ) -> Vec<(usize, (Names, crate::problem::Mistake))> {
         self.stages()
             .flat_map(|(index, stage)| {
                 let found = stage

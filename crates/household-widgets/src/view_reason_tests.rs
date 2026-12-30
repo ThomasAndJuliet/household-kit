@@ -4,9 +4,9 @@
 //! row of a menu are disabled by any text, and a text with nothing in it is
 //! shown to nobody and is a mistake of the view.
 
-use super::super::choice::numbered;
-use super::super::part_tests::{boxes_in, mistakes_in, named};
-use super::super::*;
+use super::choice::numbered;
+use super::part_tests::{boxes_in, mistakes_in, named};
+use super::*;
 use crate::button::ButtonLook;
 use crate::window::fixture::Mounted;
 use cosmic::iced::mouse::Button::Left;

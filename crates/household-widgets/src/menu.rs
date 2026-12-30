@@ -7,9 +7,10 @@ use cosmic::iced::Length;
 use cosmic::widget::{self, icon, menu::key_bind::KeyBind};
 use cosmic::{Element, theme};
 
+use crate::problem::Mistake;
+use crate::reason::Reason;
 use crate::spacing::{Kind, SPACE_L};
 use crate::text_style::TextStyle;
-use crate::view::{Mistake, Reason};
 
 /// The room a menu row's width estimate ([`Menu::width`]) leaves at each
 /// side of its content, beyond the icon and mark columns. The row itself

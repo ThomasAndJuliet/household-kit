@@ -191,10 +191,10 @@ pub use page_header::PageHeader;
 mod part;
 #[path = "view_preview.rs"]
 mod preview;
+pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
+pub use crate::reason::Reason;
+pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use preview::{Ground, Swatches, on_ground};
-#[path = "view_reason.rs"]
-mod reason;
-pub use reason::Reason;
 
 #[path = "view_search_box.rs"]
 mod search_box;
@@ -208,18 +208,16 @@ pub use slider::Slider;
 #[path = "view_switch.rs"]
 mod switch;
 pub use crate::layout::Level;
-pub use crate::layout::faults::{Differs, Fault};
+pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};
+pub use crate::list_state::{ListAction, ListState, Reveal, Rows};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
-pub use list::{
-    ColumnWidth, Columns, Group, List, ListAction, ListState, NewList, Reveal, Rows, list,
-};
+pub use list::{ColumnWidth, Columns, Group, List, NewList, list};
 pub use part::{
-    Arranged, Inside, IntoPart, Made, Mistake, Name, Part, Problem, Scroller, ShownInstead, Stage,
-    TipText, View, Words, column, frame, levels, own_root, row, row_top_aligned, scroller,
-    sideways, stages, wrap,
+    IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
+    scroller, sideways, stages, wrap,
 };
 pub(crate) use part::{item, line};
 
@@ -293,96 +291,12 @@ pub trait Leaf<'a, Message>: Hash {
     }
 }
 
-/// What stands beside a control on the screen, which assistive technology is
-/// told as the control's own: the words that name it
-/// ([`IntoPart::called`]), as the title of a setting's row does; and what else is
-/// said there, the row's description, so that the control does not say it once
-/// more. The default is a control that nothing was said of.
-#[derive(Clone, Debug, Default)]
-pub struct Beside {
-    called: Option<Rc<str>>,
-    says: Option<Rc<str>>,
-}
-
-impl Beside {
-    /// Beside a control that is `called` something, where `says` is read.
-    pub(crate) fn new(called: Option<Rc<str>>, says: Option<Rc<str>>) -> Self {
-        Self { called, says }
-    }
-
-    /// What the view called the control.
-    pub fn name(&self) -> Option<Rc<str>> {
-        self.called.clone()
-    }
-
-    /// `reason`, why the control cannot be used, unless it is read beside the
-    /// control already.
-    pub fn unsaid(&self, reason: Option<&str>) -> Option<String> {
-        reason
-            .filter(|reason| self.says.as_deref() != Some(*reason))
-            .map(str::to_owned)
-    }
-}
-
 /// What is wrong with a control that assistive technology is given `name` for:
 /// that it has none, where there is nothing in it ([`Leaf::mistakes`]).
 pub(crate) fn unnamed(name: Option<&str>) -> Vec<Mistake> {
     match name {
         Some(name) if !name.trim().is_empty() => Vec::new(),
         _ => vec![Mistake::ControlWithNoName],
-    }
-}
-
-/// How a part takes width beside its neighbours (the model's "sharing").
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Width {
-    /// Never squeezed and never widened: its own width.
-    Fixed,
-    /// Never squeezed, and it grows into the room that is left.
-    FixedAndGrows,
-    /// Grows into the room that is left, and is squeezed as far as it can
-    /// be where there is too little: a component that says only this has
-    /// its own width for its least, and a container what its parts allow.
-    Grows,
-    /// Squeezed, when there is less room than the parts prefer, but no
-    /// further than `floor`, and never further than its own width: a floor
-    /// is never more than what the part prefers. With `grows` it also grows
-    /// into the room that is left. Made by [`Width::shrinks_to`].
-    Shrinks { floor: Extent<Wide>, grows: bool },
-}
-
-impl Width {
-    /// Squeezed no further than `floor`: a named measure, or an [`Extent`] in
-    /// text units.
-    pub fn shrinks_to(floor: impl Into<Extent<Wide>>) -> Self {
-        Self::Shrinks {
-            floor: floor.into(),
-            grows: false,
-        }
-    }
-
-    /// How a text that wraps takes width: it grows into the room that is
-    /// left, and where there is too little it is squeezed, no further than
-    /// the label floor ([`measures::LABEL`]) and no further than its own
-    /// width, and its lines wrap.
-    ///
-    /// This is the one statement of that rule. A [`Label`] says it, and
-    /// so does every other component of the kit that is a text which
-    /// wraps (a section's heading), so they are squeezed alike beside
-    /// what stands with them. A component of an application that is such
-    /// a text says it too.
-    pub fn wrapping_text() -> Self {
-        Self::shrinks_to(measures::LABEL).and_grows()
-    }
-
-    /// And grows into the room that is left. Whether and how far it is
-    /// squeezed is as it was.
-    pub fn and_grows(self) -> Self {
-        match self {
-            Self::Fixed | Self::FixedAndGrows => Self::FixedAndGrows,
-            Self::Grows => Self::Grows,
-            Self::Shrinks { floor, grows: _ } => Self::Shrinks { floor, grows: true },
-        }
     }
 }
 
@@ -647,6 +561,9 @@ mod page_header_tests;
 #[cfg(test)]
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;
+#[cfg(test)]
+#[path = "view_reason_tests.rs"]
+mod reason_tests;
 #[cfg(test)]
 #[path = "view_review_tests.rs"]
 mod review_tests;

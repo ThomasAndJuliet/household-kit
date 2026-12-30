@@ -1164,7 +1164,7 @@ fn tab_goes_on_in_the_lists_own_window() {
             here.focus("tree-2");
             let mut there = with_controls(&[3]);
             there.focus("tree-3");
-            let action = ListAction(super::list::Said::TabGoesOn { forward });
+            let action = ListAction(crate::list_state::Said::TabGoesOn { forward });
             let task = here.app.state.update(action);
             if list_first {
                 run(&mut [&mut here, &mut there], task);

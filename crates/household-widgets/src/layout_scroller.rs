@@ -12,8 +12,8 @@
 use super::kept::KeepsState;
 use super::listed::{self, Listed};
 use super::*;
+use crate::list_state::ScrolledList;
 use crate::scroll::Follows;
-use crate::view::list::ScrolledList;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use household_layout::Way;
 

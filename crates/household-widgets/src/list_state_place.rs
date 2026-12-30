@@ -40,17 +40,17 @@
 //! is that item, the next view has it built, and the layout of that view puts it
 //! where the place says. All lengths are down from the top of what the scroller scrolls.
 
-use super::super::Name;
 use super::blocks::{Items, KeptOf};
 use super::window::{Control, Search};
 use crate::focus::nearest;
+use crate::said::Name;
 use cosmic::iced::Point;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
 /// Where a revealed item is brought to
-/// ([`ListState::reveal`](super::ListState::reveal)).
+/// ([`ListState::reveal`](crate::view::ListState::reveal)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reveal {
     /// To the top of the view, as a link does.
@@ -284,7 +284,7 @@ impl Boxes {
     ///
     /// So is one whose key was given to another item before it. An item is built by
     /// its key, so that one would be built again and again, and this one never
-    /// ([`Mistake::KeyGivenTwice`](super::super::Mistake::KeyGivenTwice)).
+    /// ([`Mistake::KeyGivenTwice`](crate::problem::Mistake::KeyGivenTwice)).
     pub(super) fn left_out_in(
         &self,
         between: Range<f32>,
@@ -422,7 +422,7 @@ pub(crate) enum RoomOf {
     Item(Name),
     /// What the group of this id has above its items.
     Heading(Name),
-    /// What a page has above the list ([`List::in_a_page`](super::List::in_a_page)).
+    /// What a page has above the list ([`List::in_a_page`](crate::view::List::in_a_page)).
     Head,
     /// What it has below the list.
     Foot,
@@ -453,7 +453,7 @@ impl Default for Place {
     }
 }
 
-/// Where an application asks to go ([`ListState`](super::ListState)).
+/// Where an application asks to go ([`ListState`](crate::view::ListState)).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Jump {
     /// To the very top, what is above the list included.
@@ -488,10 +488,10 @@ pub(crate) struct Reader {
     most: f32,
     /// The items as the last view has them, laid out yet or not. The next view's are
     /// told from these, and take from them the lengths that are known.
-    pub(super) latest: Rc<Items>,
+    pub(crate) latest: Rc<Items>,
     /// What that view was given, by its groups' ids: for each group, what is kept of
     /// what it was given, in that order.
-    pub(super) kept: HashMap<Name, Vec<KeptOf>>,
+    pub(crate) kept: HashMap<Name, Vec<KeptOf>>,
     /// The control that had the focus when that was looked at last. The item it is
     /// in is built wherever it is.
     pub(super) focused: Option<Control>,
@@ -735,5 +735,5 @@ impl Reader {
 }
 
 #[cfg(test)]
-#[path = "view_list_place_tests.rs"]
+#[path = "list_state_place_tests.rs"]
 mod tests;
