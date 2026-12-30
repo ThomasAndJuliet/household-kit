@@ -20,6 +20,7 @@
 //!   ([`ListState::groups_in_view`]).
 //!
 //! ```
+//! use cosmic::iced::Task;
 //! use household_widgets::view::{
 //!     ColumnWidth, Group, IntoPart, Kind, Label, ListAction, ListState, Reveal, View, list, measures,
 //!     stages,
@@ -63,11 +64,12 @@
 //!         )
 //!     }
 //!
-//!     fn update(&mut self, message: Message) {
+//!     fn update(&mut self, message: Message) -> Task<Message> {
 //!         match message {
-//!             Message::Trees(action) => self.trees.update(action),
+//!             Message::Trees(action) => return self.trees.update(action),
 //!             Message::Find(tree) => self.trees.reveal(tree, Reveal::Start),
 //!         }
+//!         Task::none()
 //!     }
 //! }
 //! ```
@@ -109,7 +111,10 @@
 //!   focus, for which it is built wherever it is. What has to outlast that (what
 //!   is open, text half written) is the application's to keep.
 //! - **The list asks for a view as the reader scrolls**, with a [`ListAction`].
-//! - **Tab goes to the next control also where that is in an item far away.**
+//! - **Tab goes to the next control also where that is in an item far away**, and
+//!   leaves the list where no item that comes next has one. The list may have to
+//!   build items to know that, and then moves the focus with the task that
+//!   [`ListState::update`] gives.
 //! - **It has one column** ([`Mistake::WindowedInTwoColumns`](super::Mistake::WindowedInTwoColumns)).
 //! - **Something in every group has to grow in width** ([`IntoPart::grows`]), as
 //!   every text and every setting's row does. A card is as wide as its column
@@ -133,6 +138,7 @@ use super::{
     Width,
 };
 use cosmic::Element;
+use cosmic::iced::Task;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -153,7 +159,8 @@ static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
 
 /// What a list keeps while it is shown, and while it is not. An application
 /// keeps one for each list, gives it to [`list`] in its view and to nothing
-/// else, and passes on what the list sends ([`ListState::update`]).
+/// else, and passes on what the list sends ([`ListState::update`]), whose task it
+/// runs.
 ///
 /// It is also which list this is: what an item keeps is kept under it. So one
 /// state is shown by one list at a time.
@@ -181,9 +188,17 @@ impl ListState {
         }
     }
 
-    /// Take in what the list sent.
-    pub fn update(&mut self, action: ListAction) {
-        self.groups_in_view = action.groups_in_view;
+    /// Take in what the list sent. The application runs the task: where Tab
+    /// goes on out of the list it moves the focus, which nothing but a task can,
+    /// and otherwise it does nothing.
+    pub fn update<T: Send + 'static>(&mut self, action: ListAction) -> Task<T> {
+        match action.0 {
+            Said::InView(groups) => {
+                self.groups_in_view = groups;
+                Task::none()
+            }
+            Said::TabGoesOn { forward } => window::go_on(scroller_of(self.number), forward),
+        }
     }
 
     /// Bring the item of this key into view, in the next layout of the list.
@@ -231,13 +246,21 @@ impl ListState {
     }
 }
 
-/// What a list sends its application, for [`ListState::update`]: the groups being
-/// read now. It is sent when they change, and when a list that is
-/// [`windowed`](NewList::windowed) needs items built that are not: the view that
-/// follows every message has them.
+/// What a list sends its application, for [`ListState::update`].
 #[derive(Clone, Debug, PartialEq)]
-pub struct ListAction {
-    groups_in_view: Arc<[Name]>,
+pub struct ListAction(pub(super) Said);
+
+/// What a list has to say.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Said {
+    /// These groups are being read now. It is sent when they change, and when a
+    /// list that is [`windowed`](NewList::windowed) needs items built that are
+    /// not: the view that follows every message has them.
+    InView(Arc<[Name]>),
+    /// Tab was pressed in a list that is windowed, or Shift+Tab where it is not
+    /// `forward`, and no item that comes next has a control: the focus goes on to
+    /// what is beside the list.
+    TabGoesOn { forward: bool },
 }
 
 /// A list that was given no groups yet ([`list`]).
@@ -758,6 +781,11 @@ fn kept_under(list: u64) -> String {
     format!("list-{list:016x}")
 }
 
+/// The id of the toolkit's scrollable that scrolls the list of this number.
+fn scroller_of(list: u64) -> cosmic::widget::Id {
+    cosmic::widget::Id::new(format!("{}:scroller", kept_under(list)))
+}
+
 /// A list as its scroller knows it.
 pub(crate) struct ScrolledList<'a, Message> {
     number: u64,
@@ -803,13 +831,16 @@ impl<Message> ScrolledList<'_, Message> {
 
     /// The id of the toolkit's scrollable that scrolls it.
     pub(crate) fn scroller(&self) -> cosmic::widget::Id {
-        cosmic::widget::Id::new(format!("{}:scroller", self.kept_under()))
+        scroller_of(self.number)
     }
 
     /// The message that says these groups are in view now.
     pub(crate) fn groups_in_view(&self, groups: Arc<[Name]>) -> Message {
-        (self.send)(ListAction {
-            groups_in_view: groups,
-        })
+        (self.send)(ListAction(Said::InView(groups)))
+    }
+
+    /// The message that says Tab goes on out of the list.
+    pub(crate) fn tab_goes_on(&self, forward: bool) -> Message {
+        (self.send)(ListAction(Said::TabGoesOn { forward }))
     }
 }

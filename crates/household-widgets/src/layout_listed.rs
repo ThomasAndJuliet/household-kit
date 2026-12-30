@@ -95,8 +95,9 @@ fn collect<'a, Message: 'a>(
 /// - it notes which item has the focus, so that the next view has it built;
 /// - it takes Tab where the next control may be in an item that is left out. The
 ///   items there are built, a view's height of them at a time, until one has a
-///   control, and that is given the focus. Any other Tab it leaves to the window,
-///   which knows what comes before the list and after it.
+///   control, and that is given the focus. Where none has one, it tells the
+///   application that Tab goes on (`ListState::update`). Any other Tab it leaves
+///   to the window, which knows what comes before the list and after it.
 pub(super) struct Listed<'a, Message> {
     content: Element<'a, Message>,
     /// The scrollable's. It is the list's own and the same in every build: the
@@ -274,8 +275,11 @@ impl<'a, Message: 'a> Listed<'a, Message> {
                 reader.borrow_mut().found(None);
                 false
             }
+            // The press was taken to look, so the list has to say that it goes
+            // on.
             Stop::End => {
                 reader.borrow_mut().found(None);
+                shell.publish(self.list.tab_goes_on(forward));
                 false
             }
             Stop::Control(at) => {

@@ -39,6 +39,10 @@
 
 use super::super::Name;
 use super::place::{Jump, Place, Reader, Reveal};
+use cosmic::iced::advanced::widget::operation::{self, Operation, Outcome, focusable};
+use cosmic::iced::runtime::{Action, task};
+use cosmic::iced::{Rectangle, Task, Vector, window};
+use cosmic::widget::Id;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -377,6 +381,71 @@ impl Reader {
             self.jump = Some(Jump::Item(key.clone(), Reveal::Nearest));
         }
     }
+}
+
+/// Move the focus on from the list whose scrollable has the id `list`, where the
+/// list looked for the next control in itself and there is none: to the control
+/// after the one that has the focus, or before it where it is not `forward`.
+///
+/// It is what the window does with a Tab that no widget takes, the toolkit's own
+/// `focus_next`, and is right for the same reason: the item that has the focus is
+/// built, and between it and the list's end nothing has a control. So the focus
+/// goes round from the last control to the first, and stays in a dialog, as it
+/// does with any Tab.
+///
+/// The toolkit counts the controls of every window of the application together,
+/// and each window has a focus of its own. So the operation is kept to one, as
+/// the toolkit keeps its own to the window that has the keyboard. This one is the
+/// list's, which is found first.
+pub(super) fn go_on<T>(list: Id, forward: bool) -> Task<T> {
+    struct FindWindow {
+        list: Id,
+        forward: bool,
+        /// The window being gone through, where the runtime says which.
+        visited: Option<window::Id>,
+        /// Whether the list was met, and in which window.
+        found: Option<Option<window::Id>>,
+    }
+    impl Operation for FindWindow {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn set_window_id(&mut self, id: window::Id) {
+            self.visited = Some(id);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            _: Rectangle,
+            _: Rectangle,
+            _: Vector,
+            _: &mut dyn operation::Scrollable,
+        ) {
+            if id == Some(&self.list) {
+                self.found = Some(self.visited);
+            }
+        }
+        fn finish(&self) -> Outcome<()> {
+            let Some(window) = self.found else {
+                return Outcome::None;
+            };
+            let step: Box<dyn Operation> = if self.forward {
+                Box::new(focusable::focus_next())
+            } else {
+                Box::new(focusable::focus_previous())
+            };
+            Outcome::Chain(match window {
+                Some(window) => Box::new(operation::in_window(window, step)),
+                None => step,
+            })
+        }
+    }
+    task::effect(Action::widget(FindWindow {
+        list,
+        forward,
+        visited: None,
+        found: None,
+    }))
 }
 
 /// A view of a list, by the item it is reckoned from.

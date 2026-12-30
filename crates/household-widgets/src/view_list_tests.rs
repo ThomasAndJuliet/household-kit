@@ -270,7 +270,7 @@ impl Window {
         });
         for message in sent.clone() {
             if let Message::Trees(action) = message {
-                self.app.trees.update(action);
+                drop(self.app.trees.update::<Message>(action));
             }
         }
         self.sent.extend(sent.clone());

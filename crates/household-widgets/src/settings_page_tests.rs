@@ -217,7 +217,7 @@ impl Application for App {
 
     fn update(&mut self, message: Message) {
         match message {
-            Message::Settings(action) => self.state.update(action),
+            Message::Settings(action) => drop(self.state.update::<Message>(action)),
             Message::Turn(id) if self.on.contains(&id) => self.on.retain(|on| *on != id),
             Message::Turn(id) => self.on.push(id),
             Message::Close => {}
@@ -971,7 +971,12 @@ fn escape_empties_the_search_and_in_an_empty_one_is_the_applications() {
     assert_eq!(window.escape(), Status::Captured);
     assert_eq!(window.escape(), Status::Ignored);
     let undo = crate::short_text_box::Action::Undo;
-    window.app.state.update(Action(Done::Search(undo)));
+    drop(
+        window
+            .app
+            .state
+            .update::<Message>(Action(Done::Search(undo))),
+    );
     assert_eq!(window.app.state.search.value(), "elm");
 }
 
@@ -1034,7 +1039,7 @@ fn an_entry_whose_section_shows_nothing_says_why() {
         // Said to the state: a caret in the box would blink in one page and
         // not in the other
         let typed = Action(Done::Search(edited("harbour")));
-        window.app.state.update(typed);
+        drop(window.app.state.update::<Message>(typed));
         window.frame();
         window
     });
@@ -1089,7 +1094,7 @@ fn a_search_is_marked_on_the_page() {
 #[test]
 fn what_is_marked_is_what_was_searched_for() {
     let mut state = State::new();
-    state.update(Action(Done::Search(edited("dark tides"))));
+    drop(state.update::<Message>(Action(Done::Search(edited("dark tides")))));
     let row = SettingRow::new("Chart in the dark", Switch::new(false, Message::Close));
     let section = SettingsSection::new("s1", "Tides").rows([("a1", row)]);
     let section = section.filtered(&state.filter());
@@ -1174,7 +1179,12 @@ fn a_link_lets_go_of_a_search_and_undo_brings_it_back() {
             let at = if to_a_section { "s2" } else { "b2" };
             assert!(window.down(at).abs() < 1.0, "{room:?}");
             let undo = crate::short_text_box::Action::Undo;
-            window.app.state.update(Action(Done::Search(undo)));
+            drop(
+                window
+                    .app
+                    .state
+                    .update::<Message>(Action(Done::Search(undo))),
+            );
             assert_eq!(window.app.state.search.value(), "zebra");
         }
     }
@@ -1224,7 +1234,7 @@ fn show_changed_only_moves_the_page_no_more_than_it_must() {
     window.wheel(1000.0);
     assert!(window.seen(cards).y < 0.0);
     let turned = Action(Done::ChangedOnly(Some(Default::default())));
-    window.app.state.update(turned);
+    drop(window.app.state.update::<Message>(turned));
     window.frame();
     assert_eq!(window.seen(cards).y, 0.0);
 }
@@ -1243,14 +1253,22 @@ fn a_filter_goes_to_the_first_result_and_lets_go_of_the_highlight() {
             if by_search {
                 // Said to the state, as the box is out of sight in the last
                 // stage. Spaces are no words, and change nothing.
-                window.app.state.update(Action(Done::Search(edited("  "))));
+                drop(
+                    window
+                        .app
+                        .state
+                        .update::<Message>(Action(Done::Search(edited("  ")))),
+                );
                 assert!(window.app.state.opened_at.is_some());
-                window.app.state.update(Action(Done::Search(edited("r"))));
+                drop(
+                    window
+                        .app
+                        .state
+                        .update::<Message>(Action(Done::Search(edited("r")))),
+                );
             } else {
-                window
-                    .app
-                    .state
-                    .update(Action(Done::ChangedOnly(Some(Default::default()))));
+                let all = Action(Done::ChangedOnly(Some(Default::default())));
+                drop(window.app.state.update::<Message>(all));
             }
             window.frame();
             let is_whole = window.stage() == Some(4);
@@ -1270,9 +1288,19 @@ fn a_filter_goes_to_the_first_result_and_lets_go_of_the_highlight() {
             };
             let before = first(&mut window);
             if by_search {
-                window.app.state.update(Action(Done::Search(edited(""))));
+                drop(
+                    window
+                        .app
+                        .state
+                        .update::<Message>(Action(Done::Search(edited("")))),
+                );
             } else {
-                window.app.state.update(Action(Done::ChangedOnly(None)));
+                drop(
+                    window
+                        .app
+                        .state
+                        .update::<Message>(Action(Done::ChangedOnly(None))),
+                );
             }
             window.frame();
             let after = window.down(&before.1);

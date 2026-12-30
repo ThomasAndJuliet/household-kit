@@ -8,9 +8,12 @@ use super::*;
 use crate::test_renderer::renderer;
 use cosmic::iced::advanced::widget::operation::{Focusable, Scrollable, focusable};
 use cosmic::iced::advanced::widget::{Id, Operation, operation::Outcome};
+use cosmic::iced::futures::executor;
+use cosmic::iced::runtime;
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
 use cosmic::iced::widget::scrollable::AbsoluteOffset;
-use cosmic::iced::{Event, Point, Rectangle, Vector, event, keyboard, mouse, window};
+use cosmic::iced::{Event, Length, Point, Rectangle, Task, Vector, event, keyboard, mouse, window};
+use cosmic::widget;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -43,12 +46,16 @@ struct TextBox(String);
 
 impl<'a> Leaf<'a, Message> for TextBox {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        cosmic::iced::widget::text_input("", "abc")
-            .id(Id::new(self.0.clone()))
-            .on_input(|_| Message::Typed)
-            .width(120)
-            .into()
+        text_box(self.0.clone())
     }
+}
+
+fn text_box<'a>(name: String) -> Element<'a, Message> {
+    cosmic::iced::widget::text_input("", "abc")
+        .id(Id::new(name))
+        .on_input(|_| Message::Typed)
+        .width(120)
+        .into()
 }
 
 #[derive(Clone)]
@@ -70,6 +77,8 @@ struct App {
     windowed: bool,
     /// The list is a page's, with its title in the scroller.
     is_a_page: bool,
+    /// Which of the two controls beside the list there are.
+    beside: Vec<&'static str>,
     /// How many trees' parts were made.
     made: Rc<Cell<usize>>,
 }
@@ -91,6 +100,7 @@ impl App {
             woods: trees.chunks(wood).map(<[_]>::to_vec).collect(),
             windowed: true,
             is_a_page: false,
+            beside: vec!["before", "after"],
             made: Rc::default(),
         }
     }
@@ -135,13 +145,14 @@ impl App {
             return stages(last, page.named("trees"));
         }
         let trees = list.in_one_column(width).grows().named("trees");
-        let control = |name: &str| TextBox(name.to_owned()).into_part();
+        let control = |name: &str| {
+            let is_there = self.beside.contains(&name);
+            is_there.then(|| TextBox(name.to_owned()).into_part())
+        };
+        let parts = [control("before"), Some(trees), control("after")];
         stages(
             last,
-            column(
-                Kind::GroupSeparate,
-                [control("before"), trees, control("after")],
-            ),
+            column(Kind::GroupSeparate, parts.into_iter().flatten()),
         )
     }
 }
@@ -201,16 +212,25 @@ type Ui<'a> = UserInterface<'a, Message, cosmic::Theme, cosmic::Renderer>;
 
 struct Window {
     app: App,
+    id: window::Id,
     room: Size,
+    /// The view is in a dialog of the toolkit's, over a control of the window's.
+    in_a_dialog: bool,
     renderer: cosmic::Renderer,
     cache: Option<Cache>,
 }
 
 impl Window {
     fn new(app: App) -> Self {
+        Self::shown(app, false)
+    }
+
+    fn shown(app: App, in_a_dialog: bool) -> Self {
         let mut window = Self {
             app,
+            id: window::Id::unique(),
             room: ROOM,
+            in_a_dialog,
             renderer: renderer(),
             cache: None,
         };
@@ -220,7 +240,20 @@ impl Window {
 
     fn with_ui<T>(&mut self, run: impl FnOnce(&mut Ui<'_>, &mut cosmic::Renderer) -> T) -> T {
         let cache = self.cache.take().unwrap_or_default();
-        let view: Element<'_, Message> = self.app.view().into();
+        let mut view: Element<'_, Message> = self.app.view().into();
+        if self.in_a_dialog {
+            let dialog = widget::container(view)
+                .width(self.room.width)
+                .height(self.room.height);
+            let under = widget::container(text_box("under".into()))
+                .width(Length::Fill)
+                .height(Length::Fill);
+            view = widget::popover(under)
+                .modal(true)
+                .position(widget::popover::Position::Point(Point::ORIGIN))
+                .popup(dialog)
+                .into();
+        }
         let mut ui = UserInterface::build(view, self.room, cache, &mut self.renderer);
         let out = run(&mut ui, &mut self.renderer);
         self.cache = Some(ui.into_cache());
@@ -228,7 +261,8 @@ impl Window {
     }
 
     /// Give a view that is built anew `event`, and say what it sent and whether
-    /// it kept the event for itself.
+    /// it kept the event for itself. What it sent is taken in, and the tasks that
+    /// gives are run.
     fn send(&mut self, event: Event) -> (usize, event::Status) {
         let at = Point::new(self.room.width / 2.0, self.room.height / 2.0);
         let (sent, status) = self.with_ui(|ui, renderer| {
@@ -245,7 +279,8 @@ impl Window {
         let count = sent.len();
         for message in sent {
             if let Message::Trees(action) = message {
-                self.app.state.update(action);
+                let task = self.app.state.update(action);
+                run(&mut [&mut *self], task);
             }
         }
         (
@@ -331,18 +366,12 @@ impl Window {
             repeat: false,
         }));
         if status == event::Status::Ignored {
-            let mut step: Box<dyn Operation> = if forward {
+            let step: Box<dyn Operation> = if forward {
                 Box::new(focusable::focus_next())
             } else {
                 Box::new(focusable::focus_previous())
             };
-            loop {
-                self.with_ui(|ui, renderer| ui.operate(renderer, &mut *step));
-                match step.finish() {
-                    Outcome::Chain(next) => step = next,
-                    Outcome::None | Outcome::Some(()) => break,
-                }
-            }
+            operate(&mut [&mut *self], step);
         }
         self.settle();
         self.focused()
@@ -397,6 +426,33 @@ impl Window {
             }
         }
         assert!(end - at < 90.0, "{what}: blank from {at} to {end}");
+    }
+}
+
+/// Run `operation`, and those it leads to, over every window of an application,
+/// as the runtime does.
+fn operate(windows: &mut [&mut Window], mut operation: Box<dyn Operation>) {
+    loop {
+        for window in windows.iter_mut() {
+            operation.set_window_id(window.id);
+            window.with_ui(|ui, renderer| ui.operate(renderer, &mut *operation));
+        }
+        match operation.finish() {
+            Outcome::Chain(next) => operation = next,
+            Outcome::None | Outcome::Some(()) => break,
+        }
+    }
+}
+
+/// Run `task`, in which there are operations alone, in an application that has
+/// these windows.
+fn run(windows: &mut [&mut Window], task: Task<Message>) {
+    let actions = runtime::task::into_stream(task).into_iter();
+    for action in actions.flat_map(executor::block_on_stream) {
+        let runtime::Action::Widget(operation) = action else {
+            panic!("a list's task does something else: {action:?}");
+        };
+        operate(windows, operation);
     }
 }
 
@@ -689,8 +745,12 @@ fn with_all_controls(mut app: App) -> App {
     app
 }
 
-/// 400 trees, of which these have a control.
+/// 400 trees, of which these have a control, in a window.
 fn with_controls(at: &[usize]) -> Window {
+    Window::new(app_with_controls(at))
+}
+
+fn app_with_controls(at: &[usize]) -> App {
     let mut app = App::new(400, 25, |_| (100.0, 40.0));
     for at in at {
         app.trees()
@@ -698,7 +758,7 @@ fn with_controls(at: &[usize]) -> Window {
             .expect("there is such a tree")
             .has_a_control = true;
     }
-    Window::new(app)
+    app
 }
 
 // Tab goes from a control to the next, however many trees with none are between,
@@ -721,17 +781,74 @@ fn tab_goes_past_items_with_no_control_and_back() {
     }
 }
 
-// The trees after the last control were never built, so the first Tab has to look
-// through them. It finds nothing and the focus stays; the next one goes on out of
-// the list. Back among trees that are known to have none, one is enough.
+// The trees after the last control, and before the first, were never built, so
+// the list has to look through them. It finds nothing, and one press has left the
+// list all the same, to what is after it or before it. Again among trees that are
+// known to have none.
 #[test]
-fn tab_leaves_a_list_that_ends_with_no_control() {
-    let mut window = with_controls(&[2]);
-    window.focus("tree-2");
-    assert_eq!(window.tab(true).as_deref(), Some("tree-2"), "it looks");
-    assert_eq!(window.tab(true).as_deref(), Some("after"));
-    window.focus("tree-2");
-    assert_eq!(window.tab(true).as_deref(), Some("after"), "it knows");
+fn one_tab_leaves_a_list_that_ends_with_no_control() {
+    let mut window = with_controls(&[200]);
+    for what in ["it looks", "it knows"] {
+        for (forward, beside) in [(true, "after"), (false, "before")] {
+            window.go_to("tree-200");
+            window.focus("tree-200");
+            assert_eq!(window.tab(forward).as_deref(), Some(beside), "{what}");
+        }
+    }
+}
+
+// Nothing follows the list, or comes before it: the focus goes round, as it does
+// in a window from the last control to the first. So it does in a dialog, and
+// what is under the dialog never has it.
+#[test]
+fn one_tab_goes_round_from_a_list_at_the_end() {
+    for in_a_dialog in [false, true] {
+        for (beside, forward) in [("before", true), ("after", false)] {
+            let mut window = with_controls(&[200]);
+            window.in_a_dialog = in_a_dialog;
+            window.app.beside = [beside].into();
+            window.settle();
+            window.go_to("tree-200");
+            window.focus("tree-200");
+            let to = window.tab(forward);
+            assert_eq!(to.as_deref(), Some(beside), "in a dialog: {in_a_dialog}");
+        }
+    }
+}
+
+// With the list between two controls in a dialog, Tab leaves it for them.
+#[test]
+fn one_tab_leaves_a_list_in_a_dialog() {
+    for (forward, beside) in [(true, "after"), (false, "before")] {
+        let mut window = Window::shown(app_with_controls(&[200]), true);
+        window.go_to("tree-200");
+        window.focus("tree-200");
+        assert_eq!(window.tab(forward).as_deref(), Some(beside));
+    }
+}
+
+// Two windows of an application each have a control with the focus. The list's
+// task moves the one in the list's window, whichever comes first, and leaves the
+// other's where it is.
+#[test]
+fn tab_goes_on_in_the_lists_own_window() {
+    for (forward, beside) in [(true, "after"), (false, "before")] {
+        for list_first in [true, false] {
+            let mut here = with_controls(&[2]);
+            here.focus("tree-2");
+            let mut there = with_controls(&[3]);
+            there.focus("tree-3");
+            let action = ListAction(super::list::Said::TabGoesOn { forward });
+            let task = here.app.state.update(action);
+            if list_first {
+                run(&mut [&mut here, &mut there], task);
+            } else {
+                run(&mut [&mut there, &mut here], task);
+            }
+            assert_eq!(here.focused().as_deref(), Some(beside));
+            assert_eq!(there.focused().as_deref(), Some("tree-3"));
+        }
+    }
 }
 
 // The tree that has the focus is scrolled far away and keeps it. Another that was

@@ -63,7 +63,7 @@ use std::sync::Arc;
 /// impl App {
 ///     fn update(&mut self, message: Message) -> Task<Message> {
 ///         match message {
-///             Message::Settings(action) => self.settings.update(action),
+///             Message::Settings(action) => return self.settings.update(action),
 ///             Message::OpenSettings => self.settings = State::new(),
 ///             Message::OpenTheme => self.settings.open_at("theme"),
 ///             Message::Find => return self.settings.focus_search(),
@@ -131,9 +131,9 @@ impl State {
         text_input::focus(id.clone()).chain(text_input::select_all(id.clone()))
     }
 
-    /// Take in what the page sent. The page moves in its next layout, so there
-    /// is nothing for the application to do after this.
-    pub fn update(&mut self, action: Action) {
+    /// Take in what the page sent. The page moves in its next layout. The
+    /// application runs the task, which is its list's ([`ListState::update`]).
+    pub fn update<T: Send + 'static>(&mut self, action: Action) -> Task<T> {
         match action.0 {
             Done::Search(action) => {
                 let before = self.filter().words;
@@ -152,8 +152,9 @@ impl State {
                 }
             }
             Done::ReadSection(id) => self.read_section(id),
-            Done::List(action) => self.list.update(action),
+            Done::List(action) => return self.list.update(action),
         }
+        Task::none()
     }
 
     /// Open the page at the item of this id, for a link: with no filter, the

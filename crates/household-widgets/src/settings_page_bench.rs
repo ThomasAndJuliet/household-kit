@@ -145,7 +145,7 @@ impl Application for Large {
 
     fn update(&mut self, message: Message) {
         if let Message::Settings(action) = message {
-            self.state.update(action);
+            drop(self.state.update::<Message>(action));
         }
     }
 }
@@ -253,10 +253,8 @@ fn the_cost_of_a_page_of_a_hundred_and_twenty_settings() {
         assert_eq!(searches.len(), TIMES);
         let mut times = Vec::new();
         for search in &searches {
-            window
-                .app
-                .state
-                .update(Action(Done::Search(edited(search))));
+            let typed = Action(Done::Search(edited(search)));
+            drop(window.app.state.update::<Message>(typed));
             window.with_ui(|_, _, _, _| ());
             times.push(window.took);
             window.frame();
@@ -267,14 +265,19 @@ fn the_cost_of_a_page_of_a_hundred_and_twenty_settings() {
         for at in 0..TIMES {
             let search = format!("zebra{at}");
             let typed = Action(Done::Search(edited(&search)));
-            window.app.state.update(typed);
+            drop(window.app.state.update::<Message>(typed));
             window.with_ui(|_, _, _, _| ());
             times.push(window.took);
             assert!(window.items().is_empty());
             window.frame();
         }
         print(room, "a search that finds nothing", &times);
-        window.app.state.update(Action(Done::Search(edited(""))));
+        drop(
+            window
+                .app
+                .state
+                .update::<Message>(Action(Done::Search(edited("")))),
+        );
         window.frame();
 
         let mut times = Vec::new();
