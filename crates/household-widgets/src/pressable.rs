@@ -152,10 +152,6 @@ impl Paint {
 
 /// What a button says to assistive technology beside being a button
 #[derive(Default)]
-#[cfg_attr(
-    not(feature = "a11y"),
-    expect(dead_code, reason = "only assistive technology reads it")
-)]
 pub(crate) struct Said {
     pub(crate) name: Option<String>,
     pub(crate) standing: Standing,
