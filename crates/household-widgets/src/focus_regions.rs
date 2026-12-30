@@ -5,7 +5,7 @@
 //! layout. Navigation itself is shared with other lists; this wrapper only
 //! maps its results to native focus operations.
 use crate::forward::InChild;
-use crate::list_navigation::{Axis, Direction, Entry, Navigation};
+use crate::list_navigation::{Axis, Direction, Navigation};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
@@ -130,11 +130,10 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                 .iter()
                 .filter(|id| probe.present.contains(id))
                 .cloned()
-                .map(|id| Entry::new(id, true))
                 .collect();
             state.groups[index].reconcile(&entries);
             if !entries.is_empty() {
-                group_entries.push(Entry::new(index, true));
+                group_entries.push(index);
             }
             if let Some(focused) = &probe.focused {
                 state.groups[index].set_current(focused);

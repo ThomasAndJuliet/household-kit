@@ -397,7 +397,8 @@ across resize, change it when replacing a panel with a different menu.
 
 `list_navigation::Navigation<Id>` owns stable target identity and ordering,
 with an explicit axis and clamp/wrap end policy. It keeps disabled entries
-reachable while separating activation from navigation and application selection.
+reachable: whether one can be activated is its own to say, and which is chosen is
+the application's.
 Menus layer branch entry/return on this model; `focus_regions::regions` uses it
 for an editor and declared control groups. The native tree determines which
 configured IDs exist in the accepted responsive layout. F6 switches regions,

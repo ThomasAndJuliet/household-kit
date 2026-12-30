@@ -22,7 +22,7 @@ use crate::layout::{
     choose_attached_avoiding, choose_attached_chain, commit_attached_retaining_avoiding,
     isolate_named_state, with_named_states,
 };
-use crate::list_navigation::{Axis, Direction, EndPolicy, Entry, Navigation};
+use crate::list_navigation::{Axis, Direction, EndPolicy, Navigation};
 use crate::window::SourceRegion;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -157,11 +157,9 @@ impl<'a, Message: 'a> Panel<'a, Message> {
         composition(&self.stages, &self.embedded, span)
     }
     /// The panel's targets as its navigation knows them
-    fn entries(&self) -> Vec<Entry<Id>> {
-        self.targets
-            .iter()
-            .map(|target| Entry::new(target.id.clone(), true))
-            .collect()
+    fn entries(&self) -> Vec<Id> {
+        let ids = self.targets.iter().map(|target| target.id.clone());
+        ids.collect()
     }
     /// The attachment's anchor is expressed in the preceding panel's local
     /// coordinates. A submenu follows that panel when the window is resized.
