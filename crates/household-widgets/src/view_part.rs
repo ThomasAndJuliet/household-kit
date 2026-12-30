@@ -1077,6 +1077,12 @@ pub struct Scroller<'a, Message, Axis> {
 /// application, and by no more than that needs. A person who scrolls away from it is
 /// left alone, and a press moves nothing.
 ///
+/// **A text box of the toolkit's in it must have an id** (`text_editor` and
+/// `text_input` of iced: the kit's controls and libcosmic's text input have one). One
+/// without is known by how many controls come before it. Where one of those comes or
+/// goes, the box is taken for another that was gone to, and a person who scrolled away
+/// from it is taken back at the next key.
+///
 /// **A scroller whose place matters must be named.** iced keeps how far a
 /// scroller is scrolled by the scroller's place in the tree of widgets,
 /// and each stage builds it in another place, so an unnamed scroller

@@ -214,10 +214,7 @@ pub fn strip<'a, Message: Clone + 'static>(
         (Overflow::Scroll { .. }, _) => {
             let content = cosmic::iced::widget::scrollable(bar(model, false, on_select))
                 .direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
-                    cosmic::iced::widget::scrollable::Scrollbar::new()
-                        .width(SCROLLBAR_WIDTH)
-                        .scroller_width(SCROLLBAR_WIDTH)
-                        .spacing(SCROLLBAR_GAP),
+                    crate::scroll::bar().spacing(SCROLLBAR_GAP),
                 ))
                 .width(Length::Fill)
                 .height(Length::Fixed(
