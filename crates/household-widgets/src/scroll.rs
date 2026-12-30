@@ -76,7 +76,7 @@ impl<'a, Message> Follows<'a, Message> {
         let followed = tree.state.downcast_mut::<Followed>();
         let is_another = now.is_some() && now != followed.last;
         followed.last = now;
-        let shows = look == Look::Show && is_another;
+        let shows = is_another && look == Look::Show || look == Look::Bring;
         if shows {
             let mut reveal = RevealTarget::focused();
             content.operate_in(&mut tree.children, layout, renderer, &mut reveal);

@@ -154,7 +154,10 @@ impl<V: Fn() -> Element<'static, ()>> App<V> {
     }
     /// The wheel is turned over the page, which goes down or across by `by`
     fn wheel(&mut self, by: f32) {
-        self.window.point(&self.view, Point::new(20.0, 20.0));
+        self.wheel_at(Point::new(20.0, 20.0), by);
+    }
+    fn wheel_at(&mut self, at: Point, by: f32) {
+        self.window.point(&self.view, at);
         let before = self.seen().moved;
         for delta in [(0.0, -by), (-by, 0.0)] {
             let (x, y) = delta;
@@ -453,6 +456,15 @@ fn the_row_of_a_long_menu_that_an_arrow_goes_to_is_seen() {
     let seen = app.seen();
     assert!(seen.at.is_some() && !seen.is_cut, "{seen:?}");
     assert_eq!(seen.moved, first);
+    // The wheel takes the last row out of view, and End goes to it again
+    app.window.key(&app.view, Named::End);
+    let last = app.seen().moved;
+    app.wheel_at(Point::new(60.0, 100.0), -200.0);
+    assert!(app.seen().is_cut);
+    app.window.key(&app.view, Named::End);
+    let seen = app.seen();
+    assert!(seen.at.is_some() && !seen.is_cut, "{seen:?}");
+    assert_eq!(seen.moved, last);
 }
 
 /// A dropdown that a key opens begins at the option that is chosen, which is seen

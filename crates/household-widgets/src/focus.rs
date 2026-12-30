@@ -318,6 +318,9 @@ pub(crate) enum Look {
     Note,
     /// Note who has it, and bring that into view if it is another than before
     Show,
+    /// Bring who has it into view, another or not: a person went to it by a key, and can
+    /// have scrolled away from it since the last time
+    Bring,
 }
 impl Follow {
     /// `operation` is about to go through the holder. The answer is for when it has
@@ -330,7 +333,7 @@ impl Follow {
             // Who cannot show it yet does so at the next frame
             FocusEffect::Moves => {
                 self.is_due = true;
-                return Look::Show;
+                return Look::Bring;
             }
             FocusEffect::Leaves | FocusEffect::Lends => {}
             FocusEffect::GivesBack => return Look::Note,
@@ -543,7 +546,7 @@ mod tests {
         assert_eq!(hears(&mut follow, &frame()), Look::No, "once");
         assert_eq!(
             gives(&mut follow, FocusEffect::Moves),
-            Look::Show,
+            Look::Bring,
             "at once"
         );
         assert_eq!(hears(&mut follow, &frame()), Look::Show, "or if not then");

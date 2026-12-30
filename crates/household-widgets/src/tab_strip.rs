@@ -929,7 +929,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         let look = follow.heard(event, shell);
         let focused = match look {
             Look::No => None,
-            Look::Note | Look::Show => {
+            Look::Note | Look::Show | Look::Bring => {
                 moved.or_else(|| self.tabs(&mut tree.children, layout, renderer).focused())
             }
         };
