@@ -169,7 +169,7 @@ fn tab<'a, Message: Clone + 'static>(
         .said(Said {
             name: Some(item.label.clone()),
             standing: Standing::Current(current),
-            reason: None,
+            ..Said::default()
         });
     Element::new(Lined::new(button.into(), current, None))
 }

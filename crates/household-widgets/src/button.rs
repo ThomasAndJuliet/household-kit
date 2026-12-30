@@ -484,6 +484,8 @@ pub struct Button<'a, M> {
     /// Why it cannot be pressed, where the caller said it for assistive
     /// technology (`Button::reason`)
     reason: Option<String>,
+    /// What it does is being done now (`Button::under_way`)
+    under_way: bool,
     on_press: Option<M>,
     offered: Option<Box<dyn Fn() -> bool + 'a>>,
     id: Option<widget::Id>,
@@ -513,6 +515,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             selected: None,
             opens: None,
             reason: None,
+            under_way: false,
             on_press: None,
             offered: None,
             id: None,
@@ -717,6 +720,15 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// What it does is being done now: the busy mark stands in the place of its
+    /// leading element, or of its label where it has none, and the button is as
+    /// large as it was. Assistive technology is told that it is busy. Whether it can
+    /// be pressed meanwhile is the caller's to say
+    pub(crate) fn under_way(mut self, under_way: bool) -> Self {
+        self.under_way = under_way;
+        self
+    }
+
     /// A fixed or filling width, the content centred in it, in place of
     /// the content's own
     pub fn width(mut self, width: impl Into<Length>) -> Self {
@@ -858,6 +870,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
                 name: Some(self.called.unwrap_or(self.label)),
                 standing,
                 reason: self.reason,
+                under_way: self.under_way,
             });
         if let Some(offered) = self.offered {
             button = button.offered_while(offered);
@@ -877,19 +890,28 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     /// label that may be cut, the flag and the tip of [`Button::assemble`]
     #[allow(clippy::type_complexity)]
     fn content(&mut self) -> (Element<'a, M>, Option<(Rc<Cell<bool>>, Tip<'a, M>)>) {
+        let look = self.look;
+        let busy = || Element::from(crate::busy::spinner(label_style(look)));
+        let mark_for_label = self.under_way && self.leading.is_none();
+        if self.under_way && !mark_for_label {
+            self.leading = Some(busy());
+        }
         if self.is_compact()
             && let Some(leading) = self.leading.take()
         {
             return (leading, None);
         }
-        let look = self.look;
         let mut parts: Vec<Element<'a, M>> = Vec::with_capacity(3);
         parts.extend(self.leading.take());
         // An icon alone (a part with no label): no label to
         // make a gap for, so the icon is all the content
         let icon_only = self.content.is_none() && self.label.is_empty() && !parts.is_empty();
         let labelled = self.content.is_none() && !icon_only;
-        let shown = labelled.then(|| label(look, true, self.label.clone()));
+        let shown = labelled.then(|| match mark_for_label {
+            // In the middle of what room there is
+            true => widget::container(busy()).center_x(Length::Fill).into(),
+            false => label(look, true, self.label.clone()),
+        });
         let is_cut = Rc::new(Cell::new(false));
         let cut = labelled.then(|| (is_cut.clone(), Tip::text(self.label.clone())));
         // The row has already set aside the gap before the icon, so only
@@ -900,8 +922,12 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             0.0
         };
         if !icon_only {
+            let mut labels = self.forms(false);
+            if mark_for_label {
+                labels.insert(0, busy());
+            }
             parts.push(Element::new(Widest {
-                labels: self.forms(false),
+                labels,
                 cut: shown,
                 reserve,
                 is_cut,
@@ -1159,7 +1185,8 @@ impl<M> Widget<M, Theme, Renderer> for Whole<'_, M> {
 
 /// The first of `labels`, laid out in the room of the largest of them
 /// all and centred in it: how a button is as wide in every state. Only
-/// the first is drawn or seen by operations; the others are measured.
+/// the first is drawn, hears events (a busy mark turns by them) and is seen by
+/// operations; the others are measured.
 ///
 /// Given less room than the largest wants, and a `cut` form (the label
 /// filling its room, ending in an ellipsis), it takes all the room and draws
@@ -1272,6 +1299,32 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
             label
                 .as_widget()
                 .draw(state, renderer, theme, style, layout, cursor, viewport);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        let labels = self.labels.len();
+        let (shown, at) = match (self.is_cut.get(), self.cut.as_mut()) {
+            (true, Some(cut)) => (Some(cut), labels),
+            _ => (self.labels.first_mut(), 0),
+        };
+        if let (Some(shown), Some(state), Some(layout)) =
+            (shown, tree.children.get_mut(at), layout.children().next())
+        {
+            let shown = shown.as_widget_mut();
+            shown.update(
+                state, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
         }
     }
 

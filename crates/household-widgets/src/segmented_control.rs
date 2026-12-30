@@ -344,6 +344,7 @@ impl<'a, M: Clone + 'static> Bar<'a, M> {
                     name: Some(choice.label),
                     standing: Standing::OneOf(is_chosen),
                     reason: choice.tip.clone(),
+                    ..Said::default()
                 });
             // Inside the bar's outline, which is at its ends, above and below
             let at_end = |is_end: bool| if is_end { OUTLINE } else { 0.0 };

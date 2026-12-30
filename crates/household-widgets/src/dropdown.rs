@@ -352,6 +352,7 @@ impl Closed<'_> {
             name: beside.name().map(|name| name.to_string()),
             standing: Standing::Shows(label.clone()),
             reason: beside.unsaid(self.reason.words()),
+            ..Said::default()
         };
         let face = Face::new(label, leading, width, !self.opens);
         if self.opens {

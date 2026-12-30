@@ -65,9 +65,9 @@
 //! It is one node: a button, a combo box where it shows what is chosen from
 //! the list it opens, or a radio button where it is one of a few to choose
 //! from; its name, whether it is chosen or current, or what it shows and hides
-//! is there ([`Standing`]), whether it is disabled and why ([`Said`]). Its
-//! content adds no node of its own, or its words would be read twice. Only where
-//! it was given no name is its content under it, whose words name it then.
+//! is there ([`Standing`]), whether it is disabled and why, and whether what it
+//! does is under way ([`Said`]). Its content adds no node of its own, or its words
+//! would be read twice. Only where it was given no name is its content under it, whose words name it then.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
@@ -158,6 +158,12 @@ pub(crate) struct Said {
     pub(crate) standing: Standing,
     /// Why it is disabled, where it is
     pub(crate) reason: Option<String>,
+    /// What it does is being done now, so it does nothing more
+    #[cfg_attr(
+        not(feature = "a11y"),
+        expect(dead_code, reason = "assistive technology alone is told it")
+    )]
+    pub(crate) under_way: bool,
 }
 
 /// What a button is among others, beside what it does
@@ -739,6 +745,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             if let Some(reason) = &self.said.reason {
                 node.set_description(reason.clone());
             }
+        }
+        if self.said.under_way {
+            node.set_busy();
         }
         if let Some(name) = &self.said.name {
             node.set_label(name.clone());

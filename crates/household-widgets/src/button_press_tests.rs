@@ -887,7 +887,7 @@ mod accessibility {
                 .said(Said {
                     name: Some("Pine".into()),
                     standing: Standing::OneOf(chosen),
-                    reason: None,
+                    ..Said::default()
                 });
             let mut view = View::new(one);
             let node = view.nodes().remove(0);

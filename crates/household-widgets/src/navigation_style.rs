@@ -156,6 +156,7 @@ impl<'a, M: Clone + 'a> From<NavigationButton<'a, M>> for Element<'a, M> {
             name: entry.name,
             standing: Standing::Current(current),
             reason: entry.reason,
+            ..Said::default()
         });
         if let Some(id) = entry.id {
             button = button.id(id);

@@ -10,6 +10,7 @@ use crate::spacing::{control_height, toggle_height};
 use crate::test_renderer::renderer;
 use crate::text_style::tests::WithInterfaceSize;
 use crate::window::fixture::Mounted;
+use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::{Rectangle, Size, mouse};
 use cosmic::widget::icon;
 use std::time::Instant;
@@ -60,6 +61,14 @@ fn a_button_has_one_size_in_every_state() {
             assert_eq!(size_of(copied), expected, "{look:?}");
             let disabled = copy().disabled("Nothing is selected");
             assert_eq!(size_of(disabled.clone()), expected, "{look:?}");
+            let with_an_icon = || copy().icon(Icon::silent(pin()));
+            for (ready, under_way) in [
+                (copy(), copy().under_way(true)),
+                (with_an_icon(), with_an_icon().under_way(true)),
+            ] {
+                assert_eq!(size_of(under_way.clone()), size_of(ready), "{look:?}");
+                assert_eq!(check::<u8, _>(&under_way, &renderer()), []);
+            }
             assert_eq!(
                 check::<u8, _>(&copy().icon(Icon::silent(pin())), &renderer()),
                 []
@@ -114,6 +123,36 @@ fn a_button_with_an_icon_is_the_icon_alone_at_a_lower_level() {
             assert_eq!(says, is_small || reason.is_some(), "{wide} {reason:?}");
         }
     }
+}
+
+// What was pressed is not asked for again while it is under way. Who pressed it by
+// a key keeps their place, and can press it again when it is ready once more.
+#[test]
+fn what_is_under_way_is_not_asked_for_again() {
+    let view = |under_way: bool| {
+        move || {
+            let delete = ActionButton::destructive("Delete", 1_u8).under_way(under_way);
+            alone(delete).into()
+        }
+    };
+    let (ready, busy) = (view(false), view(true));
+    let delete = named(
+        &alone(ActionButton::destructive("Delete", 1_u8))
+            .shown(&renderer(), ROOM)
+            .boxes(),
+        "part",
+    );
+    let mut window = Mounted::new(ROOM);
+    window.frame(&ready, Instant::now());
+    window.tab(&ready, false);
+    assert_eq!(window.key(&ready, Named::Enter), [1]);
+    window.frame(&busy, Instant::now());
+    assert!(window.key(&busy, Named::Enter).is_empty());
+    window.frame(&ready, Instant::now());
+    assert_eq!(window.key(&ready, Named::Enter), [1]);
+    let left = mouse::Button::Left;
+    assert_eq!(window.press(&ready, delete.center(), left), [1]);
+    assert!(window.press(&busy, delete.center(), left).is_empty());
 }
 
 // What a view says of a button is the button's tip, whether it is said before

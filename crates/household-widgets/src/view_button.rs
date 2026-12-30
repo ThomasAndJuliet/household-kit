@@ -30,6 +30,19 @@ use cosmic::widget::{self, icon};
 /// before that where the label is not shown whole, what its icon says, and the
 /// reason it cannot be pressed, where it cannot, on one after it.
 ///
+/// **It is ready, not ready, or under way**, also where it is a dialog's action or an
+/// answer to a request. One that is not ready says why, and there is no other way to
+/// write it ([`disabled`](Self::disabled)):
+///
+/// ```compile_fail,E0061
+/// use household_widgets::view::ActionButton;
+///
+/// let rename = ActionButton::primary("Rename", ()).disabled();
+/// ```
+///
+/// One that was pressed and is not done says that it is
+/// [`under_way`](Self::under_way).
+///
 /// ```
 /// use household_widgets::view::{ActionButton, Part};
 ///
@@ -57,6 +70,8 @@ pub struct ActionButton<Message> {
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
     reason: Reason,
+    /// It was pressed, and what it does is not done
+    under_way: bool,
 }
 
 impl<Message> ActionButton<Message> {
@@ -71,6 +86,7 @@ impl<Message> ActionButton<Message> {
             opens_a_menu: false,
             press: On::message(message),
             reason: Reason::default(),
+            under_way: false,
         }
     }
 
@@ -123,6 +139,24 @@ impl<Message> ActionButton<Message> {
         self
     }
 
+    /// What it does is being done now, or is not. While it is, the busy mark
+    /// stands in the place of the icon, or of the label where there is no icon, and
+    /// a press does nothing, so nothing is asked for twice. The button keeps its
+    /// size, and the keyboard's focus where it has it; its tip says the label while
+    /// the mark is in its place.
+    ///
+    /// ```
+    /// use household_widgets::view::{ActionButton, Part};
+    ///
+    /// fn delete<'a>(is_deleting: bool) -> Part<'a, ()> {
+    ///     ActionButton::destructive("Delete", ()).under_way(is_deleting).into()
+    /// }
+    /// ```
+    pub fn under_way(mut self, under_way: bool) -> Self {
+        self.under_way = under_way;
+        self
+    }
+
     /// With a ▾ after the label, as its press opens a menu.
     pub(super) fn opening_a_menu(mut self) -> Self {
         self.opens_a_menu = true;
@@ -140,7 +174,8 @@ impl<Message> ActionButton<Message> {
         let icon = self.icon.as_ref();
         let icon = icon.map(|icon| icon.width(action_icon(self.look), form));
         let needs = label_width(self.look, &[&self.label], icon, self.opens_a_menu);
-        self.is_the_icon_alone(form) || is_cut(needs, width)
+        let has_the_mark = self.under_way && self.icon.is_none();
+        has_the_mark || self.is_the_icon_alone(form) || is_cut(needs, width)
     }
 }
 
@@ -150,8 +185,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     }
 
     fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
-        let press = self.press.get().filter(|_| !self.reason.disables());
+        let is_ready = !self.under_way && !self.reason.disables();
+        let press = self.press.get().filter(|_| is_ready);
         let mut button = Button::new(self.look, self.label.clone())
+            .under_way(self.under_way)
             .other_labels(self.other_labels.clone())
             .compact(self.is_the_icon_alone(form))
             .on_press_maybe(press)
