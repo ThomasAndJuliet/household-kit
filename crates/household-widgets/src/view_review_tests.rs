@@ -1582,7 +1582,8 @@ fn a_drag_that_began_in_a_scrolled_view_goes_on_outside_it() {
 
     // The bar of a scroller in the view, held and taken down inside the
     // view, and then further down with the pointer 30 beside the view:
-    // where the scroller is after each move.
+    // where the scroller is after each move. The bar stands at the end of
+    // the list, or beside the list where the view has room there.
     let list = |wide: f32| {
         column(
             Kind::GroupRelated,
@@ -1592,18 +1593,18 @@ fn a_drag_that_began_in_a_scrolled_view_goes_on_outside_it() {
             ],
         )
     };
-    let dragged = |wide: f32| -> [Option<f32>; 2] {
+    let dragged = |wide: f32, bar: f32| -> [Option<f32>; 2] {
         let mut renderer = renderer();
         let view: View<'static, u8> = stages(Vec::<Part<'static, u8>>::new(), list(wide));
         let mut ui = UserInterface::build(beside(view), room, Cache::default(), &mut renderer);
-        let start = Point::new(146.0, 40.0);
+        let start = Point::new(bar, 40.0);
         send(
             &mut ui,
             &mut renderer,
             &[moved(start), pressed.clone()],
             mouse::Cursor::Available(start),
         );
-        [Point::new(146.0, 140.0), Point::new(230.0, 240.0)].map(|to| {
+        [Point::new(bar, 140.0), Point::new(230.0, 240.0)].map(|to| {
             send(
                 &mut ui,
                 &mut renderer,
@@ -1622,12 +1623,12 @@ fn a_drag_that_began_in_a_scrolled_view_goes_on_outside_it() {
         Vec::<Part<'static, u8>>::new(),
         list(210.0)
     )));
-    let fits = dragged(100.0);
+    let fits = dragged(100.0, 146.0);
     let [Some(inside), Some(outside)] = fits else {
         panic!("the list is a scrollable: {fits:?}");
     };
     assert!(0.0 < inside && inside < outside, "{fits:?}");
-    assert_eq!(dragged(210.0), fits);
+    assert_eq!(dragged(210.0, 156.0), fits);
 }
 
 // Every field of a view can take the focus, in a view whose stage is

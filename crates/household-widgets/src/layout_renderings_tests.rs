@@ -564,12 +564,13 @@ struct Alone<'a, Message> {
     laid: Option<(Tree, layout::Node)>,
 }
 
-/// A scroller of the plan: where it is, which way it scrolls, and the
-/// scrollers it is inside, outermost first, by their places in
+/// A scroller of the plan: where it is, which way it scrolls, the room
+/// beside it for its bar, and the scrollers it is inside, outermost first, by their places in
 /// `Read::scrollers`.
 struct Scrolls {
     at: Path,
     way: Way,
+    beside: f32,
     inside: Vec<usize>,
 }
 
@@ -593,10 +594,11 @@ impl Read {
     ) -> (Self, Vec<Alone<'a, Message>>) {
         let mut read = Self::default();
         let mut alone = Vec::new();
-        read.part(part, level, plan, &Path::root(), &[], &mut alone);
+        read.part(part, level, plan, &Path::root(), &[], 0.0, &mut alone);
         (read, alone)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn part<'a, Message: 'a>(
         &mut self,
         part: &Part<'a, Message>,
@@ -604,6 +606,7 @@ impl Read {
         plan: &GeometryPlan,
         at: &Path,
         inside: &[usize],
+        beside: f32,
         alone: &mut Vec<Alone<'a, Message>>,
     ) {
         if plan.hidden {
@@ -672,6 +675,7 @@ impl Read {
                             &placed.geometry,
                             &at.below(placed.index),
                             inside,
+                            room_beside(placed, plan, beside),
                             alone,
                         );
                     }
@@ -687,6 +691,7 @@ impl Read {
                         &placed.geometry,
                         &at.below(placed.index),
                         inside,
+                        room_beside(placed, plan, beside),
                         alone,
                     );
                 }
@@ -700,6 +705,7 @@ impl Read {
                         &placed.geometry,
                         &at.below(placed.index),
                         inside,
+                        frame::beside(frame, plan, beside),
                         alone,
                     );
                 }
@@ -709,6 +715,7 @@ impl Read {
                 self.scrollers.push(Scrolls {
                     at: at.clone(),
                     way: scroller.way(),
+                    beside,
                     inside: inside.to_vec(),
                 });
                 if let Some(placed) = plan.children.first() {
@@ -720,6 +727,7 @@ impl Read {
                         &placed.geometry,
                         &at.below(placed.index),
                         &within,
+                        0.0,
                         alone,
                     );
                 }
@@ -727,7 +735,7 @@ impl Read {
             }
             // The form has the family's plan and its path.
             Structure::Forms(forms) => {
-                self.part(forms.select(level), level, plan, at, inside, alone);
+                self.part(forms.select(level), level, plan, at, inside, beside, alone);
             }
         }
     }
@@ -766,7 +774,8 @@ impl Read {
     }
 }
 
-/// What the plan says of a scroller: its box from the rendering's corner,
+/// What the plan says of a scroller: its scrollable's box, which is its
+/// own and the room beside it, from the rendering's corner,
 /// how far what it scrolls reaches from that corner, and how far it is
 /// scrolled once it was asked to scroll by `SCROLLED` both ways.
 struct Scrolled {
@@ -813,7 +822,10 @@ impl Read {
             |reaches: f32, shows: f32| SCROLLED.min((reaches - shows).max(0.0)).round();
         Some(match scroller.way {
             Way::Down => Scrolled {
-                bounds,
+                bounds: Rectangle {
+                    width: bounds.width + scroller.beside,
+                    ..bounds
+                },
                 reaches: Size::new(across.min(node.size.width), down),
                 by: Vector::new(0.0, to_its_end(down, node.size.height)),
             },
@@ -850,9 +862,8 @@ impl Read {
     /// the box's corner and of a size its plan allows is compared apart.
     fn over(&self, plan: &GeometryPlan, views: &BTreeMap<u64, Rectangle>, point: Point) -> Over {
         // A scrollable that has more than it shows draws a scrollbar along
-        // its far edge, down ten wide (`Scrollbar::default`).
-        const SCROLLBAR: f32 = 10.0;
-        const SIDEWAYS: f32 = crate::scroll::SCROLLBAR_WIDTH;
+        // its far edge (`crate::scroll::bar`).
+        const SCROLLBAR: f32 = crate::scroll::SCROLLBAR_WIDTH;
         for (place, scroller) in self.scrollers.iter().enumerate() {
             let (Some(point), Some(scrolled)) = (
                 self.through(plan, &scroller.inside, point),
@@ -868,8 +879,8 @@ impl Read {
                     ..bounds
                 },
                 Way::Sideways if scrolled.reaches.width > bounds.width => Rectangle {
-                    y: bounds.y + bounds.height - SIDEWAYS,
-                    height: SIDEWAYS,
+                    y: bounds.y + bounds.height - SCROLLBAR,
+                    height: SCROLLBAR,
                     ..bounds
                 },
                 Way::Down | Way::Sideways => continue,
@@ -1308,7 +1319,8 @@ impl Tally {
             }
         }
 
-        // Every part's box is the box of something that was laid out.
+        // Every part's box is the box of something that was laid out; a
+        // scroller's with the room beside it that its scrollable reaches over.
         for PartRead { at, leaf, .. } in &read.parts {
             if differs(at) {
                 self.boxes[3] += 1;
@@ -1321,6 +1333,13 @@ impl Tally {
                 ));
                 continue;
             };
+            let scroller = read
+                .scrollers
+                .iter()
+                .position(|scroller| &scroller.at == at);
+            let wanted = scroller
+                .and_then(|place| read.scrolled(plan, place))
+                .map_or(wanted, |scrolled| scrolled.bounds);
             let exact = |laid: &Rectangle| {
                 same(laid.x, wanted.x)
                     && same(laid.y, wanted.y)
@@ -1761,24 +1780,24 @@ fn a_random_view_is_told_pointed_at_and_scrolled_as_its_plan_says() {
     // lent to a menu: it brings into view what takes it.
     assert_eq!(tally.native, [0, 0, 0, 2 * 19_528]);
     // The pointer, at a grid of four points and at the middle of every
-    // leaf: at 569,291 points the leaf whose view the plan has there
+    // leaf: at 569,374 points the leaf whose view the plan has there
     // answered and took the click, each sending its one message; at
-    // 231,626 nothing answered; 220 are on a scrollbar, and 194 more came
+    // 231,626 nothing answered; 172 are on a scrollbar, and 159 more came
     // after a press on one. No leaf is another's than these tests', and
     // no rendering has a fault.
     assert_eq!(
         (tally.pointed, tally.sent),
-        ([569_291, 231_626, 220, 0, 194, 0], 569_291)
+        ([569_374, 231_626, 172, 0, 159, 0], 569_374)
     );
     // The wheel, turned over the middle of each of the 19,528 scrollers:
-    // 2,485 turns were over one scroller that was scrolled, and it moved
-    // back, alone; at 15,833 the one scroller under the point was at its
-    // start and nothing moved; and 1,210 were over a scroller inside
-    // another, where one of the two at the most moved. In all 2,622
+    // 2,490 turns were over one scroller that was scrolled, and it moved
+    // back, alone; at 15,827 the one scroller under the point was at its
+    // start and nothing moved; and 1,211 were over a scroller inside
+    // another, where one of the two at the most moved. In all 2,628
     // scrollables moved.
     assert_eq!(
         (tally.wheel, tally.wheeled),
-        ([2485, 15_833, 1210, 0], 2622)
+        ([2490, 15_827, 1211, 0], 2628)
     );
     // Every part's box is the box of a node that was laid out: 605,888
     // to the last bit; 32,482 leaves whose view is smaller than the box,
@@ -2526,13 +2545,13 @@ fn the_layouts_fixtures_record_the_faults_written_out_and_are_otherwise_as_plann
     // itself. Each of the three scrollers asks in each whether the focus is
     // lent to a menu.
     assert_eq!(all.native, [2, 0, 0, 2 * 3]);
-    // The pointer: at 2,534 points the leaf whose view the plan has
-    // there answered and took the click, at 106 nothing did, and one is
+    // The pointer: at 2,535 points the leaf whose view the plan has
+    // there answered and took the click, at 106 nothing did, and none is
     // on a scrollbar; 113 are at or
     // inside a part that has a fault: those are not compared with the
     // plan. The other points of a fixture that has a fault are. The
-    // clicks sent 2,595 messages in all.
-    assert_eq!((all.pointed, all.sent), ([2534, 106, 1, 0, 0, 113], 2595));
+    // clicks sent 2,596 messages in all.
+    assert_eq!((all.pointed, all.sent), ([2535, 106, 0, 0, 0, 113], 2596));
     // The wheel: two turns each over one scroller that was scrolled,
     // which moved back, and one turn in a fixture that has a fault.
     assert_eq!((all.wheel, all.wheeled), ([2, 0, 0, 1], 2));

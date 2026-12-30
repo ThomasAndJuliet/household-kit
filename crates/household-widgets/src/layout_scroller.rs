@@ -14,7 +14,7 @@ use super::listed::{self, Listed};
 use super::*;
 use crate::list_state::ScrolledList;
 use crate::scroll::Follows;
-use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
+use cosmic::iced::widget::scrollable::Direction;
 use household_layout::Way;
 
 /// How a scroller keeps how far it is scrolled.
@@ -46,6 +46,15 @@ pub(super) struct Keeps<'r, 'a, Message> {
 /// toolkit would hand it on to the content as the content's least size as
 /// well as the scrollable's own.
 ///
+/// **The bar stands beside what is scrolled**, in the room that what is round the
+/// scroller keeps at that side ([`Rendering::beside`]): the scrollable reaches over that
+/// to the edge of the surface ([`Held::reaching`]), and what it scrolls is as wide as it
+/// was planned. So nothing moves where a bar comes or goes. Where that room is narrower
+/// than the bar, the bar lies over the end of the content for the rest: over 4 of it
+/// before a neighbour in a row whose gap is 4, and over all its own 8 where nothing keeps
+/// any room, as in a row without a gap. A page has its room inside the scroller, if that
+/// scrolls the whole page.
+///
 /// `keeps` says how it keeps its reading position ([`Keeps`]). The scroller of
 /// a list stands where the list's reader is, for which the native scrollable is
 /// in a widget of its own ([`Listed`]).
@@ -67,14 +76,19 @@ pub(super) fn held<'a, Message: 'a>(
         return Err(at.clone());
     };
     let inside = at.below(*index);
-    let content = scroller
-        .content()
-        .held(level, inner, *placed, &inside, rendering);
+    let content =
+        scroller
+            .content()
+            .held(level, inner, *placed, &inside, &rendering.with_beside(0.0));
+    let beside = match scroller.way() {
+        Way::Down => rendering.beside,
+        Way::Sideways => 0.0,
+    };
     let (across, down) = (placed.x + inner.size.width, placed.y + inner.size.height);
     let (reaches, direction) = match scroller.way() {
         Way::Down => (
             Size::new(across.min(plan.size.width), down),
-            Direction::Vertical(Scrollbar::default()),
+            Direction::Vertical(crate::scroll::bar()),
         ),
         Way::Sideways => (
             Size::new(across, down.min(plan.size.height)),
@@ -105,5 +119,5 @@ pub(super) fn held<'a, Message: 'a>(
         Some(key) => Element::new(KeepsState::new(scrollable, key)),
         None => scrollable,
     };
-    Ok(Held::filling(element, position, plan.size, at.clone()))
+    Ok(Held::filling(element, position, plan.size, at.clone()).reaching(beside))
 }

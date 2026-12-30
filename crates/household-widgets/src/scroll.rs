@@ -14,7 +14,9 @@ use cosmic::{Element, Renderer, Theme, widget};
 pub(crate) const SCROLLBAR_WIDTH: f32 = 8.0;
 pub(crate) const SCROLLBAR_GAP: f32 = 2.0;
 
-/// The bar of what scrolls sideways, which has its own lane under the content
+/// The bar of what scrolls. It stands under what scrolls sideways, in a lane of its own, and
+/// beside what scrolls down, as far as there is room beside that
+/// (`crate::layout`'s scroller)
 pub(crate) fn bar() -> Scrollbar {
     Scrollbar::new()
         .width(SCROLLBAR_WIDTH)

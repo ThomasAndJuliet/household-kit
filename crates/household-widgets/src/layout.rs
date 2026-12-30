@@ -510,6 +510,10 @@ struct Rendering<'r, 'a, Message> {
     /// What a part round this one said that is read beside the control in it
     /// (`Child::beside`), the innermost that did.
     says: Option<&'r Rc<str>>,
+    /// How much room there is beside the part, at its end side, which nothing else stands
+    /// in: to the edge of the surface it is in, where it reaches as far as the surface's
+    /// inset lets it. The bar of a scroller stands there ([`scroller::held`]).
+    beside: f32,
 }
 
 /// What a view's items and its named scrollers keep their state under:
@@ -543,8 +547,45 @@ impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
             kept: self.kept,
             called: note.called.as_ref().or(self.called),
             says: note.says.as_ref().or(self.says),
+            beside: self.beside,
         }
     }
+
+    /// This, for what stands at `placed` in the part that `plan` is of ([`room_beside`])
+    fn of_a_part_in(&self, placed: &Placement, plan: &GeometryPlan) -> Rendering<'_, 'a, Message> {
+        self.with_beside(room_beside(placed, plan, self.beside))
+    }
+
+    /// This, with so much room beside the part.
+    fn with_beside(&self, beside: f32) -> Rendering<'_, 'a, Message> {
+        Rendering { beside, ..*self }
+    }
+}
+
+/// The room beside what stands at `placed` in the part that `plan` is of, which has so
+/// much `beside` itself. What reaches that part's end has the room beside that. Elsewhere
+/// it has what a bar needs, as far as nothing stands there: in a row, the gap before what
+/// comes after it.
+fn room_beside(placed: &Placement, plan: &GeometryPlan, beside: f32) -> f32 {
+    /// Less than this between two edges is the arithmetic of the plan
+    const ROUNDING: f32 = 0.01;
+    let (top, bottom) = (
+        placed.position.y,
+        placed.position.y + placed.geometry.size.height,
+    );
+    let end = placed.position.x + placed.geometry.size.width;
+    if plan.size.width - end < ROUNDING {
+        return beside;
+    }
+    let after = plan.children.iter().filter(|other| {
+        let at = other.position;
+        at.x >= end && at.y < bottom && at.y + other.geometry.size.height > top
+    });
+    let free = after
+        .map(|other| other.position.x)
+        .fold(plan.size.width, f32::min)
+        - end;
+    free.min(crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP)
 }
 
 impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
@@ -1769,6 +1810,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             kept: kept.as_ref(),
             called: None,
             says: None,
+            beside: 0.0,
         };
         let root = Path::root();
         let part = self.part.held(level, plan, position, &root, &rendering);
@@ -2084,7 +2126,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                             &placed.geometry,
                             placed.position,
                             &placed_at,
-                            rendering,
+                            &rendering.of_a_part_in(placed, plan),
                         ),
                         None => Err(placed_at),
                     }
@@ -2118,7 +2160,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     &placed.geometry,
                     placed.position,
                     &at.below(placed.index),
-                    rendering,
+                    &rendering.of_a_part_in(placed, plan),
                 );
                 let placing = Placing::of(plan.size, at.clone(), [stage], rendering.faults());
                 Held::filling(placing.into(), within, plan.size, at.clone())

@@ -122,6 +122,20 @@ fn has_room(room: f32) -> bool {
     room > FIT_EPSILON
 }
 
+/// The room beside what a frame holds: the frame's own at the end side, or where it has
+/// none, that of what the frame is in, which has so much `beside`
+pub(super) fn beside<Message>(
+    frame: &household_layout::Frame<'_, Native<'_, Message>>,
+    plan: &GeometryPlan,
+    beside: f32,
+) -> f32 {
+    let room = frame.padding().right;
+    match plan.children.first() {
+        Some(placed) if room <= 0.0 => room_beside(placed, plan, beside),
+        _ => room,
+    }
+}
+
 /// What a holder holds for the frame (`placing::Held`), rendered from its
 /// plan to stand at `position`. `Err` where the plan has no placement: it
 /// was made for another kind of part.
@@ -170,6 +184,7 @@ pub(super) fn held<'a, Message: 'a>(
         return Err(at.clone());
     };
     let inside = at.below(*index);
+    let rendering = &rendering.with_beside(beside(frame, plan, rendering.beside));
     let decorate = match frame.chrome() {
         Chrome::Native(decorate) => decorate,
         Chrome::None => {
