@@ -74,9 +74,9 @@ fn view(thicken: bool) -> Element<'static, Message> {
   room it has. A `SettingsSection` is a heading over a card of rows.
 - `fields` is a form: each `Field` a label, its control and one line under it,
   `Field::new("Harbour", entry).helper("Its name on the chart").problem(self.problem())`.
-  A problem takes the helper's place, and `.up_to(measure)` says how long the control is.
-  All the labels stand beside their controls, or
-  all above them where one has not the room.
+  A problem takes the helper's place and marks the text entry in the field, also one that
+  stands in a row with a button. All the labels stand beside their controls, or all above
+  them where one has not the room.
 - `Dialog` stands over the window's view until the person has answered it:
   `Dialog::asks` for a question, `Dialog::tells` for something to read. The
   window is told at each view which is open,

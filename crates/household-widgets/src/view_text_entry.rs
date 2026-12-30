@@ -4,8 +4,8 @@
 //! menu, and with the line under it. [`SearchBox`](super::SearchBox) is the same box.
 
 use super::{
-    Beside, FieldLine, Icon, IconButton, IntoPart, Leaf, Meaning, Mistake, Part, Reason, TextStyle,
-    TipText, Unmeasured, Value, Width, column, leaf, measures, unnamed,
+    Beside, Icon, IconButton, IntoPart, Leaf, Meaning, Mistake, Part, Reason, TextStyle, TipText,
+    Unmeasured, Value, Width, column, leaf, measures, unnamed,
 };
 use crate::Undoable;
 use crate::forward::untold;
@@ -279,12 +279,15 @@ impl<'a, Message: Clone + 'static, Held> From<TextEntry<'a, Message, Held>> for 
         let (entry, under) = entry.said();
         // A column also of the box alone: the box stays where it is as words come and go
         let under = under.map(leaf);
-        column(Kind::RowList, [leaf(entry)].into_iter().chain(under))
-            .telling(move |said| {
-                let said = said.as_ref().and_then(TipText::words);
-                Some(TipText::lines([said, reason.words()]))
-            })
-            .mistaken(mistake)
+        column(
+            Kind::RowList,
+            [leaf(entry).an_entry()].into_iter().chain(under),
+        )
+        .telling(move |said| {
+            let said = said.as_ref().and_then(TipText::words);
+            Some(TipText::lines([said, reason.words()]))
+        })
+        .mistaken(mistake)
     }
 }
 
@@ -302,22 +305,12 @@ impl<'a, Message: Clone + 'static, Held> IntoPart<'a, Message> for TextEntry<'a,
     fn into_part(self) -> Part<'a, Message> {
         self.into()
     }
-
-    /// The field's words are in the place of the entry's own
-    fn in_a_field(self, line: FieldLine) -> Part<'a, Message> {
-        let entry = Self {
-            helper: line.helper.or(self.helper),
-            status: line.problem.map(Status::failure).or(self.status),
-            ..self
-        };
-        entry.into()
-    }
 }
 
 /// The line under a box or another control: how it stands with it, or else what helps
 #[derive(Value)]
 pub(super) struct Under {
-    words: String,
+    pub(super) words: String,
     meaning: Option<Meaning>,
     /// Assistive technology reads it where it stands, and not as the control's own
     is_read: bool,
@@ -336,7 +329,7 @@ impl Under {
         })
     }
 
-    /// This line under a control that does not say it
+    /// This line in a form, where it is read as it stands there, whatever it is under
     pub(super) fn read(self) -> Self {
         Self {
             is_read: true,
@@ -535,11 +528,12 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Entry<'a, Message> {
         }
         entry.steps = held.steps;
         entry.called = self.name(beside);
-        let under = beside.unsaid(self.under.0.as_deref());
-        let reason = beside.unsaid(self.reason.0.words());
-        let said: Vec<String> = reason.into_iter().chain(under).collect();
-        entry.description = (!said.is_empty()).then(|| said.join("\n"));
-        entry.meaning = self.meaning.0;
+        let own = [self.reason.0.words(), self.under.0.as_deref()];
+        entry.description = beside.with_the_line(own.map(|words| beside.unsaid(words)));
+        entry.meaning = match beside.is_a_problem() {
+            true => Some(Meaning::Failure),
+            false => self.meaning.0,
+        };
         entry.accepts = self.accepts.0;
         entry.on_submit.clone_from(&sends.on_submit);
         entry.is_emptied = self.searches;

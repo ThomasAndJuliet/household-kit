@@ -221,7 +221,7 @@ pub use slider::Slider;
 mod field;
 #[path = "view_switch.rs"]
 mod switch;
-pub use field::{Field, FieldLine, fields};
+pub use field::{Field, fields};
 #[path = "view_text_entry.rs"]
 mod text_entry;
 pub use text_entry::{Plain, Secret, Status, TextEntry};
@@ -235,11 +235,11 @@ pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
 pub use list::{ColumnWidth, Columns, Group, List, NewList, list};
+pub(crate) use part::line;
 pub use part::{
     IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
     scroller, sideways, stages, wrap,
 };
-pub(crate) use part::line;
 
 /// A leaf: a value, and one function that draws it in a form.
 ///

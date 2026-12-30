@@ -75,7 +75,7 @@ impl<'a, Message: Clone> SearchBox<'a, Message> {
 
 impl<'a, Message: Clone + 'static> From<SearchBox<'a, Message>> for Part<'a, Message> {
     fn from(search: SearchBox<'a, Message>) -> Self {
-        leaf(search.entry).named("search")
+        leaf(search.entry).an_entry().named("search")
     }
 }
 

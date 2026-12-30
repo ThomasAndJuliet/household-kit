@@ -9,7 +9,9 @@ use crate::short_text_box::Action;
 use crate::spacing::{SPACE_M, SPACE_S, SPACE_XXXS, control_height};
 use crate::text_style::tests::WithInterfaceSize;
 use crate::view::part_tests::{boxes_in, mistakes_in, named};
-use crate::view::{Choice, Dropdown, InterfaceSize, Mistake, Switch, TextEntry, TextStyle, stages};
+use crate::view::{
+    Choice, Dropdown, InterfaceSize, Mistake, Switch, TextEntry, TextStyle, row, stages,
+};
 use crate::window::fixture::{Mounted, key_down, typing};
 use cosmic::Element;
 use cosmic::iced::keyboard::key;
@@ -98,10 +100,13 @@ fn the_labels_stand_beside_their_controls_or_all_above_them() {
 // A field is as long as what it holds, and its box is still the entry's.
 #[test]
 fn a_control_is_no_longer_than_was_said() {
-    let short = harbour().up_to(measures::ENTRY).named("one");
+    let short = entry(kept(ShortTextBox::starting_with("elm")))
+        .caps_at(measures::ENTRY)
+        .named("box");
+    let short = Field::new("Harbour", short).named("one");
     let form = column(Kind::RowList, [short.into_part()]);
     for wide in [500.0, 200.0] {
-        let control = named(&boxes_in(&form, wide, 400.0), "one/control");
+        let control = named(&boxes_in(&form, wide, 400.0), "one/control/box");
         assert_eq!(control.width, measures::ENTRY.pixels());
     }
 }
@@ -202,9 +207,38 @@ fn two_fields_with_one_label_are_reported() {
     assert_eq!(silent, [Mistake::StatusWithNoWords]);
 }
 
-/// What `form` tells assistive technology: each node's name or words, and its description
+// A field's problem would mark both of two boxes, and so would its label name both.
+#[test]
+fn two_entries_in_one_field_are_reported() {
+    let entry = || entry(kept(ShortTextBox::new())).into_part();
+    let path = |parts: Vec<Part<'static, Sent>>| {
+        fields([Field::new("From", row(Kind::GroupRelated, parts)), bell()])
+    };
+    let found = mistakes_in(path(vec![entry(), entry(), entry()]));
+    let [(at, Mistake::TwoEntriesInAField)] = found.as_slice() else {
+        panic!("one mistake: {found:?}");
+    };
+    assert_eq!(at, "From/control");
+    let switch = || Switch::new(true, Sent::Rings).into_part();
+    assert_eq!(mistakes_in(path(vec![entry(), switch()])), []);
+    // Two fields have one each
+    assert_eq!(
+        mistakes_in(fields([harbour(), harbour().named("other")])),
+        []
+    );
+    // One that comes after a field is not in it
+    let loose = TextEntry::new(kept(ShortTextBox::new()), Sent::Typed).called("Loose");
+    let after = column(
+        Kind::GroupSeparate,
+        [fields([harbour()]), loose.into_part().named("loose")],
+    );
+    assert_eq!(mistakes_in(after), []);
+}
+
+/// What `form` tells assistive technology: each node's name or words, its
+/// description, and whether what is in it is wrong
 #[cfg(feature = "a11y")]
-fn told(form: Part<'static, Sent>) -> Vec<(String, String)> {
+fn told(form: Part<'static, Sent>) -> Vec<(String, String, bool)> {
     use cosmic::iced::advanced::widget::Tree;
     use cosmic::iced::advanced::{Layout, layout};
     let renderer = crate::test_renderer::renderer();
@@ -222,32 +256,72 @@ fn told(form: Part<'static, Sent>) -> Vec<(String, String)> {
             (
                 says(node.label().or(node.value())),
                 says(node.description()),
+                node.invalid().is_some(),
             )
         })
         .collect()
 }
 
-// The control is called by its label. What is under an entry is told as the entry's, and
-// what is under another control is read as it stands there.
+// The control is called by its label and described by the line under it, a problem or what
+// helps. The line is read where it stands too.
 #[cfg(feature = "a11y")]
 #[test]
-fn a_label_belongs_to_its_control() {
+fn a_label_and_a_line_belong_to_their_control() {
     let harbour = harbour().helper("On the chart");
     let said = told(fields([
         harbour.problem(Some("No such tree")),
         bell().helper("At high tide"),
     ]));
-    let is_said = |words: &str, more: &str| {
-        said.iter()
-            .any(|(is, and)| (is.as_str(), and.as_str()) == (words, more))
-    };
-    assert!(is_said("Harbour", "No such tree"), "{said:?}");
-    assert!(is_said("At high tide", ""), "{said:?}");
-    // Each label as it stands there, and the switch by it
-    assert_eq!(
-        said.iter().filter(|(is, _)| is == "Bell").count(),
-        2,
-        "{said:?}"
-    );
-    assert!(said.iter().all(|(is, _)| is != "On the chart"), "{said:?}");
+    let one = |words: &str, more: &str| (words.to_owned(), more.to_owned(), false);
+    let mut entry = one("Harbour", "No such tree");
+    entry.2 = true;
+    for told in [
+        one("Harbour", ""),
+        entry,
+        one("No such tree", ""),
+        one("Bell", ""),
+        one("Bell", "At high tide"),
+        one("At high tide", ""),
+    ] {
+        assert_eq!(
+            said.iter().filter(|said| **said == told).count(),
+            1,
+            "{said:?}"
+        );
+    }
+    assert!(said.iter().all(|(is, ..)| is != "On the chart"), "{said:?}");
+}
+
+// A person who writes a form can say any word on the entry, or stand a button beside it: the
+// field's problem marks the box, and the box alone.
+#[cfg(feature = "a11y")]
+#[test]
+fn a_problem_marks_the_entry_whatever_was_said_of_it() {
+    use crate::view::{ActionButton, Status};
+    let entry = || entry(kept(ShortTextBox::starting_with("elm")));
+    let change = || ActionButton::secondary("Change", Sent::Rings(true)).into_part();
+    let controls: [Part<'static, Sent>; 6] = [
+        entry().into(),
+        entry().named("path"),
+        entry().caps_at(measures::ENTRY),
+        entry().called("Its folder"),
+        entry().status(Status::success("Found")).into(),
+        row(Kind::GroupRelated, [entry().named("path"), change()]),
+    ];
+    for (at, control) in controls.into_iter().enumerate() {
+        for problem in [Some("No such tree"), None] {
+            let form = fields([Field::new("Folder", control.clone()).problem(problem)]);
+            let marked: Vec<_> = told(form).into_iter().filter(|(.., bad)| *bad).collect();
+            assert_eq!(
+                marked.len(),
+                usize::from(problem.is_some()),
+                "{at}: {marked:?}"
+            );
+            assert!(
+                marked
+                    .iter()
+                    .all(|(_, more, _)| more.ends_with("No such tree"))
+            );
+        }
+    }
 }

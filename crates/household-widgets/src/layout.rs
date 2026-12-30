@@ -16,7 +16,7 @@
 
 use crate::list_state::{InList, ScrolledList};
 use crate::problem::{Differs, Names};
-use crate::said::{Beside, TipText};
+use crate::said::{Beside, InAField, TipText};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
@@ -517,6 +517,8 @@ struct Rendering<'r, 'a, Message> {
     /// What a part round this one said that is read beside the control in it
     /// (`Child::beside`), the innermost that did.
     says: Option<&'r Rc<str>>,
+    /// What the field says that the part is in (`Child::in_a_field`).
+    field: Option<&'r InAField>,
     /// How much room there is beside the part, at its end side, which nothing else stands
     /// in: to the edge of the surface it is in, where it reaches as far as the surface's
     /// inset lets it. The bar of a scroller stands there ([`scroller::held`]).
@@ -557,6 +559,7 @@ impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
             kept: self.kept,
             called: note.called.as_ref().or(self.called),
             says: note.says.as_ref().or(self.says),
+            field: note.field.as_ref().or(self.field),
             beside: self.beside,
             is_shown_alone: false,
         }
@@ -871,6 +874,12 @@ struct Note<'a, Message> {
     /// What is read beside the control in the part (`view::Part::beside`), kept
     /// and told as `called` is. The part's tip leaves it out.
     says: Option<Rc<str>>,
+    /// What the field of a form says of the control in this part (`Child::in_a_field`):
+    /// the innermost that did is the control's, as with its name.
+    field: Option<InAField>,
+    /// Whether the part is a box that is typed into, of which a field has one
+    /// (`Child::component_mistakes`).
+    is_an_entry: bool,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
     /// read for the mistakes of a view alone (`Child::menu_mistakes`).
@@ -932,6 +941,8 @@ impl<Message> Default for Note<'_, Message> {
             unseen: None,
             called: None,
             says: None,
+            field: None,
+            is_an_entry: false,
             opens_already: false,
             asks: false,
             mistake: None,
@@ -963,6 +974,8 @@ impl<Message> Clone for Note<'_, Message> {
             unseen: self.unseen,
             called: self.called.clone(),
             says: self.says.clone(),
+            field: self.field.clone(),
+            is_an_entry: self.is_an_entry,
             opens_already: self.opens_already,
             asks: self.asks,
             mistake: self.mistake,
@@ -1192,6 +1205,19 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// (`view::Part::beside`), kept as a tip is.
     pub(crate) fn beside(mut self, words: Rc<str>) -> Self {
         self.part.note_mut().says = Some(words);
+        self
+    }
+
+    /// Say what the field of a form says of the control in this part (`view::Field`),
+    /// kept as a tip is.
+    pub(crate) fn in_a_field(mut self, field: InAField) -> Self {
+        self.part.note_mut().field = Some(field);
+        self
+    }
+
+    /// Say that this part is a box that is typed into (`Note::is_an_entry`).
+    pub(crate) fn an_entry(mut self) -> Self {
+        self.part.note_mut().is_an_entry = true;
         self
     }
 
@@ -1583,15 +1609,28 @@ impl<'a, Message: 'a> Child<'a, Message> {
         // What the parts on the way down to the one being visited call the
         // control in them, each with its depth
         let mut above: Vec<(usize, Rc<str>)> = Vec::new();
+        // The field that the one being visited is in: its depth, its names, and how many
+        // boxes were found in it
+        let mut field: Option<(usize, Names, usize)> = None;
         self.part.walk(level, plan, |visit| {
             let depth = visit.path.len();
             above.retain(|(holder, _)| *holder < depth);
+            field.take_if(|(holder, ..)| *holder >= depth);
             if visit.plan.is_hidden() {
                 return;
             }
             let note = visit.part.note();
             above.extend(note.called.clone().map(|called| (depth, called)));
             let called = above.last().map(|(_, called)| called.clone());
+            if note.field.is_some() {
+                field = Some((depth, self.names_at(level, visit.path), 0));
+            }
+            if let Some((_, names, entries)) = field.as_mut().filter(|_| note.is_an_entry) {
+                *entries += 1;
+                if *entries == 2 {
+                    found.push((names.clone(), crate::problem::Mistake::TwoEntriesInAField));
+                }
+            }
             let beside = Beside::new(called, None);
             let of_the_value = note.mistakes.iter().flat_map(|mistakes| mistakes(&beside));
             for mistake in note.mistake.into_iter().chain(of_the_value) {
@@ -1718,7 +1757,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     && note.presentation.is_none()
                     && note.information.is_none() =>
             {
-                let beside = Beside::new(note.called.clone(), note.says.clone());
+                let beside =
+                    Beside::new(note.called.clone(), note.says.clone()).within(note.field.clone());
                 leaf.content().build(level, &beside)
             }
             Structure::Leaf(_)
@@ -1851,6 +1891,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             kept: kept.as_ref(),
             called: None,
             says: None,
+            field: None,
             beside: 0.0,
             is_shown_alone: false,
         };
@@ -2157,7 +2198,8 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     return Err(at.clone());
                 };
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
-                let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned());
+                let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned())
+                    .within(rendering.field.cloned());
                 let view = leaf.content().build(level, &beside);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
             }

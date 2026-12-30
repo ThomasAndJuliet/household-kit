@@ -316,6 +316,10 @@ pub enum Mistake {
     /// The part is a text entry with a [`Status`](crate::view::Status), or a field of a form
     /// with a problem, whose words have nothing in them: its colour says that something is so, and nobody what.
     StatusWithNoWords,
+    /// The part is the control of a [`Field`](crate::view::Field) and has two boxes in it
+    /// that are typed into. What the field says is wrong would mark both, and both would be
+    /// called by its label. Give each a field of its own.
+    TwoEntriesInAField,
     /// The scroller shows a list that has rows ([`Group::rows`](crate::view::Group::rows))
     /// and was asked for in two columns. There is one, as what is built of the rows is
     /// chosen down one column. Give the groups their items, or ask for one column.
@@ -569,6 +573,11 @@ impl std::fmt::Display for Problem {
             Mistake::StatusWithNoWords => write!(
                 formatter,
                 "{part} has a status whose words have nothing in them: say what is so, or `None`"
+            ),
+            Mistake::TwoEntriesInAField => write!(
+                formatter,
+                "{part} is the control of one field and has two text entries in it, which the \
+                 field's label and its problem would both be of: give each a field"
             ),
             Mistake::RowsInTwoColumns => write!(
                 formatter,

@@ -158,17 +158,39 @@ impl<T: Into<TipText>> From<Option<T>> for TipText {
 /// told as the control's own: the words that name it
 /// ([`IntoPart::called`]), as the title of a setting's row does; and what else is
 /// said there, the row's description, so that the control does not say it once
-/// more. The default is a control that nothing was said of.
+/// more; and what the field of a form says that the control is in. The default is
+/// a control that nothing was said of.
 #[derive(Clone, Debug, Default)]
 pub struct Beside {
     called: Option<Rc<str>>,
     says: Option<Rc<str>>,
+    field: InAField,
+}
+
+/// What the field of a form says of the control in it (`view::Field`): the line under
+/// the control, if it has one, and whether that is a problem
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InAField {
+    pub(crate) line: Option<Rc<str>>,
+    pub(crate) is_a_problem: bool,
 }
 
 impl Beside {
     /// Beside a control that is `called` something, where `says` is read.
     pub(crate) fn new(called: Option<Rc<str>>, says: Option<Rc<str>>) -> Self {
-        Self { called, says }
+        Self {
+            called,
+            says,
+            field: InAField::default(),
+        }
+    }
+
+    /// This, in the field that says `field`, where it is in one.
+    pub(crate) fn within(self, field: Option<InAField>) -> Self {
+        Self {
+            field: field.unwrap_or_default(),
+            ..self
+        }
     }
 
     /// What the view called the control.
@@ -182,6 +204,29 @@ impl Beside {
         reason
             .filter(|reason| self.says.as_deref() != Some(*reason))
             .map(str::to_owned)
+    }
+
+    /// What assistive technology says of a control that is called by what stands beside
+    /// it, after its name: why it cannot be used ([`unsaid`](Self::unsaid)), and the line
+    /// under it in a form. A control with words of its own, a button, is called by those,
+    /// and what is said of a field is not said of it.
+    pub fn description(&self, reason: Option<&str>) -> Option<String> {
+        self.with_the_line([self.unsaid(reason)])
+    }
+
+    /// `words` and the line under the control in its field, each on a line.
+    pub(crate) fn with_the_line<const N: usize>(
+        &self,
+        words: [Option<String>; N],
+    ) -> Option<String> {
+        let line = self.field.line.as_deref().map(str::to_owned);
+        let said: Vec<String> = words.into_iter().flatten().chain(line).collect();
+        (!said.is_empty()).then(|| said.join("\n"))
+    }
+
+    /// Whether the form says that something is wrong with what the control has.
+    pub fn is_a_problem(&self) -> bool {
+        self.field.is_a_problem
     }
 }
 

@@ -81,7 +81,7 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
         crate::switch::toggler(self.on)
             .on_toggle_maybe(press.map(|message| move |_: bool| message.clone()))
             .called(beside.name())
-            .reason(beside.unsaid(self.reason.words()))
+            .described(beside.description(self.reason.words()))
             .into()
     }
 

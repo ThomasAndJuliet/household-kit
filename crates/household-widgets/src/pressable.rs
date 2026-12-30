@@ -162,7 +162,7 @@ impl Paint {
 pub(crate) struct Said {
     pub(crate) name: Option<String>,
     pub(crate) standing: Standing,
-    /// Why it is disabled, where it is
+    /// Why it is disabled, or what stands under it in a form
     pub(crate) reason: Option<String>,
     /// What it does is being done now, so it does nothing more
     #[cfg_attr(
@@ -859,9 +859,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         }
         if !self.is_enabled() {
             node.set_disabled();
-            if let Some(reason) = &self.said.reason {
-                node.set_description(reason.clone());
-            }
+        }
+        if let Some(reason) = &self.said.reason {
+            node.set_description(reason.clone());
         }
         if self.said.under_way {
             node.set_busy();

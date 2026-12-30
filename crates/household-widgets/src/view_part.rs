@@ -322,7 +322,7 @@ use crate::layout::{self, Child, OwnStage};
 use crate::list_state::{InList, ScrolledList};
 use crate::menu::Menu;
 use crate::problem::{Mistake, Problem, ShownInstead};
-use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
+use crate::said::{Arranged, Beside, InAField, Inside, Made, Name, TipText, Width, Words};
 use crate::window::{AnswersTo, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
@@ -383,6 +383,18 @@ impl<'a, Message: 'a> Part<'a, Message> {
     /// they are the reason it cannot be used.
     pub(crate) fn beside(mut self, words: impl Into<Rc<str>>) -> Self {
         self.child = self.child.beside(words.into());
+        self
+    }
+
+    /// This part, of whose control the field it is in says `field`.
+    pub(super) fn in_a_field(mut self, field: InAField) -> Self {
+        self.child = self.child.in_a_field(field);
+        self
+    }
+
+    /// This part, a box that is typed into.
+    pub(super) fn an_entry(mut self) -> Self {
+        self.child = self.child.an_entry();
         self
     }
 
@@ -576,13 +588,6 @@ pub(super) fn in_list<'a, Message: 'a>(
 pub trait IntoPart<'a, Message: 'a>: Sized {
     /// The part.
     fn into_part(self) -> Part<'a, Message>;
-
-    /// This part as the control of a form's field ([`Field`](super::Field)), with the field's
-    /// line. The field asks it, and no view does. The line stands under any part; a component
-    /// that has one itself, a [`TextEntry`](super::TextEntry), says it there, as its own.
-    fn in_a_field(self, line: super::FieldLine) -> Part<'a, Message> {
-        super::field::with_a_line(self.into_part(), line)
-    }
 
     /// This part with a name. Names nest as paths.
     fn named(self, name: impl Into<Name>) -> Part<'a, Message> {
@@ -1441,7 +1446,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// ([`Mistake::DisabledWithNoReason`]);
     /// an icon, or a mark on one, whose words have nothing in them
     /// ([`Mistake::IconWithNoWords`]); a status whose words have nothing in them
-    /// ([`Mistake::StatusWithNoWords`]);
+    /// ([`Mistake::StatusWithNoWords`]); a field of a form with two boxes in it
+    /// ([`Mistake::TwoEntriesInAField`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
