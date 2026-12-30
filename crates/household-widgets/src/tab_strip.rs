@@ -33,27 +33,38 @@
 //! The title is a box the app supplies ([`Tab::title`], a layout
 //! [`Child`]); the strip only gives it room, and the box reports any
 //! truncation. The mouse wheel over an overflowing strip scrolls it
-//! sideways without selecting; Left and Right move the keyboard focus
-//! among the tabs in view, Enter and Space select.
+//! sideways without selecting.
+//!
+//! **The keyboard.** The tabs are one stop: Tab comes to the current tab, or to
+//! the one that has the focus, and goes on past the others. Left, Right, Home and
+//! End move the focus among all the tabs, and Enter or Space goes to the one that
+//! has it. A tab that gets the focus is brought into view. The wheel may take it
+//! out of view again, and it is the one stop as before. A tab's close button is
+//! no stop: a tab is closed by keyboard from its menu, which is the
+//! application's ([`TabStrip::decorate`]). F6 goes to the content the tabs are
+//! for and back ([`TabStrip::editor`]).
 //!
 //! A tab is a button of the kit's (`pressable.rs`) which acts as the mouse
 //! goes down on it, so a tab is gone to at once and can be dragged from there.
 //! A finger goes to it as it is lifted.
 //! Dragging reorders it among the visible tabs; dragging beyond them is not
 //! designed yet and does nothing. Which tab is held is that tab's own to say.
-//! The strip asks it, and itself knows only where the drag began.
+//! The strip asks it, and itself knows only where the drag began. What an
+//! application puts round a tab asks it in the same way ([`is_held`]).
 
 use crate::button::Button;
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
+use crate::list_navigation::{Axis, Direction};
 use crate::menu::{Menu, MenuItem};
+use crate::popup::{self, FocusProbe};
 use crate::pressable::{self, Ink, Paint, Pressable, Said, Standing, State as PressState};
 use crate::spacing::Kind;
 use crate::text_style::TextStyle;
 use crate::tooltip::Tip;
 use crate::window::{Toggle, hover_box, trigger};
 use cosmic::iced::advanced::renderer::Renderer as _;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
@@ -394,7 +405,9 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
         }
     }
 
-    /// The id of a tab, its information card's anchor and its focus target
+    /// The id of a tab, its information card's anchor and its focus target. The
+    /// tabs are one stop, so an application's operation that gives the focus by
+    /// name finds the current tab, or the one that has it already
     pub fn tab_id(namespace: &str, tab: TabId) -> Id {
         Id::new(format!("{namespace}:tab:{}", tab.0))
     }
@@ -417,7 +430,8 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
     }
 
     /// Wrap each tab (the app's context menu, detach gesture); the tab's own
-    /// information and selection stay inside it
+    /// information and selection stay inside it. The tab takes the presses on
+    /// it, so a wrapper that begins a gesture from one asks [`is_held`]
     pub fn decorate(
         mut self,
         decorate: impl Fn(TabId, Element<'a, M>) -> Element<'a, M> + 'a,
@@ -589,14 +603,15 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             children: elements,
             count,
             minimums,
-            ids: ids.clone(),
+            ids,
+            names: focus_ids.clone(),
             selected: selected_id.and_then(|id| self.model.order.iter().position(|o| *o == id)),
             request: self.model.request,
             shown: self.model.shown.clone(),
             on_reorder: self.on_reorder,
         });
-        // Left and Right among the tabs in view, as the shared focus regions
-        // have them
+        // F6 between the tabs and what they are for. The keys among the tabs are
+        // the strip's own, since the tabs are one stop
         crate::window::focus_regions(
             strip,
             editor,
@@ -617,6 +632,8 @@ struct Strip<'a, M> {
     /// The least width each tab is given
     minimums: Vec<f32>,
     ids: Vec<TabId>,
+    /// Each tab's identity for the focus
+    names: Vec<Id>,
     selected: Option<usize>,
     request: Option<Request>,
     shown: Rc<Cell<(usize, usize)>>,
@@ -633,6 +650,64 @@ struct State {
     /// Tabs' starts and widths along the strip (not scrolled)
     spans: Vec<(f32, f32)>,
     drag: Option<Drag>,
+    /// The tab that had the focus at the last event: only to know when another
+    /// has it, which is brought into view then
+    focused: Option<TabId>,
+}
+
+/// Whether the mouse went down on the tab in `tree` and is not up again, wherever
+/// it is now. This is for what an application puts round a tab
+/// ([`TabStrip::decorate`]), to begin a gesture from: `tree` is the tree of the
+/// element it was given. It is so from the moment the tab has heard the press, so
+/// it is asked after the tab has been given the event. A press on the tab's close
+/// button is that button's, and a finger holds no tab: it may be scrolling.
+pub fn is_held(tree: &Tree) -> bool {
+    pressable::is_held(tree)
+}
+
+/// An operation on a tab of the strip, for which the tab `stop` alone can have the
+/// focus: no other tab, and nothing inside a tab. All else that it asks about is
+/// there.
+struct OneStop<'o> {
+    operation: &'o mut dyn Operation,
+    stop: &'o Id,
+}
+
+impl Operation for OneStop<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let stop = self.stop;
+        self.operation
+            .traverse(&mut |operation| operate(&mut OneStop { operation, stop }));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.operation.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        (self.operation).scrollable(id, bounds, content, translation, state);
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        if id == Some(self.stop) {
+            self.operation.focusable(id, bounds, state);
+        }
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.operation.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        self.operation.custom(id, bounds, state);
+    }
 }
 
 /// The mouse went down on a tab here, and may drag it
@@ -651,6 +726,44 @@ impl<M> Strip<'_, M> {
     /// says so itself
     fn held(&self, tabs: &[Tree]) -> Option<usize> {
         tabs.iter().take(self.count).position(pressable::is_held)
+    }
+
+    /// Hands `operation` to every tab, in view or not
+    fn operate_on_tabs(
+        &mut self,
+        trees: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let tabs = self.children.iter_mut().zip(trees).zip(layout.children());
+        for ((tab, tree), place) in tabs.take(self.count) {
+            (tab.as_widget_mut()).operate(tree, place, renderer, operation);
+        }
+    }
+
+    /// The tab that has the focus
+    fn focused(
+        &mut self,
+        trees: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+    ) -> Option<usize> {
+        let mut probe = FocusProbe::default();
+        self.operate_on_tabs(trees, layout, renderer, &mut probe);
+        let focused = probe.focused?;
+        self.names.iter().position(|name| *name == focused)
+    }
+
+    /// The tab that a key goes to from the tab `at`
+    fn towards(&self, at: usize, direction: Direction) -> usize {
+        let last = self.count.saturating_sub(1);
+        match direction {
+            Direction::Previous => at.saturating_sub(1),
+            Direction::Next => (at + 1).min(last),
+            Direction::First => 0,
+            Direction::Last => last,
+        }
     }
 
     /// The tab that is being dragged
@@ -804,8 +917,16 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds());
+        // One that gives the focus to a tab by its name is handed them all
+        // ([`popup::Wanted`])
+        let mut wanted = popup::Wanted::default();
+        operation.custom(None, layout.bounds(), &mut wanted);
+        let wanted = wanted.0.is_some_and(|name| self.names.contains(&name));
+        let focused = self.focused(&mut tree.children, layout, renderer);
+        // The strip may show no tab as current, and is a stop then too
+        let stop = focused.or(self.selected).unwrap_or(0);
+        let names = self.names.clone();
         let state = tree.state.downcast_ref::<State>();
-        // Only the tabs in view, whole or in part, can be reached by key
         let (hidden_left, hidden_right) = self.hidden_counts(state);
         let overflowing = self.overflowing(state);
         let count = self.count;
@@ -817,12 +938,21 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 .zip(layout.children())
                 .enumerate()
             {
-                let hidden =
-                    overflowing && index < count && (index < hidden_left || index >= hidden_right);
-                if layout.bounds().width > 0.0 && !hidden {
-                    child
-                        .as_widget_mut()
-                        .operate(tree, layout, renderer, operation);
+                let child = child.as_widget_mut();
+                let Some(name) = names.get(index).filter(|_| index < count) else {
+                    if layout.bounds().width > 0.0 {
+                        child.operate(tree, layout, renderer, operation);
+                    }
+                    continue;
+                };
+                // A tab out of view is there for the focus alone
+                let hidden = overflowing && (index < hidden_left || index >= hidden_right);
+                if wanted {
+                    child.operate(tree, layout, renderer, operation);
+                } else if index == stop || !hidden {
+                    let stop = names.get(stop).unwrap_or(name);
+                    let mut operation = OneStop { operation, stop };
+                    child.operate(tree, layout, renderer, &mut operation);
                 }
             }
         });
@@ -871,8 +1001,41 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
         }
+        // The keys go among all the tabs, once the tab has had its say
+        let mut focused = self.focused(&mut tree.children, layout, renderer);
+        if let Some(at) = focused
+            && let Some(direction) = Axis::Horizontal.direction(event)
+            && !shell.is_event_captured()
+        {
+            let to = self.towards(at, direction);
+            if let Some(name) = self.names.get(to).cloned() {
+                let mut focus = operation::focusable::focus::<()>(name.clone());
+                self.operate_on_tabs(&mut tree.children, layout, renderer, &mut focus);
+                crate::window::keyboard_target(&name);
+                focused = Some(to);
+            }
+            shell.capture_event();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
+        }
         let held = self.held(&tree.children);
         let state = tree.state.downcast_mut::<State>();
+        // Another tab has the focus, by one of those keys, by Tab or from a menu
+        // that closed: it is brought into view
+        let now = focused.and_then(|at| self.ids.get(at)).copied();
+        if std::mem::replace(&mut state.focused, now) != now
+            && let Some((start, width)) = focused.and_then(|at| state.spans.get(at)).copied()
+        {
+            let total = state
+                .spans
+                .last()
+                .map_or(0.0, |(start, width)| start + width);
+            let offset = geometry::reveal(state.offset, start, start + width, total, state.lane.1);
+            if (offset - state.offset).abs() > f32::EPSILON {
+                state.offset = offset;
+                shell.invalidate_layout();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+            }
+        }
         if let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
             && overflowing
             && !shell.is_event_captured()
@@ -1076,8 +1239,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
     }
 
-    /// The tabs in view, which the keys reach too ([`Self::operate`]), and the
-    /// buttons to the others
+    /// The tabs in view, and the buttons to the others
     #[cfg(feature = "a11y")]
     fn a11y_nodes(
         &self,
@@ -1109,7 +1271,8 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
 // --- A tab's parts ----------------------------------------------------------
 
 /// A tab's own close button: the icon alone, in the tab's words' colour and as
-/// large as the tab's own icon, with no fill in any state
+/// large as the tab's own icon, with no fill in any state. The keyboard does not
+/// come to it ([`OneStop`])
 fn close_button<'a, M: Clone + 'a>(id: Id, size: u16, close: M) -> Element<'a, M> {
     let icon = widget::icon::icon(widget::icon::from_name("window-close-symbolic").handle());
     let look = |_: PressState, theme: &Theme| Paint {

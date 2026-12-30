@@ -11,6 +11,7 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 
+use crate::popup::Wanted;
 use crate::window::Owner;
 
 pub struct Group {
@@ -51,6 +52,13 @@ struct State {
 }
 #[derive(Default)]
 struct Probe {
+    /// The control that had the focus when this was last asked. A group of
+    /// several controls may be one stop, which shows an operation the one that
+    /// Tab comes to: a strip of tabs. It shows them all to an operation that
+    /// says it looks for one of them ([`Wanted`]). So that control is found while
+    /// it is there, though it has lost the focus, and only one that is gone is
+    /// missing
+    owned: Option<Id>,
     present: Vec<Id>,
     focused: Option<Id>,
     any_focused: bool,
@@ -58,6 +66,11 @@ struct Probe {
 impl Operation for Probe {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(wanted) = state.downcast_mut::<Wanted>() {
+            wanted.0.clone_from(&self.owned);
+        }
     }
     fn focusable(
         &mut self,
@@ -111,7 +124,10 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                 anchors.keyboard_target(id);
             }
         };
-        let mut probe = Probe::default();
+        let mut probe = Probe {
+            owned: tree.state.downcast_ref::<State>().owned.clone(),
+            ..Probe::default()
+        };
         self.content
             .as_widget_mut()
             .operate_in(&mut tree.children, layout, renderer, &mut probe);
@@ -247,6 +263,9 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                             Direction::Next
                         })
                         .copied()
+                        // At the last group Tab is not a key of the regions': it
+                        // goes on to what comes after them
+                        .filter(|next| *next != index)
                         .and_then(|i| {
                             state.groups[i]
                                 .current()
@@ -263,9 +282,6 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             state.owned = (id != self.editor).then(|| id.clone());
             let mut focus = operation::focusable::focus::<()>(id.clone());
             self.content.as_widget_mut().operate_in(
-                        // At the last group Tab is not a key of the regions': it
-                        // goes on to what comes after them
-                        .filter(|next| *next != index)
                 &mut tree.children,
                 layout,
                 renderer,

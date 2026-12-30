@@ -550,12 +550,54 @@ fn move_focus<Message>(
     let Some(target) = target(&shown) else {
         return;
     };
-    let mut focus = operation::focusable::focus::<()>(target);
+    let mut focus = GiveFocus {
+        focus: operation::focusable::focus::<()>(target.clone()),
+        target,
+    };
     if let Some((over, node)) = &mut over {
         over.operate(Layout::new(node), renderer, &mut focus);
     }
     drop(over);
     content.operate(tree, layout, renderer, &mut focus);
+}
+
+/// Who is to have the focus, as a control of several parts that is one stop
+/// asks it of the operation it is handed ([`Operation::custom`]): a bar of
+/// choices, a set of radio buttons, a list.
+///
+/// Such a control shows an operation the one part that Tab comes to, and so an
+/// operation that gives the focus to another of its parts by name would not
+/// find it. The focus can well have been there: the arrows took it there, a
+/// menu opened and took it, and gives it back as it closes. The control does
+/// not remember that. It hands this to every operation first, and shows all of
+/// its parts to one that says it wants one of them. Every operation leaves it
+/// empty but the one that gives the focus back ([`GiveFocus`]).
+#[derive(Default)]
+pub(crate) struct Wanted(pub(crate) Option<Id>);
+
+/// The toolkit's operation that gives the focus to `target`, which says so to
+/// what asks ([`Wanted`])
+struct GiveFocus<O> {
+    target: Id,
+    focus: O,
+}
+impl<O: Operation> Operation for GiveFocus<O> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(wanted) = state.downcast_mut::<Wanted>() {
+            wanted.0 = Some(self.target.clone());
+        }
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        self.focus.focusable(id, bounds, state);
+    }
 }
 
 /// What a host keeps between views: a record for each panel of its chain,

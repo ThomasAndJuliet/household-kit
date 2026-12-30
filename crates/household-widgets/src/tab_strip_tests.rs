@@ -8,6 +8,8 @@ use crate::menu_surface::{row_id, row_key};
 use crate::popup::{FrozenClock, INFORMATION_DELAY, Panel};
 use crate::test_renderer::renderer;
 use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
+use cosmic::iced::event;
+use cosmic::iced::keyboard::{self, key::Named};
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::window as native_window;
@@ -165,6 +167,44 @@ enum Message {
     Close(TabId),
     Choose(TabId),
     Reorder(TabId, usize),
+    Lift(TabId),
+}
+
+/// What an application puts round a tab: it begins a gesture of its own from a
+/// press on the tab, and hears of the press after the tab
+struct Lift<'a> {
+    tab: TabId,
+    content: Element<'a, Message>,
+}
+
+impl Widget<Message, Theme, Renderer> for Lift<'_> {
+    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        let down = mouse::Event::ButtonPressed(mouse::Button::Left);
+        if *event == Event::Mouse(down) && is_held(tree) {
+            shell.publish(Message::Lift(self.tab));
+        }
+    }
 }
 
 type Ev = UiEvent<Root, Message>;
@@ -244,6 +284,11 @@ fn view<'w>(window: &'w WindowUi<Root>, model: &'w TabStripModel) -> Element<'w,
         .collect();
     let strip = TabStrip::new(NS, model, tabs, Root::Left, Root::Right)
         .on_reorder(Message::Reorder)
+        .decorate(|tab, content| {
+            let menu = Menu::new().item(MenuItem::new("Close", Message::Close(tab)));
+            let content = crate::window::context_menu(format!("menu {}", tab.0), menu, content);
+            Element::new(Lift { tab, content })
+        })
         .view();
     window
         .mount(strip, panels(window, model), |message| message)
@@ -259,6 +304,10 @@ struct App {
     renderer: Renderer,
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
+    /// The tabs that an application began a gesture from
+    lifted: Vec<TabId>,
+    /// Whether anything took the last event sent
+    sent: event::Status,
 }
 
 impl App {
@@ -272,6 +321,8 @@ impl App {
             renderer,
             cache: None,
             cursor: mouse::Cursor::Unavailable,
+            lifted: Vec::new(),
+            sent: event::Status::Ignored,
         };
         app.frame();
         app
@@ -284,13 +335,14 @@ impl App {
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
             for event in events {
-                let _ = ui.update(
+                let (_, statuses) = ui.update(
                     std::slice::from_ref(event),
                     self.cursor,
                     &mut self.renderer,
                     &mut cosmic::iced::advanced::clipboard::Null,
                     &mut published,
                 );
+                self.sent = statuses[0];
             }
             self.cache = Some(ui.into_cache());
         }
@@ -306,6 +358,7 @@ impl App {
                 }
                 UiEvent::Application(Message::Choose(tab)) => self.model.choose_hidden(tab),
                 UiEvent::Application(Message::Reorder(tab, to)) => self.model.reorder(tab, to),
+                UiEvent::Application(Message::Lift(tab)) => self.lifted.push(tab),
             }
         }
     }
@@ -318,26 +371,6 @@ impl App {
         ui.operate(&self.renderer, operation);
         self.cache = Some(ui.into_cache());
         self.frame();
-    }
-
-    /// The pixels of `area`, as the window is drawn now
-    fn drawn(&mut self, area: Rectangle) -> Vec<[u8; 4]> {
-        use cosmic::iced::advanced::renderer::{Headless, Style};
-        let root = view(&self.window, &self.model);
-        let cache = self.cache.take().unwrap_or_default();
-        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
-        let (theme, style) = (Theme::default(), Style::default());
-        ui.draw(&mut self.renderer, &theme, &style, self.cursor);
-        self.cache = Some(ui.into_cache());
-        let size = Size::new(self.size.width as u32, self.size.height as u32);
-        let shot = self.renderer.screenshot(size, 1.0, Color::BLACK);
-        let rows = shot.chunks_exact(4 * size.width as usize);
-        let rows = rows.enumerate().flat_map(|(y, row)| {
-            let across = row.as_chunks::<4>().0.iter().enumerate();
-            across.map(move |(x, pixel)| (Point::new(x as f32, y as f32), *pixel))
-        });
-        let inside = rows.filter(|(at, _)| area.contains(*at));
-        inside.map(|(_, pixel)| pixel).collect()
     }
 
     fn press_key(&mut self, key: cosmic::iced::keyboard::Key) {
@@ -355,6 +388,38 @@ impl App {
         });
         self.send(&[event]);
         self.frame();
+    }
+
+    /// Press the key `named` with `modifiers` and say whether anything took it
+    fn taken(&mut self, named: Named, modifiers: keyboard::Modifiers) -> bool {
+        let key = keyboard::Key::Named(named);
+        self.send(&[crate::switch_tests::key(key, modifiers, false)]);
+        let taken = self.sent == event::Status::Captured;
+        self.frame();
+        taken
+    }
+
+    /// Go on to the next stop as Tab does, or `back`
+    fn tab_on(&mut self, back: bool) {
+        use cosmic::iced::advanced::widget::operation::{Outcome, focusable};
+        let mut step: Box<dyn Operation> = match back {
+            true => Box::new(focusable::focus_previous()),
+            false => Box::new(focusable::focus_next()),
+        };
+        loop {
+            self.operate(&mut *step);
+            match step.finish() {
+                Outcome::Chain(next) => step = next,
+                Outcome::None | Outcome::Some(()) => break,
+            }
+        }
+    }
+
+    /// The stops of the window, and the one that has the focus
+    fn stops(&mut self) -> (Vec<Id>, Option<Id>) {
+        let mut probe = FocusProbe::default();
+        self.operate(&mut probe);
+        (probe.ids, probe.focused)
     }
 
     fn frame(&mut self) {
@@ -688,22 +753,52 @@ fn a_tab_is_gone_to_as_the_pointer_goes_down() {
     assert_eq!(app.model.selected(), Some(TabId(4)));
 }
 
-/// The strip drags what the pointer holds: a pointer that went down beside the
-/// tabs, or on a tab's close button, drags nothing
+/// The strip drags what the mouse holds: a pointer that went down beside the tabs,
+/// or on a tab's close button, or while a finger was on the tab, drags nothing
 #[test]
 fn only_a_tab_that_is_held_is_dragged() {
+    use cosmic::iced::touch;
+    let button = mouse::Button::Left;
     let mut app = App::new(5, 900.0);
     let order = app.model.order().to_vec();
-    let below = Point::new(app.title_point(1).x, 300.0);
-    app.point(below);
-    let button = mouse::Button::Left;
-    app.send(&[Event::Mouse(mouse::Event::ButtonPressed(button))]);
-    app.point(app.title_point(1));
-    app.point(app.title_point(4));
-    app.send(&[Event::Mouse(mouse::Event::ButtonReleased(button))]);
-    app.frame();
+    let (first, last) = (app.title_point(1), app.title_point(4));
+    let drag = |app: &mut App, from| {
+        app.point(from);
+        app.send(&[Event::Mouse(mouse::Event::ButtonPressed(button))]);
+        app.point(first);
+        app.point(last);
+        app.send(&[Event::Mouse(mouse::Event::ButtonReleased(button))]);
+        app.frame();
+    };
+    drag(&mut app, Point::new(first.x, 300.0));
+    let tab = app.tab(2).expect("the tab is shown");
+    drag(
+        &mut app,
+        Point::new(tab.x + tab.width - 12.0, tab.center_y()),
+    );
     assert_eq!(app.model.order(), order);
     assert_eq!(app.model.selected(), Some(TabId(0)));
+    app.point(first);
+    let (id, position) = (touch::Finger(1), first);
+    app.send(&[Event::Touch(touch::Event::FingerPressed { id, position })]);
+    drag(&mut app, first);
+    assert_eq!(app.model.order(), order, "the finger was there first");
+    assert_eq!(app.lifted, []);
+}
+
+/// What an application puts round a tab is told that the mouse holds the tab, and
+/// begins its gesture from there; from a press on the tab's close button or
+/// beside the tabs it begins none
+#[test]
+fn a_wrapper_begins_its_gesture_from_a_press_on_the_tab() {
+    let mut app = App::new(5, 900.0);
+    let tab = app.tab(3).expect("the tab is shown");
+    app.click_at(Point::new(tab.x, 300.0));
+    app.click_at(app.title_point(3));
+    assert_eq!(app.lifted, [TabId(3)]);
+    app.click_at(Point::new(tab.x + tab.width - 12.0, tab.center_y()));
+    assert_eq!(app.model.order().len(), 4, "closed");
+    assert_eq!(app.lifted, [TabId(3)]);
 }
 
 /// Assistive technology goes to a tab as a press does
@@ -779,47 +874,126 @@ fn closing_through_the_close_control_publishes_the_close() {
     );
 }
 
-/// The keyboard reaches a tab's close button after the tab, and Enter on it
-/// closes that tab
-#[test]
-fn a_tabs_close_button_is_a_stop_of_its_own() {
-    use crate::popup::FocusProbe;
-    use cosmic::iced::advanced::widget::operation::focusable;
-    use cosmic::iced::keyboard::{Key, key::Named};
-    let mut app = App::new(3, 900.0);
-    let tab = |tab| TabStrip::<Message, Root>::tab_id(NS, TabId(tab));
-    let close = TabStrip::<Message, Root>::close_id(NS, TabId(1));
-    let mut stops = FocusProbe::default();
-    app.operate(&mut stops);
-    let at = stops.ids.iter().position(|id| *id == tab(1));
-    let at = at.expect("the tab is a stop");
-    assert_eq!(stops.ids[at + 1..at + 3], [close.clone(), tab(2)]);
-    app.operate(&mut focusable::focus::<()>(close));
-    app.press_key(Key::Named(Named::Enter));
-    assert_eq!(app.model.order(), [TabId(0), TabId(2)]);
+/// The id of a tab for the focus
+fn name(tab: u64) -> Id {
+    TabStrip::<Message, Root>::tab_id(NS, TabId(tab))
 }
 
-/// The close button shows that it has the focus, and all round its icon: the
-/// tab's end is another picture in each of its quarters
+/// The tabs are one stop, the current one, and no close button is another. Tab
+/// and Shift+Tab are not the strip's: they go on from it. By the arrows, Home and
+/// End each tab has the focus, and is the one stop then
 #[test]
-fn a_tabs_close_button_is_outlined_while_it_has_the_focus() {
-    use cosmic::iced::advanced::widget::operation::focusable;
-    let mut app = App::new(3, 900.0);
-    let close = TabStrip::<Message, Root>::close_id(NS, TabId(1));
-    let tab = app.tab(1).expect("the tab is shown");
-    let quarters = |app: &mut App| {
-        let side = tab.height / 2.0;
-        [(2.0, 0.0), (1.0, 0.0), (2.0, 1.0), (1.0, 1.0)].map(|(back, down)| {
-            let corner = Point::new(tab.x + tab.width - back * side, tab.y + down * side);
-            app.drawn(Rectangle::new(corner, Size::new(side, side)))
-        })
-    };
-    let without = quarters(&mut app);
-    app.operate(&mut focusable::focus::<()>(close));
-    let with = quarters(&mut app);
-    for (quarter, (without, with)) in without.iter().zip(&with).enumerate() {
-        assert!(without != with, "quarter {quarter}");
+fn the_tabs_are_one_stop() {
+    let alone = keyboard::Modifiers::empty();
+    let mut app = App::new(5, 900.0);
+    app.model.select_visible(TabId(2));
+    assert_eq!(app.stops(), (vec![name(2)], None));
+    app.tab_on(false);
+    assert_eq!(app.stops(), (vec![name(2)], Some(name(2))));
+    for modifiers in [alone, keyboard::Modifiers::SHIFT] {
+        assert!(!app.taken(Named::Tab, modifiers), "{modifiers:?}");
     }
+    for (key, to) in [
+        (Named::ArrowRight, 3),
+        (Named::ArrowLeft, 2),
+        (Named::Home, 0),
+        (Named::ArrowLeft, 0),
+        (Named::End, 4),
+        (Named::ArrowRight, 4),
+    ] {
+        assert!(app.taken(key, alone));
+        assert_eq!(app.stops(), (vec![name(to)], Some(name(to))), "{key:?}");
+    }
+    assert_eq!(app.model.selected(), Some(TabId(2)), "none was gone to");
+}
+
+/// The keys go among all the tabs, and the tab that gets the focus is brought
+/// into view: by an arrow, by End, and by Tab where the current tab is out of
+/// view. The wheel takes it out of view, and it is the one stop there too
+#[test]
+fn the_tab_that_gets_the_focus_is_brought_into_view() {
+    let alone = keyboard::Modifiers::empty();
+    let mut app = App::new(12, NARROW);
+    app.tab_on(false);
+    for tab in 1..12 {
+        app.taken(Named::ArrowRight, alone);
+        assert_eq!(app.stops().1, Some(name(tab)));
+        assert!(app.fully_visible(tab), "tab {tab}");
+    }
+    app.taken(Named::Home, alone);
+    assert!(app.fully_visible(0));
+    app.taken(Named::End, alone);
+    assert!(app.fully_visible(11));
+    assert_eq!(app.model.selected(), Some(TabId(0)));
+
+    app.point(app.title_point(11));
+    let wheel = |app: &mut App, y| {
+        let delta = mouse::ScrollDelta::Lines { x: 0.0, y };
+        app.send(&[Event::Mouse(mouse::Event::WheelScrolled { delta })]);
+        app.frame();
+    };
+    wheel(&mut app, 100.0);
+    assert!(app.tab(11).is_none(), "scrolled out of view, and it stays");
+    let tabs = |app: &mut App| {
+        let (mut stops, focused) = app.stops();
+        stops.retain(|stop| (0..12).any(|tab| *stop == name(tab)));
+        (stops, focused)
+    };
+    assert_eq!(tabs(&mut app), (vec![name(11)], Some(name(11))));
+
+    let mut app = App::new(12, NARROW);
+    app.point(app.title_point(0));
+    wheel(&mut app, -100.0);
+    assert!(app.tab(0).is_none());
+    assert_eq!(tabs(&mut app), (vec![name(0)], None));
+    app.tab_on(false);
+    app.frame();
+    assert_eq!(app.stops().1, Some(name(0)));
+    assert!(app.fully_visible(0));
+}
+
+/// A tab that has the focus and is closed leaves it to the current tab. One that
+/// loses it to a press elsewhere is still there, and the focus goes nowhere
+#[test]
+fn the_focus_of_a_closed_tab_goes_to_the_current_one() {
+    let alone = keyboard::Modifiers::empty();
+    let mut app = App::new(5, 900.0);
+    app.tab_on(false);
+    app.taken(Named::End, alone);
+    assert_eq!(app.stops().1, Some(name(4)));
+    app.model.close(TabId(4));
+    app.frame();
+    assert_eq!(app.stops().1, Some(name(0)));
+
+    app.taken(Named::End, alone);
+    assert_eq!(app.stops().1, Some(name(3)));
+    app.click_at(Point::new(10.0, 300.0));
+    app.frame();
+    assert_eq!(app.stops(), (vec![name(0)], None));
+}
+
+/// A tab's own menu that closes gives the focus back to the tab that had it,
+/// though that is not the current one
+#[test]
+fn a_menu_gives_the_focus_back_to_the_tab_that_had_it() {
+    let alone = keyboard::Modifiers::empty();
+    let mut app = App::new(12, NARROW);
+    app.tab_on(false);
+    app.taken(Named::ArrowRight, alone);
+    assert_eq!(app.stops().1, Some(name(1)));
+    app.point(app.title_point(2));
+    for event in [
+        mouse::Event::ButtonPressed(mouse::Button::Right),
+        mouse::Event::ButtonReleased(mouse::Button::Right),
+    ] {
+        app.send(&[Event::Mouse(event)]);
+    }
+    app.frame();
+    assert!(app.window.declared().is_some());
+    assert_ne!(app.stops().1, Some(name(1)), "the menu has it");
+    app.taken(Named::Escape, alone);
+    assert!(app.window.declared().is_none());
+    assert_eq!(app.stops().1, Some(name(1)));
 }
 
 #[test]
@@ -877,6 +1051,7 @@ fn left_and_right_move_focus_between_tabs_and_enter_or_space_select() {
     use cosmic::iced::advanced::widget::operation::focusable;
     use cosmic::iced::keyboard::key::Named;
     let mut app = App::new(5, 900.0);
+    app.model.select_visible(TabId(1));
     app.operate(&mut focusable::focus::<()>(
         TabStrip::<Message, Root>::tab_id(NS, TabId(1)),
     ));
@@ -892,30 +1067,6 @@ fn left_and_right_move_focus_between_tabs_and_enter_or_space_select() {
     app.press_key(cosmic::iced::keyboard::Key::Character(" ".into()));
     assert_eq!(app.model.selected(), Some(TabId(2)));
     assert_eq!(app.model.order().len(), 5, "no reordering by keys");
-}
-
-#[test]
-fn a_hidden_tab_is_not_a_keyboard_stop() {
-    use cosmic::iced::advanced::widget::operation::focusable;
-    use cosmic::iced::keyboard::key::Named;
-    let mut app = App::new(12, NARROW);
-    // Focus the last tab in view and step right: it stays on the tabs in view
-    let last = (0..12)
-        .rev()
-        .find(|&i| app.fully_visible(i))
-        .expect("some tab in view");
-    app.operate(&mut focusable::focus::<()>(
-        TabStrip::<Message, Root>::tab_id(NS, TabId(last)),
-    ));
-    app.press_key(cosmic::iced::keyboard::Key::Named(Named::ArrowRight));
-    app.press_key(cosmic::iced::keyboard::Key::Named(Named::ArrowRight));
-    app.press_key(cosmic::iced::keyboard::Key::Named(Named::ArrowRight));
-    app.press_key(cosmic::iced::keyboard::Key::Named(Named::Enter));
-    let chosen = app.model.selected().unwrap().0;
-    assert!(
-        app.tab(chosen).is_some(),
-        "the selected tab is one in view: {chosen}"
-    );
 }
 
 #[test]
