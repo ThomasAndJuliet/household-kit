@@ -607,6 +607,13 @@ impl<'a, Message: 'a> Part<'a, Message> {
         self
     }
 
+    /// This part, a component that was given what it cannot be: `mistake`, or
+    /// none ([`View::problems`]).
+    pub(super) fn mistaken(mut self, mistake: Option<Mistake>) -> Self {
+        self.child = self.child.mistaken(mistake);
+        self
+    }
+
     /// A part made as `made` that holds parts, of which `inside` says what
     /// it follows. It was told nothing about its width.
     fn holding(child: Child<'a, Message>, made: Made, inside: Inside) -> Self {
@@ -1898,6 +1905,16 @@ pub enum Mistake {
     /// ([`List::in_two_columns`](super::List::in_two_columns)), so there is one
     /// column. A later group that is given and hidden is no mistake.
     SecondColumnAtNoGroup,
+    /// The part is a [`Slider`](super::Slider) with more steps than its rail
+    /// prefers to be long, so two values fall on one place of it and some cannot
+    /// be chosen by pointing. Give it a larger step, or the setting a box for a
+    /// number.
+    MoreStepsThanTheRail {
+        /// How many steps it has from end to end.
+        steps: u32,
+        /// How long its rail prefers to be, in logical pixels.
+        rail: f32,
+    },
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -2094,6 +2111,11 @@ impl std::fmt::Display for Problem {
                 "{} shows a list whose second column begins at no group after its first",
                 the("scroller")
             ),
+            Mistake::MoreStepsThanTheRail { steps, rail } => write!(
+                formatter,
+                "{part} is a slider of {steps} steps on a rail that is {rail} long: some of its \
+                 values cannot be pointed at"
+            ),
         }
     }
 }
@@ -2264,6 +2286,9 @@ impl<'a, Message: 'a> View<'a, Message> {
             // What the stage shown says of menus.
             let menus = shown.menu_mistakes().into_iter();
             problems.extend(menus.map(|(names, mistake)| Problem::about(stage, names, mistake)));
+            // What a component of it was given that it cannot be.
+            let own = shown.component_mistakes().into_iter();
+            problems.extend(own.map(|(names, mistake)| Problem::about(stage, names, mistake)));
             // What it says of lists.
             let lists = shown.list_mistakes().into_iter();
             problems.extend(lists.map(|(names, mistake)| Problem::about(stage, names, mistake)));

@@ -769,6 +769,10 @@ struct Note<'a, Message> {
     /// (`view::Leaf::asks_for_a_menu`). It is read for the mistakes of a view
     /// alone (`Child::menu_mistakes`).
     asks: bool,
+    /// What the component that made the part was given that it cannot be
+    /// (`Child::mistaken`). It is read for the mistakes of a view alone
+    /// (`Child::component_mistakes`).
+    mistake: Option<crate::view::Mistake>,
     /// What the view says about this part (`view::Words`): what it was
     /// made as, and the words said on it. The view layer writes it and
     /// declares the part from it (`view::Part::into_child`); a part that
@@ -817,6 +821,7 @@ impl<Message> Default for Note<'_, Message> {
             called: None,
             opens_already: false,
             asks: false,
+            mistake: None,
             words: crate::view::Words::default(),
             surface: None,
             highlighted: None,
@@ -846,6 +851,7 @@ impl<Message> Clone for Note<'_, Message> {
             called: self.called.clone(),
             opens_already: self.opens_already,
             asks: self.asks,
+            mistake: self.mistake,
             words: self.words,
             surface: self.surface,
             highlighted: self.highlighted.clone(),
@@ -1097,6 +1103,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// (`Note::asks`).
     pub(crate) fn asking(mut self, asks: bool) -> Self {
         self.part.note_mut().asks = asks;
+        self
+    }
+
+    /// Say what the component that made this part was given that it cannot be
+    /// (`Note::mistake`).
+    pub(crate) fn mistaken(mut self, mistake: Option<crate::view::Mistake>) -> Self {
+        self.part.note_mut().mistake = mistake;
         self
     }
 
@@ -1418,6 +1431,24 @@ impl<'a, Message: 'a> Child<'a, Message> {
             }
             if note.asks && above.is_empty() {
                 mistaken(Mistake::OpensNothing);
+            }
+        });
+        found
+    }
+
+    /// The mistakes that the components in `plan`, which this child made at
+    /// `level`, found in what they were given (`Child::mistaken`), each with the
+    /// names of its part.
+    pub(crate) fn component_mistakes(
+        &self,
+        level: Level,
+        plan: &household_layout::Plan,
+    ) -> Vec<(Names, crate::view::Mistake)> {
+        let mut found = Vec::new();
+        self.part.walk(level, plan, |visit| {
+            let mistake = visit.part.note().mistake;
+            if let Some(mistake) = mistake.filter(|_| !visit.plan.is_hidden()) {
+                found.push((self.names_at(level, visit.path), mistake));
             }
         });
         found

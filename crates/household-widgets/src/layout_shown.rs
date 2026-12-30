@@ -234,6 +234,14 @@ impl<'a, Message: 'a> Shown<'a, Message> {
             .unwrap_or_default()
     }
 
+    /// What the components of the stage shown were given that they cannot be
+    /// (`Child::component_mistakes`).
+    pub(crate) fn component_mistakes(&self) -> Vec<(Names, crate::view::Mistake)> {
+        let laid = self.laid_out.as_ref();
+        laid.map(|laid| laid.part.component_mistakes(laid.level, &laid.plan))
+            .unwrap_or_default()
+    }
+
     /// What the stage shown says wrongly of lists (`Child::list_mistakes`).
     pub(crate) fn list_mistakes(&self) -> Vec<(Names, crate::view::Mistake)> {
         let laid = self.laid_out.as_ref();

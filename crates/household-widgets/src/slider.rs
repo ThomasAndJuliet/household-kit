@@ -59,7 +59,7 @@ use crate::keyboard_target::{self, TargetState};
 use crate::press::Pointer;
 use crate::spacing::{control_height, toggle_height};
 use crate::text_style::TextStyle;
-use crate::view::measures;
+use crate::view::{Measure, measures};
 use cosmic::iced::advanced::text::{self, Renderer as _};
 use cosmic::iced::advanced::widget::operation::Focusable as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
@@ -72,6 +72,9 @@ use cosmic::iced::{Background, Border, Event, Length, Point, Rectangle, Size};
 use cosmic::{Element, Renderer, Theme};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
+
+/// How long a rail prefers to be: a label's floor.
+pub(crate) const PREFERRED_RAIL: Measure = measures::LABEL;
 
 /// The values a slider can have: the first, and each a step on from the one
 /// before it, as far as the range goes. They are whole numbers, so that each
@@ -99,6 +102,22 @@ impl Steps {
             step,
             count: long / step,
         }
+    }
+
+    /// Whether they are more than a rail of the length it prefers can be set to
+    /// by pointing: then two fall on one place of it
+    pub(crate) fn outnumber_the_rail(self) -> bool {
+        self.count as f32 > PREFERRED_RAIL.pixels()
+    }
+
+    /// The first and the last
+    pub(crate) fn ends(self) -> [i32; 2] {
+        [self.first, self.last()]
+    }
+
+    /// How many steps there are from the first to the last
+    pub(crate) fn count(self) -> u32 {
+        self.count
     }
 
     /// The value `at` steps from the first, or the last
@@ -363,14 +382,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         Size::new(Length::Fill, Length::Shrink)
     }
 
-    /// As wide as it is given, and as a label's floor where nothing says
+    /// As wide as it is given, and as it prefers where nothing says ([`PREFERRED_RAIL`])
     fn layout(
         &mut self,
         _tree: &mut Tree,
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let own = Size::new(measures::LABEL.pixels(), control_height());
+        let own = Size::new(PREFERRED_RAIL.pixels(), control_height());
         layout::Node::new(limits.resolve(Length::Fill, Length::Shrink, own))
     }
 

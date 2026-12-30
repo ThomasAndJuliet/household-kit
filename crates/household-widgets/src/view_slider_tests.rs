@@ -29,6 +29,36 @@ fn its_parts_may_be_kept_by_value() {
     }
 }
 
+// One with more steps than its rail prefers to be long is a mistake, said of its
+// part, and it asks for no more than its two ends and the value it has. At that
+// number it is none, and every value is measured.
+#[test]
+fn more_steps_than_the_rail_is_long_is_a_mistake() {
+    let of = |last, step| Slider::new(0..=last, step, 7, |value| value);
+    let mistakes = |slider: Slider<'static, i32>| -> Vec<(String, Mistake)> {
+        let view = stages(Vec::<Part<'static, i32>>::new(), slider.named("depth"));
+        let found = view.problems(&renderer(), Size::new(400.0, 100.0));
+        (found
+            .into_iter()
+            .map(|problem| (problem.part, problem.mistake)))
+        .collect()
+    };
+    let measured = |slider: Slider<'static, i32>| slider.leaves().1.all.len();
+    assert_eq!(mistakes(of(160, 1)), []);
+    assert_eq!(measured(of(160, 1)), 161);
+    assert_eq!(mistakes(of(10_000, 100)), []);
+    for last in [161, i32::MAX] {
+        let mistake = Mistake::MoreStepsThanTheRail {
+            steps: last.unsigned_abs(),
+            rail: 160.0,
+        };
+        assert_eq!(mistakes(of(last, 1)), [("depth".to_owned(), mistake)]);
+        assert_eq!(measured(of(last, 1)), 3);
+    }
+    let boxes = boxes_in(&of(i32::MAX, 1).named("depth"), 400.0, 100.0);
+    assert_eq!(named(&boxes, "depth").width, 400.0);
+}
+
 // Beside what grows more it has the width it prefers: a rail of a label's floor
 // and the room of its widest value. The rail comes down to half of that, and
 // takes what it is given.

@@ -3,7 +3,9 @@
 //! The slider as a part of a view: the kit's own (`crate::slider`), with the
 //! value it has in words beside it.
 
-use super::{IntoPart, Leaf, Part, TextStyle, TipText, Unmeasured, Value, Width, measures, row};
+use super::{
+    IntoPart, Leaf, Mistake, Part, TextStyle, TipText, Unmeasured, Value, Width, measures, row,
+};
 use crate::layout::Level;
 use crate::slider::{self, OnValue, Steps};
 use crate::spacing::Kind;
@@ -24,6 +26,12 @@ use std::rc::Rc;
 /// **Its values are whole numbers**, each a whole number of steps from the
 /// range's start. A setting that is a fraction is counted in the smallest part
 /// it has, and [`says`](Self::says) puts it in words.
+///
+/// **It has no more steps than its rail prefers to be long** in pixels (160).
+/// With more, two values fall on one place of the rail and some cannot be
+/// chosen by pointing: give it a larger step, or the setting a box for a
+/// number. It is a mistake that [`View::problems`](super::View::problems)
+/// reports ([`Mistake::MoreStepsThanTheRail`]).
 ///
 /// **It sends a value as it is chosen**, so also while it is dragged. When to
 /// write it to a file is the application's to say.
@@ -77,8 +85,9 @@ impl<'a, Message> Slider<'a, Message> {
     }
 
     /// With `words` for a value ("80%"), in place of its figures. Every value it
-    /// can have is asked, for the widest: it is for hundreds of them, not for
-    /// millions.
+    /// can have is asked, for the widest. (One with too many steps asks for its
+    /// two ends and the value now, so its rail can be another length after a
+    /// change.)
     pub fn says(mut self, words: impl Fn(i32) -> String + 'a) -> Self {
         self.says = Rc::new(words);
         self
@@ -97,7 +106,12 @@ impl<'a, Message: 'a> Slider<'a, Message> {
     /// Its rail and its value in words, and why it cannot be moved
     fn leaves(self) -> (Rail<'a, Message>, Said, TipText) {
         let now = (self.says)(self.value);
-        let mut all: Vec<_> = self.steps.all().map(|value| (self.says)(value)).collect();
+        let says = |value| (self.says)(value);
+        let mut all: Vec<_> = if self.steps.outnumber_the_rail() {
+            self.steps.ends().map(says).into()
+        } else {
+            self.steps.all().map(says).collect()
+        };
         // A value the application has that is none of them has its room too
         if !all.contains(&now) {
             all.push(now.clone());
@@ -119,11 +133,17 @@ impl<'a, Message: 'a> Slider<'a, Message> {
 
 impl<'a, Message: 'a> IntoPart<'a, Message> for Slider<'a, Message> {
     fn into_part(self) -> Part<'a, Message> {
+        let mistake = (self.steps.outnumber_the_rail()).then(|| Mistake::MoreStepsThanTheRail {
+            steps: self.steps.count(),
+            rail: slider::PREFERRED_RAIL.pixels(),
+        });
         let (rail, said, reason) = self.leaves();
-        row(Kind::GroupRelated, [rail.into_part(), said.into_part()]).telling(move |said| {
-            let said = said.as_ref().and_then(TipText::words);
-            Some(TipText::lines([said, reason.words()]))
-        })
+        row(Kind::GroupRelated, [rail.into_part(), said.into_part()])
+            .telling(move |said| {
+                let said = said.as_ref().and_then(TipText::words);
+                Some(TipText::lines([said, reason.words()]))
+            })
+            .mistaken(mistake)
     }
 }
 
