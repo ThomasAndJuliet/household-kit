@@ -167,7 +167,8 @@ impl State {
     /// that follows a link to one opens that setting in the same `update`, and
     /// the view after it has both. The page sends nothing for this. Where the
     /// application does not, the item is not there, and the page stays where it
-    /// was.
+    /// was. The item is remembered all the same: it is highlighted when the reader
+    /// opens that setting later, though the page does not go to it then.
     ///
     /// ```
     /// use household_widgets::settings::State;
