@@ -120,6 +120,9 @@
 //!   every text and every setting's row does. A card is as wide as its column
 //!   because of what grows in it. One in which nothing grows is as wide as the
 //!   widest item in it, and whether that one is built changes with scrolling.
+//! - **Its column says its least width** ([`ColumnWidth::between`]). That of
+//!   [`ColumnWidth::up_to`] is what the items that are built can come down to, so in
+//!   a room narrower than that of the widest item it can change with scrolling.
 //! - **What is wrong in an item that is not built is not found.** So a test that
 //!   asks for a list's mistakes asks the list written without the word.
 //!
