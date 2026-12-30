@@ -12,18 +12,21 @@
 //! 3. the title scrolls with the body, from one line;
 //! 4. the same with less room round it, which has to do for the least window.
 //!
-//! The actions are in sight in each of them, on as many lines as they need.
+//! The actions are in sight in each of them, on as many lines as they need. The words
+//! scroll by the arrows, Page Up, Page Down, Home and End too.
 
 use super::{ActionButton, Extent, IntoPart, Kind, Part, Text, TextStyle, measures, scroller};
-use super::{Stage, column, item, stages, wrap};
+use super::{Stage, column, stages, wrap};
+use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::popup::is_escape;
 use crate::popup_surface::shadow_padding;
 use crate::spacing::SPACE_S;
 use crate::window_layers::Layer;
 use cosmic::iced::advanced::renderer::{Quad, Renderer as _};
-use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
+use cosmic::iced::widget::scrollable::AbsoluteOffset;
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
@@ -179,18 +182,19 @@ impl<'a, Message: Clone + 'a> Dialog<'a, Message> {
             other.map(|other| ("other", other.known_as(at_the_other))),
             Some(("leave", way_out.known_as(at_the_way_out.clone()))),
         ];
-        // Each keeps its state, and so the focus, from one arrangement to the next. One
-        // with more words than there is room for is cut
+        // Each keeps the focus by its id from one arrangement to the next. One with more
+        // words than there is room for is cut
         let buttons = buttons.into_iter().flatten();
-        let buttons = buttons.map(|(name, it)| item(it.shrinks_to(measures::LABEL), name));
+        let buttons = buttons.map(|(name, it)| it.shrinks_to(measures::LABEL).named(name));
         let actions = wrap(Kind::GroupRelated, buttons).named("actions");
 
         let content = view(title.clone(), body.clone(), actions);
-        let content = Hugs {
-            content: content.instance(&name).into(),
-        };
+        // No wider than a dialog, and as high as what it shows
+        let content = cosmic::widget::container(Element::from(content.instance(&name)))
+            .max_width(measures::DIALOG.pixels())
+            .height(Length::Shrink);
         let shadow = shadow_padding();
-        let content = cosmic::widget::container(Element::new(content))
+        let content = cosmic::widget::container(content)
             .padding(shadow.left(SPACE_S).right(SPACE_S))
             .center(Length::Fill);
         let name = Id::from(name);
@@ -245,36 +249,8 @@ fn view<'a, Message: 'a>(
     stages(earlier, dialog(Kind::LowDialog, whole()))
 }
 
-/// A view that is no wider than a dialog, and as high as what it shows, where a view by
-/// itself fills its room
-struct Hugs<'a, Message> {
-    content: Element<'a, Message>,
-}
-
-impl<Message> Widget<Message, Theme, Renderer> for Hugs<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, operate, update, draw, mouse_interaction, overlay, drag_destinations, a11y_nodes);
-
-    fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Shrink)
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let limits = limits.loose().max_width(measures::DIALOG.pixels());
-        let content = self.content.as_widget_mut();
-        let node = content.layout_in(&mut tree.children, renderer, &limits);
-        let shown = node.children().first().map_or(Size::ZERO, |it| it.size());
-        let size = Size::new(node.size().width, shown.height);
-        layout::Node::with_children(size, node.children().to_vec())
-    }
-}
-
 /// The dialog on its shade, which fills the window: what it is to assistive technology,
-/// and what Escape does
+/// and what the keys do that are the whole dialog's: Escape, and those that scroll
 struct Modal<'a, Message> {
     content: Element<'a, Message>,
     #[cfg_attr(
@@ -332,6 +308,20 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
                 shell.publish(self.leave.clone());
             }
         }
+        if !shell.is_event_captured()
+            && let Some(turn) = Turn::by(event)
+        {
+            let content = self.content.as_widget_mut();
+            let mut words = Words::default();
+            content.operate_in(&mut tree.children, layout, renderer, &mut words);
+            words.to = words.turned(turn);
+            if words.to.is_some() {
+                words.met = 0;
+                content.operate_in(&mut tree.children, layout, renderer, &mut words);
+                shell.capture_event();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+            }
+        }
     }
 
     fn draw(
@@ -375,7 +365,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
             true => Role::AlertDialog,
             false => Role::Dialog,
         });
-        let bounds = layout.bounds();
+        // The dialog's own box, in the shade that fills the window
+        let bounds = layout.children().next().unwrap_or(layout).bounds();
         node.set_bounds(Rect::new(
             f64::from(bounds.x),
             f64::from(bounds.y),
@@ -388,8 +379,118 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
             node.set_description(body.clone());
         }
         let content = self.content.as_widget();
-        let told = content.a11y_nodes_in(layout, &tree.children, cursor);
+        // The words are there to be read again, line by line. The dialog has said them
+        // as it opened, and so they do not speak up by themselves
+        let mut told = content.a11y_nodes_in(layout, &tree.children, cursor);
+        told.root_mut().iter_mut().for_each(is_silent);
+        told.children_mut().iter_mut().for_each(is_silent);
         A11yTree::node_with_child_tree(A11yNode::new(node, self.said.name.clone()), told)
+    }
+}
+
+/// A text says nothing by itself, where the toolkit has each announced
+#[cfg(feature = "a11y")]
+fn is_silent(node: &mut iced_accessibility::A11yNode) {
+    let node = node.node_mut();
+    if node.role() == iced_accessibility::accesskit::Role::Paragraph {
+        node.clear_live();
+    }
+}
+
+// --- The words by the keyboard -------------------------------------------------
+
+/// How far a key moves the words, which have nothing in them that Tab could go to
+#[derive(Clone, Copy)]
+enum Turn {
+    /// By so many lines, up where that is less than nothing
+    Lines(f32),
+    /// By what is seen, less a line to go on from
+    Pages(f32),
+    ToTheBeginning,
+    ToTheEnd,
+}
+
+impl Turn {
+    fn by(event: &Event) -> Option<Self> {
+        use keyboard::{Event::KeyPressed, Key, key::Named};
+        let Event::Keyboard(KeyPressed {
+            key: Key::Named(key),
+            modifiers,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        if modifiers.control() || modifiers.alt() || modifiers.logo() {
+            return None;
+        }
+        Some(match key {
+            Named::ArrowUp => Self::Lines(-2.0),
+            Named::ArrowDown => Self::Lines(2.0),
+            Named::PageUp => Self::Pages(-1.0),
+            Named::PageDown => Self::Pages(1.0),
+            Named::Home => Self::ToTheBeginning,
+            Named::End => Self::ToTheEnd,
+            _ => return None,
+        })
+    }
+}
+
+/// Finds what scrolls in a dialog, and moves one of them. That is its words, and where
+/// not even the least arrangement fits, all of it round them
+#[derive(Default)]
+struct Words {
+    /// How much of each is seen, how far it can be moved, and how far it is. What is in
+    /// another comes before that
+    found: Vec<(f32, f32, f32)>,
+    /// The number of the one to move, and to where
+    to: Option<(usize, f32)>,
+    met: usize,
+}
+
+impl Words {
+    /// Which one `turn` moves, and to where: the innermost that can go that way
+    fn turned(&self, turn: Turn) -> Option<(usize, f32)> {
+        let line = Extent::lines(1).pixels();
+        let found = self.found.iter().enumerate();
+        let mut turned = found.map(|(at, &(seen, most, now))| {
+            let to = match turn {
+                Turn::Lines(lines) => now + lines * line,
+                Turn::Pages(pages) => now + pages * (seen - line).max(line),
+                Turn::ToTheBeginning => 0.0,
+                Turn::ToTheEnd => most,
+            };
+            (at, now, to.clamp(0.0, most))
+        });
+        let moved = turned.find(|(_, now, to)| (to - now).abs() > f32::EPSILON);
+        moved.map(|(at, _, to)| (at, to))
+    }
+}
+
+leaves_the_focus!(Words);
+impl LeavesTheFocus for Words {
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        moved: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        match self.to {
+            Some((at, y)) if at == self.met => {
+                state.scroll_to(AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                });
+            }
+            Some(_) => {}
+            None => {
+                let most = (content.height - bounds.height).max(0.0);
+                self.found.push((bounds.height, most, moved.y));
+            }
+        }
+        self.met += 1;
     }
 }
 

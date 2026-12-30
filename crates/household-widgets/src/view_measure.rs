@@ -135,7 +135,7 @@ pub mod measures {
         clippy::disallowed_methods,
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
-    pub const DIALOG: Measure = Measure::named("DIALOG", LABEL.pixels() * 2.0);
+    pub(crate) const DIALOG: Measure = Measure::named("DIALOG", LABEL.pixels() * 2.0);
 
     /// The least width of a search box.
     #[expect(

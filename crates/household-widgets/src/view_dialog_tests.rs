@@ -235,7 +235,63 @@ fn the_keyboard_stays_in_a_dialog_whose_action_is_under_way() {
     app.show(|| asks(1, fell(1).under_way(true)));
     assert_eq!(app.key(Named::Enter), [], "it is not done twice");
     app.window.send(&page, &[key_up(Named::Enter)]);
-    app.window.tab(&page, false);
+    // It has failed, and can be tried again
+    app.show(|| asks(1, fell(1)));
+    assert_eq!(app.key(Named::Enter), [Fell(1)]);
+}
+
+/// The words are read by the keyboard too, though nothing in them is a stop for Tab
+#[test]
+fn the_words_scroll_by_the_keyboard() {
+    let mut app = App::showing(LEAST, long);
+    let (seen, height, _) = app.found().scrollers[0];
+    let most = height - seen.height;
+    let line = Extent::lines(1).pixels();
+    let page_down = seen.height - line;
+    for (key, to) in [
+        (Named::PageDown, page_down),
+        (Named::ArrowDown, page_down + 2.0 * line),
+        (Named::ArrowUp, page_down),
+        (Named::PageUp, 0.0),
+        (Named::ArrowUp, 0.0),
+        (Named::End, most),
+        (Named::PageDown, most),
+        (Named::Home, 0.0),
+    ] {
+        assert_eq!(app.key(key), []);
+        assert_eq!(app.found().scrollers[0].2, to, "{key:?}");
+        app.window.send(&page, &[key_up(key)]);
+    }
+    assert_eq!(app.key(Named::Enter), [Fell(1)], "the focus has not moved");
+}
+
+/// A window too low for every arrangement scrolls the dialog as a whole. What has the
+/// focus as it opens is in sight all the same, before a key can answer unseen
+#[test]
+fn what_has_the_focus_is_in_sight_as_the_dialog_opens() {
+    let room = Size::new(LEAST.width, 80.0);
+    let mut app = App::showing(room, || {
+        let action = ActionButton::destructive("Fell the elm and the old pine", Fell(1));
+        let asks = asks(1, action).body("It is old. ".repeat(20));
+        asks.or("Prune the elm, and leave the old pine", Prune)
+    });
+    let focused = app.window.focused(&page).expect("Cancel has the focus");
+    let (_, _, moved) = *app.found().scrollers.last().expect("the whole scrolls");
+    let seen = focused - Vector::new(0.0, moved);
+    let window = Rectangle::with_size(room);
+    assert!(moved > 0.0 && seen.is_within(&window), "{seen:?}, {moved}");
+    // The keys move the words first, and then what is round them
+    app.key(Named::Home);
+    let [(_, _, words), (_, _, whole)] = app.found().scrollers[..] else {
+        panic!("the words scroll in what scrolls");
+    };
+    assert_eq!((words, whole), (0.0, 0.0));
+    let mut turns = Vec::new();
+    for _ in 0..2 {
+        app.key(Named::End);
+        turns.extend(app.found().scrollers.iter().map(|it| it.2 > 0.0));
+    }
+    assert_eq!(turns, [true, false, true, true]);
     assert_eq!(app.key(Named::Enter), [Leave]);
 }
 
@@ -356,7 +412,14 @@ fn assistive_technology_is_told_of_the_dialog_alone() {
         let renderer = crate::test_renderer::renderer();
         let node = root.as_widget_mut().layout(&mut tree, &renderer, &limits);
         let cursor = mouse::Cursor::Unavailable;
-        told(&(root.as_widget()).a11y_nodes(Layout::new(&node), &tree, cursor))
+        let tree = (root.as_widget()).a11y_nodes(Layout::new(&node), &tree, cursor);
+        let bounds = tree.root()[0]
+            .node()
+            .bounds()
+            .expect("the dialog has a box");
+        assert_eq!(bounds.width(), f64::from(measures::DIALOG.pixels()));
+        assert!(bounds.height() < f64::from(ROOM.height) / 2.0, "{bounds:?}");
+        told(&tree)
     };
     let question = asks(1, ActionButton::destructive("Fell", Fell(1))).body("It is old.");
     let expected = [
@@ -385,6 +448,7 @@ fn told(tree: &iced_accessibility::A11yTree) -> Vec<String> {
         let label = node.label().map(|it| format!(" {it:?}"));
         let description = node.description().map(|it| format!(" {it:?}"));
         let modal = node.is_modal().then_some(" modal");
+        assert_eq!(node.live(), None, "it does not speak up by itself");
         format!(
             "{:?}{}{}{}",
             node.role(),
