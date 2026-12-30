@@ -63,11 +63,9 @@
 //! ([`SettingsSection::inner`]).
 //!
 //! **What a search and a link show.** The words of a search are marked in a
-//! row's label and a section's heading ([`SettingRow::marking`],
-//! [`SettingsSection::marking`]), and the item a link went to is highlighted
-//! by its card ([`SettingsSection::highlighted`]). Neither moves anything.
-//!
-//! On a page both are the page's to say, for every section.
+//! row's label and a section's heading, and the item a link went to is
+//! highlighted by its card. Neither moves anything. The page says both for every
+//! section, from its [`State`], and an application says neither.
 
 use crate::menu::FindIcon;
 use crate::spacing::{Kind, toggle_height};
@@ -284,7 +282,9 @@ pub struct SettingRow<'a, Message> {
     menu: Option<Menu<Message>>,
     reset: Option<Reset<Message>>,
     shared: Option<Shared<'a, Message>>,
-    words: SearchWords,
+    /// The words of a search that found it, which are marked in its title and
+    /// its description. The page says them (`SettingsSection::filtered`).
+    pub(crate) words: SearchWords,
 }
 
 /// What a row's holder knows of the card the row is in, which the row is
@@ -509,13 +509,6 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             },
             reset_for_all: words.reset_for_all.clone(),
         });
-        self
-    }
-
-    /// With `words` marked in its title and its description: the words of the
-    /// search that found it ([`Label::marking`]). Nothing of the row moves.
-    pub fn marking(mut self, words: &SearchWords) -> Self {
-        self.words = words.clone();
         self
     }
 
@@ -882,8 +875,9 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     }
 
     /// With `words` marked in its heading: the words of the search that found
-    /// it. A row marks them in its own label ([`SettingRow::marking`]).
-    pub fn marking(mut self, words: &SearchWords) -> Self {
+    /// it. A row marks them in its own label, and is told them where the page
+    /// filters its sections (`SettingsSection::filtered`).
+    pub(crate) fn marking(mut self, words: &SearchWords) -> Self {
         self.words = words.clone();
         self
     }
@@ -893,7 +887,7 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     /// card's sides and round its corners, and nothing moves. A name that no
     /// item of this section has highlights nothing, so a page may tell every
     /// section the one name.
-    pub fn highlighted(mut self, name: Option<Name>) -> Self {
+    pub(crate) fn highlighted(mut self, name: Option<Name>) -> Self {
         self.highlighted = name;
         self
     }

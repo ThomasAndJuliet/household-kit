@@ -865,9 +865,9 @@ fn a_name_that_no_item_has_highlights_nothing() {
 fn a_search_is_marked_in_the_heading_and_in_the_rows() {
     let section = |typed: &str, reset: bool| -> Part<'static, ()> {
         let words = crate::view::SearchWords::typed(typed);
-        let row = SettingRow::new("Tides", block(52.0, 26.0))
-            .description("When the tides turn.")
-            .marking(&words);
+        let mut row =
+            SettingRow::new("Tides", block(52.0, 26.0)).description("When the tides turn.");
+        row.words = words.clone();
         let row = match reset {
             true => row.changed(true, (), &reset_words()),
             false => row,

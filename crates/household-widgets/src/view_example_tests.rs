@@ -1043,9 +1043,9 @@ fn the_found_row_against_its_frame(stage: usize, state: &str) {
     } else {
         ""
     });
-    let row = SettingRow::new(label.title, block(size.width, size.height))
-        .description(label.description.expect("it is drawn"))
-        .marking(&words);
+    let mut row = SettingRow::new(label.title, block(size.width, size.height))
+        .description(label.description.expect("it is drawn"));
+    row.words = words;
     let row = row
         .in_place(
             crate::settings::Place::Card,
