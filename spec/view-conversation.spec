@@ -1,5 +1,5 @@
 # page	View: Conversation
-# source	8cae14ede4d03df679b00697b88d6a6245b2f355a5d6ddf72a80138b79fc3ad3
+# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
 # tool	figcraft-cli 0.21.0
 frame	reading	1	Preferred	700x800	Stage=1	-	Page	margins=wide;ownRoot=true	-
 part	reading/column	24	0	644	800	-	cap=measure;share=grows	-
@@ -13,7 +13,7 @@ part	reading/column/requests/step	24	226	644	158	-	-	Step under way: running the
 part	reading/column/requests/step/body	41	287	610	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout\n   Compiling household-layout v0.1.0\n     Running unittests src/lib.rs\ntest plan::wrapped_text_height ... ok\ntest plan::ranges_to_floor ... ok
 part	reading/column/requests/permission	24	396	644	214	-	-	Run command outside sandbox?
 part	reading/column/requests/permission/body	41	457	610	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	reading/column/requests/permission/actions	41	561	185	32	-	-	Allow once ¶ Deny
+part	reading/column/requests/permission/actions	41	561	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	reading/column/composer	24	622	644	178	-	-	-
 part	reading/column/composer/ribbon	36	634	620	26	-	ownRoot=true;stage=1	-
 part	reading/column/composer/ribbon/counts	36	634	164	26	-	-	-
@@ -28,11 +28,11 @@ part	reading/column/composer/ribbon/actions/spinner	582	639	32	16	-	-	-
 part	reading/column/composer/ribbon/actions/stop	614	634	42	26	-	-	Stop
 part	reading/column/composer/text	36	672	620	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	reading/column/composer/toolbar	36	756	620	32	-	ownRoot=true;stage=1	-
-part	reading/column/composer/toolbar/choices	36	756	292	32	-	-	-
-part	reading/column/composer/toolbar/choices/model	36	756	115	32	-	-	Opus 5.5
-part	reading/column/composer/toolbar/choices/effort	151	756	88	32	-	-	High
-part	reading/column/composer/toolbar/choices/mode	239	756	89	32	-	-	Auto
-part	reading/column/composer/toolbar/gap	328	756	110	32	-	share=grows	-
+part	reading/column/composer/toolbar/choices	36	756	281	32	-	-	-
+part	reading/column/composer/toolbar/choices/model	36	756	107	32	-	-	Opus 5.5
+part	reading/column/composer/toolbar/choices/effort	151	756	79	32	-	-	High
+part	reading/column/composer/toolbar/choices/mode	238	756	79	32	-	-	Auto
+part	reading/column/composer/toolbar/gap	317	756	121	32	-	share=grows	-
 part	reading/column/composer/toolbar/tools	438	756	128	32	-	-	-
 part	reading/column/composer/toolbar/tools/screenshot	438	756	32	32	-	-	-
 part	reading/column/composer/toolbar/tools/cerea	470	756	32	32	-	-	-
@@ -54,7 +54,7 @@ part	reading/column/requests/step	12	226	488	158	-	-	Step under way: running the
 part	reading/column/requests/step/body	29	287	454	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout\n   Compiling household-layout v0.1.0\n     Running unittests src/lib.rs\ntest plan::wrapped_text_height ... ok\ntest plan::ranges_to_floor ... ok
 part	reading/column/requests/permission	12	396	488	214	-	-	Run command outside sandbox?
 part	reading/column/requests/permission/body	29	457	454	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	reading/column/requests/permission/actions	29	561	185	32	-	-	Allow once ¶ Deny
+part	reading/column/requests/permission/actions	29	561	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	reading/column/composer	12	622	488	178	-	-	-
 part	reading/column/composer/ribbon	24	634	464	26	-	ownRoot=true;stage=1	-
 part	reading/column/composer/ribbon/counts	24	634	164	26	-	-	-
@@ -69,11 +69,11 @@ part	reading/column/composer/ribbon/actions/spinner	414	639	32	16	-	-	-
 part	reading/column/composer/ribbon/actions/stop	446	634	42	26	-	-	Stop
 part	reading/column/composer/text	24	672	464	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	reading/column/composer/toolbar	24	756	464	32	-	ownRoot=true;stage=2	-
-part	reading/column/composer/toolbar/choices	24	756	144	32	-	-	-
-part	reading/column/composer/toolbar/choices/model	24	756	48	32	-	-	-
-part	reading/column/composer/toolbar/choices/effort	72	756	48	32	-	-	-
-part	reading/column/composer/toolbar/choices/mode	120	756	48	32	-	-	-
-part	reading/column/composer/toolbar/gap	168	756	102	32	-	share=grows	-
+part	reading/column/composer/toolbar/choices	24	756	136	32	-	-	-
+part	reading/column/composer/toolbar/choices/model	24	756	40	32	-	-	-
+part	reading/column/composer/toolbar/choices/effort	72	756	40	32	-	-	-
+part	reading/column/composer/toolbar/choices/mode	120	756	40	32	-	-	-
+part	reading/column/composer/toolbar/gap	160	756	110	32	-	share=grows	-
 part	reading/column/composer/toolbar/tools	270	756	128	32	-	-	-
 part	reading/column/composer/toolbar/tools/screenshot	270	756	32	32	-	-	-
 part	reading/column/composer/toolbar/tools/cerea	302	756	32	32	-	-	-
@@ -96,7 +96,7 @@ part	conversation/reading/column/requests/step	24	226	644	158	-	-	Step under way
 part	conversation/reading/column/requests/step/body	41	287	610	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout\n   Compiling household-layout v0.1.0\n     Running unittests src/lib.rs\ntest plan::wrapped_text_height ... ok\ntest plan::ranges_to_floor ... ok
 part	conversation/reading/column/requests/permission	24	396	644	214	-	-	Run command outside sandbox?
 part	conversation/reading/column/requests/permission/body	41	457	610	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	conversation/reading/column/requests/permission/actions	41	561	185	32	-	-	Allow once ¶ Deny
+part	conversation/reading/column/requests/permission/actions	41	561	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	conversation/reading/column/composer	24	622	644	178	-	-	-
 part	conversation/reading/column/composer/ribbon	36	634	620	26	-	ownRoot=true;stage=1	-
 part	conversation/reading/column/composer/ribbon/counts	36	634	164	26	-	-	-
@@ -111,11 +111,11 @@ part	conversation/reading/column/composer/ribbon/actions/spinner	582	639	32	16	-
 part	conversation/reading/column/composer/ribbon/actions/stop	614	634	42	26	-	-	Stop
 part	conversation/reading/column/composer/text	36	672	620	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	conversation/reading/column/composer/toolbar	36	756	620	32	-	ownRoot=true;stage=1	-
-part	conversation/reading/column/composer/toolbar/choices	36	756	292	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/model	36	756	115	32	-	-	Opus 5.5
-part	conversation/reading/column/composer/toolbar/choices/effort	151	756	88	32	-	-	High
-part	conversation/reading/column/composer/toolbar/choices/mode	239	756	89	32	-	-	Auto
-part	conversation/reading/column/composer/toolbar/gap	328	756	110	32	-	share=grows	-
+part	conversation/reading/column/composer/toolbar/choices	36	756	281	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/model	36	756	107	32	-	-	Opus 5.5
+part	conversation/reading/column/composer/toolbar/choices/effort	151	756	79	32	-	-	High
+part	conversation/reading/column/composer/toolbar/choices/mode	238	756	79	32	-	-	Auto
+part	conversation/reading/column/composer/toolbar/gap	317	756	121	32	-	share=grows	-
 part	conversation/reading/column/composer/toolbar/tools	438	756	128	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/screenshot	438	756	32	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/cerea	470	756	32	32	-	-	-
@@ -136,7 +136,7 @@ part	conversation/reading/column/transcript/tool-call	12	166	488	38	-	share=grow
 part	conversation/reading/column/requests	12	216	488	194	GroupRelated	-	-
 part	conversation/reading/column/requests/permission	12	216	488	194	-	-	Run command outside sandbox?
 part	conversation/reading/column/requests/permission/body	29	277	454	60	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	conversation/reading/column/requests/permission/actions	29	361	185	32	-	-	Allow once ¶ Deny
+part	conversation/reading/column/requests/permission/actions	29	361	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	conversation/reading/column/composer	12	422	488	178	-	-	-
 part	conversation/reading/column/composer/ribbon	24	434	464	26	-	ownRoot=true;stage=1	-
 part	conversation/reading/column/composer/ribbon/counts	24	434	164	26	-	-	-
@@ -153,11 +153,11 @@ part	conversation/reading/column/composer/ribbon/actions/spinner	414	439	32	16	-
 part	conversation/reading/column/composer/ribbon/actions/stop	446	434	42	26	-	-	Stop
 part	conversation/reading/column/composer/text	24	472	464	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	conversation/reading/column/composer/toolbar	24	556	464	32	-	ownRoot=true;stage=2	-
-part	conversation/reading/column/composer/toolbar/choices	24	556	144	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/model	24	556	48	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/effort	72	556	48	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/mode	120	556	48	32	-	-	-
-part	conversation/reading/column/composer/toolbar/gap	168	556	102	32	-	share=grows	-
+part	conversation/reading/column/composer/toolbar/choices	24	556	136	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/model	24	556	40	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/effort	72	556	40	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/mode	120	556	40	32	-	-	-
+part	conversation/reading/column/composer/toolbar/gap	160	556	110	32	-	share=grows	-
 part	conversation/reading/column/composer/toolbar/tools	270	556	128	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/screenshot	270	556	32	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/cerea	302	556	32	32	-	-	-
@@ -173,7 +173,7 @@ part	conversation/reading/column	12	0	488	400	-	cap=measure;share=grows	-
 part	conversation/reading/column/requests	12	16	488	194	GroupRelated	-	-
 part	conversation/reading/column/requests/permission	12	16	488	194	-	-	Run command outside sandbox?
 part	conversation/reading/column/requests/permission/body	29	77	454	60	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	conversation/reading/column/requests/permission/actions	29	161	185	32	-	-	Allow once ¶ Deny
+part	conversation/reading/column/requests/permission/actions	29	161	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	conversation/reading/column/composer	12	222	488	178	-	-	-
 part	conversation/reading/column/composer/ribbon	24	234	464	26	-	ownRoot=true;stage=1	-
 part	conversation/reading/column/composer/ribbon/counts	24	234	164	26	-	-	-
@@ -190,11 +190,11 @@ part	conversation/reading/column/composer/ribbon/actions/spinner	414	239	32	16	-
 part	conversation/reading/column/composer/ribbon/actions/stop	446	234	42	26	-	-	Stop
 part	conversation/reading/column/composer/text	24	272	464	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	conversation/reading/column/composer/toolbar	24	356	464	32	-	ownRoot=true;stage=2	-
-part	conversation/reading/column/composer/toolbar/choices	24	356	144	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/model	24	356	48	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/effort	72	356	48	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/mode	120	356	48	32	-	-	-
-part	conversation/reading/column/composer/toolbar/gap	168	356	102	32	-	share=grows	-
+part	conversation/reading/column/composer/toolbar/choices	24	356	136	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/model	24	356	40	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/effort	72	356	40	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/mode	120	356	40	32	-	-	-
+part	conversation/reading/column/composer/toolbar/gap	160	356	110	32	-	share=grows	-
 part	conversation/reading/column/composer/toolbar/tools	270	356	128	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/screenshot	270	356	32	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/cerea	302	356	32	32	-	-	-
@@ -218,10 +218,10 @@ part	conversation/reading/column/composer/ribbon/actions/time	214	38	40	26	-	-	0
 part	conversation/reading/column/composer/ribbon/actions/spinner	254	43	32	16	-	-	-
 part	conversation/reading/column/composer/ribbon/actions/stop	286	38	42	26	-	-	Stop
 part	conversation/reading/column/composer/text	24	76	304	48	-	floorHeight=1 line;height=ranges;share=grows	composer/text
-part	conversation/reading/column/composer/toolbar	24	136	304	32	-	ownRoot=true;stage=3	-
-part	conversation/reading/column/composer/toolbar/choices	24	136	32	32	-	-	-
-part	conversation/reading/column/composer/toolbar/choices/menu	24	136	32	32	-	-	-
-part	conversation/reading/column/composer/toolbar/gap	56	136	150	32	-	share=grows	-
+part	conversation/reading/column/composer/toolbar	16	136	312	32	-	ownRoot=true;stage=3	-
+part	conversation/reading/column/composer/toolbar/choices	16	136	32	32	-	-	-
+part	conversation/reading/column/composer/toolbar/choices/menu	16	136	32	32	-	-	-
+part	conversation/reading/column/composer/toolbar/gap	48	136	158	32	-	share=grows	-
 part	conversation/reading/column/composer/toolbar/tools	206	136	32	32	-	-	-
 part	conversation/reading/column/composer/toolbar/tools/menu	206	136	32	32	-	-	-
 part	conversation/reading/column/composer/toolbar/gap-send	238	136	24	32	-	-	-
@@ -242,7 +242,7 @@ part	pane/conversation/reading/column/requests/step	12	226	488	158	-	-	Step unde
 part	pane/conversation/reading/column/requests/step/body	29	287	454	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout\n   Compiling household-layout v0.1.0\n     Running unittests src/lib.rs\ntest plan::wrapped_text_height ... ok\ntest plan::ranges_to_floor ... ok
 part	pane/conversation/reading/column/requests/permission	12	396	488	214	-	-	Run command outside sandbox?
 part	pane/conversation/reading/column/requests/permission/body	29	457	454	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	pane/conversation/reading/column/requests/permission/actions	29	561	185	32	-	-	Allow once ¶ Deny
+part	pane/conversation/reading/column/requests/permission/actions	29	561	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	pane/conversation/reading/column/composer	12	622	488	178	-	-	-
 part	pane/conversation/reading/column/composer/ribbon	24	634	464	26	-	ownRoot=true;stage=1	-
 part	pane/conversation/reading/column/composer/ribbon/counts	24	634	164	26	-	-	-
@@ -257,11 +257,11 @@ part	pane/conversation/reading/column/composer/ribbon/actions/spinner	414	639	32
 part	pane/conversation/reading/column/composer/ribbon/actions/stop	446	634	42	26	-	-	Stop
 part	pane/conversation/reading/column/composer/text	24	672	464	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	pane/conversation/reading/column/composer/toolbar	24	756	464	32	-	ownRoot=true;stage=2	-
-part	pane/conversation/reading/column/composer/toolbar/choices	24	756	144	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/model	24	756	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/effort	72	756	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/mode	120	756	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/gap	168	756	102	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar/choices	24	756	136	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/model	24	756	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/effort	72	756	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/mode	120	756	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/gap	160	756	110	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	270	756	128	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/screenshot	270	756	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/cerea	302	756	32	32	-	-	-
@@ -283,11 +283,11 @@ part	pane/conversation/reading/column/transcript/tool-call	56	710	832	38	-	share
 part	pane/conversation/reading/column/composer	56	760	832	140	-	-	-
 part	pane/conversation/reading/column/composer/text	68	772	808	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	pane/conversation/reading/column/composer/toolbar	68	856	808	32	-	ownRoot=true;stage=1	-
-part	pane/conversation/reading/column/composer/toolbar/choices	68	856	292	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/model	68	856	115	32	-	-	Opus 5.5
-part	pane/conversation/reading/column/composer/toolbar/choices/effort	183	856	88	32	-	-	High
-part	pane/conversation/reading/column/composer/toolbar/choices/mode	271	856	89	32	-	-	Auto
-part	pane/conversation/reading/column/composer/toolbar/gap	360	856	298	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar/choices	68	856	281	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/model	68	856	107	32	-	-	Opus 5.5
+part	pane/conversation/reading/column/composer/toolbar/choices/effort	183	856	79	32	-	-	High
+part	pane/conversation/reading/column/composer/toolbar/choices/mode	270	856	79	32	-	-	Auto
+part	pane/conversation/reading/column/composer/toolbar/gap	349	856	309	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	658	856	128	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/screenshot	658	856	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/cerea	690	856	32	32	-	-	-
@@ -311,11 +311,11 @@ part	pane/conversation/reading/column/transcript/tool-call	130	362	832	38	-	shar
 part	pane/conversation/reading/column/composer	130	412	832	140	-	-	-
 part	pane/conversation/reading/column/composer/text	142	424	808	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	pane/conversation/reading/column/composer/toolbar	142	508	808	32	-	ownRoot=true;stage=1	-
-part	pane/conversation/reading/column/composer/toolbar/choices	142	508	292	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/model	142	508	115	32	-	-	Opus 5.5
-part	pane/conversation/reading/column/composer/toolbar/choices/effort	257	508	88	32	-	-	High
-part	pane/conversation/reading/column/composer/toolbar/choices/mode	345	508	89	32	-	-	Auto
-part	pane/conversation/reading/column/composer/toolbar/gap	434	508	298	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar/choices	142	508	281	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/model	142	508	107	32	-	-	Opus 5.5
+part	pane/conversation/reading/column/composer/toolbar/choices/effort	257	508	79	32	-	-	High
+part	pane/conversation/reading/column/composer/toolbar/choices/mode	344	508	79	32	-	-	Auto
+part	pane/conversation/reading/column/composer/toolbar/gap	423	508	309	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	732	508	128	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/screenshot	732	508	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/cerea	764	508	32	32	-	-	-
@@ -341,7 +341,7 @@ part	pane/conversation/reading/column/requests/step	24	226	644	158	-	-	Step unde
 part	pane/conversation/reading/column/requests/step/body	41	287	610	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout\n   Compiling household-layout v0.1.0\n     Running unittests src/lib.rs\ntest plan::wrapped_text_height ... ok\ntest plan::ranges_to_floor ... ok
 part	pane/conversation/reading/column/requests/permission	24	396	644	214	-	-	Run command outside sandbox?
 part	pane/conversation/reading/column/requests/permission/body	41	457	610	80	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	pane/conversation/reading/column/requests/permission/actions	41	561	185	32	-	-	Allow once ¶ Deny
+part	pane/conversation/reading/column/requests/permission/actions	41	561	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	pane/conversation/reading/column/composer	24	622	644	178	-	-	-
 part	pane/conversation/reading/column/composer/ribbon	36	634	620	26	-	ownRoot=true;stage=1	-
 part	pane/conversation/reading/column/composer/ribbon/counts	36	634	164	26	-	-	-
@@ -356,11 +356,11 @@ part	pane/conversation/reading/column/composer/ribbon/actions/spinner	582	639	32
 part	pane/conversation/reading/column/composer/ribbon/actions/stop	614	634	42	26	-	-	Stop
 part	pane/conversation/reading/column/composer/text	36	672	620	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	pane/conversation/reading/column/composer/toolbar	36	756	620	32	-	ownRoot=true;stage=1	-
-part	pane/conversation/reading/column/composer/toolbar/choices	36	756	292	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/model	36	756	115	32	-	-	Opus 5.5
-part	pane/conversation/reading/column/composer/toolbar/choices/effort	151	756	88	32	-	-	High
-part	pane/conversation/reading/column/composer/toolbar/choices/mode	239	756	89	32	-	-	Auto
-part	pane/conversation/reading/column/composer/toolbar/gap	328	756	110	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar/choices	36	756	281	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/model	36	756	107	32	-	-	Opus 5.5
+part	pane/conversation/reading/column/composer/toolbar/choices/effort	151	756	79	32	-	-	High
+part	pane/conversation/reading/column/composer/toolbar/choices/mode	238	756	79	32	-	-	Auto
+part	pane/conversation/reading/column/composer/toolbar/gap	317	756	121	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	438	756	128	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/screenshot	438	756	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/cerea	470	756	32	32	-	-	-
@@ -382,7 +382,7 @@ part	pane/conversation/reading/column/transcript/tool-call	12	166	488	38	-	share
 part	pane/conversation/reading/column/requests	12	216	488	194	GroupRelated	-	-
 part	pane/conversation/reading/column/requests/permission	12	216	488	194	-	-	Run command outside sandbox?
 part	pane/conversation/reading/column/requests/permission/body	29	277	454	60	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	pane/conversation/reading/column/requests/permission/actions	29	361	185	32	-	-	Allow once ¶ Deny
+part	pane/conversation/reading/column/requests/permission/actions	29	361	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	pane/conversation/reading/column/composer	12	422	488	178	-	-	-
 part	pane/conversation/reading/column/composer/ribbon	24	434	464	26	-	ownRoot=true;stage=1	-
 part	pane/conversation/reading/column/composer/ribbon/counts	24	434	164	26	-	-	-
@@ -399,11 +399,11 @@ part	pane/conversation/reading/column/composer/ribbon/actions/spinner	414	439	32
 part	pane/conversation/reading/column/composer/ribbon/actions/stop	446	434	42	26	-	-	Stop
 part	pane/conversation/reading/column/composer/text	24	472	464	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	pane/conversation/reading/column/composer/toolbar	24	556	464	32	-	ownRoot=true;stage=2	-
-part	pane/conversation/reading/column/composer/toolbar/choices	24	556	144	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/model	24	556	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/effort	72	556	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/mode	120	556	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/gap	168	556	102	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar/choices	24	556	136	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/model	24	556	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/effort	72	556	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/mode	120	556	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/gap	160	556	110	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	270	556	128	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/screenshot	270	556	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/cerea	302	556	32	32	-	-	-
@@ -420,7 +420,7 @@ part	pane/conversation/reading/column	12	0	488	400	-	cap=measure;share=grows	-
 part	pane/conversation/reading/column/requests	12	16	488	194	GroupRelated	-	-
 part	pane/conversation/reading/column/requests/permission	12	16	488	194	-	-	Run command outside sandbox?
 part	pane/conversation/reading/column/requests/permission/body	29	77	454	60	-	floorHeight=3 lines;height=ranges;share=grows	cargo test -p household-layout \\\n    --features content \\\n    --lib _sheet \\\n    -- --ignored \\\n    --test-threads 1
-part	pane/conversation/reading/column/requests/permission/actions	29	161	185	32	-	-	Allow once ¶ Deny
+part	pane/conversation/reading/column/requests/permission/actions	29	161	280	32	-	-	Allow ¶ Deny ¶ Always allow
 part	pane/conversation/reading/column/composer	12	222	488	178	-	-	-
 part	pane/conversation/reading/column/composer/ribbon	24	234	464	26	-	ownRoot=true;stage=1	-
 part	pane/conversation/reading/column/composer/ribbon/counts	24	234	164	26	-	-	-
@@ -437,11 +437,11 @@ part	pane/conversation/reading/column/composer/ribbon/actions/spinner	414	239	32
 part	pane/conversation/reading/column/composer/ribbon/actions/stop	446	234	42	26	-	-	Stop
 part	pane/conversation/reading/column/composer/text	24	272	464	72	-	floorHeight=1 line;height=ranges;share=grows	composer/text
 part	pane/conversation/reading/column/composer/toolbar	24	356	464	32	-	ownRoot=true;stage=2	-
-part	pane/conversation/reading/column/composer/toolbar/choices	24	356	144	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/model	24	356	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/effort	72	356	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/mode	120	356	48	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/gap	168	356	102	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar/choices	24	356	136	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/model	24	356	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/effort	72	356	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/mode	120	356	40	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/gap	160	356	110	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	270	356	128	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/screenshot	270	356	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/cerea	302	356	32	32	-	-	-
@@ -466,10 +466,10 @@ part	pane/conversation/reading/column/composer/ribbon/actions/time	214	38	40	26	
 part	pane/conversation/reading/column/composer/ribbon/actions/spinner	254	43	32	16	-	-	-
 part	pane/conversation/reading/column/composer/ribbon/actions/stop	286	38	42	26	-	-	Stop
 part	pane/conversation/reading/column/composer/text	24	76	304	48	-	floorHeight=1 line;height=ranges;share=grows	composer/text
-part	pane/conversation/reading/column/composer/toolbar	24	136	304	32	-	ownRoot=true;stage=3	-
-part	pane/conversation/reading/column/composer/toolbar/choices	24	136	32	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/choices/menu	24	136	32	32	-	-	-
-part	pane/conversation/reading/column/composer/toolbar/gap	56	136	150	32	-	share=grows	-
+part	pane/conversation/reading/column/composer/toolbar	16	136	312	32	-	ownRoot=true;stage=3	-
+part	pane/conversation/reading/column/composer/toolbar/choices	16	136	32	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/choices/menu	16	136	32	32	-	-	-
+part	pane/conversation/reading/column/composer/toolbar/gap	48	136	158	32	-	share=grows	-
 part	pane/conversation/reading/column/composer/toolbar/tools	206	136	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/tools/menu	206	136	32	32	-	-	-
 part	pane/conversation/reading/column/composer/toolbar/gap-send	238	136	24	32	-	-	-

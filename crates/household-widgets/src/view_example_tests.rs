@@ -57,6 +57,26 @@ enum Message {
     Did(Did),
 }
 
+/// A stand-in for a dropdown of this size: it stands by its words, and its box, which is
+/// not seen, hangs over beside them.
+fn a_dropdown<'a>(size: Size) -> Part<'a, Message> {
+    DropdownBox(block(size.width, size.height)).into()
+}
+
+#[derive(Clone, Value)]
+struct DropdownBox(super::part_tests::Block);
+
+impl<'a, M: 'a> Leaf<'a, M> for DropdownBox {
+    fn view(&self, level: Level) -> Element<'a, M> {
+        self.0.view(level)
+    }
+
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        let (start, end) = crate::dropdown::face_space();
+        SeenWithin::sides(start, end)
+    }
+}
+
 /// What changes a setting, as the specification draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Control {
@@ -64,21 +84,27 @@ enum Control {
     /// switch as a part with no words, of the track's size. It does not
     /// say whether the switch is on; here every one is off.
     Switch,
-    /// Anything else (a dropdown, a set of choices, a text box), which
-    /// the kit does not have as a part of a view: a stand-in of the size
+    /// A dropdown, whose box is not seen: a stand-in of the size the first
+    /// stage draws it, which shows no words and stands as a dropdown does.
+    Dropdown(Size),
+    /// Anything else (a set of choices, a text box): a stand-in of the size
     /// the first stage draws the control, which shows no words.
     StandIn(Size),
 }
 
 impl Control {
-    /// The control a part drawn `size` with the words `text` is.
-    fn drawn(size: Size, text: &[String]) -> Self {
+    /// The control a part drawn in `bounds` with the words `text` is, in a row whose
+    /// content ends at `end`: what reaches past that hangs over it, as a dropdown does.
+    fn drawn(bounds: cosmic::iced::Rectangle, text: &[String], end: f32) -> Self {
+        let size = bounds.size();
         let track = Size::new(
             2.0 * crate::spacing::toggle_height(),
             crate::spacing::toggle_height(),
         );
         if text.is_empty() && size == track {
             Self::Switch
+        } else if bounds.x + bounds.width > end {
+            Self::Dropdown(size)
         } else {
             Self::StandIn(size)
         }
@@ -88,6 +114,7 @@ impl Control {
     fn part<'a>(self, id: usize) -> Part<'a, Message> {
         match self {
             Self::Switch => Switch::new(false, move |on| Message::Set(id, on)).into(),
+            Self::Dropdown(size) => a_dropdown(size),
             Self::StandIn(size) => block(size.width, size.height).into(),
         }
     }
@@ -144,7 +171,7 @@ const ROOMS: [Size; 5] = [
     Size::new(1600.0, 900.0),
     Size::new(1100.0, 860.0),
     Size::new(700.0, 800.0),
-    Size::new(360.0, 312.0),
+    Size::new(360.0, 352.0),
     Size::new(360.0, 180.0),
 ];
 
@@ -213,7 +240,11 @@ impl App {
                             id,
                             title: label.title.to_owned(),
                             description: label.description.map(str::to_owned),
-                            control: Control::drawn(control.bounds.size(), &control.text),
+                            control: Control::drawn(
+                                control.bounds,
+                                &control.text,
+                                row.bounds.x + row.bounds.width - Kind::SettingRow.inset().right,
+                            ),
                         }
                     })
                     .collect();
@@ -442,7 +473,7 @@ fn the_settings_example_has_the_drawn_words() {
             .iter()
             .map(|section| section.rows.len())
             .sum::<usize>(),
-        28
+        27
     );
 
     // Every stage's frame draws the page with the same words, so the
@@ -465,8 +496,8 @@ fn the_settings_example_has_the_drawn_words() {
         texts
     };
     // The title, the search box, its checkbox and the sections list; ten
-    // headings; 28 labels; and the 17 controls that show words.
-    assert_eq!(texts(0).len(), 4 + 10 + 28 + 17);
+    // headings; 27 labels; and the 16 controls that show words.
+    assert_eq!(texts(0).len(), 4 + 10 + 27 + 16);
     for stage in 1..5 {
         assert!(texts(stage) == texts(0), "stage {}", stage + 1);
     }
@@ -865,9 +896,9 @@ fn with_a_bar(frame: &spec::Frame, strip: &str) -> spec::Frame {
 fn the_row_against_its_frame(stage: usize, place: &str) {
     /// The rooms the specification draws the row's three stages in.
     const ROOMS: [Size; 3] = [
-        Size::new(520.0, 76.0),
+        Size::new(520.0, 58.0),
         Size::new(340.0, 92.0),
-        Size::new(240.0, 110.0),
+        Size::new(240.0, 92.0),
     ];
     let page = settings_page();
     let of = |stage: usize| {
@@ -922,7 +953,7 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
         .bounds;
     let words = crate::settings::tests::reset_words();
     let label = label(frame, "setting-row/label");
-    let row = SettingRow::new(label.title, block(control.width, control.height))
+    let row = SettingRow::new(label.title, a_dropdown(control.size()))
         .description(label.description.expect("it is drawn"))
         .changed(true, Message::Set(0, false), &words);
     let view: View<'_, Message> = stages(
@@ -940,7 +971,7 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
 
 /// The row of a setting that is this application's own against the frame that
 /// draws its `stage` (from 1): "Use shared", the control and the chain. Its
-/// stages are drawn as the kit has them but for four departures, on purpose:
+/// stages are drawn as the kit has them but for three departures, on purpose:
 ///
 /// 1. Under the label there is no "Use shared", which the drawing has first
 ///    there: it is the first thing to go. The control stands where the label
@@ -949,14 +980,10 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
 ///    calls it `strip`: the three parts have one path in every stage.
 /// 3. The second stage is drawn 340 wide, where the kit still has the control
 ///    and the chain beside the label, as "Use shared" went first. It is held
-///    14 narrower, and is the kit's third, as the kit's second is that one.
-/// 4. "Use shared", which has no box, and the chain stand by what is seen of
-///    them, where the drawing has them by their boxes (30 December): what is
-///    drawn is altered after the kit. The gaps are from words to picture, so
-///    that the label has the more room, and a line less.
+///    28 narrower, and is the kit's third, as the kit's second is that one.
 fn the_shared_row_against_its_frame(stage: usize) {
     const ROOMS: [Size; 3] = [
-        Size::new(520.0, 76.0),
+        Size::new(520.0, 58.0),
         Size::new(340.0, 98.0),
         Size::new(240.0, 116.0),
     ];
@@ -977,58 +1004,29 @@ fn the_shared_row_against_its_frame(stage: usize) {
     // The third
     if stage == 2 {
         frame.stage = Some(3);
-        frame.room.width -= 14.0;
+        frame.room.width -= 28.0;
         for part in &mut frame.parts {
             if ["setting-row", "setting-row/label"].contains(&&*part.path) {
-                part.bounds.width -= 14.0;
+                part.bounds.width -= 28.0;
             }
         }
-    }
-    // The fourth, where the three are beside the label
-    let chain = super::part_tests::round_the_picture(crate::spacing::toggle_height());
-    if stage == 1 {
-        let button = crate::button::ButtonLook::Tertiary.inset();
-        let gap = Kind::SettingRow.gap();
-        let line = TextStyle::Caption.line();
-        // The chain is out by its inset; the control by that and the chain's,
-        // which is in the gap; the button by those and its own; and between the
-        // label and its words is its inset, and not the row's gap beside that
-        let further = [
-            ("chain", chain),
-            ("control", 2.0 * chain),
-            ("use-shared", 2.0 * chain + button),
-        ];
-        for part in &mut frame.parts {
-            let name = part.path.strip_prefix("setting-row/");
-            let by = further.iter().find(|(at, _)| Some(*at) == name);
-            match by {
-                Some((_, by)) => {
-                    part.bounds.x += by;
-                    part.bounds.y -= line / 2.0;
-                }
-                None => part.bounds.height -= line,
-            }
-            if name == Some("label") {
-                part.bounds.width += 2.0 * chain + 2.0 * button - gap;
-            }
-        }
-        frame.room.height -= line;
     }
     // The first
     if stage > 1 {
         frame
             .parts
             .retain(|part| part.path != "setting-row/use-shared");
+        let chain = super::part_tests::round_the_picture(crate::spacing::toggle_height());
         let mut left = Kind::SettingRow.inset().left;
         let mut lower = 0.0;
-        for name in ["control", "chain"] {
+        // How far the box of each reaches past what is seen of it
+        let (start, end) = crate::dropdown::face_space();
+        for (name, start, end) in [("control", start, end), ("chain", chain, chain)] {
             let path = format!("setting-row/{name}");
             let part = frame.parts.iter_mut().find(|part| part.path == path);
             let part = part.expect("it is drawn");
-            // The fourth
-            let within = if name == "chain" { chain } else { 0.0 };
-            part.bounds.x = left - within;
-            left += part.bounds.width + Kind::GroupSeparate.gap();
+            part.bounds.x = left - start;
+            left += part.bounds.width - start - end + Kind::GroupSeparate.gap();
             lower = crate::spacing::control_height() - part.bounds.height;
             part.bounds.y -= lower / 2.0;
         }
@@ -1042,7 +1040,7 @@ fn the_shared_row_against_its_frame(stage: usize) {
     let control = frame.part("setting-row/control").expect("it is drawn");
     let size = control.bounds.size();
     let label = label(&frame, "setting-row/label");
-    let row = SettingRow::new(label.title, block(size.width, size.height))
+    let row = SettingRow::new(label.title, a_dropdown(size))
         .description(label.description.expect("it is drawn"))
         .shared(
             false,
@@ -1227,49 +1225,47 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     // Every count is held. The page publishes no region of those tests,
     // so nothing that is published is compared. Each of the page's
     // scrollers is told as its plan says, before and after it is
-    // scrolled, in each of the two listenings: 23 scrollers. The cards'
+    // scrolled, in each of the two listenings: 21 scrollers. The cards'
     // and the sections' in the first two rooms; the cards' in the next two,
     // where the entries wrap; the cards' and the entries' strip in the next
     // two; and in each of the last three the page's own. The rest are strips
-    // of controls that are wider than a row has room for: one in each of the
-    // two rooms that are 360 wide (275 in the 264 that a card of 312 leaves
-    // inside the row's inset), and eight in the narrowest.
+    // of controls that are wider than a row has room for: eight in the narrowest.
     assert_eq!(
         (tally.planned, tally.in_order, tally.scrollers),
-        ([0; 4], 0, [2 * 23, 0])
+        ([0; 4], 0, [2 * 21, 0])
     );
     // Every named part of the page keeps what is in it under its name and not
     // by its place in the tree: the scrollers how far they are scrolled, the
-    // search box its caret, the 28 rows of each room and the control in each
+    // search box its caret, the 27 rows of each room and the control in each
     // what a person does there. No two widgets of a rendering have one name.
-    assert_eq!(tally.kept, [1314, 0]);
+    assert_eq!(tally.kept, [1276, 0]);
     // What the page's own content tells an operation of itself, in each room
     // in each of the two listenings. The things that can be focused: the 11
     // switches of the settings, the page's own, the search box and the 10
-    // entries. One thing that can be typed in, the search box. 61 texts. And
+    // entries. One thing that can be typed in, the search box. 60 texts. And
     // what no part here knows: the 10 entries are buttons of the kit's, and
     // each hands over its place for whether the menu it opens is open; each of
     // the 12 switches, the search box and the 10 entries says that it is a control; and each of
-    // the 23 scrollers asks whether the focus is lent to a menu.
-    let unknown = 10 * 18 + 23 * 18 + 2 * 23;
-    assert_eq!(tally.native, [23 * 18, 18, 61 * 18, unknown]);
-    // At 685 points nothing answers the pointer, and two are on a
-    // scrollbar. At 357 the pointer is over a leaf, which
+    // the 21 scrollers asks whether the focus is lent to a menu.
+    let unknown = 10 * 18 + 23 * 18 + 2 * 21;
+    assert_eq!(tally.native, [23 * 18, 18, 60 * 18, unknown]);
+    // At 666 points nothing answers the pointer, and two are on a
+    // scrollbar. At 358 the pointer is over a leaf, which
     // answers as the leaf's own view answers laid out by itself, at the same
     // place in its box: the shape it gives the pointer, and what a click
-    // sends. The clicks that fell on a switch or an entry sent 128 messages
+    // sends. The clicks that fell on a switch or an entry sent 130 messages
     // between them, so an event does reach a leaf through the page.
-    assert_eq!((tally.pointed, tally.sent), ([0, 685, 2, 357, 0, 0], 128));
-    // The wheel is turned over the middle of each of the 23 scrollers:
-    // 11 were scrolled and moved back, each alone, and 12 were at
+    assert_eq!((tally.pointed, tally.sent), ([0, 666, 2, 358, 0, 0], 130));
+    // The wheel is turned over the middle of each of the 21 scrollers:
+    // 11 were scrolled and moved back, each alone, and 10 were at
     // their start and nothing moved. No scroller of the page is inside
     // another.
-    assert_eq!((tally.wheel, tally.wheeled), ([11, 12, 0, 0], 11));
+    assert_eq!((tally.wheel, tally.wheeled), ([11, 10, 0, 0], 11));
     // Every part's box is the box of a node that was laid out, to the
-    // last bit: 1,431 of them. And 342 leaves, 38 in each room, whose
+    // last bit: 1,393 of them. And 333 leaves, 37 in each room, whose
     // view is smaller than the box, as their plan allows: texts, whose words
     // do not fill the width they are given.
-    assert_eq!(tally.boxes, [1431, 38 * 9, 0, 0]);
+    assert_eq!(tally.boxes, [1393, 37 * 9, 0, 0]);
 }
 
 #[test]
@@ -1342,7 +1338,7 @@ fn a_searched_settings_row_is_as_its_two_stages_are_drawn() {
 }
 
 #[test]
-fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_four_departures() {
+fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_three_departures() {
     for stage in [1, 2, 3] {
         the_shared_row_against_its_frame(stage);
     }

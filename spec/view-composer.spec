@@ -1,12 +1,12 @@
 # page	View: Composer
-# source	8cae14ede4d03df679b00697b88d6a6245b2f355a5d6ddf72a80138b79fc3ad3
+# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
 # tool	figcraft-cli 0.21.0
 frame	toolbar	1	Preferred	628x32	Stage=1	-	-	ownRoot=true	-
-part	toolbar/choices	0	0	292	32	-	-	-
-part	toolbar/choices/model	0	0	115	32	-	-	Opus 5.5
-part	toolbar/choices/effort	115	0	88	32	-	-	High
-part	toolbar/choices/mode	203	0	89	32	-	-	Auto
-part	toolbar/gap	292	0	118	32	-	share=grows	-
+part	toolbar/choices	0	0	281	32	-	-	-
+part	toolbar/choices/model	0	0	107	32	-	-	Opus 5.5
+part	toolbar/choices/effort	115	0	79	32	-	-	High
+part	toolbar/choices/mode	202	0	79	32	-	-	Auto
+part	toolbar/gap	281	0	129	32	-	share=grows	-
 part	toolbar/tools	410	0	128	32	-	-	-
 part	toolbar/tools/screenshot	410	0	32	32	-	-	-
 part	toolbar/tools/cerea	442	0	32	32	-	-	-
@@ -16,11 +16,11 @@ part	toolbar/gap-send	538	0	24	32	-	-	-
 part	toolbar/send	562	0	66	32	-	compacts=never;share=fixed	-
 part	toolbar/send/button	562	0	66	32	-	-	Send
 frame	toolbar	2	Preferred	472x32	Stage=2	-	-	ownRoot=true	-
-part	toolbar/choices	0	0	144	32	-	-	-
-part	toolbar/choices/model	0	0	48	32	-	-	-
-part	toolbar/choices/effort	48	0	48	32	-	-	-
-part	toolbar/choices/mode	96	0	48	32	-	-	-
-part	toolbar/gap	144	0	110	32	-	share=grows	-
+part	toolbar/choices	0	0	136	32	-	-	-
+part	toolbar/choices/model	0	0	40	32	-	-	-
+part	toolbar/choices/effort	48	0	40	32	-	-	-
+part	toolbar/choices/mode	96	0	40	32	-	-	-
+part	toolbar/gap	136	0	118	32	-	share=grows	-
 part	toolbar/tools	254	0	128	32	-	-	-
 part	toolbar/tools/screenshot	254	0	32	32	-	-	-
 part	toolbar/tools/cerea	286	0	32	32	-	-	-
@@ -91,11 +91,11 @@ part	column/transcript	24	12	652	624	-	floorHeight=reading;height=ranges;overflo
 part	column/composer	24	648	652	140	-	-	-
 part	column/composer/text	36	660	628	72	-	capHeight=12 lines;floorHeight=2 lines;height=ranges;share=grows	Message Claude — Enter sends, Shift+Enter adds a line
 part	column/composer/toolbar	36	744	628	32	-	ownRoot=true;stage=1	-
-part	column/composer/toolbar/choices	36	744	292	32	-	-	-
-part	column/composer/toolbar/choices/model	36	744	115	32	-	-	Opus 5.5
-part	column/composer/toolbar/choices/effort	151	744	88	32	-	-	High
-part	column/composer/toolbar/choices/mode	239	744	89	32	-	-	Auto
-part	column/composer/toolbar/gap	328	744	118	32	-	share=grows	-
+part	column/composer/toolbar/choices	36	744	281	32	-	-	-
+part	column/composer/toolbar/choices/model	36	744	107	32	-	-	Opus 5.5
+part	column/composer/toolbar/choices/effort	151	744	79	32	-	-	High
+part	column/composer/toolbar/choices/mode	238	744	79	32	-	-	Auto
+part	column/composer/toolbar/gap	317	744	129	32	-	share=grows	-
 part	column/composer/toolbar/tools	446	744	128	32	-	-	-
 part	column/composer/toolbar/tools/screenshot	446	744	32	32	-	-	-
 part	column/composer/toolbar/tools/cerea	478	744	32	32	-	-	-
@@ -125,11 +125,11 @@ part	column/composer/attachments/chip-1	36	623	170	25	-	-	attachment chip · not
 part	column/composer/attachments/chip-2	218	623	163	25	-	-	attachment chip · data.csv
 part	column/composer/text	36	660	628	72	-	capHeight=12 lines;floorHeight=2 lines;height=ranges;share=grows	What do these show?
 part	column/composer/toolbar	36	744	628	32	-	ownRoot=true;stage=1	-
-part	column/composer/toolbar/choices	36	744	292	32	-	-	-
-part	column/composer/toolbar/choices/model	36	744	115	32	-	-	Opus 5.5
-part	column/composer/toolbar/choices/effort	151	744	88	32	-	-	High
-part	column/composer/toolbar/choices/mode	239	744	89	32	-	-	Auto
-part	column/composer/toolbar/gap	328	744	118	32	-	share=grows	-
+part	column/composer/toolbar/choices	36	744	281	32	-	-	-
+part	column/composer/toolbar/choices/model	36	744	107	32	-	-	Opus 5.5
+part	column/composer/toolbar/choices/effort	151	744	79	32	-	-	High
+part	column/composer/toolbar/choices/mode	238	744	79	32	-	-	Auto
+part	column/composer/toolbar/gap	317	744	129	32	-	share=grows	-
 part	column/composer/toolbar/tools	446	744	128	32	-	-	-
 part	column/composer/toolbar/tools/screenshot	446	744	32	32	-	-	-
 part	column/composer/toolbar/tools/cerea	478	744	32	32	-	-	-
@@ -143,11 +143,11 @@ part	column/transcript	12	12	496	624	-	floorHeight=reading;height=ranges;overflo
 part	column/composer	12	648	496	140	-	-	-
 part	column/composer/text	24	660	472	72	-	capHeight=12 lines;floorHeight=2 lines;height=ranges;share=grows	Message Claude — Enter sends, Shift+Enter adds a line
 part	column/composer/toolbar	24	744	472	32	-	ownRoot=true;stage=2	-
-part	column/composer/toolbar/choices	24	744	144	32	-	-	-
-part	column/composer/toolbar/choices/model	24	744	48	32	-	-	-
-part	column/composer/toolbar/choices/effort	72	744	48	32	-	-	-
-part	column/composer/toolbar/choices/mode	120	744	48	32	-	-	-
-part	column/composer/toolbar/gap	168	744	110	32	-	share=grows	-
+part	column/composer/toolbar/choices	24	744	136	32	-	-	-
+part	column/composer/toolbar/choices/model	24	744	40	32	-	-	-
+part	column/composer/toolbar/choices/effort	72	744	40	32	-	-	-
+part	column/composer/toolbar/choices/mode	120	744	40	32	-	-	-
+part	column/composer/toolbar/gap	160	744	118	32	-	share=grows	-
 part	column/composer/toolbar/tools	278	744	128	32	-	-	-
 part	column/composer/toolbar/tools/screenshot	278	744	32	32	-	-	-
 part	column/composer/toolbar/tools/cerea	310	744	32	32	-	-	-
@@ -177,11 +177,11 @@ part	column/composer/attachments/chip-1	24	623	170	25	-	-	attachment chip · not
 part	column/composer/attachments/chip-2	206	623	163	25	-	-	attachment chip · data.csv
 part	column/composer/text	24	660	472	72	-	capHeight=12 lines;floorHeight=2 lines;height=ranges;share=grows	What do these show?
 part	column/composer/toolbar	24	744	472	32	-	ownRoot=true;stage=2	-
-part	column/composer/toolbar/choices	24	744	144	32	-	-	-
-part	column/composer/toolbar/choices/model	24	744	48	32	-	-	-
-part	column/composer/toolbar/choices/effort	72	744	48	32	-	-	-
-part	column/composer/toolbar/choices/mode	120	744	48	32	-	-	-
-part	column/composer/toolbar/gap	168	744	110	32	-	share=grows	-
+part	column/composer/toolbar/choices	24	744	136	32	-	-	-
+part	column/composer/toolbar/choices/model	24	744	40	32	-	-	-
+part	column/composer/toolbar/choices/effort	72	744	40	32	-	-	-
+part	column/composer/toolbar/choices/mode	120	744	40	32	-	-	-
+part	column/composer/toolbar/gap	160	744	118	32	-	share=grows	-
 part	column/composer/toolbar/tools	278	744	128	32	-	-	-
 part	column/composer/toolbar/tools/screenshot	278	744	32	32	-	-	-
 part	column/composer/toolbar/tools/cerea	310	744	32	32	-	-	-
@@ -194,10 +194,10 @@ frame	column	-	Preferred	360x800	-	state=idle	-	-	-
 part	column/transcript	12	12	336	624	-	floorHeight=reading;height=ranges;overflow=scrolls;share=grows	conversation/transcript
 part	column/composer	12	648	336	140	-	-	-
 part	column/composer/text	24	660	312	72	-	capHeight=12 lines;floorHeight=2 lines;height=ranges;share=grows	Message Claude — Enter sends, Shift+Enter adds a line
-part	column/composer/toolbar	24	744	312	32	-	ownRoot=true;stage=3	-
-part	column/composer/toolbar/choices	24	744	32	32	-	-	-
-part	column/composer/toolbar/choices/menu	24	744	32	32	-	-	-
-part	column/composer/toolbar/gap	56	744	158	32	-	share=grows	-
+part	column/composer/toolbar	16	744	320	32	-	ownRoot=true;stage=3	-
+part	column/composer/toolbar/choices	16	744	32	32	-	-	-
+part	column/composer/toolbar/choices/menu	16	744	32	32	-	-	-
+part	column/composer/toolbar/gap	48	744	166	32	-	share=grows	-
 part	column/composer/toolbar/tools	214	744	32	32	-	-	-
 part	column/composer/toolbar/tools/menu	214	744	32	32	-	-	-
 part	column/composer/toolbar/gap-send	246	744	24	32	-	-	-
@@ -221,10 +221,10 @@ part	column/composer/attachments	24	586	312	62	-	share=grows;structure=wrap	-
 part	column/composer/attachments/chip-1	24	586	170	25	-	-	attachment chip · notes.md
 part	column/composer/attachments/chip-2	24	623	163	25	-	-	attachment chip · data.csv
 part	column/composer/text	24	660	312	72	-	capHeight=12 lines;floorHeight=2 lines;height=ranges;share=grows	What do these show?
-part	column/composer/toolbar	24	744	312	32	-	ownRoot=true;stage=3	-
-part	column/composer/toolbar/choices	24	744	32	32	-	-	-
-part	column/composer/toolbar/choices/menu	24	744	32	32	-	-	-
-part	column/composer/toolbar/gap	56	744	158	32	-	share=grows	-
+part	column/composer/toolbar	16	744	320	32	-	ownRoot=true;stage=3	-
+part	column/composer/toolbar/choices	16	744	32	32	-	-	-
+part	column/composer/toolbar/choices/menu	16	744	32	32	-	-	-
+part	column/composer/toolbar/gap	48	744	166	32	-	share=grows	-
 part	column/composer/toolbar/tools	214	744	32	32	-	-	-
 part	column/composer/toolbar/tools/menu	214	744	32	32	-	-	-
 part	column/composer/toolbar/gap-send	246	744	24	32	-	-	-
