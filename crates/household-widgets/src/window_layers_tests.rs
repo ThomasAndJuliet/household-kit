@@ -480,6 +480,84 @@ fn a_key_is_released_for_those_that_were_there_as_it_went_down() {
     assert_eq!(app.hears(key_up(Named::Escape)), nobody);
 }
 
+/// A key is held while two layers open or close. Its release goes to who was given it as
+/// it went down, and to nobody else
+#[test]
+fn a_release_goes_to_who_heard_the_key_go_down() {
+    let nobody: [&str; 0] = [];
+    let mut app = App::new();
+    let view = app.view();
+    // A menu of the page opens and closes by the pointer
+    let more = Point::new(20.0, CONTROL.height + 20.0);
+    app.down(Named::Shift, false);
+    app.window.press(&view, more, mouse::Button::Left);
+    assert!(app.is_menu_open());
+    app.window.press(&view, BESIDE, mouse::Button::Left);
+    app.frame();
+    assert!(!app.is_menu_open());
+    assert_eq!(app.hears(key_up(Named::Shift)), ["page"]);
+    // A menu of the dialog opens by the key
+    app.ask(Some("rename"));
+    app.focus("choice");
+    app.down(Named::Enter, false);
+    assert!(app.is_menu_open());
+    assert_eq!(app.hears(key_up(Named::Enter)), ["dialog"]);
+    // A key that the menu leaves to what is under it
+    app.down(Named::F5, false);
+    app.key(Named::Escape);
+    assert!(!app.is_menu_open());
+    assert_eq!(app.hears(key_up(Named::F5)), ["dialog"]);
+    // Who heard it has gone
+    app.down(Named::F5, false);
+    app.ask(None);
+    assert_eq!(app.hears(key_up(Named::F5)), nobody);
+}
+
+/// What nobody in the dialog takes goes neither to the page nor to the application, also
+/// where the page has an input that takes what the window leaves. Tab goes on, as
+/// the toolkit moves the focus by it
+#[test]
+fn a_key_that_a_dialog_does_not_use_reaches_nobody() {
+    let with = |of: Named, name: Option<&str>, held: keyboard::Modifiers| {
+        let mut event = key_down(of);
+        if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = &mut event {
+            *modifiers = held;
+            if let Some(name) = name {
+                *key = keyboard::Key::Character(name.into());
+            }
+        }
+        event
+    };
+    let none = keyboard::Modifiers::default();
+    let keys = [
+        with(Named::F1, Some("w"), none),
+        with(Named::F1, Some("w"), keyboard::Modifiers::CTRL),
+        with(Named::F11, None, none),
+        with(Named::Delete, None, none),
+        with(Named::Tab, None, keyboard::Modifiers::CTRL),
+    ];
+    for is_protected in [false, true] {
+        let mut app = App::new();
+        if is_protected {
+            app.window = app.window.protected();
+        }
+        let view = app.view();
+        for key in &keys {
+            assert!(app.window.leaves(&view, key.clone()), "{key:?}");
+            app.ask(Some("delete"));
+            // The dialog hears it, and the page does not
+            app.window.send(&view, &[key_up(Named::F1)]);
+            assert_eq!(app.hears(key.clone()), ["dialog"]);
+            assert!(!app.window.leaves(&view, key.clone()), "{key:?}");
+            app.ask(None);
+        }
+        app.ask(Some("delete"));
+        assert!(app.window.leaves(&view, key_down(Named::Tab)));
+        let shift = with(Named::Tab, None, keyboard::Modifiers::SHIFT);
+        assert!(app.window.leaves(&view, shift));
+    }
+}
+
 /// Escape is released and goes down again before the window has got to either: the menu
 /// closes, and the page hears nothing of it while it is held
 #[test]
@@ -557,6 +635,78 @@ fn what_a_dialog_covers_hears_the_end_of_what_began_in_it() {
     }
     for event in begins {
         assert_eq!(app.hears(event.clone()), ["dialog"], "{event:?}");
+    }
+}
+
+/// A control that nobody gave a name
+#[derive(Default)]
+struct Nameless(bool);
+
+impl operation::Focusable for Nameless {
+    fn is_focused(&self) -> bool {
+        self.0
+    }
+    fn focus(&mut self) {
+        self.0 = true;
+    }
+    fn unfocus(&mut self) {
+        self.0 = false;
+    }
+}
+
+struct NamelessControl;
+
+impl Widget<Message, Theme, Renderer> for NamelessControl {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Nameless>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(Nameless::default())
+    }
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+        layout::Node::new(CONTROL)
+    }
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let state = tree.state.downcast_mut::<Nameless>();
+        operation.focusable(None, layout.bounds(), state);
+    }
+    fn draw(
+        &self,
+        _: &Tree,
+        _: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+    }
+}
+
+/// Tab goes on past a control without a name, as it does on a page
+#[test]
+fn a_control_without_a_name_can_have_the_focus_in_a_dialog() {
+    let view = || page("page", &Log::default(), Vec::new());
+    let mut window = Mounted::new(ROOM).covered_by(|| {
+        let nameless = Element::new(NamelessControl);
+        let content = vec![button("first", Chose), nameless, button("last", Chose)];
+        let content = page("dialog", &Log::default(), content);
+        let begins_at = Id::new("first");
+        Some(Layer::dialog(Id::new("elms"), content, begins_at))
+    });
+    window.frame(&view, Instant::now());
+    for at in [1.0, 2.0, 0.0] {
+        let focused = window.tab(&view, false).expect("one has the focus");
+        assert_eq!(focused.y, at * CONTROL.height);
     }
 }
 

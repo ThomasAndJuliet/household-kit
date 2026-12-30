@@ -663,6 +663,11 @@ impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R
     /// place of another: it moves the focus there and back
     /// ([`Dialog`](crate::view::Dialog)).
     ///
+    /// **While it is open no key goes on to the application**, but Tab, by which the toolkit
+    /// moves the focus. What nobody in the dialog took is taken here, so the
+    /// application's own shortcuts rest until the person has answered: Ctrl+W does not
+    /// close the tab that the question is about. F11 is one of them.
+    ///
     /// ```ignore
     /// self.window
     ///     .mount(self.view(), Vec::new(), Message::into_window)
@@ -675,7 +680,8 @@ impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R
     /// While true, the root handles no key: Escape, Alt+H and keyboard
     /// openings all go to the protected input, such as an embedded browser
     /// page that receives keys only when the tree leaves them. An open chain
-    /// still owns the keyboard.
+    /// still owns the keyboard, and so does an open dialog ([`Self::dialog`]): nothing
+    /// is typed into a page under it.
     pub fn protected_keys(mut self, protected: bool) -> Self {
         self.host = self.host.protected_keys(protected);
         self
@@ -1044,19 +1050,15 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         shell: &mut Shell<'_, Message>,
     ) {
         let _scope = self.context.enter();
-        let mut keys = self.context.keys.borrow_mut();
-        let heard = keys.over(event, !self.is_covered);
-        if heard == Heard::Under && self.is_lowest {
-            keys.pass(event);
+        let heard = (self.context.keys.borrow_mut()).over(event, !self.is_covered);
+        if heard == Heard::ByNoOne {
+            shell.capture_event();
         }
-        drop(keys);
-        match heard {
-            Heard::ByAll => {}
-            Heard::Under => return,
-            Heard::ByNoOne => {
-                shell.capture_event();
-                return;
-            }
+        if !heard.is_for_menus() {
+            let is_taken = shell.is_event_captured();
+            let mut keys = self.context.keys.borrow_mut();
+            keys.has_been_over(event, is_taken, self.is_lowest);
+            return;
         }
         // The window's frame policy, for its popups' frames as for its own
         let begun = self.context.frames.begin(event, shell);
@@ -1092,9 +1094,9 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         }
         self.context.frames.end(begun, shell);
         flush(&self.context, self.publish.as_ref(), shell);
-        if self.is_lowest && !shell.is_event_captured() {
-            self.context.keys.borrow_mut().pass(event);
-        }
+        let is_taken = shell.is_event_captured();
+        let mut keys = self.context.keys.borrow_mut();
+        keys.has_been_over(event, is_taken, self.is_lowest);
     }
     fn mouse_interaction(
         &self,

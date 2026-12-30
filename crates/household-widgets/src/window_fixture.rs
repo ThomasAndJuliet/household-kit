@@ -105,6 +105,8 @@ pub(crate) struct Mounted {
     theme: Theme,
     /// What stands over the view, an [`Over`] of the view's messages
     over: Box<dyn Any>,
+    /// The view has an input that takes the keys that the window leaves
+    is_protected: bool,
 }
 
 /// Makes the layer that covers a view, where there is one
@@ -122,6 +124,7 @@ impl Mounted {
             room,
             theme: Theme::light(),
             over: Box::new(()),
+            is_protected: false,
         }
     }
 
@@ -133,6 +136,13 @@ impl Mounted {
     ) -> Self {
         let over: Over<M> = Box::new(over);
         self.over = Box::new(over);
+        self
+    }
+
+    /// A window whose view shows an input that takes the keys that the window leaves
+    /// (`Mount::protected_keys`)
+    pub(crate) fn protected(mut self) -> Self {
+        self.is_protected = true;
         self
     }
 
@@ -168,6 +178,7 @@ impl Mounted {
             let root = self.window.mount(view(), Vec::new(), |message| message);
             let over = self.over.downcast_ref::<Over<M>>();
             let root = root.over(over.and_then(|over| over()));
+            let root = root.protected_keys(self.is_protected);
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
             let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);
@@ -204,6 +215,20 @@ impl Mounted {
             }
         })
         .1
+    }
+
+    /// Whether nobody in the window took `event`, so that it goes on to the application
+    pub(crate) fn leaves<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        event: Event,
+    ) -> bool {
+        self.mounted(view, |ui, renderer, cursor, published| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let (_, status) = ui.update(&[event], cursor, renderer, clipboard, published);
+            status == [cosmic::iced::event::Status::Ignored]
+        })
+        .0
     }
 
     /// Deliver `events` as one batch, as a window does that was busy while they came.

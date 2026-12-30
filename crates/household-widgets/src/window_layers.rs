@@ -15,11 +15,12 @@
 //! A layer that is a child of the root can say something to assistive technology,
 //! which an overlay cannot. Such a layer covers what is under it: that gets no
 //! pointer and no key, shows nothing over itself, and is not in the tree for
-//! assistive technology. It still hears of the frames, and of the end of a press that
-//! began in it ([`heard_when_covered`]). An operation goes through it as ever and finds
-//! nothing there that can have the focus ([`Covered`]), which stays in the dialog: a list is put back to its place
-//! and a conversation followed to its end while a dialog is open, and Tab goes round in
-//! the dialog.
+//! assistive technology. Nor does a key that nobody took go on to the application, but
+//! Tab ([`is_kept_by_what_covers`]). What is covered still hears of the frames, and of the
+//! end of what began in it ([`heard_when_covered`]). An operation goes through it as ever
+//! and finds nothing there that can have the focus ([`Covered`]), which stays in the
+//! dialog: a list is put back to its place and a conversation followed to its end while a
+//! dialog is open, and Tab goes round in the dialog.
 //!
 //! What is open is not the root's to say. It is given the layers of each view, and
 //! compares them with those of the last. From that alone it keeps two rules, which are
@@ -286,16 +287,46 @@ impl Places {
 // --- The second rule: a key that is held ---------------------------------------
 
 /// Who hears an event, for the keys that are the window's ([`Keys`])
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Heard {
     /// Whoever hears events of its kind
     #[default]
     ByAll,
-    /// What is under the uppermost layer: a key is released that went down when that
-    /// was not open yet
-    Under,
+    /// These alone, whichever is uppermost: a key of the window's is released, and they
+    /// were given it as it went down
+    By(Vec<Hearer>),
     /// No one: a key of the window's is held
     ByNoOne,
+}
+
+impl Heard {
+    /// Whether the menus hear it, or another pop-up that is over the layers
+    pub(crate) fn is_for_menus(&self) -> bool {
+        self.is_for(Some(Kind::Menus))
+    }
+    /// Whether what is uppermost of its `kind` hears it
+    fn is_for(&self, kind: Option<Kind>) -> bool {
+        match self {
+            Self::ByAll => true,
+            Self::By(those) => those.iter().any(|it| it.kind == kind),
+            Self::ByNoOne => false,
+        }
+    }
+}
+
+/// A layer as the keys know it: the view, which has no kind, or one that takes the focus
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Hearer {
+    kind: Option<Kind>,
+    name: Option<Id>,
+}
+
+/// A key that is down
+struct Down {
+    key: keyboard::key::Physical,
+    is_the_windows: bool,
+    /// Who was given it as it went down
+    heard_by: Vec<Hearer>,
 }
 
 /// The keys that are down, and which of them are the window's: the second rule of the
@@ -311,69 +342,109 @@ pub(crate) enum Heard {
 /// ([`Self::root`]).
 #[derive(Default)]
 pub(crate) struct Keys {
-    down: Vec<(keyboard::key::Physical, bool)>,
+    down: Vec<Down>,
+    /// The layers that are open, from the bottom, the view first
+    open: Vec<Hearer>,
     /// The answer for the event that is going through what is over the window
-    now: Heard,
+    now: Option<Heard>,
     /// The answers for those that went through it and are to come to the root
     passed: VecDeque<Heard>,
 }
 
 impl Keys {
-    /// A new view: nothing is on its way any more
-    fn begin(&mut self) {
+    /// A new view, over which `open` are: nothing is on its way any more. Where another
+    /// layer is open than before (`has_changed`), each key that is down is the window's
+    fn meet(&mut self, open: &[Taking], has_changed: bool) {
+        let view = Hearer {
+            kind: None,
+            name: None,
+        };
+        let open = open.iter().map(|it| Hearer {
+            kind: Some(it.kind),
+            name: it.name.clone(),
+        });
+        self.open = std::iter::once(view).chain(open).collect();
+        self.now = None;
         self.passed.clear();
-    }
-    /// A layer has opened or closed: each key that is down is the window's
-    fn take(&mut self) {
-        for (_, is_the_windows) in &mut self.down {
-            *is_the_windows = true;
+        for down in &mut self.down {
+            down.is_the_windows |= has_changed;
         }
     }
     /// Who is to hear `event`, which comes to an overlay of the window's. The uppermost
     /// is given it first
     #[must_use]
     pub(crate) fn over(&mut self, event: &Event, is_uppermost: bool) -> Heard {
-        if is_uppermost {
-            self.now = self.note(event);
+        match &self.now {
+            Some(now) if !is_uppermost => now.clone(),
+            _ => {
+                let now = self.note(event);
+                self.now.insert(now).clone()
+            }
         }
-        self.now
     }
-    /// No overlay took `event`, and the root is given it next
-    pub(crate) fn pass(&mut self, event: &Event) {
-        if is_noted(event) {
-            self.passed.push_back(self.now);
+    /// An overlay has done with `event`. Where it did not take it, that comes to the one
+    /// under it next, or to the root if this `is_lowest`
+    pub(crate) fn has_been_over(&mut self, event: &Event, is_taken: bool, is_lowest: bool) {
+        if is_taken {
+            self.now = None;
+        } else if is_lowest {
+            let now = self.now.take();
+            if is_noted(event) {
+                self.passed.push_back(now.unwrap_or_default());
+            }
         }
     }
     /// Who is to hear `event`, which comes to the root
     #[must_use]
     fn root(&mut self, event: &Event) -> Heard {
         let passed = is_noted(event).then(|| self.passed.pop_front());
-        passed.flatten().unwrap_or_else(|| self.note(event))
+        let heard = passed.flatten().unwrap_or_else(|| self.note(event));
+        if let Event::Keyboard(keyboard::Event::KeyPressed { physical_key, .. }) = event
+            && heard == Heard::ByAll
+        {
+            // The menus left it, and so the layer under them is given it too
+            let mut layers = self.open.iter();
+            let top = layers.rfind(|it| it.kind != Some(Kind::Menus));
+            let down = self.down.iter_mut().find(|down| down.key == *physical_key);
+            if let (Some(top), Some(down)) = (top, down)
+                && !down.heard_by.contains(top)
+            {
+                down.heard_by.push(top.clone());
+            }
+        }
+        heard
     }
     fn note(&mut self, event: &Event) -> Heard {
         match event {
             Event::Keyboard(keyboard::Event::KeyPressed {
-                physical_key: key,
+                physical_key,
                 repeat,
                 ..
             }) => {
-                let known = self.down.iter_mut().find(|(down, _)| down == key);
-                let Some((_, is_the_windows)) = known else {
-                    self.down.push((*key, false));
-                    return Heard::ByAll;
+                let known = self.down.iter().position(|down| down.key == *physical_key);
+                let known = known.map(|at| self.down.swap_remove(at));
+                let (down, heard) = match known {
+                    Some(down) if *repeat && down.is_the_windows => (down, Heard::ByNoOne),
+                    Some(down) if *repeat => (down, Heard::ByAll),
+                    _ => {
+                        let down = Down {
+                            key: *physical_key,
+                            is_the_windows: false,
+                            heard_by: self.open.last().cloned().into_iter().collect(),
+                        };
+                        (down, Heard::ByAll)
+                    }
                 };
-                *is_the_windows &= *repeat;
-                match *is_the_windows {
-                    true => Heard::ByNoOne,
-                    false => Heard::ByAll,
-                }
+                self.down.push(down);
+                heard
             }
-            Event::Keyboard(keyboard::Event::KeyReleased {
-                physical_key: key, ..
-            }) => {
-                let at = self.down.iter().position(|(down, _)| down == key);
+            Event::Keyboard(keyboard::Event::KeyReleased { physical_key, .. }) => {
+                let at = self.down.iter().position(|down| down.key == *physical_key);
                 match at.map(|at| self.down.swap_remove(at)) {
-                    Some((_, true)) => Heard::Under,
+                    Some(mut down) if down.is_the_windows => {
+                        down.heard_by.retain(|it| self.open.contains(it));
+                        Heard::By(down.heard_by)
+                    }
                     _ => Heard::ByAll,
                 }
             }
@@ -469,14 +540,15 @@ impl<Message> Laid<'_, '_, Message> {
         if effect != FocusEffect::MayMove {
             return self.operate(renderer, operation);
         }
-        let focused = |it: &mut Self| {
+        let probe = |it: &mut Self| {
             let mut probe = FocusProbe::default();
             it.operate(renderer, &mut probe);
-            probe.focused
+            probe
         };
-        let before = focused(self);
+        let before = probe(self).focused;
         self.operate(renderer, operation);
-        if before.is_some() && focused(self).is_none() {
+        // One without a name can have it now
+        if before.is_some() && probe(self).focused_bounds().is_none() {
             self.operate(renderer, &mut give_focus(before, FocusEffect::GivesBack));
         }
     }
@@ -534,14 +606,12 @@ impl Operation for Covered<'_> {
 /// window itself, but no file that is brought over it; which modifiers are held, so that
 /// none is held for it for ever; and the end of what began in it. That is a press, which
 /// does nothing, as it has no pointer to be over anything with (`crate::press`); a key
-/// that went down before it was covered (`Heard::Under`); a drag, and what was dropped on
+/// that it was given as it went down ([`Heard::By`]); a drag, and what was dropped on
 /// it, which comes after the drop; and a word half written
-fn heard_when_covered(event: &Event, heard: Heard) -> Option<Event> {
+fn heard_when_covered(event: &Event, is_heard: bool) -> Option<Event> {
     match event {
+        _ if !is_heard => None,
         Event::Window(window::Event::FileHovered(_) | window::Event::FileDropped(_)) => None,
-        Event::Keyboard(keyboard::Event::KeyReleased { .. }) => {
-            (heard == Heard::Under).then(|| event.clone())
-        }
         Event::Window(_)
         | Event::InputMethod(input_method::Event::Closed)
         | Event::Dnd(
@@ -552,7 +622,9 @@ fn heard_when_covered(event: &Event, heard: Heard) -> Option<Event> {
             ),
         )
         | Event::PlatformSpecific(_)
-        | Event::Keyboard(keyboard::Event::ModifiersChanged(_))
+        | Event::Keyboard(
+            keyboard::Event::ModifiersChanged(_) | keyboard::Event::KeyReleased { .. },
+        )
         | Event::Mouse(mouse::Event::ButtonReleased(_) | mouse::Event::CursorLeft)
         | Event::Touch(touch::Event::FingerLost { .. }) => Some(event.clone()),
         Event::Touch(touch::Event::FingerLifted { id, position }) => {
@@ -563,14 +635,22 @@ fn heard_when_covered(event: &Event, heard: Heard) -> Option<Event> {
     }
 }
 
-/// Whether `event` is a press at a place, or the wheel there: what a layer that covers
-/// others takes wherever it is
-fn is_for_a_place(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
-            | Event::Touch(touch::Event::FingerPressed { .. })
-    )
+/// Whether `event` begins something that is not to go on to the application while a layer
+/// covers the view: a press or the wheel, wherever it is, and a key. The keys that move
+/// the focus on do go on, as the toolkit moves it by what nobody took
+fn is_kept_by_what_covers(event: &Event) -> bool {
+    use keyboard::{Event::KeyPressed, Key, key::Named};
+    match event {
+        Event::Keyboard(KeyPressed {
+            key: Key::Named(Named::Tab),
+            modifiers,
+            ..
+        }) => modifiers.control(),
+        Event::Keyboard(KeyPressed { .. })
+        | Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+        | Event::Touch(touch::Event::FingerPressed { .. }) => true,
+        _ => false,
+    }
 }
 
 /// Give the focus to what `target` says, of all that the layers show: what is in them
@@ -581,6 +661,9 @@ fn is_for_a_place(event: &Event) -> bool {
 /// same. The pop-ups are laid out and traversed for it, once, before it is asked,
 /// so that what they hold is in the registry then. This is done only as a layer
 /// opens and closes.
+///
+/// To the layer that takes the focus from those under it, this is not a loan: a control of
+/// its own is gone to, and is brought into view.
 fn move_focus<Message>(
     layers: &mut [Laid<'_, '_, Message>],
     renderer: &Renderer,
@@ -603,14 +686,18 @@ fn move_focus<Message>(
         }
         shown.0.push((layer.kind, probe));
     }
-    let (effect, target) = target(&shown);
-    let mut focus = give_focus(target, effect);
+    let (effect, given) = target(&shown);
+    let mut focus = give_focus(given.clone(), effect);
     for (over, node) in &mut overs {
         over.operate(Layout::new(node), renderer, &mut focus);
     }
     drop(overs);
-    for layer in layers {
-        layer.operate(renderer, &mut focus);
+    for (layer, (_, probe)) in layers.iter_mut().zip(&shown.0) {
+        let takes = |target: &Id| effect == FocusEffect::Lends && probe.ids.contains(target);
+        match given.as_ref().filter(|target| takes(target)) {
+            Some(_) => layer.operate(renderer, &mut give_focus(given.clone(), FocusEffect::Moves)),
+            None => layer.operate(renderer, &mut focus),
+        }
     }
 }
 
@@ -767,7 +854,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        heard: Heard,
+        heard: &Heard,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
@@ -841,20 +928,24 @@ impl<'a, Message: 'a> Host<'a, Message> {
         if keys && self.anchors.dismiss_keyboard_card(event, shell) {
             return;
         }
-        // Under the menus this layer is not the uppermost
-        if heard != Heard::Under || self.open.is_some() {
+        if heard.is_for(top.kind) {
             top.content.as_widget_mut().update(
                 top.tree, event, top.layout, cursor, renderer, clipboard, shell, viewport,
             );
         }
-        if !covered.is_empty() && is_for_a_place(event) {
-            shell.capture_event();
-        }
-        if !covered.is_empty()
-            && let Some(event) = heard_when_covered(event, heard)
-        {
+        let is_covering = !covered.is_empty();
+        if is_covering {
             lend(true);
+            let is_release = matches!(event, Event::Keyboard(keyboard::Event::KeyReleased { .. }));
             for layer in covered {
+                // The end of a key it hears where it heard it begin, and only there
+                let is_heard = match is_release {
+                    true => *heard != Heard::ByAll && heard.is_for(layer.kind),
+                    false => true,
+                };
+                let Some(event) = heard_when_covered(event, is_heard) else {
+                    continue;
+                };
                 layer.content.as_widget_mut().update(
                     layer.tree,
                     &event,
@@ -894,6 +985,11 @@ impl<'a, Message: 'a> Host<'a, Message> {
                 .as_ref()
                 .is_some_and(crate::window::Binding::open_first_menu)
         {
+            shell.capture_event();
+        }
+        // After all that is the dialog's own: no key and no press goes on from here to
+        // what it covers, or to what the application does for those that nobody took
+        if is_covering && is_kept_by_what_covers(event) {
             shell.capture_event();
         }
         self.anchors.update_timer(event, shell);
@@ -953,11 +1049,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let act = state.chain.act.take();
         let has_changed = state.places.meet(layers.chain(menus).collect(), act);
         if let Some(window) = &self.window {
-            let mut keys = window.keys();
-            keys.begin();
-            if has_changed {
-                keys.take();
-            }
+            window.keys().meet(&state.places.open, has_changed);
         }
         if !self.open.is_some() {
             state.hold(0);
@@ -1090,7 +1182,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         }
         let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
         self.update_window(
-            tree, event, heard, layout, cursor, renderer, clipboard, shell, viewport,
+            tree, event, &heard, layout, cursor, renderer, clipboard, shell, viewport,
         );
         if let (Some(frames), Some(begun)) = (frames, begun) {
             frames.end(begun, shell);

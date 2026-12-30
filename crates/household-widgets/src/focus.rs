@@ -60,8 +60,7 @@ pub(crate) enum FocusEffect {
     /// It takes it for a menu or a dialog
     Lends,
     /// It puts it where it belongs, though nobody went there: a menu or a dialog has done
-    /// with it,
-    /// or the control that had it is gone and another stands in. Where that is
+    /// with it, or the control that had it is gone and another stands in. Where that is
     /// nothing, the focus stays
     GivesBack,
 }
