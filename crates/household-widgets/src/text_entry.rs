@@ -476,14 +476,14 @@ impl<'a, M> TextEntry<'a, M> {
             return span.range();
         }
         let (at, count) = (span.caret, self.count());
-        let words = || Value::new(self.value());
+        let characters = Characters::of(self.value());
         match (forward, by_words, self.secrecy.is_secret()) {
             (false, false, _) => at.saturating_sub(1)..at,
             (false, true, true) => 0..at,
-            (false, true, false) => words().previous_start_of_word(at)..at,
+            (false, true, false) => characters.word_before(at)..at,
             (true, false, _) => at..(at + 1).min(count),
             (true, true, true) => at..count,
-            (true, true, false) => at..words().next_end_of_word(at),
+            (true, true, false) => at..characters.word_after(at),
         }
     }
 

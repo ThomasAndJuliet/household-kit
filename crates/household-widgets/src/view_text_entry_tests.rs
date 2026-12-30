@@ -567,7 +567,7 @@ const PRESS: Event = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Lef
 /// `element` by itself hears `events`, with the pointer in the box: what it keeps, what it
 /// sent, and what it asks of the input method at the last of them
 fn heard(
-    mut element: Element<'static, Sent>,
+    mut element: Element<'_, Sent>,
     events: &[Event],
 ) -> (
     cosmic::iced::advanced::widget::Tree,
@@ -704,23 +704,74 @@ fn a_disabled_box_keeps_the_words_of_its_status() {
     assert_eq!(meanings, [(failure, failure), (None, None)]);
 }
 
+type Field = cosmic::iced::widget::text_input::State<
+    <cosmic::Renderer as cosmic::iced::advanced::text::Renderer>::Paragraph,
+>;
+
+/// The text that the toolkit's field in `tree` has
+fn in_the_toolkit(tree: &cosmic::iced::advanced::widget::Tree) -> String {
+    let field = crate::kept::find::<Field>(tree).expect("the toolkit's field");
+    cosmic::iced::advanced::widget::operation::TextInput::text(field).to_owned()
+}
+
 // The toolkit's field is handed dots, so that no copy of a hidden secret is in what it
 // keeps, before an edit or after, and nothing it could write out.
 #[test]
 fn the_toolkit_has_no_copy_of_a_hidden_secret() {
-    use cosmic::iced::advanced::widget::operation;
     let entry = TextEntry::secret(secret("willow"), Sent::Did);
     let (tree, sent, _) = heard(entry.into(), &[PRESS, typing("s")]);
     let [Sent::Did(Action::Edit(edit))] = sent.as_slice() else {
         panic!("one edit: {sent:?}");
     };
     assert_eq!((edit.replaced.clone(), edit.with.as_str()), (6..6, "s"));
-    type Field = cosmic::iced::widget::text_input::State<
-        <cosmic::Renderer as cosmic::iced::advanced::text::Renderer>::Paragraph,
-    >;
     let field = crate::kept::find::<Field>(&tree).expect("the toolkit's field");
-    assert_eq!(operation::TextInput::text(field), "•••••••");
+    assert_eq!(in_the_toolkit(&tree), "•••••••");
     assert!(!format!("{field:?}").contains("will"), "nothing of it");
+}
+
+// A dot is a character as a person counts them, and a key takes one of those: a letter with
+// its marks, or a picture of several signs.
+#[test]
+fn a_hidden_secret_is_counted_and_edited_by_characters() {
+    const FARMER: &str = "👩\u{200d}🌾";
+    let text = format!("e\u{301}日{FARMER}🇳🇴");
+    let left =
+        |by: usize| vec![held(keyboard::Key::Named(Named::ArrowLeft), Modifiers::empty()); by];
+    let takes = |key| held(keyboard::Key::Named(key), Modifiers::empty());
+    for (lefts, key, replaced, becomes, dots) in [
+        (
+            0,
+            takes(Named::Backspace),
+            3..4,
+            format!("e\u{301}日{FARMER}"),
+            3,
+        ),
+        (1, takes(Named::Backspace), 2..3, "e\u{301}日🇳🇴".into(), 3),
+        (2, takes(Named::Delete), 2..3, "e\u{301}日🇳🇴".into(), 3),
+        (4, takes(Named::Delete), 0..1, format!("日{FARMER}🇳🇴"), 3),
+        (0, typing("é"), 4..4, format!("{text}é"), 5),
+        // A mark goes to the letter before it, and is no character more
+        (
+            2,
+            typing("\u{308}"),
+            2..2,
+            format!("e\u{301}日\u{308}{FARMER}🇳🇴"),
+            4,
+        ),
+    ] {
+        let mut password = PasswordBox::new();
+        password.set(&text, Caret::End);
+        let entry = TextEntry::secret(&password, Sent::Did);
+        let events: Vec<Event> = [vec![PRESS], left(lefts), vec![key]].concat();
+        let (tree, sent, _) = heard(entry.into(), &events);
+        let [Sent::Did(Action::Edit(edit))] = sent.as_slice() else {
+            panic!("one edit: {sent:?}");
+        };
+        assert_eq!(edit.replaced, replaced, "{becomes}");
+        password.perform(Action::Edit(edit.clone()));
+        assert_eq!(password.value(), becomes);
+        assert_eq!(in_the_toolkit(&tree), "•".repeat(dots), "{becomes}");
+    }
 }
 
 // ---------------------------------------------------------------------------

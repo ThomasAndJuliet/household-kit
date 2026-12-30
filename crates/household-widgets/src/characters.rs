@@ -3,56 +3,62 @@
 //! The characters of a text as a person counts them: a letter with its marks is one. A caret
 //! stands between two of them, so a place in a box is a number of characters.
 
-use cosmic::iced::widget::text_input::Value;
+use unicode_segmentation::UnicodeSegmentation;
 
-/// The characters of a text. **Each question goes through the text once**, however long it
-/// is: a log can be pasted into a name by mistake.
+/// The characters of a text, counted as Iced's field counts them. **Each question goes
+/// through the text once**, however long it is: a log can be pasted into a name by mistake.
 ///
-/// The toolkit counts them, on a text of the same shape: its copy of a secret is not wiped,
-/// and which letter of ASCII a letter is does not matter to the count. The letters that are
-/// not ASCII do, and are in that copy. Where there are none, each byte is a character and
-/// there is nothing to count.
-pub(crate) struct Characters<'t> {
-    text: &'t str,
-    counted: Option<Value>,
-}
+/// It is counted where it is and not copied, so nothing of a secret stays behind.
+pub(crate) struct Characters<'t>(&'t str);
 
 impl<'t> Characters<'t> {
     pub(crate) fn of(text: &'t str) -> Self {
-        work(text);
-        // A new line in the way of Windows is one character of two bytes
-        let is_plain = text.is_ascii() && !text.contains('\r');
-        let counted = (!is_plain).then(|| {
-            let alike: String = (text.chars())
-                .map(|c| if c.is_ascii_graphic() { 'x' } else { c })
-                .collect();
-            Value::new(&alike)
-        });
-        Self { text, counted }
+        Self(text)
+    }
+
+    /// Where each begins
+    fn starts(&self) -> impl Iterator<Item = usize> {
+        work(self.0);
+        self.0.grapheme_indices(true).map(|(byte, _)| byte)
     }
 
     pub(crate) fn count(&self) -> usize {
-        self.counted.as_ref().map_or(self.text.len(), Value::len)
+        self.starts().count()
     }
 
     /// Where the character `at` begins, or the end of the text
     pub(crate) fn byte_at(&self, at: usize) -> usize {
-        work(self.text);
-        match &self.counted {
-            Some(counted) => counted.byte_index_at_grapheme(at),
-            None => at.min(self.text.len()),
-        }
+        self.starts().nth(at).unwrap_or(self.0.len())
     }
 
     /// How many characters there are up to `byte`. A mark that joins the letter before it is
     /// one character with that
     pub(crate) fn up_to(&self, byte: usize) -> usize {
-        work(self.text);
-        match &self.counted {
-            Some(counted) => counted.grapheme_index_at_byte(byte),
-            None => byte.min(self.text.len()),
-        }
+        self.starts().take_while(|start| *start < byte).count()
     }
+
+    /// Where the word before the character `at` begins, past the spaces between
+    pub(crate) fn word_before(&self, at: usize) -> usize {
+        let before = self.0.get(..self.byte_at(at)).unwrap_or_default();
+        let word = words_of(before).next_back();
+        word.map_or(0, |(start, _)| self.up_to(start))
+    }
+
+    /// Where the word after the character `at` ends, past the spaces between
+    pub(crate) fn word_after(&self, at: usize) -> usize {
+        let from = self.byte_at(at);
+        let after = self.0.get(from..).unwrap_or_default();
+        let word = words_of(after).next();
+        self.up_to(word.map_or(self.0.len(), |(start, word)| from + start + word.len()))
+    }
+}
+
+/// The words of `text`, each with where it begins. A mark such as a comma is one too, and
+/// spaces are none
+fn words_of(text: &str) -> impl DoubleEndedIterator<Item = (usize, &str)> {
+    work(text);
+    text.split_word_bound_indices()
+        .filter(|(_, word)| !word.trim_start().is_empty())
 }
 
 /// How many characters `text` has
@@ -85,11 +91,21 @@ pub(crate) fn work_of(does: impl FnOnce()) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cosmic::iced::widget::text_input::Value;
 
-    // By the bytes alone it is what the toolkit counts.
+    // The field moves the caret by its own count, and the box edits by this one.
     #[test]
-    fn a_place_is_a_number_of_characters() {
-        for text in ["", "elm", "e\u{301}lm", "日本 a", "a\r\nb", "x\u{301}"] {
+    fn a_place_is_the_one_that_the_field_counts() {
+        for text in [
+            "",
+            "elm",
+            "e\u{301}lm",
+            "日本 a",
+            "a\r\nb",
+            "x\u{301}",
+            " pine,  élm 👩\u{200d}🌾 willow ",
+            "🇳🇴🇸🇪 👍🏽",
+        ] {
             let characters = Characters::of(text);
             let counted = Value::new(text);
             assert_eq!(characters.count(), counted.len(), "{text:?}");
@@ -97,6 +113,14 @@ mod tests {
                 let byte = characters.byte_at(at);
                 assert_eq!(byte, counted.byte_index_at_grapheme(at), "{text:?} {at}");
                 assert_eq!(characters.up_to(byte), at.min(counted.len()), "{text:?}");
+            }
+            for at in 0..=counted.len() {
+                let words = (characters.word_before(at), characters.word_after(at));
+                let field = (
+                    counted.previous_start_of_word(at),
+                    counted.next_end_of_word(at),
+                );
+                assert_eq!(words, field, "{text:?} {at}");
             }
         }
         assert_eq!(Characters::of("e\u{301}l").up_to(1), 1, "with its mark");
