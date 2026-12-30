@@ -5,6 +5,7 @@
 //! it is one leaf to the engine.
 
 use super::{Beside, Leaf, Mistake, TextStyle, TipText, Value};
+use crate::forward::untold;
 use crate::layout::Level;
 use crate::mark::{self, Mark, Sign};
 use crate::spacing::HAIRLINE;
@@ -154,10 +155,11 @@ impl Icon {
     }
 
     /// Its picture `size` large with its mark, for a control that says its words
-    /// itself ([`names`](Self::names)). It has the colour of its holder's icons.
+    /// itself ([`names`](Self::names)): nothing of it is told. It has the colour of
+    /// its holder's icons.
     pub(crate) fn draw<'a, Message: 'a>(&self, size: u16, form: Level) -> Element<'a, Message> {
         let (picture, beside) = self.shown(form);
-        with_beside(icon::icon(picture).size(size).into(), beside, size)
+        with_beside(untold(icon::icon(picture).size(size)), beside, size)
     }
 
     /// The same for what is no control: assistive technology is told its words.
@@ -200,7 +202,8 @@ enum MarkBeside {
 /// The style of a count beside an icon
 const TIMES: TextStyle = TextStyle::Caption;
 
-/// `picture`, `size` large, and what is `beside` it
+/// `picture`, `size` large, and what is `beside` it, which the picture says or its
+/// holder does: it is not told once more
 fn with_beside<'a, Message: 'a>(
     picture: Element<'a, Message>,
     beside: Option<MarkBeside>,
@@ -208,11 +211,12 @@ fn with_beside<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     let beside: Element<'a, Message> = match beside {
         None => return picture,
-        Some(MarkBeside::Times(times)) => TIMES.text(times).wrapping(Wrapping::None).into(),
-        Some(MarkBeside::Mark(mark)) => icon::icon(mark)
-            .width(Length::Fixed(mark::width_beside(size)))
-            .height(Length::Fixed(f32::from(size)))
-            .into(),
+        Some(MarkBeside::Times(times)) => untold(TIMES.text(times).wrapping(Wrapping::None)),
+        Some(MarkBeside::Mark(mark)) => untold(
+            icon::icon(mark)
+                .width(Length::Fixed(mark::width_beside(size)))
+                .height(Length::Fixed(f32::from(size))),
+        ),
     };
     widget::row::with_capacity(2)
         .push(picture)

@@ -68,9 +68,9 @@
 //! the list it opens, or a radio button where it is one of a few to choose
 //! from; its name, whether it is chosen or current, or what it shows and hides
 //! is there ([`Standing`]), whether it is disabled and why, and whether what it
-//! does is under way ([`Said`]). The words and pictures of its content add no node
-//! of their own, or they would be read twice; the controls in it are under it, or
-//! nobody could come to them there. Only where it was given no name is all of its
+//! does is under way ([`Said`]). The words of its content add no node of their
+//! own, or they would be read twice, nor does a picture without a name; the controls
+//! in it and what a picture says are under it, or nobody could come to them. Only where it was given no name is all of its
 //! content under it, whose words name it then.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
@@ -500,15 +500,21 @@ impl Operation for ControlAt {
     }
 }
 
-/// Leaves of what the content tells assistive technology what is no words and no
-/// picture. One that holds other nodes stays, as they would be nowhere without it
+/// Leaves of what the content tells assistive technology what is no words, which the
+/// button's name says. A picture with a name stays, as it says what the button's does
+/// not (that an answer is waited for), and so does what holds other nodes, as they
+/// would be nowhere without it
 #[cfg(feature = "a11y")]
 fn without_words(mut told: iced_accessibility::A11yTree) -> iced_accessibility::A11yTree {
     use iced_accessibility::accesskit::Role;
     told.root_mut().retain(|node| {
         let node = node.node();
-        let is_shown = matches!(node.role(), Role::Paragraph | Role::Label | Role::Image);
-        !is_shown || !node.children().is_empty()
+        let says_no_more = match node.role() {
+            Role::Paragraph | Role::Label => true,
+            Role::Image => node.label().is_none(),
+            _ => false,
+        };
+        !says_no_more || !node.children().is_empty()
     });
     told
 }

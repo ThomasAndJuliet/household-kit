@@ -182,20 +182,60 @@ fn a_mark_is_told_in_words() {
     assert_eq!(tip(&label), says("12 running"));
     assert_eq!(tip(&entry), says("12 running"));
 
-    // And what assistive technology calls each
+    // And what assistive technology is told of each, all of it: what an icon says is
+    // said once, whatever stands beside it, and a silent one says nothing
     #[cfg(feature = "a11y")]
     {
-        use cosmic::iced::advanced::{Layout, layout::Node, mouse, widget::Tree};
-        fn called(leaf: &impl Leaf<'static, ()>) -> Option<String> {
-            let shown = leaf.view(Level::Preferred);
-            let (tree, node) = (Tree::new(&shown), Node::new(Size::new(32.0, 32.0)));
-            let (at, pointer) = (Layout::new(&node), mouse::Cursor::Unavailable);
-            let told = shown.as_widget().a11y_nodes(at, &tree, pointer);
-            told.root().first()?.node().label().map(str::to_owned)
+        use crate::navigation_style::{NavigationButton, Prominence};
+        use cosmic::Element;
+        use cosmic::iced::advanced::{Layout, layout::Limits, mouse, widget::Tree};
+        use iced_accessibility::accesskit::Role;
+        fn told(mut shown: Element<'static, ()>) -> Vec<(Role, Option<String>)> {
+            let mut tree = Tree::new(&shown);
+            tree.diff(&mut shown);
+            let limits = Limits::new(Size::ZERO, Size::new(400.0, 64.0));
+            let node = (shown.as_widget_mut()).layout(&mut tree, &renderer(), &limits);
+            let pointer = mouse::Cursor::Unavailable;
+            let told = shown.as_widget();
+            let told = told.a11y_nodes(Layout::new(&node), &tree, pointer);
+            let nodes = told.root().iter().chain(told.children());
+            nodes
+                .map(|node| (node.node().role(), node.node().label().map(str::to_owned)))
+                .collect()
         }
-        assert_eq!(called(&button), says("Messages, 12 running"));
-        assert_eq!(called(&entry), says("Messages, 12 running"));
-        assert_eq!(called(&waits), says("Build server, needs an answer"));
+        let of = |leaf: &dyn Fn() -> Element<'static, ()>| told(leaf());
+        let picture = |words| (Role::Image, says(words));
+        let text = |words| (Role::Paragraph, says(words));
+        let control = |words| (Role::Button, says(words));
+        let form = Level::Preferred;
+        // Known by its name, so that its mark is beside it
+        let by_name = || {
+            let pin = icon::from_name("view-pin-symbolic");
+            Icon::silent(pin).mark(Mark::finished("finished"))
+        };
+        assert_eq!(
+            of(&|| waits.view(form)),
+            [picture("Build server, needs an answer")]
+        );
+        assert_eq!(of(&|| twelve().view(form)), [picture("12 running")]);
+        assert_eq!(of(&|| by_name().view(form)), [picture("finished")]);
+        assert_eq!(of(&|| Icon::silent(icon()).view(form)), []);
+        assert_eq!(
+            of(&|| label.view(form)),
+            [picture("12 running"), text("Messages")]
+        );
+        let plain = || Label::new("Messages").icon(Icon::silent(icon()));
+        assert_eq!(of(&|| plain().view(form)), [text("Messages")]);
+        // A control says it in its name
+        assert_eq!(of(&|| button.view(form)), [control("Messages, 12 running")]);
+        assert_eq!(of(&|| entry.view(form)), [control("Messages, 12 running")]);
+        // In what is pressed as a whole the name says the words, and not the mark
+        let whole = || {
+            NavigationButton::new(label.view(form), Prominence::NonProminent, false)
+                .name("Messages")
+                .into()
+        };
+        assert_eq!(of(&whole), [control("Messages"), picture("12 running")]);
     }
 
     let renderer = renderer();
