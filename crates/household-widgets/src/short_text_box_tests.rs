@@ -1755,3 +1755,181 @@ fn a_plain_fields_sides_are_twelve() {
         twelve
     );
 }
+
+// ---------------------------------------------------------------------------
+// What must survive: the orders of events in which something typed, the way back
+// by Undo or a secret could be lost
+// ---------------------------------------------------------------------------
+
+fn secret(password: &PasswordBox) -> short_text_box::Field<'_, Message> {
+    short_text_box::secure(password, "", Message::Box, true, None)
+}
+
+/// `short` in a window, with the focus and the caret at its end
+fn at_the_end_of(short: &ShortTextBox) -> Window {
+    let mut window = Window::new();
+    window.send(field(short), &click(Point::new(300.0, 16.0)));
+    window.send(field(short), &[named(keyboard::key::Named::End, Code::End)]);
+    window
+}
+
+/// Ctrl with a key that is not a letter, as the window tells it
+fn with_ctrl(key_named: keyboard::key::Named, code: Code) -> [(Event, Point); 3] {
+    [
+        modifiers(Modifiers::CTRL),
+        key(Key::Named(key_named), code, Modifiers::CTRL, None),
+        modifiers(Modifiers::empty()),
+    ]
+}
+
+#[test]
+fn ctrl_backspace_and_ctrl_delete_take_a_word_each_a_step() {
+    use keyboard::key::Named::{Backspace, Delete, Home};
+    let mut short: ShortTextBox = ShortTextBox::starting_with("pine elm willow");
+    let mut window = at_the_end_of(&short);
+    for left in ["pine elm ", "pine "] {
+        let (messages, _) = window.send(field(&short), &with_ctrl(Backspace, Code::Backspace));
+        apply(&mut short, messages);
+        assert_eq!(short.value(), left);
+    }
+    short.perform(Action::Undo);
+    assert_eq!(short.value(), "pine elm ");
+    window.send(field(&short), &[named(Home, Code::Home)]);
+    let (messages, _) = window.send(field(&short), &with_ctrl(Delete, Code::Delete));
+    apply(&mut short, messages);
+    assert_eq!(short.value(), " elm ");
+}
+
+/// Where the words of a secret begin is not told by what a key takes away
+#[test]
+fn in_a_password_ctrl_backspace_and_ctrl_delete_go_to_an_end() {
+    use keyboard::key::Named::{ArrowLeft, Backspace, Delete, Home};
+    for (key, code, left) in [
+        (Backspace, Code::Backspace, "w"),
+        (Delete, Code::Delete, "pine elm willo"),
+    ] {
+        let mut window = Window::new();
+        let mut password = PasswordBox::new();
+        password.set("pine elm willow", Caret::End);
+        window.send(secret(&password), &click(IN_FIELD));
+        window.send(
+            secret(&password),
+            &[
+                named(keyboard::key::Named::End, Code::End),
+                named(ArrowLeft, Code::ArrowLeft),
+            ],
+        );
+        let (messages, _) = window.send(secret(&password), &with_ctrl(key, code));
+        for message in messages {
+            if let Message::Box(action) = message {
+                password.perform(action);
+            }
+        }
+        assert_eq!(password.value(), left);
+        window.send(secret(&password), &[named(Home, Code::Home)]);
+    }
+}
+
+#[test]
+fn a_password_is_not_copied_nor_cut() {
+    let mut password = PasswordBox::new();
+    password.set("willow", Caret::End);
+    let mut window = Window::new();
+    window.send(secret(&password), &click(IN_FIELD));
+    for (letter, code) in [("c", Code::KeyC), ("x", Code::KeyX)] {
+        let (messages, _) = window.send(
+            secret(&password),
+            &[
+                modifiers(Modifiers::CTRL),
+                press("a", Code::KeyA, Modifiers::CTRL),
+                press(letter, code, Modifiers::CTRL),
+                modifiers(Modifiers::empty()),
+            ],
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(window.board.0, None);
+    }
+}
+
+fn window_event(event: cosmic::iced::window::Event) -> (Event, Point) {
+    (Event::Window(event), IN_FIELD)
+}
+
+#[test]
+fn a_selection_is_seen_when_its_window_goes_behind() {
+    use cosmic::iced::window::Event::Unfocused;
+    let theme = theme();
+    let behind = selected_field(&[window_event(Unfocused)], &theme);
+    let (accent, tinted) = accent_and_tint(&theme, behind.at(Point::new(300.0, 16.0)));
+    let seen = behind.count(accent).max(behind.count(tinted));
+    assert!(seen > 100, "{seen}");
+}
+
+/// The application puts another value in the box between two letters: the next letter
+/// goes where the application put the caret, and Undo has each on its way back
+#[test]
+fn what_is_typed_and_what_the_application_puts_there_are_all_on_the_way_back() {
+    let mut short: ShortTextBox = ShortTextBox::new();
+    let mut window = at_the_end_of(&short);
+    for (letter, code) in [("e", Code::KeyE), ("l", Code::KeyL)] {
+        let (messages, _) = window.send(field(&short), &[press(letter, code, Modifiers::empty())]);
+        apply(&mut short, messages);
+    }
+    short.replace("willow", Caret::End);
+    let (messages, _) = window.send(field(&short), &[press("s", Code::KeyS, Modifiers::empty())]);
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "willows");
+    assert_eq!(undone(&mut short), ["willow", "el", ""]);
+}
+
+/// Two letters come before the application has answered the first
+#[test]
+fn letters_that_come_faster_than_the_application_answers_are_all_there() {
+    let mut short: ShortTextBox = ShortTextBox::starting_with("p");
+    let mut window = at_the_end_of(&short);
+    let letters = [("i", Code::KeyI), ("n", Code::KeyN), ("e", Code::KeyE)];
+    let letters = letters.map(|(letter, code)| press(letter, code, Modifiers::empty()));
+    let (messages, _) = window.send(field(&short), &letters);
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "pine");
+    assert_eq!(undone(&mut short), ["p"]);
+}
+
+/// An input method is in the middle of a word as the application changes the value:
+/// what it gives in the end is put in, and what was there is kept
+#[test]
+fn what_an_input_method_gives_is_put_into_the_value_as_it_is_by_then() {
+    use cosmic::iced::advanced::input_method::Event::{Commit, Opened, Preedit};
+    let said = |event| (Event::InputMethod(event), IN_FIELD);
+    let mut short: ShortTextBox = ShortTextBox::starting_with("elm ");
+    let mut window = at_the_end_of(&short);
+    let (messages, _) = window.send(
+        field(&short),
+        &[said(Opened), said(Preedit("pi".into(), Some(2..2)))],
+    );
+    assert!(messages.is_empty(), "it is not in the value before");
+    short.replace("willow ", Caret::End);
+    let (messages, _) = window.send(field(&short), &[said(Commit("pine".into()))]);
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "willow pine");
+    assert_eq!(undone(&mut short), ["willow ", "elm "]);
+}
+
+/// A paste of several lines
+#[test]
+fn a_paste_of_several_lines_is_one_line_and_one_step() {
+    let mut short: ShortTextBox = ShortTextBox::new();
+    let mut window = at_the_end_of(&short);
+    window.board.0 = Some("pine\nelm\n".into());
+    let (messages, _) = window.send(
+        field(&short),
+        &[
+            modifiers(Modifiers::CTRL),
+            press("v", Code::KeyV, Modifiers::CTRL),
+            modifiers(Modifiers::empty()),
+        ],
+    );
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "pineelm");
+    assert_eq!(undone(&mut short), [""]);
+}
