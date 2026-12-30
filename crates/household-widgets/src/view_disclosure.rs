@@ -2,7 +2,7 @@
 
 //! What shows and hides something of a page, and the chevron it is drawn with.
 
-use super::{Beside, IconButton, Leaf, TipText, Value};
+use super::{Beside, IconButton, Leaf, Mistake, TipText, Value};
 use crate::layout::Level;
 use cosmic::Element;
 use cosmic::widget::icon;
@@ -93,6 +93,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for Disclosure<Message> {
 
     fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
         self.button.tip(form, width, said)
+    }
+
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        self.button.mistakes(beside)
     }
 }
 

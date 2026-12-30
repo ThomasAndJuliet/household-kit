@@ -57,7 +57,7 @@ use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::{OneLine, TextStyle};
-use crate::view::{Beside, IntoPart, Leaf, Level, Part, TipText, Value, leaf};
+use crate::view::{Beside, IntoPart, Leaf, Level, Mistake, Part, TipText, Value, leaf, unnamed};
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::{Tree, tree};
@@ -416,6 +416,10 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed {
 
     fn asks_for_a_menu(&self) -> bool {
         self.opens
+    }
+
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        unnamed(beside.name().as_deref())
     }
 }
 

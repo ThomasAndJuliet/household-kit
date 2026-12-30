@@ -5,7 +5,7 @@
 
 use super::{
     Beside, IntoPart, Leaf, Mistake, Part, TextStyle, TipText, Unmeasured, Value, Width, measures,
-    row,
+    row, unnamed,
 };
 use crate::layout::Level;
 use crate::slider::{self, OnValue, Steps};
@@ -176,6 +176,10 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Rail<'a, Message> {
             .called(beside.name())
             .reason(beside.unsaid(self.reason.0.as_deref()))
             .into()
+    }
+
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        unnamed(beside.name().as_deref())
     }
 
     fn width(&self) -> Width {

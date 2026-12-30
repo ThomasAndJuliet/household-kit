@@ -261,6 +261,15 @@ pub trait Leaf<'a, Message>: Hash {
         said
     }
 
+    /// What is wrong with this value, where the view said what stands `beside`
+    /// the control in it: a control that has no name, a choice that is not among
+    /// the choices. [`View::problems`] reports each, and nothing else asks. The
+    /// default finds nothing.
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        let _ = beside;
+        Vec::new()
+    }
+
     /// Whether a press on it asks for a menu, so that something round it must
     /// have one for it to open (`window::menu_control`,
     /// [`MenuButton`]). [`View::problems`] reads it. The default is no.
@@ -303,6 +312,15 @@ impl Beside {
         reason
             .filter(|reason| self.says.as_deref() != Some(*reason))
             .map(str::to_owned)
+    }
+}
+
+/// What is wrong with a control that assistive technology is given `name` for:
+/// that it has none, where there is nothing in it ([`Leaf::mistakes`]).
+pub(crate) fn unnamed(name: Option<&str>) -> Vec<Mistake> {
+    match name {
+        Some(name) if !name.trim().is_empty() => Vec::new(),
+        _ => vec![Mistake::ControlWithNoName],
     }
 }
 
@@ -471,12 +489,13 @@ pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Me
     let kept_under = value_of(&value);
     let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
-    let tells = value.clone();
+    let (tells, mistaken) = (value.clone(), value.clone());
     let draw = move |form, beside: &Beside| value.view_beside(form, beside);
     Part::of_leaf(
         layout::value_child(draw, kept_under)
             .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
-            .asking(asks),
+            .asking(asks)
+            .mistaking(move |beside| mistaken.mistakes(beside)),
         width,
     )
 }

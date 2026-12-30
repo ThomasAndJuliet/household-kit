@@ -3,7 +3,7 @@
 //! The segmented control as a part of a view: the kit's own
 //! (`crate::segmented_control`), as it is.
 
-use super::{Beside, Leaf, TipText, Unmeasured, Value};
+use super::{Beside, Leaf, Mistake, TipText, Unmeasured, Value, unnamed};
 use crate::layout::Level;
 use crate::segmented_control::{self, Choice};
 use cosmic::Element;
@@ -93,6 +93,10 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<Message> {
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
         Some(TipText::lines([said, self.reason.0.as_deref()]))
+    }
+
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        unnamed(beside.name().as_deref())
     }
 }
 

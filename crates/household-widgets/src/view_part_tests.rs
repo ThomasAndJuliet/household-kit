@@ -200,6 +200,18 @@ pub(crate) fn told<M: Clone + 'static>(
         .collect()
 }
 
+/// What is wrong in `part`, alone in a view: the name of each part that a
+/// mistake is about, with the mistake.
+pub(crate) fn mistakes_in<M: Clone + 'static>(part: Part<'static, M>) -> Vec<(String, Mistake)> {
+    let view = stages(Vec::<Part<'static, M>>::new(), part);
+    let _window = crate::window::Context::default().enter();
+    let found = view.problems(&renderer(), Size::new(900.0, 600.0));
+    found
+        .into_iter()
+        .map(|problem| (problem.part, problem.mistake))
+        .collect()
+}
+
 /// The box called `name`.
 pub(crate) fn named(boxes: &[(String, Rectangle)], name: &str) -> Rectangle {
     let found: Vec<_> = boxes.iter().filter(|(path, _)| path == name).collect();
@@ -3467,5 +3479,55 @@ fn a_part_told_how_wide_it_is_has_that_width() {
                 assert_eq!(named(&found, name).width, measure.pixels(), "{name}");
             }
         }
+    }
+}
+
+// A control that shows no words of its own is reported where nothing calls it
+// anything, and an icon alone where its name is empty. A name said on the part,
+// or on one round it, is a name; an empty one is none.
+#[test]
+fn a_control_with_no_name_is_a_mistake() {
+    let controls = || -> Vec<Part<'static, ()>> {
+        vec![
+            Switch::new(true, |_| ()).into(),
+            Dropdown::new(["Oak", "Pine"], Some(0), |_| ()).into(),
+            Segments::new(["Oak", "Pine"], Some(0), |_| ()).into(),
+            Slider::new(0..=4, 1, 2, |_| ()).into(),
+        ]
+    };
+    let no_name = |part: Part<'static, ()>| {
+        let found = mistakes_in(part);
+        found
+            .iter()
+            .filter(|(_, mistake)| *mistake == Mistake::ControlWithNoName)
+            .count()
+    };
+    for (at, control) in controls().into_iter().enumerate() {
+        let inside = |control| column(Kind::GroupRelated, [control]);
+        assert_eq!(no_name(control.clone()), 1, "{at}");
+        assert_eq!(no_name(control.clone().called(" ")), 1, "{at}");
+        assert_eq!(no_name(control.clone().called("Trees")), 0, "{at}");
+        assert_eq!(no_name(inside(control.clone()).called("Trees")), 0, "{at}");
+        // A name is for the part it was said on, and not for one beside it
+        let beside = Switch::new(true, |_| ()).called("Trees");
+        assert_eq!(
+            no_name(column(Kind::GroupRelated, [beside, control.clone()])),
+            1
+        );
+        let row = crate::settings::SettingRow::new("Trees", control.clone());
+        let section = |row| crate::settings::SettingsSection::new("a", "A").rows([("b", row)]);
+        assert_eq!(no_name(section(row).into()), 0, "{at}");
+        let row = crate::settings::SettingRow::new("", control);
+        assert_eq!(no_name(section(row).into()), 1, "{at}");
+    }
+    let icon = || cosmic::widget::icon::from_name("view-pin-symbolic");
+    for (name, count) in [("", 1), ("Pinned", 0)] {
+        assert_eq!(no_name(IconButton::new(icon(), name, ()).into()), count);
+        assert_eq!(
+            no_name(IconToggle::new(icon(), name, true, |_| ()).into()),
+            count
+        );
+        let more = MenuButton::more(name).menu(Menu::new().item(MenuItem::new("Oak", ())));
+        assert_eq!(no_name(more.named("more")), count);
     }
 }

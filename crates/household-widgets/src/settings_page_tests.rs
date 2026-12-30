@@ -207,7 +207,7 @@ impl Application for App {
             page = page.header(PageHeader::new("Settings").back(Message::Close, "Back"));
         }
         if self.shape.after_search {
-            page = page.after_search(Switch::new(false, |_| Message::Close));
+            page = page.after_search(Switch::new(false, |_| Message::Close).called("Tides"));
         }
         if let Some(second) = self.shape.second {
             page = page.second_column_from(second);

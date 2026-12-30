@@ -36,7 +36,10 @@ fn its_parts_may_be_kept_by_value() {
 fn more_steps_than_the_rail_is_long_is_a_mistake() {
     let of = |last, step| Slider::new(0..=last, step, 7, |value| value);
     let mistakes = |slider: Slider<'static, i32>| -> Vec<(String, Mistake)> {
-        let view = stages(Vec::<Part<'static, i32>>::new(), slider.named("depth"));
+        let view = stages(
+            Vec::<Part<'static, i32>>::new(),
+            slider.called("Depth").named("depth"),
+        );
         let found = view.problems(&renderer(), Size::new(400.0, 100.0));
         (found
             .into_iter()

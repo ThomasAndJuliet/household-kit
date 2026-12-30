@@ -3,7 +3,7 @@
 //! The switch as a part of a view: the kit's own switch (`crate::switch`)
 //! with no label of its own. One leaf to the engine.
 
-use super::{Beside, Leaf, On, TipText, Value};
+use super::{Beside, Leaf, Mistake, On, TipText, Value, unnamed};
 use crate::layout::Level;
 use cosmic::Element;
 
@@ -88,5 +88,9 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
         Some(TipText::lines([said, self.reason.as_deref()]))
+    }
+
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        unnamed(beside.name().as_deref())
     }
 }

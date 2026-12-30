@@ -4,7 +4,7 @@
 //! (`super::button`) that asks for a menu where another sends a message. One
 //! leaf to the engine.
 
-use super::{ActionButton, Beside, IconButton, Leaf, TipText, Value};
+use super::{ActionButton, Beside, IconButton, Leaf, Mistake, TipText, Value, unnamed};
 use crate::button::ButtonLook;
 use crate::layout::Level;
 use crate::window::{Toggle, menu_control};
@@ -124,5 +124,9 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
 
     fn asks_for_a_menu(&self) -> bool {
         true
+    }
+
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        unnamed(Some(&self.words))
     }
 }

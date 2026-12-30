@@ -52,7 +52,9 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
     let mark = || block(24.0, 24.0).named("mark").menu(Menu::new());
     let paper = || {
         let on = move |at| Message::Paper(name.to_owned(), at);
-        Dropdown::new(PAPERS, Some(1), on).named("paper")
+        Dropdown::new(PAPERS, Some(1), on)
+            .called("Paper")
+            .named("paper")
     };
     let more = || MenuButton::more(format!("More about {name}")).named("more");
     let menu = if shown.empty {
@@ -479,7 +481,9 @@ fn said(part: Part<'static, Message>) -> Vec<String> {
 fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
     let paper = || {
         let on = |at| Message::Paper("Kelp".to_owned(), at);
-        Dropdown::new(PAPERS, Some(0), on).opens(menu_of("Kelp"))
+        Dropdown::new(PAPERS, Some(0), on)
+            .called("Paper")
+            .opens(menu_of("Kelp"))
     };
     let sheet = || row(Kind::ListRow, [paper().named("paper")]).named("sheet");
     let already = " was told what it opens, and has that already: it keeps what it had";
@@ -498,7 +502,9 @@ fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
     assert_eq!(said(row(Kind::ListRow, [sort]).named("sheet")).len(), 1);
     // A menu of its own beside its list is another word, and no mistake
     let on = |at| Message::Paper("Kelp".to_owned(), at);
-    let both = Dropdown::new(PAPERS, Some(0), on).menu(menu_of("Kelp"));
+    let both = Dropdown::new(PAPERS, Some(0), on)
+        .called("Paper")
+        .menu(menu_of("Kelp"));
     let both = row(Kind::ListRow, [both.named("paper")]).named("sheet");
     assert_eq!(said(both), Vec::<String>::new());
 }
@@ -547,7 +553,7 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     assert_eq!(said(held(inner)), [unnamed]);
     assert_eq!(said(held(more().opens(menu_of("Kelp")))), [unnamed]);
     let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
-    assert_eq!(said(held(paper.into())), [unnamed]);
+    assert_eq!(said(held(paper.called("Paper"))), [unnamed]);
     let root = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
     assert_eq!(said(root), ["stage 0: the stage".to_owned() + no_name]);
     // Nothing that answers
@@ -567,7 +573,10 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     assert_eq!(said(row(Kind::ListRow, beside).named("sheet")).len(), 1);
     // What a named strip shows is known by the strip's name, and what a frame
     // or a row holds is not
-    let paper = || Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
+    let paper = || {
+        let on = |at| Message::Paper(String::new(), at);
+        Dropdown::new(PAPERS, None, on).called("Paper")
+    };
     let strip = sideways(paper()).named("paper");
     assert_eq!(said(held(strip)), Vec::<String>::new());
     let framed = frame(Kind::Card, paper()).named("paper");
@@ -579,7 +588,12 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     // A disabled dropdown asks for nothing
     let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
     assert_eq!(
-        said(held(paper.disabled("No paper is left").named("paper"))),
+        said(held(
+            paper
+                .disabled("No paper is left")
+                .called("Paper")
+                .named("paper")
+        )),
         none
     );
 }

@@ -599,6 +599,10 @@ impl<'a, Message: 'a> Kept<'_, 'a, Message> {
     }
 }
 
+/// What is wrong with the component a part is, given what stands beside the
+/// control in it (`view::Leaf::mistakes`).
+type Mistakes<'a> = Rc<dyn Fn(&Beside) -> Vec<crate::view::Mistake> + 'a>;
+
 /// What draws a leaf: given the level, and what stands beside the control in it
 /// (`view::Leaf::view_beside`). Its size is the same whatever that is.
 type ViewFactory<'a, Message> = Rc<dyn Fn(Level, &Beside) -> Element<'a, Message> + 'a>;
@@ -778,6 +782,9 @@ struct Note<'a, Message> {
     /// (`Child::mistaken`). It is read for the mistakes of a view alone
     /// (`Child::component_mistakes`).
     mistake: Option<crate::view::Mistake>,
+    /// What is wrong with the component that the part is, asked when the
+    /// mistakes are (`Child::component_mistakes`)
+    mistakes: Option<Mistakes<'a>>,
     /// What the view says about this part (`view::Words`): what it was
     /// made as, and the words said on it. The view layer writes it and
     /// declares the part from it (`view::Part::into_child`); a part that
@@ -828,6 +835,7 @@ impl<Message> Default for Note<'_, Message> {
             opens_already: false,
             asks: false,
             mistake: None,
+            mistakes: None,
             words: crate::view::Words::default(),
             surface: None,
             highlighted: None,
@@ -859,6 +867,7 @@ impl<Message> Clone for Note<'_, Message> {
             opens_already: self.opens_already,
             asks: self.asks,
             mistake: self.mistake,
+            mistakes: self.mistakes.clone(),
             words: self.words,
             surface: self.surface,
             highlighted: self.highlighted.clone(),
@@ -1124,6 +1133,16 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// (`Note::mistake`).
     pub(crate) fn mistaken(mut self, mistake: Option<crate::view::Mistake>) -> Self {
         self.part.note_mut().mistake = mistake;
+        self
+    }
+
+    /// Say what finds the mistakes in the component that this part is
+    /// (`Note::mistakes`).
+    pub(crate) fn mistaking(
+        mut self,
+        mistakes: impl Fn(&Beside) -> Vec<crate::view::Mistake> + 'a,
+    ) -> Self {
+        self.part.note_mut().mistakes = Some(Rc::new(mistakes));
         self
     }
 
@@ -1459,9 +1478,21 @@ impl<'a, Message: 'a> Child<'a, Message> {
         plan: &household_layout::Plan,
     ) -> Vec<(Names, crate::view::Mistake)> {
         let mut found = Vec::new();
+        // What the parts on the way down to the one being visited call the
+        // control in them, each with its depth
+        let mut above: Vec<(usize, Rc<str>)> = Vec::new();
         self.part.walk(level, plan, |visit| {
-            let mistake = visit.part.note().mistake;
-            if let Some(mistake) = mistake.filter(|_| !visit.plan.is_hidden()) {
+            let depth = visit.path.len();
+            above.retain(|(holder, _)| *holder < depth);
+            if visit.plan.is_hidden() {
+                return;
+            }
+            let note = visit.part.note();
+            above.extend(note.called.clone().map(|called| (depth, called)));
+            let called = above.last().map(|(_, called)| called.clone());
+            let beside = Beside::new(called, None);
+            let of_the_value = note.mistakes.iter().flat_map(|mistakes| mistakes(&beside));
+            for mistake in note.mistake.into_iter().chain(of_the_value) {
                 found.push((self.names_at(level, visit.path), mistake));
             }
         });

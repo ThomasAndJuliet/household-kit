@@ -373,6 +373,7 @@ fn setting() -> View<'static, u8> {
                     .named("label"),
                 block(60.0, 30.0).named("gap"),
                 Switch::new(false, |_| 7_u8)
+                    .called("Reading column")
                     .tooltip("Turn the reading column on")
                     .named("switch"),
             ],

@@ -7,7 +7,7 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Leaf, On, TextStyle, TipText, Value};
+use super::{Beside, Leaf, Mistake, On, TextStyle, TipText, Value, unnamed};
 use crate::button::{Button, ButtonLook, label_width};
 use crate::layout::Level;
 use crate::spacing::toggle_height;
@@ -268,6 +268,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         Some(self.says(said.as_ref()))
     }
+
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        unnamed(Some(&self.name))
+    }
 }
 
 /// An icon that is on or off: a square a toggle high, in the muted accent
@@ -341,5 +345,9 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         Some(self.button.says(said.as_ref()))
+    }
+
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        unnamed(Some(&self.button.name))
     }
 }

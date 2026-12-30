@@ -273,13 +273,12 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
         let is_on = filter.changed_only.is_some();
         let changed = || sections.iter().flat_map(SettingsSection::changed).collect();
         let turn = |on: bool| (self.send)(Action(Done::ChangedOnly(on.then(changed))));
+        let changed_only = self.words.changed_only.as_str();
         let changed = row(
             Kind::GroupRelated,
             [
-                Label::new(self.words.changed_only.as_str())
-                    .one_line()
-                    .into(),
-                Switch::new(is_on, turn).into(),
+                Label::new(changed_only).one_line().into(),
+                Switch::new(is_on, turn).called(changed_only),
             ],
         );
         let after = self.after_search.clone().map(|part| part.named("after"));

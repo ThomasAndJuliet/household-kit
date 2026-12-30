@@ -1941,6 +1941,12 @@ pub enum Mistake {
         /// How long its rail prefers to be, in logical pixels.
         rail: f32,
     },
+    /// The part is a control that assistive technology can say nothing of but
+    /// what kind it is: it shows no words of its own, and nothing says what it is
+    /// for. A setting's row calls the control in it by its title; elsewhere the
+    /// view says it, by the words that stand beside it
+    /// ([`IntoPart::called`]). An icon alone was given an empty name.
+    ControlWithNoName,
     /// The scroller shows a list that builds only what is near the reader
     /// ([`NewList::windowed`](super::NewList::windowed)) and was asked for in two
     /// columns. There is one. Leave the word out, or ask for one column.
@@ -2146,6 +2152,11 @@ impl std::fmt::Display for Problem {
                 "{part} is a slider of {steps} steps on a rail that is {rail} long: some of its \
                  values cannot be pointed at"
             ),
+            Mistake::ControlWithNoName => write!(
+                formatter,
+                "{part} is a control with no name for assistive technology: say what stands beside \
+                 it with `.called`"
+            ),
             Mistake::WindowedInTwoColumns => write!(
                 formatter,
                 "{} shows a windowed list, which has one column, in two",
@@ -2196,7 +2207,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// content out of sight, at any depth, since what a scroller scrolls
     /// is a part of the stage, in its plan; two parts with one name path;
     /// the mistakes in what is said of menus (listed at the end of "Menus" in
-    /// the module's documentation);
+    /// the module's documentation); a control that has no name for assistive
+    /// technology ([`Mistake::ControlWithNoName`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
