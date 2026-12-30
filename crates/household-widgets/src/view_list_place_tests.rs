@@ -2,14 +2,23 @@
 
 //! The place by itself: boxes told, and where the view must begin.
 
+use super::super::window::Item;
 use super::*;
 
 /// Every tree there is, hidden or not, in the list's order.
 const TREES: [&str; 5] = ["pine", "elm", "willow", "cedar", "alder"];
 
-fn items(names: &[&'static str]) -> Rc<[Item]> {
-    let item = |name: &&'static str| Item::built((*name).into(), "wood".into(), true);
-    names.iter().map(item).collect()
+/// `names` as items, of which these are shown.
+fn items(names: &[&'static str], shown: &[&'static str]) -> Rc<Items> {
+    let item =
+        |name: &&'static str| Item::built((*name).into(), "wood".into(), shown.contains(name));
+    Rc::new(names.iter().map(item).collect::<Vec<_>>().into())
+}
+
+/// Tell `boxes` of the tree `name`.
+fn tell(boxes: &mut Boxes, name: &'static str, reach: Range<f32>) {
+    let number = boxes.items.number(&name.into()).expect("it is in the list");
+    boxes.item(number, reach.start, reach.end - reach.start);
 }
 
 /// One column of two groups, `hill` and `shore`, each with a heading 30 high:
@@ -20,7 +29,12 @@ fn boxes(shown: &[&'static str], height: f32) -> Boxes {
 
 /// The same under something `head` high.
 fn boxes_under(head: f32, shown: &[&'static str], height: f32) -> Boxes {
-    let mut boxes = Boxes::default();
+    boxes_of(&TREES, head, shown, height)
+}
+
+/// The same in a list that has only the trees `all`.
+fn boxes_of(all: &[&'static str], head: f32, shown: &[&'static str], height: f32) -> Boxes {
+    let mut boxes = Boxes::of(items(all, shown));
     boxes.column(0.0..100.0);
     let mut top = head;
     for (id, trees) in [("hill", &TREES[..3]), ("shore", &TREES[3..])] {
@@ -33,7 +47,7 @@ fn boxes_under(head: f32, shown: &[&'static str], height: f32) -> Boxes {
         boxes.group(id.into(), top..end);
         top += 30.0;
         for tree in trees {
-            boxes.item((*tree).into(), top..top + height);
+            tell(&mut boxes, tree, top..top + height);
             top += height;
         }
     }
@@ -43,7 +57,7 @@ fn boxes_under(head: f32, shown: &[&'static str], height: f32) -> Boxes {
 /// Lay `reader` out with `shown` of the trees, in a view 100 high that can begin
 /// anywhere.
 fn laid_out(reader: &mut Reader, shown: &[&'static str], height: f32) -> f32 {
-    reader.laid_out(items(&TREES), boxes(shown, height).into(), 100.0, 10_000.0)
+    reader.laid_out(boxes(shown, height).into(), 100.0, 10_000.0)
 }
 
 // The item at the top stays there, the same pixels into it, whatever the
@@ -69,7 +83,7 @@ fn a_view_that_cannot_begin_at_the_place_keeps_it() {
     let mut reader = Reader::default();
     laid_out(&mut reader, &TREES, 100.0);
     reader.moved_to(350.0);
-    let short = reader.laid_out(items(&TREES), boxes(&TREES, 100.0).into(), 500.0, 60.0);
+    let short = reader.laid_out(boxes(&TREES, 100.0).into(), 500.0, 60.0);
     assert_eq!(short, 60.0);
     assert_eq!(laid_out(&mut reader, &TREES, 100.0), 350.0);
 }
@@ -93,7 +107,7 @@ fn the_next_item_shown_stands_for_a_hidden_one() {
 #[test]
 fn the_next_item_takes_the_place_of_one_that_went() {
     let without = |reader: &mut Reader, trees: &[&'static str]| {
-        reader.laid_out(items(trees), boxes(trees, 100.0).into(), 100.0, 10_000.0)
+        reader.laid_out(boxes_of(trees, 0.0, trees, 100.0).into(), 100.0, 10_000.0)
     };
     let mut reader = Reader::default();
     laid_out(&mut reader, &TREES, 100.0);
@@ -135,16 +149,17 @@ fn a_jump_is_made_by_the_next_layout_alone() {
 // view, and a group is read in each column that reaches into it.
 #[test]
 fn the_first_column_that_reaches_the_view_has_the_place() {
-    let mut boxes = Boxes::default();
+    let four = ["pine", "elm", "willow", "cedar"];
+    let mut boxes = Boxes::of(items(&four, &four));
     boxes.column(0.0..100.0);
     boxes.group("hill".into(), 0.0..230.0);
-    boxes.item("pine".into(), 30.0..130.0);
-    boxes.item("elm".into(), 130.0..230.0);
+    tell(&mut boxes, "pine", 30.0..130.0);
+    tell(&mut boxes, "elm", 130.0..230.0);
     boxes.column(120.0..220.0);
     boxes.group("shore".into(), 0.0..330.0);
-    boxes.item("willow".into(), 30.0..330.0);
+    tell(&mut boxes, "willow", 30.0..330.0);
     boxes.group("bank".into(), 354.0..484.0);
-    boxes.item("cedar".into(), 384.0..484.0);
+    tell(&mut boxes, "cedar", 384.0..484.0);
     let at = |item: &'static str, into| Place::At {
         item: item.into(),
         into,
@@ -153,12 +168,7 @@ fn the_first_column_that_reaches_the_view_has_the_place() {
     assert_eq!(boxes.place_at(240.0), at("willow", 210.0));
     assert_eq!(boxes.place_at(340.0), at("cedar", -44.0));
     let mut reader = Reader::default();
-    reader.laid_out(
-        items(&["pine", "elm", "willow", "cedar"]),
-        boxes.into(),
-        100.0,
-        384.0,
-    );
+    reader.laid_out(boxes.into(), 100.0, 384.0);
     let mut read = |top| {
         reader.moved_to(top);
         reader.groups_read(top)
@@ -171,7 +181,7 @@ fn the_first_column_that_reaches_the_view_has_the_place() {
         reader.moved_to(100.0);
         reader.go_to(Jump::Group(id.into()));
         let boxes = reader.boxes.clone();
-        let top = reader.laid_out(reader.items.clone(), boxes, 400.0, 84.0);
+        let top = reader.laid_out(boxes, 400.0, 84.0);
         assert_eq!(reader.groups_read(top), read.map(Name::from), "{id}");
     }
 }
@@ -180,14 +190,15 @@ fn the_first_column_that_reaches_the_view_has_the_place() {
 // items, and what a page has above and below the list from them all.
 #[test]
 fn a_room_is_found_in_its_own_column() {
-    let mut boxes = Boxes::default();
+    let four = ["pine", "elm", "willow", "cedar"];
+    let mut boxes = Boxes::of(items(&four, &four));
     boxes.column(0.0..100.0);
     boxes.group("hill".into(), 50.0..230.0);
-    boxes.item("pine".into(), 80.0..230.0);
+    tell(&mut boxes, "pine", 80.0..230.0);
     boxes.column(120.0..220.0);
     boxes.group("shore".into(), 50.0..330.0);
-    boxes.item("willow".into(), 80.0..130.0);
-    boxes.item("cedar".into(), 130.0..330.0);
+    tell(&mut boxes, "willow", 80.0..130.0);
+    tell(&mut boxes, "cedar", 130.0..330.0);
     let room = |x, y| boxes.room_at(Point::new(x, y)).of;
     assert_eq!(room(50.0, 140.0), RoomOf::Item("pine".into()));
     assert_eq!(room(150.0, 100.0), RoomOf::Item("willow".into()));
@@ -217,7 +228,7 @@ fn no_more_is_read_of_an_item_than_there_is() {
 fn a_reader_above_the_list_stays_there() {
     let lay = |reader: &mut Reader, head| {
         let boxes = boxes_under(head, &TREES, 100.0);
-        reader.laid_out(items(&TREES), boxes.into(), 100.0, 10_000.0)
+        reader.laid_out(boxes.into(), 100.0, 10_000.0)
     };
     let mut reader = Reader::default();
     lay(&mut reader, 100.0);
@@ -226,11 +237,8 @@ fn a_reader_above_the_list_stays_there() {
     assert_eq!(lay(&mut reader, 0.0), 0.0);
     assert_eq!(lay(&mut reader, 100.0), 60.0);
     // A filter that hides every item leaves the page above the list.
-    let nothing = Boxes::default();
-    assert_eq!(
-        reader.laid_out(items(&TREES), nothing.into(), 100.0, 80.0),
-        60.0
-    );
+    let nothing = Boxes::of(items(&TREES, &[]));
+    assert_eq!(reader.laid_out(nothing.into(), 100.0, 80.0), 60.0);
     lay(&mut reader, 100.0);
     reader.moved_to(110.0);
     assert_eq!(lay(&mut reader, 200.0), 210.0);
@@ -246,10 +254,10 @@ fn a_jump_to_the_start_goes_only_up() {
     let mut reader = Reader::default();
     let mut lay = |moved: f32, shown: &[&'static str]| {
         let boxes = Rc::new(boxes_under(200.0, shown, 100.0));
-        reader.laid_out(items(&TREES), boxes.clone(), 100.0, 10_000.0);
+        reader.laid_out(boxes.clone(), 100.0, 10_000.0);
         reader.moved_to(moved);
         reader.go_to(Jump::Start);
-        reader.laid_out(items(&TREES), boxes, 100.0, 10_000.0)
+        reader.laid_out(boxes, 100.0, 10_000.0)
     };
     for shown in [&TREES[..], &TREES[2..]] {
         for (moved, to) in [(0.0, 0.0), (60.0, 60.0), (200.0, 200.0), (450.0, 200.0)] {
@@ -276,7 +284,7 @@ fn a_group_that_cannot_come_to_the_top_is_being_read() {
     let mut reader = Reader::default();
     reader.go_to(Jump::Group("shore".into()));
     let all = boxes(&TREES, 20.0);
-    let top = reader.laid_out(items(&TREES), all.into(), 500.0, 0.0);
+    let top = reader.laid_out(all.into(), 500.0, 0.0);
     assert_eq!(top, 0.0);
     assert_eq!(reader.groups_read(top), ["shore".into()]);
     reader.moved_to(0.0);

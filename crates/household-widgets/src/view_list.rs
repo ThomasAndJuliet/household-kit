@@ -155,7 +155,8 @@ pub use place::Reveal;
 pub(crate) use place::{Boxes, Reader};
 #[path = "view_list_window.rs"]
 mod window;
-pub(crate) use window::{Controls, Item, Stop};
+use window::Item;
+pub(crate) use window::{Controls, Items, Stop};
 
 /// The next number to give a list ([`ListState::new`]).
 static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
@@ -323,13 +324,13 @@ impl<'a, Message: 'a> NewList<'a, Message> {
             let given = group.items.iter();
             given.map(|given| Item::built(given.key.clone(), id.clone(), given.make.is_some()))
         });
-        let mut items: Vec<_> = items.collect();
+        let mut items = Items::from(items.collect::<Vec<_>>());
         // The items' parts are made after, by the application's code, with
         // nothing of the reader borrowed.
         if list.windowed {
             list.reader.borrow().choose(&mut items);
         }
-        list.items = items.into();
+        list.items = Rc::new(items);
         let mut from = 0;
         let parts = groups.into_iter().map(|group| {
             let its = from..from + group.items.len();
@@ -531,7 +532,7 @@ impl<'a, Message: 'a> Group<'a, Message> {
         its: Range<usize>,
     ) -> Option<Part<'a, Message>> {
         let given = std::mem::take(&mut self.items);
-        let told = list.items.get(its.clone()).unwrap_or_default();
+        let told = list.items.get(its.clone());
         if !told.iter().any(|item| item.shown) {
             return None;
         }
@@ -554,7 +555,7 @@ impl<'a, Message: 'a> Group<'a, Message> {
                 list: list.number,
                 key: given.key,
             };
-            parts.push(in_list(make().grows(), InList::Item(item)));
+            parts.push(in_list(make().grows(), InList::Item(item, at)));
         }
         parts.extend(run.map(LeftOut::into_part));
         let id = self.id.clone();
@@ -746,8 +747,8 @@ pub(crate) enum InList {
     Column { least: Option<Extent<Wide>> },
     /// The group of this id.
     Group(Name),
-    /// An item.
-    Item(ItemOf),
+    /// An item, and its number in the whole list.
+    Item(ItemOf, usize),
     /// Items that are not built.
     LeftOut(LeftOut),
 }
@@ -796,7 +797,7 @@ pub(crate) struct ScrolledList<'a, Message> {
     /// The groups in view that the application was told last.
     pub(crate) told: Arc<[Name]>,
     /// Every item, hidden or not, in their order.
-    pub(crate) items: Rc<[Item]>,
+    pub(crate) items: Rc<Items>,
     /// The id of every group, hidden or not, in their order.
     pub(crate) groups: Rc<[Name]>,
     /// The group its second column was said to begin at.

@@ -88,6 +88,94 @@ impl Item {
     }
 }
 
+/// Every item of a list as one view of it has them, in their order, by number.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Items(Vec<Item>);
+
+/// What a run of items comes to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Length {
+    /// How many of them are shown.
+    pub(crate) shown: usize,
+    /// How long those are together, with the gaps between them.
+    pub(crate) length: f32,
+}
+
+impl From<Vec<Item>> for Items {
+    fn from(items: Vec<Item>) -> Self {
+        Self(items)
+    }
+}
+
+impl Items {
+    /// How many there are, hidden or not.
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// These of them, or none where there are not so many.
+    pub(super) fn get(&self, numbers: Range<usize>) -> &[Item] {
+        self.0.get(numbers).unwrap_or_default()
+    }
+
+    /// Their keys.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &Name> {
+        self.0.iter().map(|item| &item.key)
+    }
+
+    /// The number of the item of this key, and of two of one key the first's.
+    pub(super) fn number(&self, key: &Name) -> Option<usize> {
+        self.0.iter().position(|item| item.key == *key)
+    }
+
+    pub(super) fn key(&self, number: usize) -> Option<&Name> {
+        self.0.get(number).map(|item| &item.key)
+    }
+
+    pub(super) fn is_shown(&self, number: usize) -> bool {
+        self.0.get(number).is_some_and(|item| item.shown)
+    }
+
+    /// The number of the first item from `number` on that is shown.
+    pub(super) fn shown_from(&self, number: usize) -> Option<usize> {
+        (number..self.len()).find(|number| self.is_shown(*number))
+    }
+
+    /// How long this item is taken to be while it is left out.
+    pub(super) fn length(&self, number: usize) -> f32 {
+        self.0.get(number).map_or(0.0, |item| item.length)
+    }
+
+    /// How long those of these items that are shown are together, with this `gap`
+    /// between them.
+    pub(super) fn length_of(&self, numbers: Range<usize>, gap: f32) -> Length {
+        let mut of = Length {
+            shown: 0,
+            length: 0.0,
+        };
+        for item in self.get(numbers).iter().filter(|item| item.shown) {
+            of.length += item.length + if of.shown > 0 { gap } else { 0.0 };
+            of.shown += 1;
+        }
+        of
+    }
+
+    /// The number of the first item in a run of these that ends below `down`,
+    /// reckoned from the run's top, or of its last. None where it shows none.
+    pub(super) fn number_at(&self, numbers: Range<usize>, gap: f32, down: f32) -> Option<usize> {
+        let mut end = 0.0;
+        let mut last = None;
+        for number in numbers.filter(|number| self.is_shown(*number)) {
+            end += self.length(number) + if last.is_some() { gap } else { 0.0 };
+            last = Some(number);
+            if end > down {
+                break;
+            }
+        }
+        last
+    }
+}
+
 /// What the layouts of a list have found out about its items, which is kept
 /// while they are left out.
 #[derive(Debug, Default)]
@@ -122,11 +210,11 @@ impl Known {
 
     /// Forget the items that are not among `items`, once there are as many of
     /// them as there are items. One that comes back sooner is known again.
-    pub(super) fn forget_all_but(&mut self, items: &[Item]) {
+    pub(super) fn forget_all_but(&mut self, items: &Items) {
         if self.lengths.len() <= 2 * items.len() {
             return;
         }
-        let there: HashSet<_> = items.iter().map(|item| &item.key).collect();
+        let there: HashSet<_> = items.keys().collect();
         self.lengths.retain(|key, _| there.contains(key));
     }
 
@@ -207,10 +295,10 @@ impl Control {
 impl Reader {
     /// Say of each of `items`, a list's as its view is built now, whether it is
     /// built, and how long it is taken to be if it is not.
-    pub(super) fn choose(&self, items: &mut [Item]) {
-        self.known.estimate(items);
+    pub(super) fn choose(&self, items: &mut Items) {
+        self.known.estimate(&mut items.0);
         let wanted = self.wanted(items);
-        for (at, item) in items.iter_mut().enumerate() {
+        for (at, item) in items.0.iter_mut().enumerate() {
             item.built = wanted.iter().any(|run| run.contains(&at));
         }
     }
@@ -234,7 +322,7 @@ impl Reader {
     /// The headings and the gaps between the items are not reckoned, so the
     /// items are taken to reach less far than they do, and a few more of them are
     /// built than the margin asks for.
-    fn wanted(&self, items: &[Item]) -> Vec<Range<usize>> {
+    fn wanted(&self, items: &Items) -> Vec<Range<usize>> {
         let margin = self.page();
         let mut wanted = Vec::new();
         if let Some(view) = self.view_among(items) {
@@ -244,7 +332,7 @@ impl Reader {
             let start = self.up(items, view.at, view.above + margin + short);
             wanted.push(start..end);
         }
-        let at = |key: &Name| items.iter().position(|item| item.key == *key);
+        let at = |key: &Name| items.number(key);
         let focused = self.focused.as_ref().and_then(Control::item);
         if let Some(at) = focused.and_then(at) {
             wanted.push(at..at + 1);
@@ -263,10 +351,10 @@ impl Reader {
 
     /// The number after the last of the items from `at` on that together are
     /// `length` long, and how much they are too short where the list ends first.
-    fn down(&self, items: &[Item], at: usize, mut length: f32) -> (usize, f32) {
+    fn down(&self, items: &Items, at: usize, mut length: f32) -> (usize, f32) {
         let mut end = at;
         while length > 0.0
-            && let Some(item) = items.get(end)
+            && let Some(item) = items.0.get(end)
         {
             length -= self.known.length(item);
             end += 1;
@@ -276,11 +364,11 @@ impl Reader {
 
     /// The number of the first of the items before `at` that together are
     /// `length` long, or of the list's first.
-    fn up(&self, items: &[Item], at: usize, mut length: f32) -> usize {
+    fn up(&self, items: &Items, at: usize, mut length: f32) -> usize {
         let mut start = at;
         while length > 0.0
             && let Some(before) = start.checked_sub(1)
-            && let Some(item) = items.get(before)
+            && let Some(item) = items.0.get(before)
         {
             length -= self.known.length(item);
             start = before;
@@ -290,10 +378,10 @@ impl Reader {
 
     /// What the next layout of `items` is to show: where a jump that waits goes,
     /// and otherwise where the place is. None where no item is shown.
-    fn view_among(&self, items: &[Item]) -> Option<View> {
+    fn view_among(&self, items: &Items) -> Option<View> {
         let page = self.page();
         let first =
-            |is: &dyn Fn(&Item) -> bool| items.iter().position(|item| item.shown && is(item));
+            |is: &dyn Fn(&Item) -> bool| items.0.iter().position(|item| item.shown && is(item));
         let from_the_top_of = |at| View {
             at,
             above: 0.0,
@@ -323,6 +411,7 @@ impl Reader {
                 }),
                 RoomOf::Head => first(&|_| true).map(from_the_top_of),
                 RoomOf::Foot => items
+                    .0
                     .iter()
                     .rposition(|item| item.shown)
                     .map(from_the_top_of),
@@ -331,24 +420,26 @@ impl Reader {
         jump.or_else(|| match self.place_among(items) {
             Place::Head(_) => first(&|_| true).map(from_the_top_of),
             Place::End => items
+                .0
                 .iter()
                 .rposition(|item| item.shown)
                 .map(from_the_top_of),
             Place::At { item: key, into } => {
-                let at = items.iter().position(|item| item.key == key)?;
-                let after = items.get(at..)?.iter().position(|item| item.shown);
+                let at = items.0.iter().position(|item| item.key == key)?;
+                let after = items.0.get(at..)?.iter().position(|item| item.shown);
                 match after {
                     // It is hidden: the next one shown stands for it, or the
                     // last.
                     Some(on) if on > 0 => Some(from_the_top_of(at + on)),
                     None => items
+                        .0
                         .iter()
                         .rposition(|item| item.shown)
                         .map(from_the_top_of),
                     Some(_) => Some(View {
                         at,
                         above: (-into).max(0.0),
-                        below: into.clamp(0.0, self.known.length(items.get(at)?)) + page,
+                        below: into.clamp(0.0, self.known.length(items.0.get(at)?)) + page,
                     }),
                 }
             }
@@ -416,10 +507,10 @@ impl Reader {
         let Some(search) = &mut self.search else {
             return;
         };
-        for (key, reach) in self.boxes.built() {
+        for (number, reach, _) in self.boxes.built() {
             let mut controls = controls.boxes.iter();
             let has = controls.any(|control| reach.contains(&control.center_y()));
-            if !has && !search.without.contains(key) {
+            if let Some(key) = self.boxes.key(number).filter(|_| !has) {
                 search.without.insert(key.clone());
             }
         }

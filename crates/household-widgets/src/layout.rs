@@ -579,7 +579,7 @@ impl<'a, Message: 'a> Kept<'_, 'a, Message> {
             let (over, below) = path.split_at_checked(steps)?;
             let part = self.stage.part.part_at(self.level, over)?;
             match &part.note().in_list {
-                Some(InList::Item(item)) => Some((item, over, below)),
+                Some(InList::Item(item, _)) => Some((item, over, below)),
                 _ => None,
             }
         });
@@ -1043,7 +1043,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// has its key for its name unless it was given another.
     pub(crate) fn in_list(mut self, is: InList) -> Self {
         let note = self.part.note_mut();
-        if let InList::Item(item) = &is {
+        if let InList::Item(item, _) = &is {
             note.name.get_or_insert_with(|| item.key.clone());
             note.item = true;
         }

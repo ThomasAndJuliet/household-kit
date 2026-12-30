@@ -7,41 +7,41 @@ use super::*;
 use std::rc::Rc;
 
 /// `count` items in one group, with these hidden.
-fn items(count: usize, hidden: &[usize]) -> Vec<Item> {
+fn items(count: usize, hidden: &[usize]) -> Items {
     let item = |at: usize| {
         let key = Name::from(format!("tree-{at}"));
         Item::built(key, "wood".into(), !hidden.contains(&at))
     };
-    (0..count).map(item).collect()
+    Items((0..count).map(item).collect())
 }
 
 /// The numbers of the items that are built.
-fn built(items: &[Item]) -> Vec<usize> {
-    let built = items.iter().enumerate().filter(|(_, item)| item.built);
+fn built(items: &Items) -> Vec<usize> {
+    let built = items.0.iter().enumerate().filter(|(_, item)| item.built);
     built.map(|(at, _)| at).collect()
 }
 
 /// Lay `items` out in a view 100 high, every item that is built `length` long.
-fn lay_out(reader: &mut Reader, items: &[Item], length: f32) -> f32 {
-    let mut boxes = Boxes::default();
+fn lay_out(reader: &mut Reader, items: &Items, length: f32) -> f32 {
+    let mut boxes = Boxes::of(Rc::new(items.clone()));
     boxes.column(0.0..100.0);
     boxes.group("wood".into(), 0.0..f32::MAX);
     let mut top = 0.0;
-    for item in items.iter().filter(|item| item.shown) {
+    for (at, item) in items.0.iter().enumerate().filter(|(_, item)| item.shown) {
+        let length = if item.built { length } else { item.length };
         if item.built {
-            boxes.item(item.key.clone(), top..top + length);
-            top += length;
+            boxes.item(at, top, length);
         } else {
-            boxes.left_out(item.key.clone(), top..top + item.length);
-            top += item.length;
+            boxes.left_out(at..at + 1, 0.0, top, length);
         }
+        top += length;
     }
     let most = (top - 100.0).max(0.0);
-    reader.laid_out(items.into(), Rc::new(boxes), 100.0, most)
+    reader.laid_out(Rc::new(boxes), 100.0, most)
 }
 
 /// Choose and lay out until enough is built, and say how many views it took.
-fn settle(reader: &mut Reader, items: &mut [Item], length: f32) -> usize {
+fn settle(reader: &mut Reader, items: &mut Items, length: f32) -> usize {
     for views in 1..100 {
         reader.choose(items);
         let top = lay_out(reader, items, length);
@@ -54,13 +54,13 @@ fn settle(reader: &mut Reader, items: &mut [Item], length: f32) -> usize {
 
 /// All that a view 100 high which begins at `top` shows is built, each item `length`
 /// long, and no more than a few such views have room for.
-fn assert_built_round(items: &[Item], top: f32, length: f32) {
+fn assert_built_round(items: &Items, top: f32, length: f32) {
     let built = built(items);
     let seen = |at: &usize| {
         let start = *at as f32 * length;
         start < top + 100.0 && start + length > top
     };
-    let mut seen = (0..items.len()).filter(seen);
+    let mut seen = (0..items.0.len()).filter(seen);
     assert!(seen.all(|at| built.contains(&at)), "{top}: {built:?}");
     let room = 5.0 * 100.0 / length + 5.0;
     assert!(built.len() as f32 <= room, "{top}: {built:?}");
@@ -121,7 +121,7 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
     let mut built = built(&all);
     built.retain(|at| at % 10 == 0);
     assert_eq!(built.pop(), Some(700));
-    let shown: Vec<_> = all.into_iter().step_by(10).collect();
+    let shown: Vec<_> = all.0.into_iter().step_by(10).collect();
     assert!(built.iter().all(|at| *at < 500), "{built:?}");
     assert!((0..10).all(|at| shown[at].built), "what is seen");
 }
@@ -133,8 +133,8 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
 fn the_next_stop_passes_over_items_with_no_control() {
     let mut reader = Reader::default();
     let mut all = items(6, &[]);
-    let leave_out = |all: &mut [Item], is_left_out: bool| {
-        for item in &mut all[2..4] {
+    let leave_out = |all: &mut Items, is_left_out: bool| {
+        for item in &mut all.0[2..4] {
             (item.built, item.length) = (!is_left_out, 10.0);
         }
     };

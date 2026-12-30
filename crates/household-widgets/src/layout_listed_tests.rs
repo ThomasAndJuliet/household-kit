@@ -18,11 +18,11 @@ fn listed(state: &ListState) -> Listed<'static, ()> {
     let scroller = list.in_one_column(ColumnWidth::up_to(measures::LABEL));
     let child: Child<'static, ()> = scroller.into_part().into();
     let list = child.part.note().list.clone().expect("a list's scroller");
-    let mut boxes = Boxes::default();
+    let mut boxes = Boxes::of(list.items.clone());
     boxes.column(0.0..100.0);
     boxes.group("hill".into(), 0.0..330.0);
-    for (tree, top) in [("pine", 30.0), ("elm", 130.0), ("larch", 230.0)] {
-        boxes.item(tree.into(), top..top + 100.0);
+    for (tree, top) in [30.0, 130.0, 230.0].into_iter().enumerate() {
+        boxes.item(tree, top, 100.0);
     }
     let content = cosmic::widget::Space::new().width(100).height(330);
     let scrollable = cosmic::iced::widget::scrollable(content).height(Length::Fill);

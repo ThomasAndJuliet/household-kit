@@ -7,7 +7,7 @@ use super::*;
 use crate::list_navigation::Axis;
 use crate::popup::Loan;
 use crate::scroll_list::Probe;
-use crate::view::list::{Boxes, Controls, Item, ScrolledList, Stop};
+use crate::view::list::{Boxes, Controls, Items, ScrolledList, Stop};
 use crate::view::{Mistake, Name};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
@@ -21,26 +21,25 @@ pub(super) fn boxes<'a, Message: 'a>(
     level: Level,
     plan: &GeometryPlan,
     corner: Point,
-    items: &[Item],
+    items: Rc<Items>,
 ) -> Boxes {
-    let mut found = Boxes::default();
+    let mut found = Boxes::of(items);
     let path = &mut Vec::new();
-    collect(content, level, plan, corner, path, items, &mut found);
+    collect(content, level, plan, corner, path, &mut found);
     found
 }
 
 /// Tell `found` of what the node of `plan` at `path` is in the list, and then
 /// of the nodes in it. `corner` is where the node stands. Nothing in an item is
 /// looked at, nor in another list's scroller. What is hidden is not in a plan,
-/// so it has no box here. Items that are left out are in it as one empty part, and
-/// each is told with what it is taken to have of that.
+/// so it has no box here. Items that are left out are in it as one empty part,
+/// and are told as one.
 fn collect<'a, Message: 'a>(
     content: &Part<'a, Message>,
     level: Level,
     plan: &GeometryPlan,
     corner: Point,
     path: &mut Vec<usize>,
-    items: &[Item],
     found: &mut Boxes,
 ) {
     let Some(part) = content.part_at(level, path) else {
@@ -48,18 +47,12 @@ fn collect<'a, Message: 'a>(
     };
     let reach = || corner.y..corner.y + plan.size.height;
     match &part.note().in_list {
-        Some(InList::Item(item)) => {
-            found.item(item.key.clone(), reach());
+        Some(InList::Item(_, number)) => {
+            found.item(*number, corner.y, plan.size.height);
             return;
         }
         Some(InList::LeftOut(run)) => {
-            let mut top = corner.y;
-            let run_of = items.get(run.items.clone()).unwrap_or_default();
-            for item in run_of.iter().filter(|item| item.shown) {
-                let end = top + item.length;
-                found.left_out(item.key.clone(), top..end);
-                top = end + run.gap;
-            }
+            found.left_out(run.items.clone(), run.gap, corner.y, plan.size.height);
             return;
         }
         Some(InList::Column { .. }) => found.column(corner.x..corner.x + plan.size.width),
@@ -72,7 +65,7 @@ fn collect<'a, Message: 'a>(
     for placed in &plan.children {
         path.push(placed.index);
         let corner = Point::new(corner.x + placed.position.x, corner.y + placed.position.y);
-        collect(content, level, &placed.geometry, corner, path, items, found);
+        collect(content, level, &placed.geometry, corner, path, found);
         path.pop();
     }
 }
@@ -483,12 +476,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             return node;
         };
         let most = (scrolled.content.height - scrolled.view.height).max(0.0);
-        let top = self.list.reader.borrow_mut().laid_out(
-            self.list.items.clone(),
-            self.boxes.clone(),
-            scrolled.view.height,
-            most,
-        );
+        let top =
+            self.list
+                .reader
+                .borrow_mut()
+                .laid_out(self.boxes.clone(), scrolled.view.height, most);
         // The scrollable says in whole pixels how far it is scrolled, and is
         // scrolled by parts of one. Where it says already what it must, it is
         // left alone, so that a slow scroll adds up over many layouts.
@@ -626,7 +618,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             let path = || visit.path.to_vec();
             if let Some(outer) = lists.last_mut() {
                 match &visit.part.note().in_list {
-                    Some(InList::Item(item)) => outer.items.push((item.key.clone(), path())),
+                    Some(InList::Item(item, _)) => outer.items.push((item.key.clone(), path())),
                     Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
                     Some(InList::Column { .. }) => outer.has_a_column = true,
                     Some(InList::LeftOut(_)) | None => {}
@@ -671,7 +663,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 let at = part.map_or(&shown.scroller, |(_, at)| at);
                 found.push((at.clone(), Mistake::KeyGivenTwice));
             };
-            for key in given_twice(shown.list.items.iter().map(|item| &item.key)) {
+            for key in given_twice(shown.list.items.keys()) {
                 again(key, &shown.items);
             }
             for id in given_twice(ids.iter()) {
@@ -712,7 +704,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     level,
                     &mut path.to_vec(),
                     &mut |part, level, path| {
-                        if !matches!(part.note().in_list, Some(InList::Item(_))) {
+                        if !matches!(part.note().in_list, Some(InList::Item(..))) {
                             return Below::Visited;
                         }
                         let needs = needs(part, level);
