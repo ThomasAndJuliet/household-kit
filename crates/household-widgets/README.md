@@ -18,16 +18,6 @@ What goes where:
 
 ## What is here
 
-The muted switch, rule 6: a switch that is on uses the muted accent, as everything that is on does (30 Oct). It is the kit's own widget on iced (`src/switch.rs`, whose documentation says what every press and key does); its other colours are the rules libcosmic's toggler has. It takes the keyboard's focus and shows the household outline on its track.
-
-| Call | Is |
-| --- | --- |
-| `switch(on, message)` | a switch, a toggle high and twice as wide (`spacing::toggle_height()`: 52 by 26 px at the default interface size); `message` gets the new state |
-| `switch_maybe(on, Some(message))` | the same, disabled with `None` |
-| `toggler(on)` | the same with options: a label before the switch, a width; e.g. `toggler(on).label(label).on_toggle(message)` |
-| `item.switch(on, message)`, `item.switch_maybe(on, message)` | libcosmic's `settings::item::builder(title).toggler(..)` and `.toggler_maybe(..)`, the whole row clickable; import `household_widgets::SwitchItem` |
-| `muted_colours(&theme)` | the muted accent and the colour of text and icons on it |
-
 ### Views
 
 A view is what an app writes for a window or a pane: a tree of parts, and a
@@ -81,12 +71,199 @@ fn view(thicken: bool) -> Element<'static, Message> {
 
 `layout` is the module underneath: parts as closures over iced elements, with
 their measurements. The kit's own components are made with it, and so are the
-callers that take a `layout::Child` (`form`, `panel_layout`, `popup`) and
+callers that take a `layout::Child` (`form`, `popup`) and
 applications written before `view`. A new view is written with `view`.
+
+### Menus
+
+A window has one open menu at a time, and its owner, the app's
+`window::WindowUi<R>`, draws it. A menu is opened in one of two ways: a part of
+the view declares it, or the app provides it ("Menus in a view of native elements", below).
+
+Most hang from the thing they act on, and are declared where that is drawn, as
+a whole `menu::Menu<M>` in the view's own message type. On the parts of a view
+there are two words:
+
+- `.menu(m)` is the part's own menu. A right press on the part opens it at the
+  pointer, and so does the press of a `MenuButton` in the part, under that
+  button.
+- `.opens(m)` is what the control in the part opens, and nothing else does: a
+  Sort ▾ button's orders. A `Dropdown` has its list with it.
+
+```rust
+use household_widgets::view::{
+    Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, row,
+};
+
+#[derive(Clone)]
+enum Message {
+    Delete(u64),
+    Size(u64, usize),
+}
+
+fn sheet<'a>(key: u64, title: &'a str) -> Part<'a, Message> {
+    let menu = Menu::new().item(MenuItem::new("Delete", Message::Delete(key)));
+    let size = Dropdown::new(["Small", "Large"], Some(0), move |at| Message::Size(key, at));
+    row(
+        Kind::ListRow,
+        [
+            Label::new(title).named("title"),
+            size.named("size"),
+            MenuButton::more(format!("More about {title}")).named("more"),
+        ],
+    )
+    .named(format!("sheet-{key}"))
+    .menu(menu)
+}
+```
+
+A press asks for a menu, and the nearest thing round it that has one answers.
+So the ⋮ says of no menu: it opens the row's. A right press on the dropdown
+opens the row's too, since a dropdown answers its own press alone. The second
+press on a control closes its menu.
+
+Who has the keyboard's focus when a menu has closed goes by what closed it, and
+is the same for every control that opens one. After a key (Escape, or Enter on a
+row) it is the control. After anything else (a press on a row or outside, the
+wheel, the application) it is what had the focus as the menu opened; a press on
+a control drops the focus, so after a menu worked with the pointer alone it is
+nothing. A menu that the pointer opened has no row for its target until an
+arrow gives it one.
+
+The menu is known by the part's name path, so name the part from the thing's
+key. A menu that has nothing in it now is the empty menu, `Menu::new()`, and is
+passed over; do not leave the word out, or what is inside the part loses its
+state. `View::problems` reports a part with a menu and no name, and a control
+that opens a menu where nothing has one. The documentation of `view` ("Menus")
+has the rest.
+
+`menu::Menu<M>` holds resolved menu rows, with app messages, icon handles,
+shortcuts, marks, disabled reasons and an optional `detail` line under a row's
+label (`MenuItem::new(label, message).detail(text)`). `Menu::more(label, rest)`
+adds a "show the rest" row, drawn as a Tertiary action, that reveals `rest` in
+its place without closing or widening the menu (the surface needs
+`MenuSurface::disclosures`). The app supplies the function that finds its
+bundled mark icons (`menu::FindIcon`); a menu's words are in the styles of the type scale (`TextStyle`:
+a label and a shortcut in Interface, a chosen row, an open branch and "show
+the rest" in Interface emphasised, a `detail` line in Caption) and follow the
+interface size, so an app gives no text constructor. `width()` includes
+submenus and measures in those styles; `map()` adapts messages without
+rebuilding menu metadata. `MenuRow` also supplies the row contents and
+measured width for native menu-bar adapters.
+
+### Space
+
+`spacing` holds the padding system and the one scale of space it is made of:
+six steps in pixels, `SPACE_XXXS` 4, `SPACE_XXS` 8, `SPACE_XS` 12, `SPACE_S` 16,
+`SPACE_M` 24 and `SPACE_L` 32, named as the design library names them. A
+container picks a `spacing::Kind`, whose `inset()` and `gap()` are steps of
+that scale; children set no space. There is no density mode (27 Nov 2026):
+a tighter place or a roomier one is another kind, and the desktop's
+Density setting changes nothing the kit lays out itself. Nothing in the kit
+takes a space from the theme, and Clippy refuses it (`clippy.toml`); a widget of
+the toolkit's that the kit still holds takes the desktop's steps inside itself
+until the kit has its own, so the sizes kept between layouts are kept under
+those steps and measured again when the setting changes. A toolbar's buttons touch (`Kind::Toolbar` gap 0) and its groups are
+`SPACE_M` apart. Heights follow the line of the interface's text: `control_height()` is that line and 12, `toggle_height()` that line and 6 (32 and 26 at the default interface size, 34 and 28 at 16, 36 and 30 at 18).
+
+### The look: two kinds of text box
+
+Household rule 25a (8 Nov 2026): a prominent text box, such as the composer, has a thicker border in the accent colour, and a normal one is more subtle. Module `look`, one place for both boxes; apps do not style text boxes.
+
+| | at rest | hovered | focused | focused, window behind others |
+|---|---|---|---|---|
+| **Prominent** (a window's main input; the text box only) | 4 px rest colour | as at rest | 4 px accent | 4 px accent faded halfway |
+| **Normal** (every other box and field) | 1 px rest colour | 1 px, the rest colour a 0.35 step towards the text | 2 px muted accent | 2 px rest colour |
+
+Selected text on the solid accent is the text's own colour moved as far as reading needs, a grey going to the accent's on colour (rule 6, "What is drawn on a fill"). Both are rounded at libcosmic's `radius_s` and filled with the page's colour (rule 25d's light tone). A kept selection keeps the unfocused border. The rest colour is #5c5c5c on a dark theme and libcosmic's divider on a light one. The colour maths (`rest_border`, `hovered_border`, `faded_accent`, `muted_accent`) is household-tones'. An editable label (`short_text_box::editable`) keeps libcosmic's label look until it is edited.
+
+Whether a window is behind others is the app's to say, per box, as it builds that window's view: `Look::behind(bool)` for an editor, `Field::behind(bool)` for a field. A theme-level value would not do: libcosmic draws every window with the theme of the window in front, which is also why an app whose windows have accents of their own (the terminal's tab colours) gives a prominent box its window's own with `Look::accent(colour)`.
+
+### The short text box
+
+It shares much of its code with the text box, and is a widget of its own because the two also differ (8 Nov 2026). Module `short_text_box`: a one-line field over libcosmic's `text_input`, with the text box's history.
+
+| Call | Is |
+| --- | --- |
+| `ShortTextBox::new()`, `ShortTextBox::starting_with(text)` | a field's value with its undo history, nothing to undo yet; it derefs to the `str`, and `.value()`. A value that is where the field starts (a page number shown as the pages move) is a new box |
+| `ShortTextBox::sensitive()` | a box for values that are not secrets but must not linger (a card's name and expiry): Undo and Redo as ever, but the value it replaces, every step its history lets go of (past its bounds, Redo's when a new step is taken, parts forgotten) and all it holds when dropped are zeroized, and neither `Debug` nor its field's edits write its value out; `.is_sensitive()` |
+| `PasswordBox::new()` | a password's value, with no history, as in GTK: `.perform(action)` (Undo and Redo do nothing), `.set(text, caret)`, `.take()` (the value handed over, the box empty again); it derefs to the `str` and writes nothing of it in `Debug`. Nothing of a password stays in memory it lets go of: each change zeroizes the value it replaces, in its own buffer, and dropping it zeroizes its value |
+| `short.perform(action)` | does a `short_text_box::Action`: the field's `Edit`, `Undo`, `Redo`; a step with the app's part hands it back as `Turn` |
+| `short.replace(text, caret)`, `short.replace_with(text, caret, part)` | the app's change of the value (clearing a search): one step Ctrl+Z takes back; the field puts its caret at `caret`, a `short_text_box::Caret` (`Start`, `End`, `At { anchor, caret }` in graphemes). The same value again by `replace` is nothing: no step, and the caret left where it is |
+| `short.undo_part()`, `short.redo_part()`, `short.forget_parts()`, `short.can_undo()`, `short.can_redo()` | as the text box's (`Undoable`) |
+| `short.perform_with(action, part)` | `perform`, a step the field's edit starts carrying the app's `part` (a search field's match, which its Undo brings back) |
+| `short_text_box::text(&short, placeholder, on_action)` | the field, as libcosmic's `text_input` |
+| `short_text_box::search(&short, placeholder, on_action)` | as `search_input`; `.on_clear(message)` shows its clear button, and the app clears the box with `replace` |
+| `short_text_box::secure(&password, placeholder, on_action, hidden, on_toggle)` | as `secure_input`, over a `PasswordBox`, with its show-or-hide button when `on_toggle` is given; the other kinds take only a `ShortTextBox`, so a password cannot be shown plain nor a plain box keep a password's history |
+| `short_text_box::shown(&password, placeholder, on_action)` | a `PasswordBox` shown as a plain one-line field, drawn as `text` draws one and the same size: a secret the person must see as it is typed (a password generated for them, a page's prompt answered), kept as a password is: no history, nothing of it written out, zeroized as it goes |
+| `short_text_box::inline(..)`, `short_text_box::editable(.., editing, on_toggle_edit)` | as `inline_input` and `editable_input` |
+| `.on_submit(m)`, `.on_clear(m)`, `.on_focus(m)`, `.on_unfocus(m)`, `.on_tab(m)`, `.on_paste(f)`, `.id`, `.width`, `.label`, `.helper_text`, `.error`, `.select_on_focus`, `.leading_icon`, `.trailing_icon` | on the field, passed on to libcosmic's input with the app's own messages; `.on_paste` is told after the box's own edit |
+| `.behind(window_behind)` | the field's window is behind others: its focused border is the rest colour |
+| `.invalid(at_fault)` | something is wrong with what it holds (a form's field at fault): libcosmic's single error border in every state, keeping the normal light fill (rule 25a, 13 Nov); the app says what is wrong where it says it |
+| `.accepts(fn(char) -> bool)` | only those characters are typed: a key or an input method's text with another is not given to the input (a host takes no space, a number no letter), whatever the keys' timing; what is pasted is the app's to filter |
+
+The field is `text_menu(field, &words, find_icon).history(TextMenuHistory::of(&short, on_action))` for its menu with Undo · Redo, as a text box's editor is; a password's has no history to offer.
+
+**Shared with the text box, one copy each:** the history and its bounds, the rules that make its steps (a run of typing ended by moving the caret, by a space after a word, by changing between typing and deleting; a paste, a cut, a word deleted and the app's change a step each; typing over a selection one step with the typing after it), the app's part of a step (rule 19b), everything `Undoable` offers, `standard_keys()` and its key matching, the text menu's Undo · Redo (`TextMenuHistory::of` takes either box), and the kept selection's look and drawing.
+
+**Different, as one-line fields are:**
+
+- The app keeps the value, as with `text_input`. The caret is the widget's, so each `Edit` the field reports says where the caret was and is, and the key that made it; an Undo puts back the caret and selection by asking the field, which does it when it is next built (the app returns no task).
+- Enter submits; there are no new lines.
+- Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y are taken only while the field is focused; otherwise the key goes on to the app (Marginalium's Ctrl+Z undoes its notes). A password field takes them and does nothing.
+- Ctrl+Backspace and Ctrl+Delete are libcosmic's own, by words (to the start or end in a password), so they are not written again here; Shift+click, which `text_input` lacks, is added.
+- libcosmic's input lets its selection go on Esc and Tab and keeps it when a press elsewhere takes the focus (a menu opened): that kept selection is the one drawn dimmed. It is drawn from the input's state as it was just before that press; if the value changes or a password is shown or hidden meanwhile, the kept selection is no longer drawn. An input in its error look keeps it, with the kept colours.
+
+**The kinds** are libcosmic's own constructors, one function each, giving one widget, `Field`: the look of each stays libcosmic's, and everything else is the same code. What an input method commits is typing, part of the run going on.
+
+### The busy mark and the frame policy
+
+**`busy`**: libcosmic's indeterminate spinner and bar (its own look; this crate paints nothing) moving in steps of `busy::RATE` (10) a second instead of at the display's rate, and standing still while their window is behind others. Every busy mark steps on one grid, so several in a window share each frame.
+
+| Call | Is |
+| --- | --- |
+| `busy::spinner(style)` | libcosmic's `indeterminate_circular`, letter-sized beside a text of `style` (16 px beside `Interface` at an interface size of 14, stroke 2.5); `.line_sized()` makes it the text's line (20 px, stroke 3); the stroke is an eighth of the size and a half; `.mark()` is that geometry, which `busy::raster::frames(mark, scale, ink)` (feature `spinner-gpu`) draws on a surface of its own, the same mark; `.track_color` is libcosmic's |
+| `busy::bar(None)` | libcosmic's `indeterminate_linear`, stepped; `.width`, `.girth` are libcosmic's |
+| `busy::bar(Some(fraction))` | libcosmic's `determinate_linear` as it is: its chase to a new value is a short run of frames that settles |
+
+**`frames`**: which frames a window draws, applied by the window owner (`WindowUi::mount`, and the wrapper round its popups) to every update pass, so an app that mounts its windows through it has the policy with nothing else to wrap. Each window's two facts, in front (it or one of its own popups has the keyboard) and suspended, are kept once, in the owner's `Presence`, written only by the owner from the events iced hands the window itself, which are never dropped; the app reads them (`WindowUi::presence()`, thread-safe), hands the owner a reader for its platform's window-state event (`WindowUi::read_suspension`), and wraps each native popup's view in `frames::popup_of(parent_presence, view)`. Household widgets declare their frames, they do not demand them (29 Nov): every widget here asks only through `frames::request(shell, kind, at)` or `frames::redraw(shell, kind)`, and a clippy `disallowed-methods` rule (`clippy.toml`) fails the build on any other call of the shell's redraw methods outside `frames`. A busy mark's frames (`Kind::Motion`) keep their rate while the window is in front, and stand still behind others or hidden, woken when it is in front and shown again; what changes at a known moment (`Kind::Timer`: a running time, a tooltip's or submenu's opening delay) and what has just changed (`Kind::Change`) are drawn as asked. Anything unclaimed, a text field's caret blinking among it, is drawn as asked, so carets blink (29 Nov); nothing draws while the window is hidden. `WindowUi::set_focused_for_tests` and `set_suspended_for_tests` exist only with the `test-support` feature, for an app's tests. The module's comment has the whole table and a worked example.
+
+## Older widgets, for code that has not moved yet
+
+An application's code from before `view` uses these. **A new screen uses none of
+them**: each has its word in `view`, or will have, and goes when the last application that uses
+it has moved. `clippy.toml` lists them, for a crate of new screens to refuse them
+all.
+
+| Older | In a view |
+| --- | --- |
+| `switch`, `toggler` | `view::Switch`; with its words beside it, a `settings::SettingRow` |
+| `Button` | `view::ActionButton`, `IconButton`, `IconToggle`, `MenuButton` |
+| `SplitButton` | none yet |
+| `segmented_control::view` | `view::Segments` |
+| `Dropdown::element` | `view::Dropdown` as a part |
+| `scroll_list`, `outlined_list` | `view::list` |
+| `tabs` | none yet |
+| `layout`'s constructors | `view`'s `row`, `column`, `wrap`, `frame`, `scroller`, `stages`, `own_root` |
+| `Level` | a row of a kind, levelled by its plan |
+| `tooltip_with` and the other tooltip functions | `.tooltip(..)` |
+| `window::context_menu`, `menu_button`, `menu_control`; `menu_parts` | `.menu(..)`, `.opens(..)`, `MenuButton` |
+| `form` | none yet |
+| `navigation_style::NavigationButton` | `view::NavigationEntry` |
+
+### The switch
+
+A switch that is on uses the muted accent, as everything that is on does (30 Oct). It is the kit's own widget on iced (`src/switch.rs`, whose documentation says what every press and key does); its other colours are the rules libcosmic's toggler has. It takes the keyboard's focus and shows the household outline on its track.
+
+| Call | Is |
+| --- | --- |
+| `switch(on, message)` | a switch, a toggle high and twice as wide (`spacing::toggle_height()`: 52 by 26 px at the default interface size); `message` gets the new state |
+| `toggler(on)` | the same with options: a label before the switch, a width; e.g. `toggler(on).label(label).on_toggle(message)` |
+| `muted_colours(&theme)` | the muted accent and the colour of text and icons on it |
 
 ### Form controls
 
-- `Dropdown::new(labels, selected, on)` opens its list in the window's one menu chain (Menus, below). The caller supplies the choices, the selected index, and the selection message; nothing else in the app has to do with its list. In a view it is a component like any other, named as every part is; in a native view it is made an element, and given a name there (`.element(name)`). Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
+- `Dropdown::new(labels, selected, on)` opens its list in the window's one menu chain ("Menus", above). The caller supplies the choices, the selected index, and the selection message; nothing else in the app has to do with its list. In a view it is a component like any other, named as every part is; in a native view it is made an element, and given a name there (`.element(name)`). Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
 - `segmented_control` is a choice of a few, all of them shown: joined parts in one bar, of which the chosen one has the household muted accent and a semibold label. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. The bar is one stop of Tab; the arrows, Home and End go along its parts, and Space or Enter chooses the one reached. Hovering a choice shows its reason, and so does reaching it by the arrows, at once on Alt+H. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
@@ -95,7 +272,8 @@ bubble, cursor-following link bubble, and stable widget shape when a bubble is
 hidden. An app supplies its body-text element to `tooltip_with`, and can use
 `tooltip_unless` when a menu or list covers the bubble.
 
-`Button<M>` (module `button`) is the one button for every action look:
+`Button<M>` (module `button`) is the button that `view`'s buttons are drawn
+with, for every action look:
 `ButtonLook::{Primary, Secondary, Tertiary, Destructive, TertiaryDestructive,
 Icon, Plain}`. Every labelled look has the same box, a control tall (`spacing::control_height()`) with
 `SPACE_S` at each side, and a whole-pixel width measured in its largest state
@@ -122,39 +300,12 @@ the same look, with a divider between the parts. The menu part is a trigger of
 the window's menu chain, so its menu opens below it; pointer on it lights the
 whole pill, and the whole pill is drawn pressed while the menu is open.
 
-`spacing` holds the padding system and the one scale of space it is made of:
-six steps in pixels, `SPACE_XXXS` 4, `SPACE_XXS` 8, `SPACE_XS` 12, `SPACE_S` 16,
-`SPACE_M` 24 and `SPACE_L` 32, named as the design library names them. A
-container picks a `spacing::Kind`, whose `inset()` and `gap()` are steps of
-that scale; children set no space. There is no density mode (27 Nov 2026):
-a tighter place or a roomier one is another kind, and the desktop's
-Density setting changes nothing the kit lays out itself. Nothing in the kit
-takes a space from the theme, and Clippy refuses it (`clippy.toml`); a widget of
-the toolkit's that the kit still holds takes the desktop's steps inside itself
-until the kit has its own, so the sizes kept between layouts are kept under
-those steps and measured again when the setting changes. A toolbar's buttons touch (`Kind::Toolbar` gap 0) and its groups are
-`SPACE_M` apart. Heights follow the line of the interface's text: `control_height()` is that line and 12, `toggle_height()` that line and 6 (32 and 26 at the default interface size, 34 and 28 at 16, 36 and 30 at 18).
-
 `Level<M>`
 aligns the control of a native settings row with the row's first two text
 lines: a label's line is the `Interface` style's and a description's the
 `Caption` style's, read during layout, so a changed interface size takes
 effect. It is for a native row given to it directly; a part of a layout is
 levelled by its plan (`Child::map_view`, below).
-
-`menu::Menu<M>` holds resolved menu rows, with app messages, icon handles,
-shortcuts, marks, disabled reasons and an optional `detail` line under a row's
-label (`MenuItem::new(label, message).detail(text)`). `Menu::more(label, rest)`
-adds a "show the rest" row, drawn as a Tertiary action, that reveals `rest` in
-its place without closing or widening the menu (the surface needs
-`MenuSurface::disclosures`). The app supplies the function that finds its
-bundled mark icons (`menu::FindIcon`); a menu's words are in the styles of the type scale (`TextStyle`:
-a label and a shortcut in Interface, a chosen row, an open branch and "show
-the rest" in Interface emphasised, a `detail` line in Caption) and follow the
-interface size, so an app gives no text constructor. `width()` includes
-submenus and measures in those styles; `map()` adapts messages without
-rebuilding menu metadata. `MenuRow` also supplies the row contents and
-measured width for native menu-bar adapters.
 
 ### Responsive labelled forms
 
@@ -220,70 +371,9 @@ let fields = form::fields(
 );
 ```
 
-### Menus
+### Menus in a view of native elements
 
-A window has one open menu at a time, and its owner, the app's
-`window::WindowUi<R>`, draws it. A menu is opened in one of two ways: a part of
-the view declares it, or the app provides it (at the end of this section).
-
-Most hang from the thing they act on, and are declared where that is drawn, as
-a whole `menu::Menu<M>` in the view's own message type. On the parts of a view
-there are two words:
-
-- `.menu(m)` is the part's own menu. A right press on the part opens it at the
-  pointer, and so does the press of a `MenuButton` in the part, under that
-  button.
-- `.opens(m)` is what the control in the part opens, and nothing else does: a
-  Sort ▾ button's orders. A `Dropdown` has its list with it.
-
-```rust
-use household_widgets::view::{
-    Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, row,
-};
-
-#[derive(Clone)]
-enum Message {
-    Delete(u64),
-    Size(u64, usize),
-}
-
-fn sheet<'a>(key: u64, title: &'a str) -> Part<'a, Message> {
-    let menu = Menu::new().item(MenuItem::new("Delete", Message::Delete(key)));
-    let size = Dropdown::new(["Small", "Large"], Some(0), move |at| Message::Size(key, at));
-    row(
-        Kind::ListRow,
-        [
-            Label::new(title).named("title"),
-            size.named("size"),
-            MenuButton::more(format!("More about {title}")).named("more"),
-        ],
-    )
-    .named(format!("sheet-{key}"))
-    .menu(menu)
-}
-```
-
-A press asks for a menu, and the nearest thing round it that has one answers.
-So the ⋮ says of no menu: it opens the row's. A right press on the dropdown
-opens the row's too, since a dropdown answers its own press alone. The second
-press on a control closes its menu.
-
-Who has the keyboard's focus when a menu has closed goes by what closed it, and
-is the same for every control that opens one. After a key (Escape, or Enter on a
-row) it is the control. After anything else (a press on a row or outside, the
-wheel, the application) it is what had the focus as the menu opened; a press on
-a control drops the focus, so after a menu worked with the pointer alone it is
-nothing. A menu that the pointer opened has no row for its target until an
-arrow gives it one.
-
-The menu is known by the part's name path, so name the part from the thing's
-key. A menu that has nothing in it now is the empty menu, `Menu::new()`, and is
-passed over; do not leave the word out, or what is inside the part loses its
-state. `View::problems` reports a part with a menu and no name, and a control
-that opens a menu where nothing has one. The documentation of `view` ("Menus")
-has the rest.
-
-In a view of native elements the same is said with functions:
+What a view says with `.menu` and `.opens` is said with functions here:
 
 ```rust
 use cosmic::{Element, iced::advanced::widget::Id, iced::widget::column};
@@ -716,68 +806,6 @@ A new draft is a new `TextBox` (the terminal's prompt, once sent). The history k
 
 **A selection kept while unfocused is drawn dimmed**, as GTK draws a selection in a box that is not the focus: what the menu's Cut and Copy act on is always seen. Neither iced's editor nor libcosmic's input draws a selection without the focus, so `wrap` (and the short text box's widget) draws the box from a second widget tree, its state as when focused, while the box's colours give the kept look: the household's selection tint, the accent at 32 % over the box's background (rule 6, "What is highlighted, and how"), with the box's text colour moved only as far as the fill rule needs (`household_tones::on_tint`), in place of the solid accent of a box being typed into. `text_box::kept_selection_colours(theme, text, beneath)` gives the pair. Nothing of libcosmic changes.
 
-### The look: two kinds of text box
-
-Household rule 25a (8 Nov 2026): a prominent text box, such as the composer, has a thicker border in the accent colour, and a normal one is more subtle. Module `look`, one place for both boxes; apps do not style text boxes.
-
-| | at rest | hovered | focused | focused, window behind others |
-|---|---|---|---|---|
-| **Prominent** (a window's main input; the text box only) | 4 px rest colour | as at rest | 4 px accent | 4 px accent faded halfway |
-| **Normal** (every other box and field) | 1 px rest colour | 1 px, the rest colour a 0.35 step towards the text | 2 px muted accent | 2 px rest colour |
-
-Selected text on the solid accent is the text's own colour moved as far as reading needs, a grey going to the accent's on colour (rule 6, "What is drawn on a fill"). Both are rounded at libcosmic's `radius_s` and filled with the page's colour (rule 25d's light tone). A kept selection keeps the unfocused border. The rest colour is #5c5c5c on a dark theme and libcosmic's divider on a light one. The colour maths (`rest_border`, `hovered_border`, `faded_accent`, `muted_accent`) is household-tones'. An editable label (`short_text_box::editable`) keeps libcosmic's label look until it is edited.
-
-Whether a window is behind others is the app's to say, per box, as it builds that window's view: `Look::behind(bool)` for an editor, `Field::behind(bool)` for a field. A theme-level value would not do: libcosmic draws every window with the theme of the window in front, which is also why an app whose windows have accents of their own (the terminal's tab colours) gives a prominent box its window's own with `Look::accent(colour)`.
-
-### The short text box
-
-It shares much of its code with the text box, and is a widget of its own because the two also differ (8 Nov 2026). Module `short_text_box`: a one-line field over libcosmic's `text_input`, with the text box's history.
-
-| Call | Is |
-| --- | --- |
-| `ShortTextBox::new()`, `ShortTextBox::starting_with(text)` | a field's value with its undo history, nothing to undo yet; it derefs to the `str`, and `.value()`. A value that is where the field starts (a page number shown as the pages move) is a new box |
-| `ShortTextBox::sensitive()` | a box for values that are not secrets but must not linger (a card's name and expiry): Undo and Redo as ever, but the value it replaces, every step its history lets go of (past its bounds, Redo's when a new step is taken, parts forgotten) and all it holds when dropped are zeroized, and neither `Debug` nor its field's edits write its value out; `.is_sensitive()` |
-| `PasswordBox::new()` | a password's value, with no history, as in GTK: `.perform(action)` (Undo and Redo do nothing), `.set(text, caret)`, `.take()` (the value handed over, the box empty again); it derefs to the `str` and writes nothing of it in `Debug`. Nothing of a password stays in memory it lets go of: each change zeroizes the value it replaces, in its own buffer, and dropping it zeroizes its value |
-| `short.perform(action)` | does a `short_text_box::Action`: the field's `Edit`, `Undo`, `Redo`; a step with the app's part hands it back as `Turn` |
-| `short.replace(text, caret)`, `short.replace_with(text, caret, part)` | the app's change of the value (clearing a search): one step Ctrl+Z takes back; the field puts its caret at `caret`, a `short_text_box::Caret` (`Start`, `End`, `At { anchor, caret }` in graphemes). The same value again by `replace` is nothing: no step, and the caret left where it is |
-| `short.undo_part()`, `short.redo_part()`, `short.forget_parts()`, `short.can_undo()`, `short.can_redo()` | as the text box's (`Undoable`) |
-| `short.perform_with(action, part)` | `perform`, a step the field's edit starts carrying the app's `part` (a search field's match, which its Undo brings back) |
-| `short_text_box::text(&short, placeholder, on_action)` | the field, as libcosmic's `text_input` |
-| `short_text_box::search(&short, placeholder, on_action)` | as `search_input`; `.on_clear(message)` shows its clear button, and the app clears the box with `replace` |
-| `short_text_box::secure(&password, placeholder, on_action, hidden, on_toggle)` | as `secure_input`, over a `PasswordBox`, with its show-or-hide button when `on_toggle` is given; the other kinds take only a `ShortTextBox`, so a password cannot be shown plain nor a plain box keep a password's history |
-| `short_text_box::shown(&password, placeholder, on_action)` | a `PasswordBox` shown as a plain one-line field, drawn as `text` draws one and the same size: a secret the person must see as it is typed (a password generated for them, a page's prompt answered), kept as a password is: no history, nothing of it written out, zeroized as it goes |
-| `short_text_box::inline(..)`, `short_text_box::editable(.., editing, on_toggle_edit)` | as `inline_input` and `editable_input` |
-| `.on_submit(m)`, `.on_clear(m)`, `.on_focus(m)`, `.on_unfocus(m)`, `.on_tab(m)`, `.on_paste(f)`, `.id`, `.width`, `.label`, `.helper_text`, `.error`, `.select_on_focus`, `.leading_icon`, `.trailing_icon` | on the field, passed on to libcosmic's input with the app's own messages; `.on_paste` is told after the box's own edit |
-| `.behind(window_behind)` | the field's window is behind others: its focused border is the rest colour |
-| `.invalid(at_fault)` | something is wrong with what it holds (a form's field at fault): libcosmic's single error border in every state, keeping the normal light fill (rule 25a, 13 Nov); the app says what is wrong where it says it |
-| `.accepts(fn(char) -> bool)` | only those characters are typed: a key or an input method's text with another is not given to the input (a host takes no space, a number no letter), whatever the keys' timing; what is pasted is the app's to filter |
-
-The field is `text_menu(field, &words, find_icon).history(TextMenuHistory::of(&short, on_action))` for its menu with Undo · Redo, as a text box's editor is; a password's has no history to offer.
-
-**Shared with the text box, one copy each:** the history and its bounds, the rules that make its steps (a run of typing ended by moving the caret, by a space after a word, by changing between typing and deleting; a paste, a cut, a word deleted and the app's change a step each; typing over a selection one step with the typing after it), the app's part of a step (rule 19b), everything `Undoable` offers, `standard_keys()` and its key matching, the text menu's Undo · Redo (`TextMenuHistory::of` takes either box), and the kept selection's look and drawing.
-
-**Different, as one-line fields are:**
-
-- The app keeps the value, as with `text_input`. The caret is the widget's, so each `Edit` the field reports says where the caret was and is, and the key that made it; an Undo puts back the caret and selection by asking the field, which does it when it is next built (the app returns no task).
-- Enter submits; there are no new lines.
-- Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y are taken only while the field is focused; otherwise the key goes on to the app (Marginalium's Ctrl+Z undoes its notes). A password field takes them and does nothing.
-- Ctrl+Backspace and Ctrl+Delete are libcosmic's own, by words (to the start or end in a password), so they are not written again here; Shift+click, which `text_input` lacks, is added.
-- libcosmic's input lets its selection go on Esc and Tab and keeps it when a press elsewhere takes the focus (a menu opened): that kept selection is the one drawn dimmed. It is drawn from the input's state as it was just before that press; if the value changes or a password is shown or hidden meanwhile, the kept selection is no longer drawn. An input in its error look keeps it, with the kept colours.
-
-**The kinds** are libcosmic's own constructors, one function each, giving one widget, `Field`: the look of each stays libcosmic's, and everything else is the same code. What an input method commits is typing, part of the run going on.
-
-### The busy mark and the frame policy
-
-**`busy`**: libcosmic's indeterminate spinner and bar (its own look; this crate paints nothing) moving in steps of `busy::RATE` (10) a second instead of at the display's rate, and standing still while their window is behind others. Every busy mark steps on one grid, so several in a window share each frame.
-
-| Call | Is |
-| --- | --- |
-| `busy::spinner(style)` | libcosmic's `indeterminate_circular`, letter-sized beside a text of `style` (16 px beside `Interface` at an interface size of 14, stroke 2.5); `.line_sized()` makes it the text's line (20 px, stroke 3); the stroke is an eighth of the size and a half; `.mark()` is that geometry, which `busy::raster::frames(mark, scale, ink)` (feature `spinner-gpu`) draws on a surface of its own, the same mark; `.track_color` is libcosmic's |
-| `busy::bar(None)` | libcosmic's `indeterminate_linear`, stepped; `.width`, `.girth` are libcosmic's |
-| `busy::bar(Some(fraction))` | libcosmic's `determinate_linear` as it is: its chase to a new value is a short run of frames that settles |
-
-**`frames`**: which frames a window draws, applied by the window owner (`WindowUi::mount`, and the wrapper round its popups) to every update pass, so an app that mounts its windows through it has the policy with nothing else to wrap. Each window's two facts, in front (it or one of its own popups has the keyboard) and suspended, are kept once, in the owner's `Presence`, written only by the owner from the events iced hands the window itself, which are never dropped; the app reads them (`WindowUi::presence()`, thread-safe), hands the owner a reader for its platform's window-state event (`WindowUi::read_suspension`), and wraps each native popup's view in `frames::popup_of(parent_presence, view)`. Household widgets declare their frames, they do not demand them (29 Nov): every widget here asks only through `frames::request(shell, kind, at)` or `frames::redraw(shell, kind)`, and a clippy `disallowed-methods` rule (`clippy.toml`) fails the build on any other call of the shell's redraw methods outside `frames`. A busy mark's frames (`Kind::Motion`) keep their rate while the window is in front, and stand still behind others or hidden, woken when it is in front and shown again; what changes at a known moment (`Kind::Timer`: a running time, a tooltip's or submenu's opening delay) and what has just changed (`Kind::Change`) are drawn as asked. Anything unclaimed, a text field's caret blinking among it, is drawn as asked, so carets blink (29 Nov); nothing draws while the window is hidden. `WindowUi::set_focused_for_tests` and `set_suspended_for_tests` exist only with the `test-support` feature, for an app's tests. The module's comment has the whole table and a worked example.
-
 ## Depending on it
 
 ```toml
@@ -806,61 +834,6 @@ household-widgets = { git = "https://github.com/ThomasAndJuliet/household-widget
 
 Its kit crates (`household-content`, `household-type`) are named by the same
 URL as `household-tones`, for the same reason.
-
-## Panel interface foundations
-
-`panel_layout` composes ordinary `layout::Child` boxes: `panel` stacks arbitrary
-header and body children, `panel_forms` declares an expanded form and collapsed
-strip, and `split` arranges panes and divider children on either axis. The normal
-root `Stage` policy selects compaction; these helpers do not run another solver.
-Fixed-section navigation remains a child and retains its own wrapping policy.
-
-`sized_panel` accepts `panel_resize::Dimension` requests for width and height.
-The underlying `Child::fixed_dimensions` keeps nested geometry and accepted
-reports, reserves requested dimensions subject to useful minima, and rejects an
-expanded form that cannot fit. Apply it to the expanded form before wrapping that
-form in `layout::forms`; a collapsed strip must not inherit the expanded size.
-
-`panel_resize::Drag` is an axis-independent interaction reducer supplied with
-accepted adjacent sizes and measured minima. Automatic sizing resists the initial
-tug using Cerea's barrier formula; manual movement is clamped to a valid interval.
-Finish commits the affected requests; cancel retains the originals. `ordinary`
-reports discrete collapse when a manual request cannot fit; `reopen` calculates
-the agreed temporary fit for explicit reopening without overwriting the saved
-request. Feed those results to existing box composition, not a separate allocator.
-
-`panel_state` distinguishes persistent panel roles, content identity, logical
-ownership, presentation host, user intent and accepted pane forms. A hidden
-detached child remembers its host. Prepared reveal uses the existing navigation
-token and returns a cancellable effect; recheck it immediately before queued
-selection/scroll/native activation. Prepared promotion transfers existing content
-to an independent owner and installs fresh replacement content in the original
-role. Stale or invalid commits return prepared resources to their caller.
-
-`panel_header::header` composes arbitrary leading content with a trailing menu
-and toggle, on the shared square grey surface. `row_child_top` and
-`Child::fill_width` keep these controls at the top right when navigation wraps.
-`panel_divider::PanelDivider` draws the double-line grab area, captures pointer
-dragging through native rebuilds, and cancels on Escape, focus loss or meaningful
-external geometry changes. Feed it accepted adjacent bounds and measured minima;
-`GeometryPlan::minimum_height()` exposes the width-dependent vertical minimum.
-
-`panel_fixture_tests` builds and renders a native two-pane example using these
-components. It tests pointer dragging across rebuilds, saved sizes through
-collapse/expand, panel hide/reopen and popup menu activation. Set
-`HOUSEHOLD_PANEL_FIXTURE_OUT` when running the fixture to write raw RGBA frames
-whose filenames specify their pixel dimensions. This is a headless native fixture,
-not a standalone desktop application or proof of cross-window resource transfer.
-The [native example captures](docs/evidence/panels/README.md) include the tested
-expanded, collapsed and narrow-menu states with validation provenance.
-
-These APIs are interface foundations, not a complete workspace manager.
-Consumers still need tab movement, related-content highlighting integration,
-keyboard/accessibility support for divider resizing, and retained-state rehosting. Content
-services supply real destination/replacement resources and apply successful
-promotion transfers atomically; the generic library does not create browser or
-terminal sessions. Layout queries never run those effects. Terminal has not been
-migrated to these APIs. The tests here cover geometry, reducer and native event boundaries.
 
 ## Adding a widget
 

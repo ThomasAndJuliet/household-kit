@@ -10,8 +10,13 @@
 //!   shown. Its [`list`](view::list()) is items in groups, in one column or
 //!   two, that keeps the reader's place. [`layout`] is the module underneath, for the kit's own
 //!   components and for callers that hand a component a `layout::Child`.
-//! - [`switch()`], [`switch_maybe`] and [`toggler()`]: the switch, on in the
-//!   muted accent (household rule 6); [`SwitchItem`]: a settings row with it.
+//!   A new screen is written with `view`. The widgets below that have a word
+//!   there (the switch, the button, the segmented control, the lists, the
+//!   tooltips, the menu surfaces) are public for the code that has not moved
+//!   yet; the README lists them, and `clippy.toml` refuses them to a crate of
+//!   new screens.
+//! - [`switch()`] and [`toggler()`]: the switch, on in the muted accent
+//!   (household rule 6).
 //! - [`muted_colours`]: the muted accent of a theme, and what goes on it.
 //! - [`text_box`]: a text box that does what a text box does: [`TextBox`],
 //!   iced's text and caret with an undo history, its standard keys and
@@ -101,11 +106,6 @@ pub mod menu_parts;
 pub mod menu_surface;
 pub mod navigation_style;
 pub mod outlined_list;
-pub mod panel_divider;
-pub mod panel_header;
-pub mod panel_layout;
-pub mod panel_resize;
-pub mod panel_state;
 pub mod popup;
 mod press;
 mod pressable;
@@ -146,13 +146,12 @@ pub use look::Look;
 pub use scroll::horizontal_scroll;
 pub use short_text_box::{PasswordBox, ShortTextBox};
 pub use split_button::SplitButton;
-pub use switch::{SwitchItem, Toggler, muted_colours, switch, switch_maybe, toggler};
+pub use switch::{Toggler, muted_colours, switch, toggler};
 pub use text_box::TextBox;
 pub use text_menu::{TextMenu, TextMenuHistory, TextMenuWords, text_menu};
 pub(crate) use tooltip::native_tooltip;
 pub use tooltip::{
-    TIP_WIDTH, Tip, link_tooltip, tip_bubble, tip_padding, tooltip_at, tooltip_unless,
-    tooltip_when_cut, tooltip_with,
+    TIP_WIDTH, Tip, link_tooltip, tip_bubble, tip_padding, tooltip_at, tooltip_unless, tooltip_with,
 };
 
 #[cfg(test)]
@@ -165,8 +164,6 @@ mod menu_fixture_tests;
 mod menu_parts_tests;
 #[cfg(test)]
 mod menu_row_press_tests;
-#[cfg(test)]
-mod panel_fixture_tests;
 #[cfg(test)]
 mod short_text_box_tests;
 #[cfg(test)]

@@ -28,7 +28,7 @@ use crate::spacing::toggle_height;
 use crate::text_style::TextStyle;
 use crate::text_style::tests::WithInterfaceSize;
 use crate::view::InterfaceSize;
-use crate::{SwitchItem, Toggler, muted_colours, switch, switch_maybe, toggler};
+use crate::{Toggler, muted_colours, switch, toggler};
 
 type Message = bool;
 type Rgb = [u8; 3];
@@ -358,13 +358,6 @@ fn a_click_publishes_the_new_state() {
         let at = Some(OFF_FILL);
         let shot = draw(|| switch(on, |on| on), theme, at, &click(OFF_FILL));
         assert_eq!(shot.messages, [!on]);
-        let shot = draw(
-            || switch_maybe(on, Some(|on| on)),
-            theme,
-            at,
-            &click(OFF_FILL),
-        );
-        assert_eq!(shot.messages, [!on]);
     }
 }
 
@@ -372,55 +365,10 @@ fn a_click_publishes_the_new_state() {
 fn a_disabled_switch_publishes_nothing() {
     let (theme, ..) = &themes()[0];
     let shot = draw(
-        || switch_maybe(true, None::<fn(bool) -> Message>),
+        || toggler(true).into(),
         theme,
         Some(ON_FILL),
         &click(ON_FILL),
-    );
-    assert!(shot.messages.is_empty());
-}
-
-/// `.toggler` and `.switch` on a settings item
-#[test]
-fn a_settings_row_flips_as_libcosmics() {
-    let ours = |on: bool| -> Element<'static, Message> {
-        widget::list_column()
-            .add(settings::item::builder("Autosave").switch(on, |on| on))
-            .into()
-    };
-    let libcosmic = |on: bool| -> Element<'static, Message> {
-        widget::list_column()
-            .add(settings::item::builder("Autosave").toggler(on, |on| on))
-            .into()
-    };
-    let (theme, ..) = &themes()[0];
-    let on_the_row = Point::new(40.0, 20.0);
-    let on_the_control = Point::new(205.0, 20.0);
-    for on in [false, true] {
-        for at in [on_the_row, on_the_control] {
-            let mine = draw(|| ours(on), theme, Some(at), &click(at));
-            let theirs = draw(|| libcosmic(on), theme, Some(at), &click(at));
-            assert_eq!(mine.messages, theirs.messages, "at {at:?}");
-            assert_eq!(mine.messages, [!on], "at {at:?}");
-        }
-    }
-}
-
-#[test]
-fn a_disabled_settings_row_publishes_nothing() {
-    let (theme, ..) = &themes()[0];
-    let shot = draw(
-        || {
-            widget::list_column()
-                .add(
-                    settings::item::builder("Autosave")
-                        .switch_maybe(true, None::<fn(bool) -> Message>),
-                )
-                .into()
-        },
-        theme,
-        Some(Point::new(40.0, 20.0)),
-        &click(Point::new(40.0, 20.0)),
     );
     assert!(shot.messages.is_empty());
 }
@@ -1416,10 +1364,12 @@ fn a_value_changed_in_a_hidden_window_does_not_slide_later() {
 /// knob slides
 #[test]
 fn a_click_on_a_settings_rows_title_slides_the_knob() {
-    let row = |on| {
+    let row = |on: bool| {
         move || {
+            let switch = switch(on, |on| ("row", on));
+            let row = settings::item::builder("Autosave").control(switch);
             widget::list_column()
-                .add(settings::item::builder("Autosave").switch(on, |on| ("row", on)))
+                .add(widget::list::button(row).on_press(("row", !on)))
                 .into()
         }
     };

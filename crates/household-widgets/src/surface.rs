@@ -128,12 +128,9 @@ pub struct Filled {
 /// household's arrangement of tones ([`household_tones::Arrangement::A`]).
 ///
 /// This is the one place that says it. Whatever fills a box with a
-/// household tone has its colours from here: a kind's surface
-/// ([`Surface::paint`]), and a component that styles a container of the
-/// toolkit because its paint is not a kind's (a panel's header,
-/// `panel_header::style`). So a card and a header are one colour under
-/// every theme because they are one answer, and a change to how a tone is
-/// read from a theme is made once.
+/// household tone has its colours from here, as a kind's surface has
+/// ([`Surface::paint`]), so a change to how a tone is read from a theme is
+/// made once.
 ///
 /// The fill is the tone, light or dark as the theme is. A page under a
 /// translucent theme keeps the theme's own translucent background

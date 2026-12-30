@@ -87,3 +87,63 @@ disallowed-types = [
 disallowed-fields = [
     { path = "cosmic_theme::Theme::spacing", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
 ]
+
+# The older widgets. A crate of new screens takes them all, into the two lists
+# above; code from before `view` does not. Each has its word in `view`, and its
+# entry goes when the widget goes. They are comments here because the kit draws
+# its own components with these very widgets. Paths are those an application
+# writes.
+#
+# disallowed-methods = [
+#     { path = "household_widgets::switch", reason = "view::Switch" },
+#     { path = "household_widgets::toggler", reason = "view::Switch" },
+#     { path = "household_widgets::segmented_control::view", reason = "view::Segments" },
+#     { path = "household_widgets::dropdown::Dropdown::element", reason = "view::Dropdown, as a part" },
+#     { path = "household_widgets::dropdown::Dropdown::element_of_width", reason = "view::Dropdown, as a part" },
+#     { path = "household_widgets::scroll_list::scroll_list", reason = "view::list" },
+#     { path = "household_widgets::outlined_list::outlined_list", reason = "view::list" },
+#     { path = "household_widgets::tabs::strip", reason = "there is no word for it in view yet: write one leaf that holds it, excepted there" },
+#     { path = "household_widgets::form::fields", reason = "there is no word for it in view yet: write one leaf that holds it, excepted there" },
+#     { path = "household_widgets::layout::child", reason = "a component is a view::Leaf" },
+#     { path = "household_widgets::layout::row", reason = "view::row" },
+#     { path = "household_widgets::layout::row_child", reason = "view::row" },
+#     { path = "household_widgets::layout::row_child_top", reason = "view::row_top_aligned" },
+#     { path = "household_widgets::layout::column_child", reason = "view::column" },
+#     { path = "household_widgets::layout::wrap_child", reason = "view::wrap" },
+#     { path = "household_widgets::layout::scroll_child", reason = "view::scroller" },
+#     { path = "household_widgets::layout::scroll_child_with_minimum", reason = "view::scroller" },
+#     { path = "household_widgets::layout::framed_child", reason = "view::frame" },
+#     { path = "household_widgets::layout::stages", reason = "view::stages" },
+#     { path = "household_widgets::layout::responsive", reason = "view::stages" },
+#     { path = "household_widgets::layout::responsive_child", reason = "view::own_root" },
+#     { path = "household_widgets::layout::own_root", reason = "view::own_root" },
+#     { path = "household_widgets::layout::forms", reason = "a component's forms: view::Leaf::forms" },
+#     { path = "household_widgets::layout::spacer", reason = "a space is a kind's: view::Kind" },
+#     { path = "household_widgets::layout::ResponsiveLevels::fallback", reason = "the last stage of view::stages" },
+#     { path = "household_widgets::tooltip_with", reason = "a tip is said on the part: .tooltip(..)" },
+#     { path = "household_widgets::tooltip_unless", reason = "a tip is said on the part: .tooltip(..)" },
+#     { path = "household_widgets::tooltip_at", reason = "a tip is said on the part: .tooltip(..)" },
+#     { path = "household_widgets::link_tooltip", reason = "a tip is said on the part: .tooltip(..)" },
+#     { path = "household_widgets::tip_bubble", reason = "a tip is said on the part: .tooltip(..)" },
+#     { path = "household_widgets::window::context_menu", reason = "a menu is said on the part: .menu(..)" },
+#     { path = "household_widgets::window::menu_button", reason = "view::MenuButton, and .opens(..) on it" },
+#     { path = "household_widgets::window::menu_control", reason = "view::MenuButton" },
+#     { path = "household_widgets::menu_parts::row_content", reason = "a menu is a value: view::Menu" },
+#     { path = "household_widgets::menu_parts::groups", reason = "a menu is a value: view::Menu" },
+#     { path = "household_widgets::menu_parts::expandable", reason = "a menu is a value: view::Menu" },
+#     { path = "household_widgets::menu_parts::inline_group", reason = "a menu is a value: view::Menu" },
+#     { path = "household_widgets::menu_parts::with_tooltip", reason = "a menu is a value: view::Menu" },
+# ]
+#
+# disallowed-types = [
+#     { path = "household_widgets::Toggler", reason = "view::Switch" },
+#     { path = "household_widgets::Button", reason = "view::ActionButton, IconButton or IconToggle" },
+#     { path = "household_widgets::SplitButton", reason = "there is no word for it in view yet: write one leaf that holds it, excepted there" },
+#     { path = "household_widgets::Level", reason = "a part is levelled by its plan: a row of a view::Kind" },
+#     { path = "household_widgets::segmented_control::Choice", reason = "view::Segments" },
+#     { path = "household_widgets::scroll_list::ScrollList", reason = "view::list" },
+#     { path = "household_widgets::layout::Child", reason = "view::Part" },
+#     { path = "household_widgets::navigation_style::NavigationButton", reason = "view::NavigationEntry" },
+#     { path = "household_widgets::Tip", reason = "a tip is said on the part: .tooltip(..)" },
+#     { path = "household_widgets::menu_parts::ActionRow", reason = "a menu is a value: view::Menu" },
+# ]

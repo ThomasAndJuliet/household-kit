@@ -249,7 +249,7 @@ fn composition<'s, 'a, Message>(
     }
 }
 
-pub fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'a, Message> {
+pub(crate) fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'a, Message> {
     Host {
         content: content.into(),
         open: Open::None,
@@ -317,7 +317,7 @@ impl<'a, Message> Open<'a, Message> {
     }
 }
 
-pub struct Host<'a, Message> {
+pub(crate) struct Host<'a, Message> {
     content: Element<'a, Message>,
     /// Exactly one chain, or none
     open: Open<'a, Message>,
@@ -331,7 +331,9 @@ pub struct Host<'a, Message> {
 }
 impl<'a, Message: 'a> Host<'a, Message> {
     /// The host's chain, in place of any it was given before: a host has one
-    /// at the most. No panels are no chain.
+    /// at the most. No panels are no chain. A test gives it so: a window makes its
+    /// panels once their source is laid out ([`Self::chain_from`]).
+    #[cfg(test)]
     pub fn chain(mut self, panels: Vec<Panel<'a, Message>>) -> Self {
         let Some(root) = panels.first() else {
             self.open = Open::None;
@@ -340,7 +342,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         let source = root.source.clone();
         self.chain_from(source, None, move || panels)
     }
-    /// [`Self::chain`], opened from `source`, its panels made once `source`
+    /// The host's chain, opened from `source`, its panels made once `source`
     /// has been laid out: for panels made from what a source declares.
     /// `control` is the control in it that asked for them
     /// ([`Anchors::record_control`]), which has the focus once they close.

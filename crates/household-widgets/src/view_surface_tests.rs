@@ -332,13 +332,10 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
 }
 
 // The fill of a household surface under a theme, and what stands on it,
-// is said by one function (`surface::filled`), and everything of the kit
-// that fills a box with a household tone has it from there: a kind's
-// surface and a panel's header, which is the card's tone under every
-// theme and is no kind. Light and dark, opaque and translucent.
+// is said by one function (`surface::filled`), and a kind's surface has it
+// from there. Light and dark, opaque and translucent.
 #[test]
 fn a_household_surfaces_fill_is_said_once() {
-    use cosmic::iced::widget::container::Catalog;
     let (Some(card), Some(page)) = (Kind::SettingsCard.surface(), Kind::Page.surface()) else {
         panic!("a card and a page have a surface");
     };
@@ -387,17 +384,6 @@ fn a_household_surfaces_fill_is_said_once() {
                     (said.fill, said.on, said.on)
                 );
             }
-            // And so has a panel's header.
-            let header = theme.style(&crate::panel_header::style());
-            assert_eq!(
-                (header.background, header.text_color, header.icon_color),
-                (
-                    Some(cosmic::iced::Background::Color(of_a_card.fill)),
-                    Some(of_a_card.on),
-                    Some(of_a_card.on)
-                ),
-                "{what}"
-            );
         }
     }
 }

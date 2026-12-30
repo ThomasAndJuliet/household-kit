@@ -78,8 +78,6 @@ use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
 use cosmic::iced::advanced::{layout, mouse, renderer};
 use cosmic::iced::window;
 use cosmic::iced::{Border, Color, Event, Length, Point, Rectangle, Size};
-use cosmic::widget::list::{self, ListButton};
-use cosmic::widget::settings::item::Item;
 use cosmic::{Element, Renderer, Theme};
 use household_tones::{Srgb, Srgba, muted_accent, on_muted, over};
 
@@ -626,49 +624,4 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
 /// state.
 pub fn switch<'a, M: 'static>(on: bool, message: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
     toggler(on).on_toggle(message).into()
-}
-
-/// A switch in the muted accent, disabled without a message.
-pub fn switch_maybe<'a, M: 'static>(
-    on: bool,
-    message: Option<impl Fn(bool) -> M + 'a>,
-) -> Element<'a, M> {
-    toggler(on).on_toggle_maybe(message).into()
-}
-
-/// A settings row with a switch in the muted accent: libcosmic's
-/// `settings::item::builder(title).toggler(on, message)` and
-/// `.toggler_maybe(on, message)`, with the same row that a click anywhere
-/// flips. Import this and write `.switch` and `.switch_maybe` instead.
-///
-/// The row's title and description are libcosmic's settings item's, in its
-/// own type and not in a style of the type scale: they do not follow the
-/// interface size (`text_style.rs`, "Where the rule is not kept yet").
-pub trait SwitchItem<'a, M> {
-    /// libcosmic's `.toggler`, in the muted accent
-    fn switch(self, on: bool, message: impl Fn(bool) -> M + 'static) -> ListButton<'a, M>;
-
-    /// libcosmic's `.toggler_maybe`, in the muted accent: disabled without a
-    /// message
-    fn switch_maybe(
-        self,
-        on: bool,
-        message: Option<impl Fn(bool) -> M + 'static>,
-    ) -> ListButton<'a, M>;
-}
-
-impl<'a, M: Clone + 'static> SwitchItem<'a, M> for Item<'a, M> {
-    fn switch(self, on: bool, message: impl Fn(bool) -> M + 'static) -> ListButton<'a, M> {
-        let press = message(!on);
-        list::button(self.control(switch(on, message))).on_press(press)
-    }
-
-    fn switch_maybe(
-        self,
-        on: bool,
-        message: Option<impl Fn(bool) -> M + 'static>,
-    ) -> ListButton<'a, M> {
-        let press = message.as_ref().map(|message| message(!on));
-        list::button(self.control(switch_maybe(on, message))).on_press_maybe(press)
-    }
 }

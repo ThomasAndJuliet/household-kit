@@ -242,8 +242,6 @@
 //! toolkit's interface font, which that function names; the toolkit's text
 //! input names no font either, and is in the renderer's.
 //!
-//! - the title and description of a `SwitchItem` (`switch.rs`), which is
-//!   the toolkit's settings item in the toolkit's own type, and stays so;
 //! - the text box of many lines, which is the toolkit's editor at its own
 //!   size unless its caller gives one (`text_box.rs`);
 //! - the helper text under a short text box, which the toolkit's input
