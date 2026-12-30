@@ -59,8 +59,8 @@ use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::{OneLine, TextStyle};
 use crate::view::choice::{Offer, Offers, Wrong};
 use crate::view::{
-    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, Reason, TipText, Unmeasured, Value, leaf,
-    unnamed,
+    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, Reason, SeenWithin, TipText, Unmeasured,
+    Value, leaf, unnamed,
 };
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
@@ -382,6 +382,13 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
         Some(TipText::lines([said, self.reason.words()]))
+    }
+
+    /// The face has no border: its words begin after its inset, and its caret
+    /// ends before the gap at its end
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        let (inset, gap) = face_space();
+        SeenWithin::sides(inset, gap)
     }
 
     fn asks_for_a_menu(&self) -> bool {

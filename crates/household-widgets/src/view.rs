@@ -291,6 +291,19 @@ pub trait Leaf<'a, Message>: Hash {
         Vec::new()
     }
 
+    /// What is seen of it in `form`, where that is less than its box. A control
+    /// that is a word or a picture alone has a box round that which takes the
+    /// press and is not seen; it stands by what is seen, in line with the text
+    /// above it, and the rest hangs over the room beside it
+    /// ([`SeenWithin`]).
+    ///
+    /// The kit's own controls say it. Any other leaf is seen whole, which is
+    /// the default and the only thing it can say.
+    fn seen_within(&self, form: Level) -> SeenWithin {
+        let _ = form;
+        SeenWithin::default()
+    }
+
     /// Whether a press on it asks for a menu, so that something round it must
     /// have one for it to open (`window::menu_control`,
     /// [`MenuButton`]). [`View::problems`] reads it. The default is no.
@@ -302,6 +315,22 @@ pub trait Leaf<'a, Message>: Hash {
     /// says otherwise on the part. The default is fixed.
     fn width(&self) -> Width {
         Width::Fixed
+    }
+}
+
+/// How far a control's box reaches past what is seen of it, at its start and at
+/// its end ([`Leaf::seen_within`]). The default is a box that is seen whole.
+///
+/// Only the kit makes any other. The numbers are those that its controls are
+/// drawn with, and a layout has none of its own to add: where two edges are not
+/// in line, a control says something else than it draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeenWithin(household_layout::Sides);
+
+impl SeenWithin {
+    /// A box that reaches `start` and `end` past what is seen.
+    pub(crate) const fn sides(start: f32, end: f32) -> Self {
+        Self(household_layout::Sides { start, end })
     }
 }
 
@@ -426,10 +455,11 @@ pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Me
     let kept_under = value_of(&value);
     let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
-    let (tells, mistaken) = (value.clone(), value.clone());
+    let (tells, mistaken, seen) = (value.clone(), value.clone(), value.clone());
     let draw = move |form, beside: &Beside| value.view_beside(form, beside);
     Part::of_leaf(
         layout::value_child(draw, kept_under)
+            .seen_within(move |level| seen.seen_within(kept_under.form(level)).0)
             .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
             .asking(asks)
             .mistaking(move |beside| mistaken.mistakes(beside)),
@@ -587,6 +617,9 @@ mod scroller_tests;
 #[cfg(test)]
 #[path = "view_search_box_tests.rs"]
 mod search_box_tests;
+#[cfg(test)]
+#[path = "view_seen_edge_tests.rs"]
+mod seen_edge_tests;
 #[cfg(test)]
 #[path = "view_surface_tests.rs"]
 pub(crate) mod surface_tests;

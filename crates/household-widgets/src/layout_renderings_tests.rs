@@ -1346,16 +1346,19 @@ impl Tally {
                     && same(laid.width, wanted.width)
                     && same(laid.height, wanted.height)
             };
-            // A leaf's view stands at its box's corner and may be a
-            // smaller size that its plan allows.
+            // A leaf's view stands at its box's corner, within the tolerance
+            // inside what the toolkit lays out, and may be a smaller size that
+            // its plan allows.
+            let corner =
+                |laid: f32, wanted: f32| same(laid, wanted) || (native(at) && near(laid, wanted));
             let allowed = |laid: &Rectangle| {
                 let within = |shown: f32, least: f32, most: f32| {
                     shown - most <= FIT_EPSILON && least - shown <= FIT_EPSILON
                 };
                 node.native_size.is_some_and(|sizes| {
                     *leaf
-                        && same(laid.x, wanted.x)
-                        && same(laid.y, wanted.y)
+                        && corner(laid.x, wanted.x)
+                        && corner(laid.y, wanted.y)
                         && within(laid.width, sizes.least.width, sizes.most.width)
                         && within(laid.height, sizes.least.height, sizes.most.height)
                 })
@@ -1759,51 +1762,51 @@ fn a_random_view_is_told_pointed_at_and_scrolled_as_its_plan_says() {
     // Every count is held, so that a class that comes to hold more is
     // seen. What was compared is what `placed_tests` compares with the
     // plan.
-    assert_eq!((views, tally.renderings), (5000, 104_568));
-    assert_eq!((found.parts, found.leaves), (657_939, 383_059));
-    assert_eq!(found.corners, [1_040_664, 334]);
-    // Every size is the plan's, and every corner is, but 334 inside a
+    assert_eq!((views, tally.renderings), (5000, 104_575));
+    assert_eq!((found.parts, found.leaves), (658_159, 383_225));
+    assert_eq!(found.corners, [1_040_978, 406]);
+    // Every size is the plan's, and every corner is, but 406 inside a
     // frame's chrome that are within the tolerance. No chrome of a random
     // view has a fault.
-    assert_eq!(tally.planned, [1_040_998, 1_040_664, 334, 0]);
+    assert_eq!(tally.planned, [1_041_384, 1_040_978, 406, 0]);
     // What is published is told in the plan's order, and every scroller's
     // scrollable is told as its plan says, before and after it is
     // scrolled; a random view has no scrollable that is not a scroller's.
-    assert_eq!(tally.in_order, 657_939);
-    assert_eq!(tally.scrollers, [39_056, 0]);
-    // Of the 19,528 scrollers, 10,523 are named and keep their reading
+    assert_eq!(tally.in_order, 658_159);
+    assert_eq!(tally.scrollers, [39_036, 0]);
+    // Of the 19,518 scrollers, 10,519 are named and keep their reading
     // position under a name; no two widgets of a rendering have one name.
-    assert_eq!(tally.kept, [10_523, 0]);
+    assert_eq!(tally.kept, [10_519, 0]);
     // A random view's leaves are these tests' own, and its chrome and
     // decorations are containers: none says anything else of itself. Each
     // scroller asks, in each of the two listenings, whether the focus is
     // lent to a menu: it brings into view what takes it.
-    assert_eq!(tally.native, [0, 0, 0, 2 * 19_528]);
+    assert_eq!(tally.native, [0, 0, 0, 2 * 19_518]);
     // The pointer, at a grid of four points and at the middle of every
-    // leaf: at 569,374 points the leaf whose view the plan has there
+    // leaf: at 569,845 points the leaf whose view the plan has there
     // answered and took the click, each sending its one message; at
-    // 231,626 nothing answered; 172 are on a scrollbar, and 159 more came
+    // 231,349 nothing answered; 172 are on a scrollbar, and 159 more came
     // after a press on one. No leaf is another's than these tests', and
     // no rendering has a fault.
     assert_eq!(
         (tally.pointed, tally.sent),
-        ([569_374, 231_626, 172, 0, 159, 0], 569_374)
+        ([569_845, 231_349, 172, 0, 159, 0], 569_845)
     );
-    // The wheel, turned over the middle of each of the 19,528 scrollers:
-    // 2,490 turns were over one scroller that was scrolled, and it moved
-    // back, alone; at 15,827 the one scroller under the point was at its
-    // start and nothing moved; and 1,211 were over a scroller inside
-    // another, where one of the two at the most moved. In all 2,628
+    // The wheel, turned over the middle of each of the 19,518 scrollers:
+    // 2,515 turns were over one scroller that was scrolled, and it moved
+    // back, alone; at 15,781 the one scroller under the point was at its
+    // start and nothing moved; and 1,222 were over a scroller inside
+    // another, where one of the two at the most moved. In all 2,652
     // scrollables moved.
     assert_eq!(
         (tally.wheel, tally.wheeled),
-        ([2490, 15_827, 1211, 0], 2628)
+        ([2515, 15_781, 1222, 0], 2652)
     );
-    // Every part's box is the box of a node that was laid out: 605,888
-    // to the last bit; 32,482 leaves whose view is smaller than the box,
-    // as their plan allows; and 315 within the tolerance, each a frame, a
+    // Every part's box is the box of a node that was laid out: 606,168
+    // to the last bit; 32,583 leaves whose view is smaller than the box,
+    // as their plan allows; and 163 within the tolerance, each a frame, a
     // decorated part or inside one.
-    assert_eq!(tally.boxes, [605_888, 32_482, 315, 0]);
+    assert_eq!(tally.boxes, [606_168, 32_583, 163, 0]);
 }
 
 /// The region a fixture's part publishes, by its number.

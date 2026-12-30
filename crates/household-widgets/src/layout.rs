@@ -245,7 +245,7 @@ pub use household_layout::{
     Alignment, AllocationError, AnchorCandidate, Arrangement, Level, PlacementPreference, Problem,
     Side, WidthCapacity, allocate_width,
 };
-use household_layout::{Host, LeafHeight, Measured, Offer, Structure, is_amount};
+use household_layout::{Host, LeafHeight, Measured, Offer, Sides, Structure, is_amount};
 
 /// Query representations without retaining the result of any rejected query.
 /// `None` explicitly means that none of the permitted representations fits.
@@ -357,6 +357,10 @@ pub struct GeometryPlan {
     rows: Vec<Vec<usize>>,
     minimum_height: f32,
     native_size: Option<ViewSizes>,
+    /// How much of the box hangs over the room beside the part
+    /// (`household_layout::Plan::over`). Its position has that in it already;
+    /// what is kept in the same room, a bar, reads it (`room_beside`).
+    over: Sides,
     bindings: Vec<(PreparedId, Level)>,
     source_reports: Vec<SourceReport>,
 }
@@ -399,6 +403,7 @@ impl PartialEq for GeometryPlan {
             && self.rows == other.rows
             && self.minimum_height == other.minimum_height
             && self.native_size == other.native_size
+            && self.over == other.over
             && self.source_reports == other.source_reports
     }
 }
@@ -451,6 +456,7 @@ impl GeometryPlan {
                 least: toolkit_size(sizes.least),
                 most: toolkit_size(sizes.most),
             }),
+            over: plan.over(),
             bindings: Vec::new(),
             source_reports: Vec::new(),
         }
@@ -467,6 +473,7 @@ impl GeometryPlan {
             rows: Vec::new(),
             minimum_height: size.height,
             native_size: None,
+            over: Sides::NONE,
             bindings: Vec::new(),
             source_reports: Vec::new(),
         }
@@ -565,7 +572,12 @@ impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
 /// The room beside what stands at `placed` in the part that `plan` is of, which has so
 /// much `beside` itself. What reaches that part's end has the room beside that. Elsewhere
 /// it has what a bar needs, as far as nothing stands there: in a row, the gap before what
-/// comes after it.
+/// comes after it, and at the end of a line that is not full, what is left of it and the
+/// room beside that.
+///
+/// The room is measured from the part's box. Where that hangs over less of the room than
+/// the box of `plan` does, the part ends where that one does all the same, and has the
+/// difference too.
 fn room_beside(placed: &Placement, plan: &GeometryPlan, beside: f32) -> f32 {
     /// Less than this between two edges is the arithmetic of the plan
     const ROUNDING: f32 = 0.01;
@@ -574,8 +586,9 @@ fn room_beside(placed: &Placement, plan: &GeometryPlan, beside: f32) -> f32 {
         placed.position.y + placed.geometry.size.height,
     );
     let end = placed.position.x + placed.geometry.size.width;
-    if plan.size.width - end < ROUNDING {
-        return beside;
+    let further = (plan.over.end - placed.geometry.over.end).max(0.0);
+    if plan.size.width - further - end < ROUNDING {
+        return beside + further;
     }
     let after = plan.children.iter().filter(|other| {
         let at = other.position;
@@ -583,7 +596,7 @@ fn room_beside(placed: &Placement, plan: &GeometryPlan, beside: f32) -> f32 {
     });
     let free = after
         .map(|other| other.position.x)
-        .fold(plan.size.width, f32::min)
+        .fold(plan.size.width + beside, f32::min)
         - end;
     free.min(crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP)
 }
@@ -728,6 +741,9 @@ impl<'a, Message> Host for Native<'a, Message> {
     type Chrome = frame::Chrome<'a, Message>;
     /// The bar that `scroller::held` gives a strip, and the gap over it
     const BAR: f32 = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    /// The bar that `scroller::held` stands beside what scrolls down, and the
+    /// gap before it
+    const BAR_BESIDE: f32 = Self::BAR;
 
     fn size(
         leaf: &Self::Leaf,
@@ -1182,6 +1198,12 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
+    /// Say how far this leaf's box reaches past what is seen of it at a level
+    /// (`household_layout::Child::seen_within`, which places it by that).
+    pub(crate) fn seen_within(self, insets: impl Fn(Level) -> Sides + 'a) -> Self {
+        Self::from_part(self.part.seen_within(insets))
+    }
+
     /// Say whether this part is a control that asks for a menu
     /// (`Note::asks`).
     pub(crate) fn asking(mut self, asks: bool) -> Self {
@@ -1232,9 +1254,21 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// scroller, the chrome of a frame with native chrome, a family of
     /// forms), and nothing of the kit paints in it: so there is no way to
     /// say a surface on one.
+    ///
+    /// Its edge is then seen, so nothing in it hangs over what is beside it
+    /// (`household_layout::Child::with_a_seen_edge`).
     fn painted(mut self, surface: Option<crate::surface::Surface>) -> Self {
+        if surface.is_some() {
+            self = self.with_a_seen_edge();
+        }
         self.part.note_mut().surface = surface;
         self
+    }
+
+    /// Say that something paints this part's box
+    /// (`household_layout::Child::with_a_seen_edge`)
+    fn with_a_seen_edge(self) -> Self {
+        Self::from_part(self.part.with_a_seen_edge())
     }
 
     /// This part, whose surface highlights the part in it called `name`, or
@@ -1847,6 +1881,9 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// therefore finds nothing to move and does nothing: a part of a layout
     /// is aligned by its plan. Factories and decorators must be free of
     /// application side effects. Hidden forms are never decorated.
+    ///
+    /// The edge of the component's box is then seen, as what decorates a box paints
+    /// it: a word in it does not hang over what is beside it.
     pub fn map_view(
         mut self,
         decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
@@ -1857,7 +1894,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             None => Rc::new(decorate),
         });
         self.refresh_preparation();
-        self
+        self.with_a_seen_edge()
     }
 
     /// How readily this part gives width up in a shortage; zero protects

@@ -941,6 +941,34 @@ fn the_mistakes_of_a_list_are_reported() {
             }
         )]
     );
+    // An item that is a word needs what is seen of it, where the card that the list is
+    // in has room for the rest of its box
+    let look = crate::button::ButtonLook::Tertiary;
+    let mut label = String::from("Fell the elm");
+    let box_of = |label: &str| crate::button::label_width(look, &[label], None, false);
+    while box_of(&label) <= 250.0 {
+        label.push('i');
+    }
+    let whole = box_of(&label);
+    assert!(whole < 240.0 + look.inset(), "{whole}");
+    let in_a = |kind: Kind| {
+        let state = ListState::new();
+        let wood = Group::new(Kind::GroupRelated, "wood").items(
+            ["elm"],
+            |tree| *tree,
+            |_| {
+                Part::from(ActionButton::tertiary(
+                    label.clone(),
+                    Message::Typed(String::new()),
+                ))
+            },
+        );
+        let list = list(&state, Message::Trees).groups([wood]);
+        let list = frame(kind, list.in_one_column(alone).named("trees"));
+        found(stages([] as [Part<'_, Message>; 0], list))
+    };
+    assert_eq!(in_a(Kind::Card), []);
+    assert_eq!(in_a(Kind::SettingsCard).len(), 1);
     let again = one(trees(&state, &[("pine", 40.0), ("pine", 40.0)]));
     assert!(
         again.contains(&(

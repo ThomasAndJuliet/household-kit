@@ -5,10 +5,12 @@
 //! leaf to the engine.
 
 use super::{
-    ActionButton, Beside, Icon, IconButton, Leaf, Mistake, Reason, TipText, Value, unnamed,
+    ActionButton, Beside, Icon, IconButton, Leaf, Mistake, Reason, SeenWithin, TipText, Value,
+    button::is_the_icon_alone, unnamed,
 };
 use crate::button::ButtonLook;
 use crate::layout::Level;
+use crate::spacing::control_height;
 use crate::window::{Toggle, menu_control};
 use cosmic::Element;
 use cosmic::widget::icon;
@@ -144,6 +146,17 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
         match self.button() {
             Shown::Label(button) => Leaf::<Toggle>::forms(&button),
             Shown::Icon(_) => &[Level::Preferred],
+        }
+    }
+
+    fn seen_within(&self, form: Level) -> SeenWithin {
+        // Asked at every layout, so the button is not made for it
+        match self.look {
+            Some(look) => look.seen_within(
+                is_the_icon_alone(self.icon.as_ref(), form),
+                control_height(),
+            ),
+            None => ButtonLook::Icon.seen_within(true, control_height()),
         }
     }
 

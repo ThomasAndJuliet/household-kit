@@ -940,7 +940,7 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
 
 /// The row of a setting that is this application's own against the frame that
 /// draws its `stage` (from 1): "Use shared", the control and the chain. Its
-/// stages are drawn as the kit has them but for three departures, on purpose:
+/// stages are drawn as the kit has them but for four departures, on purpose:
 ///
 /// 1. Under the label there is no "Use shared", which the drawing has first
 ///    there: it is the first thing to go. The control stands where the label
@@ -949,7 +949,11 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
 ///    calls it `strip`: the three parts have one path in every stage.
 /// 3. The second stage is drawn 340 wide, where the kit still has the control
 ///    and the chain beside the label, as "Use shared" went first. It is held
-///    4 narrower, and is the kit's third, as the kit's second is that one.
+///    14 narrower, and is the kit's third, as the kit's second is that one.
+/// 4. "Use shared", which has no box, and the chain stand by what is seen of
+///    them, where the drawing has them by their boxes (30 December): what is
+///    drawn is altered after the kit. The gaps are from words to picture, so
+///    that the label has the more room, and a line less.
 fn the_shared_row_against_its_frame(stage: usize) {
     const ROOMS: [Size; 3] = [
         Size::new(520.0, 76.0),
@@ -973,12 +977,42 @@ fn the_shared_row_against_its_frame(stage: usize) {
     // The third
     if stage == 2 {
         frame.stage = Some(3);
-        frame.room.width -= 4.0;
+        frame.room.width -= 14.0;
         for part in &mut frame.parts {
             if ["setting-row", "setting-row/label"].contains(&&*part.path) {
-                part.bounds.width -= 4.0;
+                part.bounds.width -= 14.0;
             }
         }
+    }
+    // The fourth, where the three are beside the label
+    let chain = super::part_tests::round_the_picture(crate::spacing::toggle_height());
+    if stage == 1 {
+        let button = crate::button::ButtonLook::Tertiary.inset();
+        let gap = Kind::SettingRow.gap();
+        let line = TextStyle::Caption.line();
+        // The chain is out by its inset; the control by that and the chain's,
+        // which is in the gap; the button by those and its own; and between the
+        // label and its words is its inset, and not the row's gap beside that
+        let further = [
+            ("chain", chain),
+            ("control", 2.0 * chain),
+            ("use-shared", 2.0 * chain + button),
+        ];
+        for part in &mut frame.parts {
+            let name = part.path.strip_prefix("setting-row/");
+            let by = further.iter().find(|(at, _)| Some(*at) == name);
+            match by {
+                Some((_, by)) => {
+                    part.bounds.x += by;
+                    part.bounds.y -= line / 2.0;
+                }
+                None => part.bounds.height -= line,
+            }
+            if name == Some("label") {
+                part.bounds.width += 2.0 * chain + 2.0 * button - gap;
+            }
+        }
+        frame.room.height -= line;
     }
     // The first
     if stage > 1 {
@@ -991,7 +1025,9 @@ fn the_shared_row_against_its_frame(stage: usize) {
             let path = format!("setting-row/{name}");
             let part = frame.parts.iter_mut().find(|part| part.path == path);
             let part = part.expect("it is drawn");
-            part.bounds.x = left;
+            // The fourth
+            let within = if name == "chain" { chain } else { 0.0 };
+            part.bounds.x = left - within;
             left += part.bounds.width + Kind::GroupSeparate.gap();
             lower = crate::spacing::control_height() - part.bounds.height;
             part.bounds.y -= lower / 2.0;
@@ -1309,7 +1345,7 @@ fn a_searched_settings_row_is_as_its_two_stages_are_drawn() {
 }
 
 #[test]
-fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_three_departures() {
+fn the_row_of_an_own_setting_is_as_its_three_stages_are_drawn_but_for_four_departures() {
     for stage in [1, 2, 3] {
         the_shared_row_against_its_frame(stage);
     }

@@ -19,8 +19,8 @@
 //! says because nothing else was worked out, and the frame's box is a box
 //! the kit can paint in from side to side (`crate::surface`).
 use super::*;
-use household_layout::Edge;
 use cosmic::iced::Padding;
+use household_layout::Edge;
 
 /// What goes round a frame's content when it is rendered (the module's
 /// documentation): the host's chrome on the engine's frame
@@ -131,7 +131,8 @@ fn has_room(room: f32) -> bool {
 }
 
 /// The room beside what a frame holds: the frame's own at the end side, or where it has
-/// none, that of what the frame is in, which has so much `beside`
+/// none, that of what the frame is in, which has so much `beside`. What the box of the
+/// part in it hangs over of that room is taken
 pub(super) fn beside<Message>(
     frame: &household_layout::Frame<'_, Native<'_, Message>>,
     plan: &GeometryPlan,
@@ -140,7 +141,8 @@ pub(super) fn beside<Message>(
     let room = frame.padding().right;
     match plan.children.first() {
         Some(placed) if room <= 0.0 => room_beside(placed, plan, beside),
-        _ => room,
+        Some(placed) => (room + plan.over.end - placed.geometry.over.end).max(0.0),
+        None => room,
     }
 }
 
@@ -168,9 +170,11 @@ pub(super) fn beside<Message>(
 /// that size is said of the content (`Differs::InRoom`). Where the frame
 /// has width inside its padding that the content does not take
 /// (`has_room`: a centred content, or a frame that grows round content
-/// that does not), the placing widget is as wide as the padding leaves of
-/// the frame's width and as high as the content, with the content at the
-/// plan's position less the padding. That box is no part's own, so chrome
+/// that does not), and where the content's box hangs over the padding
+/// (`household_layout::Plan::over`), the placing widget is as wide as the
+/// padding leaves of the frame's width and as high as the content, with the
+/// content at the plan's position less the padding: before its start, where
+/// the content hangs over that. That box is no part's own, so chrome
 /// that does not let it be that size is said of the frame, whose chrome it
 /// is, with the size the frame has inside its padding
 /// (`Differs::InPadding`).
@@ -223,7 +227,8 @@ pub(super) fn held<'a, Message: 'a>(
         .content()
         .held(level, inner, within, &inside, rendering);
     let inside_padding = plan.size.width - padding.x();
-    let (size, whose) = if has_room(inside_padding - inner.size.width) {
+    let hangs_over = !inner.over.is_none();
+    let (size, whose) = if hangs_over || has_room(inside_padding - inner.size.width) {
         (
             Size::new(inside_padding, inner.size.height),
             Whose::Inside(at.clone()),

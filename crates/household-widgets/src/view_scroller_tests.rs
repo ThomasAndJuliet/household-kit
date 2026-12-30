@@ -342,4 +342,16 @@ fn the_bar_of_a_scroller_is_in_the_room_of_its_surface() {
     let end = bounds.x + bounds.width;
     assert!(content.x + content.width <= end - crate::scroll::SCROLLBAR_WIDTH);
     assert!(end <= 300.0 - Kind::Card.inset().right - 32.0, "{bounds:?}");
+    // One that ends short of what is over it has the rest of that line, and the room
+    // of the card after it
+    let list = scroller(block(265.0, 900.0)).up_to(Extent::lines(4));
+    let title = block(268.0, 20.0);
+    let card = frame(
+        Kind::Card,
+        column(Kind::GroupRelated, [Part::from(title), list.into()]),
+    );
+    let (bounds, content) = scrolled(card.grows());
+    assert_eq!(content.width, 265.0);
+    let lane = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    assert_eq!(bounds.x + bounds.width, content.x + content.width + lane);
 }

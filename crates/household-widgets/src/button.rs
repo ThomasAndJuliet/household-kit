@@ -209,6 +209,28 @@ impl ButtonLook {
         }
     }
 
+    /// How far a button's box reaches past what is seen of it: past its content
+    /// where the look has neither a fill nor a border at rest, and nowhere where
+    /// it has. `alone` is whether its content is its icon in the square, which
+    /// `square` is the side of.
+    ///
+    /// What is seen of an icon is its picture, all of it, with the room that the
+    /// drawing in it leaves at its edges: that differs from icon to icon.
+    pub(crate) fn seen_within(self, alone: bool, square: f32) -> crate::view::SeenWithin {
+        let has_a_box = match self {
+            Self::Primary | Self::Secondary | Self::Destructive => true,
+            Self::Plain | Self::Tertiary | Self::TertiaryDestructive | Self::Icon => false,
+        };
+        let inset = if has_a_box {
+            0.0
+        } else if alone {
+            (square - f32::from(action_icon(self))) / 2.0
+        } else {
+            self.inset()
+        };
+        crate::view::SeenWithin::sides(inset, inset)
+    }
+
     /// The thickest border this look ever draws, in any state: Secondary's
     /// 2 px, or the keyboard-target outline's two strokes (1 px dark, 1 px
     /// white) on a solid fill. The look's inset is at least this, so no
@@ -727,7 +749,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     }
 
     /// A fixed or filling width, the content centred in it, in place of
-    /// the content's own
+    /// the content's own.
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self

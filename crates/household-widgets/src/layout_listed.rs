@@ -718,18 +718,21 @@ impl<'a, Message: 'a> Child<'a, Message> {
         renderer: &Renderer,
     ) -> Vec<(Names, Mistake)> {
         let mut found = Vec::new();
-        let needs = |part: &Part<'a, Message>, level| part.query(level, renderer).minimum.width;
+        let needs = |part: &Part<'a, Message>, level, room| {
+            part.measured_in(level, renderer, room).minimum.width
+        };
         each_part(
             &self.part,
             level,
+            Sides::NONE,
             &mut Vec::new(),
-            &mut |column, level, path| {
+            &mut |column, level, room, path| {
                 let Some(InList::Column { least: Some(least) }) = &column.note().in_list else {
                     return Below::Visited;
                 };
                 let least = least.pixels();
                 let too_wide = |needs: f32| needs > least + FIT_EPSILON;
-                let column_needs = needs(column, level);
+                let column_needs = needs(column, level, room);
                 if !too_wide(column_needs) {
                     return Below::Visited;
                 }
@@ -737,12 +740,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 each_part(
                     column,
                     level,
+                    room,
                     &mut path.to_vec(),
-                    &mut |part, level, path| {
+                    &mut |part, level, room, path| {
                         if !matches!(part.note().in_list, Some(InList::Item(..))) {
                             return Below::Visited;
                         }
-                        let needs = needs(part, level);
+                        let needs = needs(part, level, room);
                         if too_wide(needs) {
                             wide.push((path.to_vec(), needs));
                         }
@@ -772,19 +776,23 @@ enum Below {
 /// Call `visit` with `part`, which is at `path` and planned at `level`, and
 /// with every part in it, but for what is in a part that `visit` says to pass
 /// over: with each stage of an own root, whichever is shown, but of a family of
-/// forms the one form that `level` has.
+/// forms the one form that `level` has. Each is visited with the room beside it,
+/// as planning hands down the `room` beside `part`
+/// (`household_layout::Child::room_inside`).
 fn each_part<'a, Message: 'a>(
     part: &Part<'a, Message>,
     level: Level,
+    room: Sides,
     path: &mut Vec<usize>,
-    visit: &mut impl FnMut(&Part<'a, Message>, Level, &[usize]) -> Below,
+    visit: &mut impl FnMut(&Part<'a, Message>, Level, Sides, &[usize]) -> Below,
 ) {
-    if matches!(visit(part, level, path), Below::PassedOver) {
+    if matches!(visit(part, level, room, path), Below::PassedOver) {
         return;
     }
+    let room_of = |step| part.room_inside(level, step, room);
     let mut below = |step: usize, part: &Part<'a, Message>, level: Level| {
         path.push(step);
-        each_part(part, level, path, visit);
+        each_part(part, level, room_of(step), path, visit);
         path.pop();
     };
     match part.structure() {
@@ -801,7 +809,7 @@ fn each_part<'a, Message: 'a>(
         }
         Structure::Frame(frame) => below(0, frame.content(), level),
         Structure::Scroller(scroller) => below(0, scroller.content(), level),
-        Structure::Forms(forms) => each_part(forms.select(level), level, path, visit),
+        Structure::Forms(forms) => each_part(forms.select(level), level, room_of(0), path, visit),
     }
 }
 

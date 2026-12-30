@@ -830,3 +830,19 @@ fn assistive_technology_is_told_each_toast_once() {
     ];
     assert_eq!(lines, expected);
 }
+
+// The Undo of a toast is its word: that ends where the room of the toast does, and the
+// box round it at the toast's own edge
+#[test]
+fn the_undo_of_a_toast_ends_with_its_word() {
+    let mut app = App::with(ROOM, |toasts| toasts.done(ELM, Some("elm")));
+    let undo = app.button(ELM, "undo").expect("it is shown");
+    let [toast] = boxes(&app.window.toasts, ROOM)[..] else {
+        panic!("one is shown");
+    };
+    assert_eq!(undo.x + undo.width, toast.x + toast.width);
+    assert_eq!(
+        Kind::Toast.inset().right,
+        crate::button::ButtonLook::Tertiary.inset()
+    );
+}

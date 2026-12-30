@@ -39,9 +39,10 @@ fn a_header_is_one_height_with_a_way_back_and_without() {
             assert_eq!(title.center_y(), whole.center_y());
             let start = if back {
                 let button = named(&found, "header/back");
-                assert_eq!(button.position(), Point::new(12.0, 12.0));
+                // Its picture begins where the title of a header without it does
+                assert_eq!(button.position(), Point::new(12.0 - 8.0, 12.0));
                 assert_eq!(button.size(), Size::new(control_height(), control_height()));
-                button.x + button.width + 8.0
+                button.x + button.width
             } else {
                 assert!(found.iter().all(|(path, _)| path != "header/back"));
                 12.0
@@ -108,7 +109,7 @@ fn the_way_back_is_a_button_with_its_name_in_its_tip() {
     );
     assert_eq!(window.press(&view, button, mouse::Button::Left), [7]);
     let square = Size::new(control_height(), control_height());
-    let whole = Rectangle::new(Point::new(12.0, 12.0), square);
+    let whole = Rectangle::new(Point::new(4.0, 12.0), square);
     assert_eq!(window.focus_at(&view, whole), Some(whole));
     assert_eq!(window.key(&view, Named::Enter), [7]);
     for (at, says) in [(title, false), (button, true)] {

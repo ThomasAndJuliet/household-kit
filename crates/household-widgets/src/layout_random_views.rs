@@ -26,7 +26,8 @@
 //! that fills the width (each a part of its own that holds the other, as
 //! `Child::fixed_dimensions` and `Child::fill_width` make them). On any
 //! part: growth in width and in height, a weight, a cap, centring, hiding
-//! from a level on, and a decorator. Lengths are mostly not exact in
+//! from a level on, and a decorator; on a leaf, that its box reaches past what
+//! is seen of it. Lengths are mostly not exact in
 //! binary, since the sums of such lengths are where two ways of adding
 //! them up can differ.
 //!
@@ -178,6 +179,9 @@ pub(super) struct Words {
     centred: bool,
     hidden_from: Option<Level>,
     decorated: bool,
+    /// How far a leaf's box reaches past what is seen of it, at its start and
+    /// at its end (`Child::seen_within`)
+    seen_within: Option<[f32; 2]>,
 }
 
 impl Kind {
@@ -336,6 +340,17 @@ fn made(random: &mut Random, depth: u32, next: &mut u64) -> Made {
         words.hidden_from = Some(random.level());
     }
     words.decorated = random.chance(10);
+    // Asked of numbers of its own, so that the views are the ones they were
+    // before a leaf could say this
+    let mut apart = Random::new(random.0);
+    let leaf = matches!(
+        kind,
+        Kind::Sized { .. } | Kind::Fills { .. } | Kind::Wraps { .. } | Kind::Viewport { .. }
+    );
+    if leaf && apart.chance(30) {
+        let side = |random: &mut Random| [0.0, 4.0, 8.0, 16.0][random.below(4) as usize];
+        words.seen_within = Some([side(&mut apart), side(&mut apart)]);
+    }
     Made { id, kind, words }
 }
 
@@ -678,6 +693,9 @@ impl Made {
         if let Some(from) = words.hidden_from {
             part = part.hidden_when(move |level| level >= from);
         }
+        if let Some([start, end]) = words.seen_within {
+            part = part.seen_within(move |_| Sides { start, end });
+        }
         if words.decorated {
             part = part.map_view(|content| widget::container(content).into());
         }
@@ -742,6 +760,7 @@ impl Made {
             (words.centred, "centre_width"),
             (words.hidden_from.is_some(), "hidden_when"),
             (words.decorated, "map_view"),
+            (words.seen_within.is_some(), "seen_within"),
         ]
         .into_iter()
         .filter_map(|(said, word)| said.then_some(word))

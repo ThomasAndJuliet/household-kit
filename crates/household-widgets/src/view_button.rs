@@ -7,13 +7,20 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Icon, Leaf, Mark, Mistake, On, Reason, TipText, Unmeasured, Value, unnamed};
+use super::{
+    Beside, Icon, Leaf, Mark, Mistake, On, Reason, SeenWithin, TipText, Unmeasured, Value, unnamed,
+};
 use crate::button::{Button, ButtonLook, action_icon, label_width};
 use crate::layout::Level;
-use crate::spacing::toggle_height;
+use crate::spacing::{control_height, toggle_height};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Id;
 use cosmic::widget::{self, icon};
+
+/// Whether a button with this `icon` is that alone in `form`
+pub(super) fn is_the_icon_alone(icon: Option<&Icon>, form: Level) -> bool {
+    icon.is_some() && form >= Level::Strong
+}
 
 /// A button that says in words what a press of it does.
 ///
@@ -198,7 +205,7 @@ impl<Message> ActionButton<Message> {
 
     /// Whether it is its icon alone in `form`
     fn is_the_icon_alone(&self, form: Level) -> bool {
-        self.icon.is_some() && form >= Level::Strong
+        is_the_icon_alone(self.icon.as_ref(), form)
     }
 
     /// Whether its label is not shown whole in `form`, `width` wide
@@ -257,6 +264,11 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
         mistakes.extend(self.reason.mistake());
         mistakes.extend(self.icon.as_ref().and_then(Icon::mistake));
         mistakes
+    }
+
+    fn seen_within(&self, form: Level) -> SeenWithin {
+        let alone = self.is_the_icon_alone(form);
+        self.look.seen_within(alone, control_height())
     }
 
     fn forms(&self) -> &'static [Level] {
@@ -379,6 +391,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
         self.button(beside).into()
     }
 
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        ButtonLook::Icon.seen_within(true, control_height())
+    }
+
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         Some(self.says(said.as_ref()))
     }
@@ -458,6 +474,11 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
             .width(toggle_height())
             .height(toggle_height())
             .into()
+    }
+
+    /// The same on and off, so that nothing moves when it is pressed
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        ButtonLook::Icon.seen_within(true, toggle_height())
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {

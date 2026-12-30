@@ -239,6 +239,13 @@ pub(crate) fn mistakes_in<M: Clone + 'static>(part: Part<'static, M>) -> Vec<(St
         .collect()
 }
 
+/// How far the picture of an icon button is within its square, of side `square`:
+/// its box reaches so far past what is seen of it ([`Leaf::seen_within`])
+pub(crate) fn round_the_picture(square: f32) -> f32 {
+    use crate::button::{ButtonLook, action_icon};
+    (square - f32::from(action_icon(ButtonLook::Icon))) / 2.0
+}
+
 /// The box called `name`.
 pub(crate) fn named(boxes: &[(String, Rectangle)], name: &str) -> Rectangle {
     let found: Vec<_> = boxes.iter().filter(|(path, _)| path == name).collect();

@@ -6,9 +6,10 @@
 use super::filter::Filter;
 use super::tests::reset_words;
 use super::*;
+use crate::spacing::control_height;
 use crate::test_renderer::renderer;
 use crate::view::choice::numbered;
-use crate::view::part_tests::{block, named};
+use crate::view::part_tests::{block, named, round_the_picture};
 use crate::view::{Disclosure, DisclosureWords, Dropdown, View, stages};
 use crate::window::fixture::Mounted;
 use cosmic::iced::{Rectangle, Size, mouse};
@@ -214,7 +215,9 @@ fn inner_settings_are_items_one_indent_in() {
         let label = part(&format!("{id}/label"));
         assert_eq!(label.x, part("size/label").x + 24.0);
         let control = part(&format!("{id}/control"));
-        assert_eq!(right(control), right(part("size/control")));
+        // That row's control ends with a picture, whose box goes on past it
+        let picture = right(part("size/control")) - round_the_picture(control_height());
+        assert_eq!(right(control), picture);
     }
 }
 
@@ -313,7 +316,11 @@ fn a_control_that_grows_has_its_own_width_beside_the_label() {
     assert!(control.y > label.y);
     assert_eq!(control.width, 240.0 - 48.0);
     let (_, control) = of(shared(SettingRow::new(title, field())), 260.0);
-    assert_eq!(control.width, 260.0 - 48.0 - 24.0 - 26.0);
+    assert_eq!(
+        control.width,
+        260.0 - 48.0 - 24.0 - 16.0,
+        "the chain's picture"
+    );
 }
 
 // The control of a row is called by its title to assistive technology, in every
