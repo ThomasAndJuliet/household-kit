@@ -1756,8 +1756,10 @@ fn a_random_view_is_told_pointed_at_and_scrolled_as_its_plan_says() {
     // position under a name; no two widgets of a rendering have one name.
     assert_eq!(tally.kept, [10_523, 0]);
     // A random view's leaves are these tests' own, and its chrome and
-    // decorations are containers: none says anything else of itself.
-    assert_eq!(tally.native, [0; 4]);
+    // decorations are containers: none says anything else of itself. Each
+    // scroller asks, in each of the two listenings, whether the focus is
+    // lent to a menu: it brings into view what takes it.
+    assert_eq!(tally.native, [0, 0, 0, 2 * 19_528]);
     // The pointer, at a grid of four points and at the middle of every
     // leaf: at 569,291 points the leaf whose view the plan has there
     // answered and took the click, each sending its one message; at
@@ -2521,8 +2523,9 @@ fn the_layouts_fixtures_record_the_faults_written_out_and_are_otherwise_as_plann
     assert_eq!(all.kept, [1, 0]);
     // One fixture's chrome is a button, which says in each of the two
     // listenings that it can be focused; nothing else says anything of
-    // itself.
-    assert_eq!(all.native, [2, 0, 0, 0]);
+    // itself. Each of the three scrollers asks in each whether the focus is
+    // lent to a menu.
+    assert_eq!(all.native, [2, 0, 0, 2 * 3]);
     // The pointer: at 2,534 points the leaf whose view the plan has
     // there answered and took the click, at 106 nothing did, and one is
     // on a scrollbar; 113 are at or
