@@ -228,6 +228,44 @@ fn what_hangs_over_is_drawn_whole() {
     }
 }
 
+// A button keeps the width of the widest of its words. Where no box is seen, a
+// shorter one begins where the widest does, in line with the text above it; in a box
+// it is in the middle, and so is the mark of what is under way, which is no word.
+#[test]
+fn a_shorter_word_without_a_box_begins_where_the_widest_does() {
+    /// How far what is drawn in the button is from its box at each side
+    fn beside(button: &ActionButton<u8>) -> (f32, f32) {
+        let part = || Part::from(button.clone()).named("button");
+        let (_, at) = boxes(part()).pop().expect("the button");
+        let drawn = Mounted::new(ROOM).drawn(&|| alone(part()).into());
+        let row = |y: usize| &drawn[y * ROOM.width as usize * 4..];
+        // Inside the border that the box may have, clear of its corners
+        let (from, to) = ((at.x + 4.0) as usize, (at.x + at.width - 4.0) as usize);
+        let inked = |x: &usize| {
+            let middle = at.center_y() as usize;
+            let mut rows = middle - 5..middle + 5;
+            rows.any(|y| row(y)[x * 4..x * 4 + 4] != row(y)[from * 4..from * 4 + 4])
+        };
+        let first = (from..to).find(inked).expect("a word");
+        let last = (from..to).rfind(inked).expect("a word");
+        (first as f32 - at.x, at.x + at.width - 1.0 - last as f32)
+    }
+    const WIDEST: &str = "Hide all of the details";
+    let words = |button: ActionButton<u8>| button.other_labels([WIDEST]);
+    for make in [ActionButton::tertiary, ActionButton::tertiary_destructive] {
+        let (alone, _) = beside(&make("Hide", 1));
+        let (start, end) = beside(&words(make("Hide", 1)));
+        assert_eq!(start, alone);
+        assert!(end > start + 50.0, "{start} and {end}");
+    }
+    let under_way = words(ActionButton::tertiary("Hide", 1)).under_way(true);
+    for button in [words(ActionButton::secondary("Hide", 1)), under_way] {
+        let (start, end) = beside(&button);
+        assert!((start - end).abs() <= 3.0, "{start} and {end}");
+        assert!(start > 50.0, "{start}");
+    }
+}
+
 // A surface that paints its own box and has no room in it, a card of settings,
 // holds a word as its edge has it: the box is not drawn over the edge.
 #[test]

@@ -209,6 +209,14 @@ impl ButtonLook {
         }
     }
 
+    /// Whether a button of this look has a fill or a border at rest
+    fn has_a_box(self) -> bool {
+        match self {
+            Self::Primary | Self::Secondary | Self::Destructive => true,
+            Self::Plain | Self::Tertiary | Self::TertiaryDestructive | Self::Icon => false,
+        }
+    }
+
     /// How far a button's box reaches past what is seen of it: past its content
     /// where the look has neither a fill nor a border at rest, and nowhere where
     /// it has. `alone` is whether its content is its icon in the square, which
@@ -217,11 +225,7 @@ impl ButtonLook {
     /// What is seen of an icon is its picture, all of it, with the room that the
     /// drawing in it leaves at its edges: that differs from icon to icon.
     pub(crate) fn seen_within(self, alone: bool, square: f32) -> crate::view::SeenWithin {
-        let has_a_box = match self {
-            Self::Primary | Self::Secondary | Self::Destructive => true,
-            Self::Plain | Self::Tertiary | Self::TertiaryDestructive | Self::Icon => false,
-        };
-        let inset = if has_a_box {
+        let inset = if self.has_a_box() {
             0.0
         } else if alone {
             (square - f32::from(action_icon(self))) / 2.0
@@ -659,7 +663,8 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
 
     /// The other labels this button shows in its own states (Copy, then
     /// Copied): it is laid out as wide as the widest, whichever it shows,
-    /// so its size never changes with its state
+    /// so its size never changes with its state. A shorter one is in the middle
+    /// of that width, or at its start where the look has no box at rest
     pub fn other_labels<S: Into<String>>(mut self, labels: impl IntoIterator<Item = S>) -> Self {
         self.other_labels = labels.into_iter().map(Into::into).collect();
         self
@@ -749,7 +754,9 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     }
 
     /// A fixed or filling width, the content centred in it, in place of
-    /// the content's own.
+    /// the content's own. What is centred is as wide as the widest of the labels
+    /// ([`Button::other_labels`]): a shorter one in a look without a box begins
+    /// where that does
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -917,6 +924,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             self.leading = self.leading.take().map(|leading| {
                 Element::new(Widest {
                     labels: vec![busy(), leading],
+                    stands: Alignment::Center,
                     has_a_cut: false,
                     reserve: 0.0,
                     is_cut: Rc::default(),
@@ -955,8 +963,16 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             }
             let has_a_cut = shown.is_some();
             labels.extend(shown);
+            // A word without a box round it is in line with what is above it,
+            // whichever of its words it is. The busy mark is no word
+            let stands = if look.has_a_box() || mark_for_label {
+                Alignment::Center
+            } else {
+                Alignment::Start
+            };
             parts.push(Element::new(Widest {
                 labels,
+                stands,
                 has_a_cut,
                 reserve,
                 is_cut,
@@ -1213,7 +1229,7 @@ impl<M> Widget<M, Theme, Renderer> for Whole<'_, M> {
 }
 
 /// The first of `labels`, laid out in the room of the largest of them
-/// all and centred in it: how a button is as wide in every state. Only
+/// all, where it `stands` from side to side: how a button is as wide in every state. Only
 /// the first is drawn, hears events (a busy mark turns by them) and is seen by
 /// operations; the others are measured.
 ///
@@ -1225,6 +1241,7 @@ impl<M> Widget<M, Theme, Renderer> for Whole<'_, M> {
 /// the row keeps after it (a trailing icon)
 struct Widest<'a, M> {
     labels: Vec<Element<'a, M>>,
+    stands: Alignment,
     has_a_cut: bool,
     reserve: f32,
     is_cut: Rc<Cell<bool>>,
@@ -1304,7 +1321,7 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
             );
         }
         self.is_cut.set(false);
-        let shown = shown.align(Alignment::Center, Alignment::Center, size);
+        let shown = shown.align(self.stands, Alignment::Center, size);
         layout::Node::with_children(size, vec![shown])
     }
 
