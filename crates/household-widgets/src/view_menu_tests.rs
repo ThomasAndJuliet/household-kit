@@ -5,6 +5,7 @@
 //! what a person does with them, under a window's owner
 //! (`window::fixture::Mounted`), and what a menu may not change.
 
+use super::choice::numbered;
 use super::part_tests::{block, named};
 use super::review_tests::Offsets;
 use super::*;
@@ -52,7 +53,7 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
     let mark = || block(24.0, 24.0).named("mark").menu(Menu::new());
     let paper = || {
         let on = move |at| Message::Paper(name.to_owned(), at);
-        Dropdown::new(PAPERS, Some(1), on)
+        Dropdown::new(numbered(PAPERS), &1, on)
             .called("Paper")
             .named("paper")
     };
@@ -328,7 +329,7 @@ fn a_dropdown_of_a_setting_stays_open_in_each_arrangement_of_its_row() {
     let page = || {
         let on = |at| Message::Paper(String::new(), at);
         let papers = ["Plain", "Lined, with a margin at each side"];
-        let paper = Dropdown::new(papers, Some(0), on);
+        let paper = Dropdown::new(numbered(papers), &0, on);
         let section: Part<'static, Message> = SettingsSection::new("sheets", "Sheets")
             .rows([("paper", SettingRow::new("Paper", paper))])
             .into();
@@ -481,7 +482,7 @@ fn said(part: Part<'static, Message>) -> Vec<String> {
 fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
     let paper = || {
         let on = |at| Message::Paper("Kelp".to_owned(), at);
-        Dropdown::new(PAPERS, Some(0), on)
+        Dropdown::new(numbered(PAPERS), &0, on)
             .called("Paper")
             .opens(menu_of("Kelp"))
     };
@@ -502,7 +503,7 @@ fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
     assert_eq!(said(row(Kind::ListRow, [sort]).named("sheet")).len(), 1);
     // A menu of its own beside its list is another word, and no mistake
     let on = |at| Message::Paper("Kelp".to_owned(), at);
-    let both = Dropdown::new(PAPERS, Some(0), on)
+    let both = Dropdown::new(numbered(PAPERS), &0, on)
         .called("Paper")
         .menu(menu_of("Kelp"));
     let both = row(Kind::ListRow, [both.named("paper")]).named("sheet");
@@ -552,7 +553,9 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     let inner = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
     assert_eq!(said(held(inner)), [unnamed]);
     assert_eq!(said(held(more().opens(menu_of("Kelp")))), [unnamed]);
-    let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
+    let paper = Dropdown::new(numbered(PAPERS), None::<&usize>, |at| {
+        Message::Paper(String::new(), at)
+    });
     assert_eq!(said(held(paper.called("Paper"))), [unnamed]);
     let root = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
     assert_eq!(said(root), ["stage 0: the stage".to_owned() + no_name]);
@@ -575,7 +578,7 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     // or a row holds is not
     let paper = || {
         let on = |at| Message::Paper(String::new(), at);
-        Dropdown::new(PAPERS, None, on).called("Paper")
+        Dropdown::new(numbered(PAPERS), None::<&usize>, on).called("Paper")
     };
     let strip = sideways(paper()).named("paper");
     assert_eq!(said(held(strip)), Vec::<String>::new());
@@ -586,7 +589,9 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     assert_eq!(said(held(more().into()).menu(Menu::new())), none);
     assert_eq!(said(held(more().named("more").opens(Menu::new()))), none);
     // A disabled dropdown asks for nothing
-    let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
+    let paper = Dropdown::new(numbered(PAPERS), None::<&usize>, |at| {
+        Message::Paper(String::new(), at)
+    });
     assert_eq!(
         said(held(
             paper
@@ -662,9 +667,9 @@ fn the_controls_that_open_a_menu_are_leaves() {
     ] {
         assert_eq!(check::<Message, _>(&button, &renderer), [], "{button:?}");
     }
-    let paper = |chosen| {
+    let paper = |chosen: Option<usize>| {
         let on = |at| Message::Paper(String::new(), at);
-        Dropdown::new(PAPERS, chosen, on)
+        Dropdown::new(numbered(PAPERS), chosen.as_ref(), on)
     };
     let width = |part: Part<'static, Message>| {
         let view = stages(

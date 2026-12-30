@@ -21,11 +21,25 @@ pub(crate) enum Did {
     /// press that comes before the next view is the same one again.
     RemoveFolder(String),
     ShowSizes(bool),
-    Size(usize),
-    SizeOf(&'static str, usize),
+    Size(u32),
+    SizeOf(&'static str, u32),
     Strength(i32),
-    Scheme(usize),
-    Side(usize),
+    Scheme(Scheme),
+    Side(Side),
+}
+
+/// The colours a chart is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Scheme {
+    Dusk,
+    Noon,
+}
+
+/// Where the list of charts is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Side {
+    Left,
+    Right,
 }
 
 /// An application's settings.
@@ -33,14 +47,14 @@ pub(crate) struct Harbour {
     pub(crate) folders: Vec<String>,
     /// Whether the settings that belong to the size of the text are shown.
     pub(crate) sizes_shown: bool,
-    size: usize,
+    size: u32,
     /// The sizes that differ from it.
-    notes: usize,
-    captions: usize,
+    notes: u32,
+    captions: u32,
     /// Of the colours, in hundredths.
     pub(crate) strength: i32,
-    scheme: usize,
-    side: usize,
+    scheme: Scheme,
+    side: Side,
 }
 
 impl Harbour {
@@ -51,12 +65,12 @@ impl Harbour {
                 "/charts/of/the/long/estuary/with/its/islands/tides/pine".to_owned(),
             ],
             sizes_shown: false,
-            size: 1,
-            notes: 1,
-            captions: 0,
+            size: 14,
+            notes: 14,
+            captions: 12,
             strength: 80,
-            scheme: 0,
-            side: 0,
+            scheme: Scheme::Dusk,
+            side: Side::Left,
         }
     }
 
@@ -89,10 +103,9 @@ impl Harbour {
             show_details: "Show details".to_owned(),
             hide_details: "Hide details".to_owned(),
         };
-        let sizes = |chosen, of: fn(usize) -> Did| {
-            Dropdown::new(["12", "14", "16", "18"], Some(chosen), move |size| {
-                send(of(size))
-            })
+        let sizes = |chosen: u32, of: fn(u32) -> Did| {
+            let sizes = [12, 14, 16, 18].map(|size| Choice::new(size, size.to_string()));
+            Dropdown::new(sizes, &chosen, |size| send(of(size)))
         };
         let shown = self.sizes_shown;
         let size = row(
@@ -105,9 +118,15 @@ impl Harbour {
         let strength = Slider::new(0..=100, 5, self.strength, move |strength| {
             send(Did::Strength(strength))
         });
-        let scheme = Dropdown::new(["Dusk", "Noon"], Some(self.scheme), move |scheme| {
-            send(Did::Scheme(scheme))
-        });
+        let schemes = [
+            Choice::new(Scheme::Dusk, "Dusk"),
+            Choice::new(Scheme::Noon, "Noon"),
+        ];
+        let scheme = Dropdown::new(schemes, &self.scheme, |scheme| send(Did::Scheme(scheme)));
+        let sides = [
+            Choice::new(Side::Left, "Left"),
+            Choice::new(Side::Right, "Right"),
+        ];
         SettingsSection::new("controls", "Harbour")
             .rows([
                 (
@@ -159,9 +178,7 @@ impl Harbour {
                     "side",
                     SettingRow::new(
                         "Side of the list",
-                        Segments::new(["Left", "Right"], Some(self.side), |side| {
-                            send(Did::Side(side))
-                        }),
+                        Segments::new(sides, &self.side, |side| send(Did::Side(side))),
                     ),
                 ),
             ])
@@ -188,8 +205,8 @@ impl Harbour {
     /// The colours of the scheme that is chosen, on its background
     fn colours<'a, M: 'a>(&self) -> Part<'a, M> {
         let (ground, colours) = match self.scheme {
-            0 => (0x1f_2430, [0xff_6b6b, 0x6b_cb77, 0xff_d93d, 0x4d_96ff]),
-            _ => (0xfd_f6e3, [0xb0_3a2e, 0x1e_8449, 0x9a_7d0a, 0x21_618c]),
+            Scheme::Dusk => (0x1f_2430, [0xff_6b6b, 0x6b_cb77, 0xff_d93d, 0x4d_96ff]),
+            Scheme::Noon => (0xfd_f6e3, [0xb0_3a2e, 0x1e_8449, 0x9a_7d0a, 0x21_618c]),
         };
         let colours = colours.map(colour);
         on_ground(colour(ground), Swatches::new(colours)).into()

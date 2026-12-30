@@ -3487,11 +3487,12 @@ fn a_part_told_how_wide_it_is_has_that_width() {
 // or on one round it, is a name; an empty one is none.
 #[test]
 fn a_control_with_no_name_is_a_mistake() {
+    use super::choice::numbered;
     let controls = || -> Vec<Part<'static, ()>> {
         vec![
             Switch::new(true, |_| ()).into(),
-            Dropdown::new(["Oak", "Pine"], Some(0), |_| ()).into(),
-            Segments::new(["Oak", "Pine"], Some(0), |_| ()).into(),
+            Dropdown::new(numbered(["Oak", "Pine"]), &0, |_| ()).into(),
+            Segments::new(numbered(["Oak", "Pine"]), &0, |_| ()).into(),
             Slider::new(0..=4, 1, 2, |_| ()).into(),
         ]
     };

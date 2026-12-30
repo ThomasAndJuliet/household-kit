@@ -184,20 +184,27 @@
 //!
 //! ```
 //! use household_widgets::view::{
-//!     Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, View, column, row, stages,
+//!     Choice, Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, View, column,
+//!     row, stages,
 //! };
 //!
 //! #[derive(Clone)]
 //! enum Message {
 //!     Rename(u32),
 //!     Remove(u32),
-//!     Paper(u32, usize),
+//!     Paper(u32, Paper),
+//! }
+//!
+//! #[derive(Clone, PartialEq)]
+//! enum Paper {
+//!     Plain,
+//!     Lined,
 //! }
 //!
 //! struct Sheet {
 //!     key: u32,
 //!     title: String,
-//!     paper: usize,
+//!     paper: Paper,
 //! }
 //!
 //! fn line<'a>(sheet: &Sheet) -> Part<'a, Message> {
@@ -205,15 +212,17 @@
 //!     let menu = Menu::new()
 //!         .item(MenuItem::new("Rename", Message::Rename(key)))
 //!         .item(MenuItem::new("Remove", Message::Remove(key)));
-//!     let paper = Dropdown::new(["Plain", "Lined"], Some(sheet.paper), move |at| {
-//!         Message::Paper(key, at)
-//!     });
+//!     let papers = [
+//!         Choice::new(Paper::Plain, "Plain"),
+//!         Choice::new(Paper::Lined, "Lined"),
+//!     ];
+//!     let paper = Dropdown::new(papers, &sheet.paper, move |paper| Message::Paper(key, paper));
 //!     let more = MenuButton::more(format!("More about {}", sheet.title));
 //!     row(
 //!         Kind::ListRow,
 //!         [
 //!             Label::new(sheet.title.clone()).named("title"),
-//!             paper.named("paper"),
+//!             paper.called("Paper").named("paper"),
 //!             more.named("more"),
 //!         ],
 //!     )
@@ -1947,6 +1956,20 @@ pub enum Mistake {
     /// view says it, by the words that stand beside it
     /// ([`IntoPart::called`]). An icon alone was given an empty name.
     ControlWithNoName,
+    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
+    /// told that a value is chosen which none of its choices has, so it shows none
+    /// chosen. Where a value may be one that is no longer offered, as one read from
+    /// a file may, give it a choice of its own, or say that none is chosen.
+    ChosenIsNoChoice,
+    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
+    /// with two choices of one value. A person who takes the second sees the first
+    /// chosen.
+    TwoChoicesOfOneValue {
+        /// The place of the first of them among the choices, from 0.
+        first: usize,
+        /// The place of the other.
+        second: usize,
+    },
     /// The scroller shows a list that builds only what is near the reader
     /// ([`NewList::windowed`](super::NewList::windowed)) and was asked for in two
     /// columns. There is one. Leave the word out, or ask for one column.
@@ -2157,6 +2180,16 @@ impl std::fmt::Display for Problem {
                 "{part} is a control with no name for assistive technology: say what stands beside \
                  it with `.called`"
             ),
+            Mistake::ChosenIsNoChoice => write!(
+                formatter,
+                "{part} is told that a value is chosen which is none of its choices: it shows \
+                 none chosen"
+            ),
+            Mistake::TwoChoicesOfOneValue { first, second } => write!(
+                formatter,
+                "{part} has one value in two choices, {first} and {second}, counted from 0: the \
+                 second is never shown chosen"
+            ),
             Mistake::WindowedInTwoColumns => write!(
                 formatter,
                 "{} shows a windowed list, which has one column, in two",
@@ -2208,7 +2241,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// is a part of the stage, in its plan; two parts with one name path;
     /// the mistakes in what is said of menus (listed at the end of "Menus" in
     /// the module's documentation); a control that has no name for assistive
-    /// technology ([`Mistake::ControlWithNoName`]);
+    /// technology ([`Mistake::ControlWithNoName`]), and a choice of several whose values are not
+    /// right ([`Mistake::ChosenIsNoChoice`], [`Mistake::TwoChoicesOfOneValue`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when

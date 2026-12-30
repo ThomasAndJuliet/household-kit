@@ -17,8 +17,8 @@
 //! the list ([`MenuPlace::Choices`](crate::window::MenuPlace)): as
 //! whole rows, with the selected value in a grey fill and emphasised text,
 //! no narrower than the trigger is drawn, the keyboard's target on the selected
-//! option. The list's messages are the dropdown's own, `on(i)` for option
-//! `i`, so the view it is in must be in the type the window's mount takes
+//! option. The list's messages are the dropdown's own, one for each choice's
+//! value, so the view it is in must be in the type the window's mount takes
 //! ([`WindowUi::mount`](crate::window::WindowUi::mount)).
 //!
 //! The trigger ([`Face`]) is a control, so it is [`control_height`] tall
@@ -57,7 +57,10 @@ use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::{OneLine, TextStyle};
-use crate::view::{Beside, IntoPart, Leaf, Level, Mistake, Part, TipText, Value, leaf, unnamed};
+use crate::view::choice::{Offer, Offers, Wrong};
+use crate::view::{
+    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, TipText, Unmeasured, Value, leaf, unnamed,
+};
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::{Tree, tree};
@@ -96,20 +99,6 @@ impl Widest {
     }
 }
 
-/// One option of a dropdown
-#[derive(Clone, Debug, PartialEq)]
-pub struct DropdownOption {
-    pub label: String,
-    /// Why it cannot be chosen; the list shows it as the row's information
-    pub disabled_reason: Option<String>,
-}
-
-/// The width a trigger needs to show any of `labels` whole: the widest, the
-/// caret, and the padding
-pub fn trigger_width(labels: &[DropdownOption]) -> f32 {
-    choice_width(labels.iter().map(|option| (option.label.as_str(), 0.0)))
-}
-
 fn choice_width<'a>(choices: impl Iterator<Item = (&'a str, f32)>) -> f32 {
     let (padding, gap) = face_space();
     let text = choices
@@ -133,14 +122,14 @@ pub(crate) fn icon_gap() -> f32 {
     SPACE_XXS
 }
 
-/// One option as a row of the list: marked where it is the selected one, and
+/// One choice as a row of the list: marked where it is the chosen one, and
 /// with its reason where it cannot be chosen
-fn choice_item<M>(choice: Choice, selected: bool, message: M) -> MenuItem<M> {
+fn choice_item<M>(offer: Offer<M>, chosen: bool) -> MenuItem<M> {
     MenuItem {
-        icon: choice.icon,
-        mark: Some(MenuMark::Radio(selected)),
-        disabled_reason: choice.option.disabled_reason,
-        ..MenuItem::new(choice.option.label, message)
+        icon: offer.icon,
+        mark: Some(MenuMark::Radio(chosen)),
+        disabled_reason: offer.reason,
+        ..MenuItem::new(offer.words, offer.message)
     }
 }
 
@@ -153,54 +142,47 @@ fn choice_item<M>(choice: Choice, selected: bool, message: M) -> MenuItem<M> {
 /// round it: a row's own menu.
 ///
 /// ```
-/// use household_widgets::view::{Dropdown, IntoPart, Part};
+/// use household_widgets::view::{Choice, Dropdown, IntoPart, Part};
+///
+/// #[derive(Clone, PartialEq)]
+/// enum Paper {
+///     Plain,
+///     Lined,
+/// }
 ///
 /// #[derive(Clone)]
 /// enum Message {
-///     Paper(usize),
+///     Paper(Paper),
 /// }
 ///
-/// fn paper<'a>(chosen: usize) -> Part<'a, Message> {
-///     Dropdown::new(["Plain", "Lined", "Squared"], Some(chosen), Message::Paper).named("paper")
+/// fn paper<'a>(chosen: &Paper) -> Part<'a, Message> {
+///     let papers = [Choice::new(Paper::Plain, "Plain"), Choice::new(Paper::Lined, "Lined")];
+///     Dropdown::new(papers, chosen, Message::Paper).called("Paper").named("paper")
 /// }
 /// ```
 pub struct Dropdown<'a, M> {
-    choices: Vec<Choice>,
+    offers: Offers<'a, M>,
     reveal: Option<(usize, String)>,
     /// Why it does not open now, where it does not
     reason: Option<String>,
-    selected: Option<usize>,
-    choose: Box<dyn Fn(usize) -> M + 'a>,
-}
-
-struct Choice {
-    option: DropdownOption,
-    icon: Option<icon::Handle>,
 }
 
 impl<'a, M> Dropdown<'a, M> {
-    /// A dropdown of `labels` showing `selected`, choosing option `i` giving
-    /// `on(i)`.
-    pub fn new(
-        labels: impl IntoIterator<Item = impl AsRef<str>>,
-        selected: Option<usize>,
-        on: impl Fn(usize) -> M + 'a,
+    /// A dropdown of `choices`, showing the one of the value `chosen`, or nothing
+    /// with `None`. `message` makes the message for the value of the one that is
+    /// taken.
+    ///
+    /// A `chosen` that no choice has shows nothing chosen, and is a mistake
+    /// ([`Mistake::ChosenIsNoChoice`]).
+    pub fn new<'c, T: Clone + PartialEq + 'a + 'c>(
+        choices: impl IntoIterator<Item = Choice<T>>,
+        chosen: impl Into<Option<&'c T>>,
+        message: impl Fn(T) -> M,
     ) -> Self {
         Self {
-            choices: labels
-                .into_iter()
-                .map(|label| Choice {
-                    option: DropdownOption {
-                        label: label.as_ref().to_owned(),
-                        disabled_reason: None,
-                    },
-                    icon: None,
-                })
-                .collect(),
+            offers: Offers::new(choices, chosen.into(), message),
             reveal: None,
             reason: None,
-            selected,
-            choose: Box::new(on),
         }
     }
 
@@ -214,9 +196,8 @@ impl<'a, M> Dropdown<'a, M> {
     /// What the trigger needs to show any of the choices
     fn widest(&self) -> Widest {
         Widest(
-            self.choices
-                .iter()
-                .map(|choice| (choice.option.label.clone(), choice.icon.is_some()))
+            (self.offers.all.iter())
+                .map(|offer| (offer.words.clone(), offer.icon.is_some()))
                 .collect(),
         )
     }
@@ -228,11 +209,12 @@ impl<'a, M> Dropdown<'a, M> {
     pub(crate) fn list(self) -> Menu<M> {
         let reveal = self
             .reveal
-            .filter(|(visible_count, _)| *visible_count < self.choices.len());
+            .filter(|(visible_count, _)| *visible_count < self.offers.all.len());
         let mut visible = Menu::new();
         let mut hidden = Menu::new();
-        for (index, choice) in self.choices.into_iter().enumerate() {
-            let item = choice_item(choice, self.selected == Some(index), (self.choose)(index));
+        let chosen = self.offers.chosen;
+        for (index, offer) in self.offers.all.into_iter().enumerate() {
+            let item = choice_item(offer, chosen == Some(index));
             if reveal.as_ref().is_some_and(|(count, _)| index >= *count) {
                 hidden = hidden.item(item);
             } else {
@@ -243,22 +225,6 @@ impl<'a, M> Dropdown<'a, M> {
             Some((_, label)) => visible.more(label, hidden),
             None => visible,
         }
-    }
-
-    /// Option `index` cannot be chosen, for `reason`
-    pub fn option_disabled(mut self, index: usize, reason: impl Into<TipText>) -> Self {
-        if let Some(choice) = self.choices.get_mut(index) {
-            choice.option.disabled_reason = reason.into().words().map(str::to_owned);
-        }
-        self
-    }
-
-    /// Show an icon with this option, including on the trigger when selected.
-    pub fn option_icon(mut self, index: usize, icon: icon::Handle) -> Self {
-        if let Some(choice) = self.choices.get_mut(index) {
-            choice.icon = Some(icon);
-        }
-        self
     }
 
     /// Initially hide the choices after `visible_count` under a disclosure
@@ -272,7 +238,8 @@ impl<'a, M> Dropdown<'a, M> {
     /// It does not open now, for `reason`, which its tip says in a view, after
     /// what the view says of it: it shows its value, faded. The reason is as an
     /// [`ActionButton`](crate::view::ActionButton)'s
-    /// ([`ActionButton::disabled`](crate::view::ActionButton::disabled)).
+    /// ([`ActionButton::disabled`](crate::view::ActionButton::disabled)). One
+    /// choice alone is disabled by [`Choice::disabled`].
     pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
         self.reason = reason.into().words().map(str::to_owned);
         self
@@ -311,16 +278,15 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
     }
 
     /// What its trigger shows
-    fn shown(&self) -> Closed {
-        let selected = self.selected.and_then(|i| self.choices.get(i));
+    fn shown(&self) -> Closed<'a> {
+        let chosen = (self.offers.chosen).and_then(|at| self.offers.all.get(at));
         Closed {
-            label: selected
-                .map(|choice| choice.option.label.clone())
-                .unwrap_or_default(),
-            leading: selected.and_then(|choice| choice.icon.clone()),
+            label: chosen.map(|offer| offer.words.clone()).unwrap_or_default(),
+            leading: chosen.and_then(|offer| offer.icon.clone()),
             widest: self.widest(),
-            opens: self.reason.is_none() && !self.choices.is_empty(),
+            opens: self.reason.is_none() && !self.offers.all.is_empty(),
             reason: self.reason.clone(),
+            wrong: Unmeasured(self.offers.wrong.clone()),
         }
     }
 
@@ -330,7 +296,7 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
     /// and not.
     fn opens(self) -> (Menu<M>, AnswersTo) {
         let answers = AnswersTo::ItsDropdown {
-            selected: self.selected,
+            selected: self.offers.chosen,
         };
         let list = if self.reason.is_some() {
             Menu::new()
@@ -359,7 +325,7 @@ impl<'a, M: Clone + 'static> IntoPart<'a, M> for Dropdown<'a, M> {
 /// its width follows. The list is no part of the value: nothing of the
 /// trigger's size reads it.
 #[derive(Value)]
-struct Closed {
+struct Closed<'v> {
     label: String,
     leading: Option<icon::Handle>,
     widest: Widest,
@@ -367,9 +333,11 @@ struct Closed {
     opens: bool,
     /// Why it is disabled, where it is
     reason: Option<String>,
+    /// What is wrong with its choices
+    wrong: Unmeasured<Wrong<'v>>,
 }
 
-impl Closed {
+impl Closed<'_> {
     /// The trigger, which asks for its list, or for nothing where it does not
     /// open
     fn control<'a, M: Clone + 'a>(
@@ -400,7 +368,7 @@ impl Closed {
     }
 }
 
-impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed {
+impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
     fn view(&self, _: Level) -> Element<'a, M> {
         self.in_its_box(&Beside::default())
     }
@@ -419,7 +387,9 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed {
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
-        unnamed(beside.name().as_deref())
+        let mut mistakes = unnamed(beside.name().as_deref());
+        mistakes.extend(self.wrong.0.mistakes());
+        mistakes
     }
 }
 

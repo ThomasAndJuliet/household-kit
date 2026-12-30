@@ -7,6 +7,7 @@ use super::filter::Filter;
 use super::tests::reset_words;
 use super::*;
 use crate::test_renderer::renderer;
+use crate::view::choice::numbered;
 use crate::view::part_tests::{block, named};
 use crate::view::{Disclosure, DisclosureWords, Dropdown, View, stages};
 use crate::window::fixture::Mounted;
@@ -30,7 +31,7 @@ fn boxes(section: SettingsSection<'static, Sent>, wide: f32) -> Vec<(String, Rec
 
 /// A setting with a preview, so that its row has every stage
 fn folders() -> SettingRow<'static, Sent> {
-    let paper = Dropdown::new(["Plain", "Lined"], Some(0), Sent::Paper);
+    let paper = Dropdown::new(numbered(["Plain", "Lined"]), &0, Sent::Paper);
     SettingRow::new("Folders of the harbour", paper)
         .description("Where the charts are read from.")
         .preview(block(90.0, 40.0))
@@ -154,7 +155,7 @@ fn words() -> DisclosureWords {
 
 /// A section whose setting `size` discloses two others
 fn sizes(open: bool) -> SettingsSection<'static, Sent> {
-    let paper = Dropdown::new(["Plain", "Lined"], Some(0), Sent::Paper);
+    let paper = Dropdown::new(numbered(["Plain", "Lined"]), &0, Sent::Paper);
     let more = Disclosure::new(open, Sent::Open, &words());
     let control = row(Kind::GroupRelated, [paper.named("paper"), more.into()]);
     let inner = |title, changed| {
@@ -333,7 +334,7 @@ fn a_rows_control_is_called_by_its_title() {
     use crate::view::{Slider, Switch};
     use iced_accessibility::accesskit::Role;
     let rows = || {
-        let paper = || Dropdown::new(["Plain", "Lined"], Some(1), Sent::Paper);
+        let paper = || Dropdown::new(numbered(["Plain", "Lined"]), &1, Sent::Paper);
         let more = Disclosure::new(false, Sent::Open, &words());
         let depth = Slider::new(0..=10, 1, 7, |_| Sent::Reset).says(|value| format!("{value} m"));
         let own = Switch::new(true, |_| Sent::Reset).called("Ring the bells at night");

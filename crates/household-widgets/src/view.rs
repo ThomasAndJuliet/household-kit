@@ -154,6 +154,9 @@ use std::rc::Rc;
 #[path = "view_button.rs"]
 mod button;
 pub use button::{ActionButton, IconButton, IconToggle};
+#[path = "view_choice.rs"]
+pub(crate) mod choice;
+pub use choice::Choice;
 #[path = "view_disclosure.rs"]
 mod disclosure;
 pub use disclosure::{Disclosure, DisclosureWords, chevron};
@@ -438,7 +441,7 @@ impl<Message> Hash for On<Message> {
 /// It is for what cannot change a size, and each use has a test that it does
 /// not.
 #[derive(Clone, Debug, Default)]
-struct Unmeasured<T>(T);
+pub(crate) struct Unmeasured<T>(pub(crate) T);
 
 impl<T> Hash for Unmeasured<T> {
     fn hash<H: Hasher>(&self, _: &mut H) {}

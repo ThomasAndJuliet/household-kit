@@ -9,6 +9,7 @@ use crate::menu::Row;
 use crate::menu_surface::{more_key, row_id, row_key};
 use crate::popup::{FocusProbe, FrozenClock, Panel};
 use crate::test_renderer::renderer;
+use crate::view::choice::numbered;
 use crate::window::{Entry, MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::Renderer;
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
@@ -17,6 +18,11 @@ use cosmic::iced::widget as native;
 use cosmic::iced::window as native_window;
 use cosmic::iced::{Event, Point, Rectangle, Size, event, keyboard, mouse};
 use std::time::Instant;
+
+/// The width a trigger needs to show any of `labels` whole.
+fn trigger_width(labels: &[&str]) -> f32 {
+    choice_width(labels.iter().map(|label| (*label, 0.0)))
+}
 
 /// What is said of a trigger that shows `value` and has nothing beside it.
 fn shows(value: &str) -> Said {
@@ -104,23 +110,24 @@ const LONG: [&str; 3] = [
 fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
     let menu = crate::window::fixture::opener("other", 60.0, 30.0);
     let menu = crate::window::trigger("other", Other, menu);
-    let mut sizes = if let Some(labels) = picker.labels {
-        Dropdown::new(labels.iter().copied(), Some(selected), Message::Size)
+    let sizes = if let Some(labels) = picker.labels {
+        labels.to_vec()
     } else if picker.long {
-        Dropdown::new(LONG, Some(selected), Message::Size)
+        LONG.to_vec()
     } else {
-        Dropdown::new(["Small", "Medium", "Large"], Some(selected), Message::Size)
-            .option_disabled(2, "Not available on this screen")
-    }
-    .disabled(picker.locked.then_some("The screen is locked"));
-    if picker.icons {
-        for index in 0..3 {
-            sizes = sizes.option_icon(index, icon("view-list-symbolic"));
+        vec!["Small", "Medium", "Large"]
+    };
+    let choices = numbered(sizes).enumerate().map(|(at, choice)| {
+        let is_disabled = at == 2 && picker.labels.is_none() && !picker.long;
+        let choice = choice.disabled(is_disabled.then_some("Not available on this screen"));
+        if picker.icons || (picker.first_icon && at == 0) {
+            choice.icon(icon("view-list-symbolic"))
+        } else {
+            choice
         }
-    }
-    if picker.first_icon {
-        sizes = sizes.option_icon(0, icon("view-list-symbolic"));
-    }
+    });
+    let mut sizes = Dropdown::new(choices, &selected, Message::Size)
+        .disabled(picker.locked.then_some("The screen is locked"));
     if let Some(visible) = picker.reveal {
         sizes = sizes.reveal_after(visible, "More sizes");
     }
@@ -415,17 +422,8 @@ impl App {
 
 #[test]
 fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigger() {
-    let options = |labels: &[&str]| {
-        labels
-            .iter()
-            .map(|label| DropdownOption {
-                label: (*label).into(),
-                disabled_reason: None,
-            })
-            .collect::<Vec<_>>()
-    };
-    let narrow = trigger_width(&options(&["On", "Off"]));
-    let wide = trigger_width(&options(&["On", "Off", "Only when the window is in front"]));
+    let narrow = trigger_width(&["On", "Off"]);
+    let wide = trigger_width(&["On", "Off", "Only when the window is in front"]);
     assert!(wide > narrow + 80.0, "{narrow} {wide}");
     let mut app = App::new();
     // A control high: the Interface line and 12, which is 32 at 14
@@ -434,7 +432,7 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
     app.click(app.trigger());
     assert!(app.is_dropdown_open());
     let list = app.window.anchors().surfaces();
-    let width = trigger_width(&options(&["Small", "Medium", "Large"]));
+    let width = trigger_width(&["Small", "Medium", "Large"]);
     assert!(
         app.list_width() >= width,
         "the list is at least as wide as its trigger: {list:?} {width}"
@@ -591,7 +589,7 @@ fn a_list_at_the_windows_edge_is_narrower_by_what_its_shadow_wants() {
 fn a_list_at_the_windows_left_edge_ends_with_its_trigger() {
     use crate::window::fixture::Mounted;
     let view = || {
-        let sizes = Dropdown::new(["Small", "Medium"], Some(0), Message::Size);
+        let sizes = Dropdown::new(numbered(["Small", "Medium"]), &0, Message::Size);
         sizes.element_of_width("sizes", 300.0)
     };
     // The trigger is as wide as the window but for the list's shadow, so that
@@ -673,11 +671,12 @@ fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
 
 #[test]
 fn preferred_width_includes_hidden_icons() {
-    let sizes = Dropdown::new(["Small", "Extra large"], Some(0), Message::Size);
-    let text_width = sizes.preferred_width();
-    let decorated = sizes
-        .option_icon(1, icon("view-list-symbolic"))
-        .reveal_after(1, "More sizes");
+    let small = || Choice::new(0, "Small");
+    let large = || Choice::new(1, "Extra large");
+    let text_width = Dropdown::new([small(), large()], &0, Message::Size).preferred_width();
+    let large = large().icon(icon("view-list-symbolic"));
+    let decorated = Dropdown::new([small(), large], &0, Message::Size);
+    let decorated = decorated.reveal_after(1, "More sizes");
     let icon_width = icon_size() + crate::spacing::SPACE_XXS;
     assert_eq!(decorated.preferred_width(), text_width + icon_width);
 }
@@ -700,7 +699,7 @@ fn the_interface_size_controls_the_preferred_width_and_the_trigger_stays_a_contr
         let _size = WithInterfaceSize::set(size);
         let app = App::new();
         let shown = app.visible(&source).unwrap();
-        let sizes = Dropdown::new(["Small", "Medium", "Large"], Some(0), Message::Size);
+        let sizes = Dropdown::new(numbered(["Small", "Medium", "Large"]), &0, Message::Size);
         assert_eq!(shown.width, sizes.preferred_width(), "{size:?}");
         let text = TEXT.width_of("Medium");
         // The words, the caret's gap, the caret (letter-sized: the size
@@ -993,12 +992,11 @@ fn locking_an_open_dropdown_removes_its_menu_and_activation() {
 fn pin_trigger_geometry() {
     use cosmic::iced::advanced::layout::Limits;
     use cosmic::iced::advanced::widget::Tree;
-    let option = DropdownOption {
-        label: "Medium".into(),
-        disabled_reason: None,
-    };
     let text = TEXT.width_of("Medium");
-    assert_eq!(trigger_width(&[option]), (text + 4.0 + 16.0 + 16.0).ceil());
+    assert_eq!(
+        trigger_width(&["Medium"]),
+        (text + 4.0 + 16.0 + 16.0).ceil()
+    );
     let renderer = renderer();
     let mut face = Face::new(
         "Medium".into(),
@@ -1077,7 +1075,7 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     use crate::view::InterfaceSize;
     use cosmic::iced::advanced::layout::Limits;
     let renderer = renderer();
-    let sizes = || Dropdown::new(["Small", "Medium", "Large"], Some(0), Message::Size);
+    let sizes = || Dropdown::new(numbered(["Small", "Medium", "Large"]), &0, Message::Size);
     let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
     let at_fourteen = sizes().preferred_width();
     let mut kept: Element<'_, Message> = sizes().element("sizes");

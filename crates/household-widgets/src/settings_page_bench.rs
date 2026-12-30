@@ -114,8 +114,9 @@ impl Large {
         match at * 11 % 28 {
             0..=10 => Switch::new(self.on[at], |_| Message::Close).into(),
             11..=16 => {
-                let choices = self.settings[at].choices.iter().cloned();
-                Dropdown::new(choices, Some(0), |_| Message::Close).into()
+                let labels = self.settings[at].choices.iter().cloned();
+                let choices = crate::view::choice::numbered(labels);
+                Dropdown::new(choices, &0, |_| Message::Close).into()
             }
             17..=22 => Choices(self.settings[at].choices.clone()).into(),
             _ => Typed(&self.typed).into(),

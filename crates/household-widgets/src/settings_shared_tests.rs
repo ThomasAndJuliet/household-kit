@@ -8,6 +8,7 @@ use super::filter::Filter;
 use super::tests::reset_words;
 use super::*;
 use crate::test_renderer::renderer;
+use crate::view::choice::numbered;
 use crate::view::part_tests::{block, named};
 use crate::view::{Dropdown, View, stages};
 use crate::window::fixture::Mounted;
@@ -51,7 +52,7 @@ enum Sent {
 /// A setting whose control is a dropdown, `follows` said of it where it is
 /// shared
 fn margin(follows: Option<bool>) -> SettingRow<'static, Sent> {
-    let paper = Dropdown::new(["Plain", "Lined"], Some(0), Sent::Paper);
+    let paper = Dropdown::new(numbered(["Plain", "Lined"]), &0, Sent::Paper);
     let row = SettingRow::new("Margin of the sheet", paper)
         .description("How wide the room beside the text of each sheet is.");
     match follows {

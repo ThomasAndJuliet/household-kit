@@ -56,6 +56,16 @@ fn view(thicken: bool) -> Element<'static, Message> {
 }
 ```
 
+- The controls are `ActionButton`, `IconButton`, `IconToggle`, `MenuButton`,
+  `Disclosure`, `Switch`, `Slider`, `Dropdown`, `Segments`, `SearchBox` and
+  `NavigationEntry`. A control that changes a value is given the value now and a
+  function of the new one, `Switch::new(on, Message::Thicken)`. The choices of a
+  `Dropdown` and of `Segments` carry their values, `Choice::new(value, words)`,
+  and the chosen one is given by its value too. A control, or one choice, that
+  cannot be used says why: `.disabled(reason)`, where a reason that is `None`
+  leaves it as it was. A control with no words of its own is named by the
+  setting's row it is in; elsewhere, `.called(words)` gives it the words that
+  stand beside it.
 - A component of the app's own is a value that derives `Value` and one function
   that draws it (`view::Leaf`). `view::check` tests that its size depends on
   its value alone.
@@ -92,23 +102,30 @@ there are two words:
 
 ```rust
 use household_widgets::view::{
-    Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, row,
+    Choice, Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, row,
 };
 
 #[derive(Clone)]
 enum Message {
     Delete(u64),
-    Size(u64, usize),
+    Size(u64, Size),
 }
 
-fn sheet<'a>(key: u64, title: &'a str) -> Part<'a, Message> {
+#[derive(Clone, PartialEq)]
+enum Size {
+    Small,
+    Large,
+}
+
+fn sheet<'a>(key: u64, title: &'a str, size: &Size) -> Part<'a, Message> {
     let menu = Menu::new().item(MenuItem::new("Delete", Message::Delete(key)));
-    let size = Dropdown::new(["Small", "Large"], Some(0), move |at| Message::Size(key, at));
+    let sizes = [Choice::new(Size::Small, "Small"), Choice::new(Size::Large, "Large")];
+    let size = Dropdown::new(sizes, size, move |size| Message::Size(key, size));
     row(
         Kind::ListRow,
         [
             Label::new(title).named("title"),
-            size.named("size"),
+            size.called("Size").named("size"),
             MenuButton::more(format!("More about {title}")).named("more"),
         ],
     )
@@ -263,7 +280,6 @@ A switch that is on uses the muted accent, as everything that is on does (30 Oct
 
 ### Form controls
 
-- `Dropdown::new(labels, selected, on)` opens its list in the window's one menu chain ("Menus", above). The caller supplies the choices, the selected index, and the selection message; nothing else in the app has to do with its list. In a view it is a component like any other, named as every part is; in a native view it is made an element, and given a name there (`.element(name)`). Choices can carry icons, and an explicit reveal row can show more choices in the same open list. The trigger uses libcosmic's pick-list styling; it is a control, `spacing::control_height()` tall (the Interface line and 12: 32, 34 and 36 at the three interface sizes), with `SPACE_XXS` at its sides and its caret `SPACE_XXXS` from the edge. It is deliberately not a `Button`. Its text is the `Interface` style and follows the interface size, and its own width is what its widest choice needs, asked when it is laid out; `Dropdown::preferred_width` and `trigger_width` say that width for aligned fields.
 - `segmented_control` is a choice of a few, all of them shown: joined parts in one bar, of which the chosen one has the household muted accent and a semibold label. It is a toggle, `spacing::toggle_height()` tall (the Interface line and 6: 26, 28 and 30 at the three interface sizes), and draws its outline inside its own edge round the parts; its own width is its parts and that outline. The caller supplies choices, activation messages, and any disabled reasons. The bar is one stop of Tab; the arrows, Home and End go along its parts, and Space or Enter chooses the one reached. Hovering a choice shows its reason, and so does reaching it by the arrows, at once on Alt+H. A form can pass a common segment width to line up multiple controls.
 - `outlined_list` lays out caller-supplied rows or empty content with the standard field border. Its invalid state changes the border and lightly tints the list. The caller owns row actions and any message explaining the error.
 
@@ -379,12 +395,13 @@ What a view says with `.menu` and `.opens` is said with functions here:
 use cosmic::{Element, iced::advanced::widget::Id, iced::widget::column};
 use household_widgets::dropdown::Dropdown;
 use household_widgets::menu::{Menu, MenuItem};
+use household_widgets::view::Choice;
 use household_widgets::window::{UiEvent, WindowUi, context_menu};
 
 #[derive(Clone)]
 enum Message {
     Delete(u64),
-    Size(usize),
+    Size(u32),
 }
 
 fn row(key: u64) -> Element<'static, Message> {
@@ -394,7 +411,8 @@ fn row(key: u64) -> Element<'static, Message> {
 
 /// A window of an app with no menu roots of its own (`()`)
 fn window(owner: &WindowUi<()>) -> Element<'_, UiEvent<(), Message>> {
-    let size = Dropdown::new(["Small", "Large"], Some(0), Message::Size);
+    let sizes = [12, 18].map(|size| Choice::new(size, size.to_string()));
+    let size = Dropdown::new(sizes, &12, Message::Size);
     let view = column![row(7), row(8), size.element("text-size")];
     owner.mount(view, Vec::new(), |message| message).into()
 }

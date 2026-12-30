@@ -2,6 +2,7 @@
 
 //! The segmented control as a part of a view.
 
+use super::super::choice::numbered;
 use super::super::part_tests::{boxes_in, named};
 use super::super::*;
 use super::Segments;
@@ -12,8 +13,9 @@ use crate::window::fixture::Mounted;
 use cosmic::iced::mouse;
 use std::time::Instant;
 
-fn side(selected: Option<usize>) -> Segments<usize> {
-    Segments::new(["Left", "In the middle", "Right"], selected, |index| index)
+fn side(selected: Option<usize>) -> Segments<'static, usize> {
+    let labels = ["Left", "In the middle", "Right"];
+    Segments::new(numbered(labels), selected.as_ref(), |index| index)
 }
 
 // It is a toggle high and has the room of its widest label for each, whichever

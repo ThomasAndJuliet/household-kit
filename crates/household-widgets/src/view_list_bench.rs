@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::settings::{InItsCard, Place, SettingRow};
-use crate::view::{Dropdown, Switch};
+use crate::view::{Choice, Dropdown, Switch};
 use crate::window::fixture::NoMenus;
 use crate::window::{UiEvent, WindowUi};
 use std::time::Duration;
@@ -73,8 +73,8 @@ impl Rows {
                     |at| format!("setting-{at}"),
                     |at| {
                         let control: Part<'_, Message> = if at % 3 == 0 {
-                            let choices = ["High", "Low"].map(str::to_owned);
-                            Dropdown::new(choices, Some(0), |_| Message::Typed).into()
+                            let choices = [Choice::new(0, "High"), Choice::new(1, "Low")];
+                            Dropdown::new(choices, &0, |_| Message::Typed).into()
                         } else {
                             Switch::new(self.on[at], |_| Message::Typed).into()
                         };

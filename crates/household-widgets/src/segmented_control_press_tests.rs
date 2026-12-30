@@ -385,7 +385,11 @@ mod assistive {
     #[test]
     fn a_group_is_called_by_what_it_stands_in() {
         use crate::settings::{SettingRow, SettingsSection};
-        let side = crate::view::Segments::new(NAMES, Some(0), |n| (NAMES[n], true));
+        let side = crate::view::Segments::new(
+            NAMES.map(|name| crate::view::Choice::new(name, name)),
+            &NAMES[0],
+            |name| (name, true),
+        );
         let row = SettingRow::new("Tree by the gate", side);
         let section = SettingsSection::new("garden", "Garden").rows([("tree", row)]);
         let nodes = crate::view::part_tests::told(&section.into(), Size::new(700.0, 400.0));

@@ -939,14 +939,15 @@ fn a_section_in_a_list_is_the_section_by_itself() {
 /// Every control that a row can have, disabled for `reason`.
 fn disabled_controls(reason: &'static str) -> Vec<Part<'static, ()>> {
     use crate::dropdown::Dropdown;
+    use crate::view::choice::numbered;
     use crate::view::{ActionButton, IconToggle, Segments, Slider, Switch};
     let pin = cosmic::widget::icon::from_name("view-pin-symbolic").handle();
     vec![
         Switch::new(true, |_| ()).disabled(reason).into(),
-        Dropdown::new(vec!["Oak", "Pine"], Some(0), |_| ())
+        Dropdown::new(numbered(["Oak", "Pine"]), &0, |_| ())
             .disabled(reason)
             .into(),
-        Segments::new(["Oak", "Pine"], Some(0), |_| ())
+        Segments::new(numbered(["Oak", "Pine"]), &0, |_| ())
             .disabled(reason)
             .into(),
         Slider::new(0..=4, 1, 2, |_| ()).disabled(reason).into(),
