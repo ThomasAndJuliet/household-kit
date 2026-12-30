@@ -394,8 +394,8 @@ fn a_page_stays_when_what_had_the_focus_goes() {
         let buttons = names.map(|name| blank(Id::new(name), 70.0, 30.0, Some(())));
         widget::row::with_children(buttons).into()
     };
-    let groups: [(&str, fn(usize) -> Element<'static, ()>); 2] =
-        [("choices", choices), ("buttons", buttons)];
+    type Parts = fn(usize) -> Element<'static, ()>;
+    let groups: [(&str, Parts); 2] = [("choices", choices), ("buttons", buttons)];
     for (which, group) in groups {
         let count = Rc::new(Cell::new(2));
         let shown = count.clone();

@@ -121,7 +121,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Follows<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let moves = crate::focus::moves();
+        let followed = tree.state.downcast_mut::<Followed>();
+        followed.follow.hears();
         self.content.as_widget_mut().update_in(
             &mut tree.children,
             event,
@@ -133,7 +134,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Follows<'_, Message> {
             viewport,
         );
         let followed = tree.state.downcast_mut::<Followed>();
-        let look = followed.follow.heard(event, moves, shell);
+        let look = followed.follow.heard(event, shell);
         if self.look(look, tree, layout, renderer) {
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }

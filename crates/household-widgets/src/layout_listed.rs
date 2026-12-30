@@ -241,14 +241,12 @@ impl<'a, Message: 'a> Listed<'a, Message> {
     /// Note which control has the focus, bring it into view where the keyboard or
     /// the application moved it there, and go on with Tab. The window is drawn
     /// after whatever moved the focus, so it is mostly done then. The answer is
-    /// whether the list needs a view, with items built that are left out. There were so
-    /// many [`moves`](crate::focus::moves) before what is in the list had `event`.
+    /// whether the list needs a view, with items built that are left out.
     fn mind_the_focus(
         &mut self,
         last: &mut LastLayout,
         children: &mut [Tree],
         event: &Event,
-        moves: u64,
         layout: Layout<'_>,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -256,7 +254,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         use crate::forward::InChild;
         let leaves_out = self.list.leaves_out();
         let pressed = tab(event).filter(|_| leaves_out && !shell.is_event_captured());
-        let mut look = last.follow.heard(event, moves, shell);
+        let mut look = last.follow.heard(event, shell);
         let is_drawn = matches!(
             event,
             Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
@@ -546,18 +544,20 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
     ) {
         use crate::forward::InChild;
         let (last, children) = Last::of(tree);
-        let moves = crate::focus::moves();
+        let mut last = last.and_then(|last| last.0.as_mut());
+        if let Some(last) = &mut last {
+            last.follow.hears();
+        }
         self.content.as_widget_mut().update_in(
             children, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        let Some(last) = last.and_then(|last| last.0.as_mut()) else {
+        let Some(last) = last else {
             return;
         };
         self.read(last, children, layout, renderer);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
-        let needs_a_view =
-            self.mind_the_focus(last, children, event, moves, layout, renderer, shell);
+        let needs_a_view = self.mind_the_focus(last, children, event, layout, renderer, shell);
         let is_due = std::mem::take(&mut last.due);
         let is_short = needs_a_view
             || self.list.leaves_out()

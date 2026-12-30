@@ -300,6 +300,8 @@ pub(crate) fn count_a_move() {
 pub(crate) struct Follow {
     /// The focus may have been moved since the last look
     is_due: bool,
+    /// How many [`moves`] there were before what the holder shows had the event
+    moves: u64,
 }
 /// What there is to do now about the focus ([`Follow`])
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,15 +326,15 @@ impl Follow {
         }
         Look::No
     }
-    /// What the holder shows has heard `event`. There were so many [`moves`] `before`
+    /// The holder is about to hand an event to what it shows
+    pub(crate) fn hears(&mut self) {
+        self.moves = moves();
+    }
+    /// What the holder shows has heard `event`, which it was handed after
+    /// [`Self::hears`]
     #[must_use]
-    pub(crate) fn heard<M>(
-        &mut self,
-        event: &Event,
-        before: u64,
-        shell: &mut Shell<'_, M>,
-    ) -> Look {
-        self.is_due |= moves() != before;
+    pub(crate) fn heard<M>(&mut self, event: &Event, shell: &mut Shell<'_, M>) -> Look {
+        self.is_due |= moves() != self.moves;
         let look = match event {
             Event::Keyboard(keyboard::Event::KeyPressed { .. }) => Look::Show,
             Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
@@ -524,7 +526,8 @@ mod tests {
         // Nothing in the scroller moves the focus itself, or asks for a new layout
         let hears = |follow: &mut Follow, event: &Event| {
             let mut sent: Vec<()> = Vec::new();
-            follow.heard(event, moves(), &mut Shell::new(&mut sent))
+            follow.hears();
+            follow.heard(event, &mut Shell::new(&mut sent))
         };
         assert_eq!(hears(&mut follow, &frame()), Look::No);
         assert_eq!(hears(&mut follow, &key), Look::Show);
@@ -572,17 +575,17 @@ mod tests {
                 let mut follow = Follow::default();
                 let mut sent: Vec<()> = Vec::new();
                 let mut shell = Shell::new(&mut sent);
-                let before = moves();
+                follow.hears();
                 if moves_it {
                     count_a_move();
                 }
                 if is_laid_out_anew {
                     shell.invalidate_layout();
                 }
-                let looks = [
-                    follow.heard(event, before, &mut shell),
-                    follow.heard(&frame, moves(), &mut Shell::new(&mut Vec::<()>::new())),
-                ];
+                let first = follow.heard(event, &mut shell);
+                follow.hears();
+                let next = follow.heard(&frame, &mut Shell::new(&mut Vec::<()>::new()));
+                let looks = [first, next];
                 if is_laid_out_anew {
                     assert_eq!(looks, [Look::No, Look::Show]);
                     assert_eq!(shell.redraw_request(), window::RedrawRequest::NextFrame);

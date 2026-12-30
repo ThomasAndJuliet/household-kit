@@ -889,7 +889,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let moves = crate::focus::moves();
+        tree.state.downcast_mut::<State>().follow.hears();
         // Before the tab hears that the pointer has come up
         let dragged = self.dragged(tree);
         let (lane_start, lane_width) = tree.state.downcast_ref::<State>().lane;
@@ -926,7 +926,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         let tabs = self.tabs(&mut tree.children, layout, renderer);
         let moved = one_stop.update(tabs, event, shell);
         let follow = &mut tree.state.downcast_mut::<State>().follow;
-        let look = follow.heard(event, moves, shell);
+        let look = follow.heard(event, shell);
         let focused = match look {
             Look::No => None,
             Look::Note | Look::Show => {
