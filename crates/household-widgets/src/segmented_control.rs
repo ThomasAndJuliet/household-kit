@@ -80,7 +80,7 @@ use crate::frames::{self, Kind};
 use crate::hover_card;
 use crate::list_navigation::{Axis, Navigation};
 use crate::muted_colours;
-use crate::popup::FocusProbe;
+use crate::popup::{FocusProbe, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
 use crate::text_style::TextStyle;
@@ -443,7 +443,9 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
     }
 
     /// The bar is one stop: the part that has the focus, or else the chosen
-    /// one, or else the first. So an operation is handed that part alone
+    /// one, or else the first. So an operation is handed that part alone, but
+    /// for one that gives the focus to a part by its name ([`Wanted`]), which
+    /// is handed them all
     fn operate(
         &mut self,
         tree: &mut Tree,
@@ -451,11 +453,16 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let (_, focused) = self.stops(tree, layout, renderer);
-        let stop = focused.or(self.chosen).unwrap_or(0);
+        let mut wanted = Wanted::default();
+        operation.custom(Some(&self.id), layout.bounds(), &mut wanted);
+        let (ids, focused) = self.stops(tree, layout, renderer);
+        let stop = match wanted.0 {
+            Some(wanted) if ids.contains(&wanted) => None,
+            _ => Some(focused.or(self.chosen).unwrap_or(0)),
+        };
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
-            self.operate_on(Some(stop), tree, layout, renderer, operation);
+            self.operate_on(stop, tree, layout, renderer, operation);
         });
     }
 

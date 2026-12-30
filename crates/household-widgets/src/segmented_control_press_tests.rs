@@ -207,6 +207,38 @@ fn the_focus_stays_when_the_choice_changes() {
     assert_eq!(at(&mut window), [("Elm", true)]);
 }
 
+/// A menu takes the focus as it opens and gives it back as it closes, by a key
+/// or by a press outside it: to the part that had it, though that is not the
+/// chosen one
+#[test]
+fn a_menu_gives_the_focus_back_to_the_part_that_had_it() {
+    use crate::menu::{Menu, MenuItem};
+    let view = || {
+        let menu = Menu::new().item(MenuItem::new("Water", ("Water", true)));
+        let garden = widget::container(bar(Some(0), true))
+            .width(400.0)
+            .height(300.0);
+        crate::window::context_menu("garden", menu, garden)
+    };
+    for by_key in [true, false] {
+        let mut window = Mounted::new(Size::new(400.0, 300.0));
+        window.tab(&view, false);
+        window.key(&view, Named::ArrowRight);
+        let second = window.focused(&view);
+        window.press(&view, Point::new(200.0, 100.0), mouse::Button::Right);
+        assert!(window.open_menu().is_some());
+        assert_ne!(window.focused(&view), second, "the menu has the keyboard");
+        if by_key {
+            window.key(&view, Named::Escape);
+        } else {
+            window.press(&view, Point::new(20.0, 280.0), mouse::Button::Left);
+        }
+        assert!(window.open_menu().is_none());
+        assert_eq!(window.focused(&view), second, "by a key: {by_key}");
+        assert_eq!(window.key(&view, Named::Enter), [("Elm", true)]);
+    }
+}
+
 /// The box of part `n` of a bar alone in a window, as its tip has it
 fn tipped(n: usize) -> Rectangle {
     let start = if n == 0 { 0.0 } else { 1.0 + PART * n as f32 };
