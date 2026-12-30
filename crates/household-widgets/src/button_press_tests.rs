@@ -898,6 +898,24 @@ mod accessibility {
         }
     }
 
+    /// A button with a name says its words no more, and a control in it is under it,
+    /// where it can be come to
+    #[test]
+    fn a_control_in_a_named_button_is_told() {
+        let content = row(vec![
+            widget::text("Tides").into(),
+            button("inner", true).into(),
+        ]);
+        let outer = NavigationButton::new(content, Prominence::NonProminent, false)
+            .name("Tides")
+            .on_press(("outer", true));
+        let nodes = View::new(outer).nodes();
+        let names: Vec<_> = nodes.iter().map(|node| node.node().label()).collect();
+        assert_eq!(names, [Some("Tides"), Some("Go")]);
+        let inner = NodeId::from(nodes[1].id().clone());
+        assert_eq!(nodes[0].node().children(), [inner]);
+    }
+
     /// A button that opens a menu says whether the menu is open, and any other
     /// says nothing of one
     #[test]

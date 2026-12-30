@@ -31,7 +31,9 @@
 //! # Events
 //!
 //! The content hears an event first, and what it takes is not the button's to
-//! act on. Then [`Press`] says whether the button acts, and to act is to
+//! act on. Nor is a press on a control in the content that takes nothing, because it
+//! is disabled: a person who presses a row's Remove while it cannot be used does not
+//! mean to open the row. Then [`Press`] says whether the button acts, and to act is to
 //! publish the message. That is as the pointer comes up on it, or for one that
 //! acts [at once](Pressable::at_once) as the mouse goes down. An entry that
 //! can be dragged may have another message for the moment the pointer goes down
@@ -66,20 +68,22 @@
 //! the list it opens, or a radio button where it is one of a few to choose
 //! from; its name, whether it is chosen or current, or what it shows and hides
 //! is there ([`Standing`]), whether it is disabled and why, and whether what it
-//! does is under way ([`Said`]). Its content adds no node of its own, or its words
-//! would be read twice. Only where it was given no name is its content under it, whose words name it then.
+//! does is under way ([`Said`]). The words and pictures of its content add no node
+//! of their own, or they would be read twice; the controls in it are under it, or
+//! nobody could come to them there. Only where it was given no name is all of its
+//! content under it, whose words name it then.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
 use cosmic::iced::advanced::{layout, mouse, overlay, renderer};
 use cosmic::iced::{Alignment, Background, Border, Color, Event, Length, Padding};
-use cosmic::iced::{Rectangle, Size, Vector, window};
+use cosmic::iced::{Point, Rectangle, Size, Vector, window};
 use cosmic::{Element, Renderer, Theme};
 
 use crate::forward::InChild;
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Can, Heard, Press};
+use crate::press::{Can, Heard, IsControl, Pointer, Press};
 
 /// A button's state as its paint shows it. None of these changes its size
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -463,6 +467,62 @@ fn content_in(layout: Layout<'_>) -> Option<Layout<'_>> {
     Some(content.with_virtual_offset(layout.virtual_offset()))
 }
 
+/// Looks for a control at a point ([`IsControl`])
+struct ControlAt {
+    point: Point,
+    found: bool,
+}
+
+impl Operation for ControlAt {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        self.found |= state.is::<IsControl>() && bounds.contains(self.point);
+    }
+}
+
+/// Leaves of what the content tells assistive technology what is no words and no
+/// picture. One that holds other nodes stays, as they would be nowhere without it
+#[cfg(feature = "a11y")]
+fn without_words(mut told: iced_accessibility::A11yTree) -> iced_accessibility::A11yTree {
+    use iced_accessibility::accesskit::Role;
+    told.root_mut().retain(|node| {
+        let node = node.node();
+        let is_shown = matches!(node.role(), Role::Paragraph | Role::Label | Role::Image);
+        !is_shown || !node.children().is_empty()
+    });
+    told
+}
+
+impl<M: Clone> Pressable<'_, M> {
+    /// Whether the pointer goes down in `event` on a control in the content
+    fn is_for_the_content(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> bool {
+        let (Some(_), Some(point), Some(inside)) = (
+            Pointer::down(event),
+            cursor.position_over(layout.bounds()),
+            content_in(layout),
+        ) else {
+            return false;
+        };
+        let mut control = ControlAt {
+            point,
+            found: false,
+        };
+        let content = self.content.as_widget_mut();
+        content.operate_in(&mut tree.children, inside, renderer, &mut control);
+        control.found
+    }
+}
+
 impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
     forward_widget!(M, Theme, Renderer; children);
 
@@ -566,8 +626,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 viewport,
             );
         }
+        let free = !shell.is_event_captured()
+            && !self.is_for_the_content(tree, event, layout, cursor, renderer);
         let kept = tree.state.downcast_mut::<Kept>();
-        let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
+        let bounds = layout.bounds();
         let heard = (kept.press).hear(event, bounds, cursor, self.can(), free, &self.id);
         let message = match heard {
             Heard::Began => self.on_down.as_ref(),
@@ -749,15 +811,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         if self.said.under_way {
             node.set_busy();
         }
-        if let Some(name) = &self.said.name {
-            node.set_label(name.clone());
-            return A11yTree::leaf(node, self.id.clone());
-        }
-        let words = content_in(layout).map_or_else(A11yTree::default, |inside| {
+        let told = content_in(layout).map_or_else(A11yTree::default, |inside| {
             let content = self.content.as_widget();
             content.a11y_nodes_in(inside, &tree.children, cursor)
         });
-        A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), words)
+        let told = match &self.said.name {
+            Some(name) => {
+                node.set_label(name.clone());
+                without_words(told)
+            }
+            None => told,
+        };
+        A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), told)
     }
 }
 

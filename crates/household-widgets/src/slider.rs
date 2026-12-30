@@ -56,7 +56,7 @@
 
 use crate::frames::{self, Kind};
 use crate::keyboard_target::{self, TargetState};
-use crate::press::Pointer;
+use crate::press::{IsControl, Pointer};
 use crate::spacing::{control_height, toggle_height};
 use crate::text_style::TextStyle;
 use crate::view::{Measure, measures};
@@ -410,6 +410,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         operation: &mut dyn Operation,
     ) {
         let focus = &mut tree.state.downcast_mut::<State>().focus;
+        operation.custom(Some(&self.id), layout.bounds(), &mut IsControl);
         if self.is_enabled() || focus.is_focused() {
             operation.focusable(Some(&self.id), layout.bounds(), focus);
         }
