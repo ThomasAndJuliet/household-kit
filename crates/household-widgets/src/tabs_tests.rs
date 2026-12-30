@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::test_renderer::renderer;
+use cosmic::iced::keyboard;
 
 fn model() -> Model {
     Model::new(
@@ -460,6 +461,85 @@ fn the_bar_is_one_stop_and_the_arrows_move_among_the_tabs() {
         assert_eq!(goes(Named::ArrowLeft, &enter()), [("Quay", true)]);
         assert_eq!(goes(Named::ArrowLeft, &enter()), [("Quay", true)]);
     }
+}
+
+/// A menu that closes gives the focus back to the tab that had it, though that is
+/// not the current one
+#[test]
+fn a_menu_gives_the_focus_back_to_the_tab_that_had_it() {
+    use crate::menu::{Menu, MenuItem};
+    use crate::window::fixture::Mounted;
+    use keyboard::key::Named;
+    let model: &'static Model = Box::leak(Box::new(model()));
+    let view = move || -> Element<'static, usize> {
+        let menu = Menu::new().item(MenuItem::new("Water", 9));
+        let bar = strip(model, Overflow::Dropdown, index).view(Level::Strong);
+        let garden = widget::container(bar).width(900.0).height(300.0);
+        crate::window::context_menu("garden", menu, garden)
+    };
+    let mut window = Mounted::new(Size::new(900.0, 300.0));
+    window.tab(&view, false);
+    window.key(&view, Named::ArrowRight);
+    let second = window.focused(&view);
+    window.press(&view, Point::new(300.0, 200.0), mouse::Button::Right);
+    assert_ne!(window.focused(&view), second, "the menu has the keyboard");
+    window.key(&view, Named::Escape);
+    assert!(window.open_menu().is_none());
+    assert_eq!(window.focused(&view), second);
+    assert_eq!(window.key(&view, Named::Enter), [1]);
+}
+
+/// A bar that scrolls brings the tab that gets the focus into view, and the
+/// current tab when that changes, also while another tab has the focus and is the
+/// bar's one stop
+#[test]
+fn a_scrolling_bar_reveals_the_tab_with_the_focus_and_the_current_one() {
+    use crate::switch_tests::{alone, key};
+    use keyboard::key::Named;
+    let names = ["Quayside", "Mastheads", "Keelsons", "Bowsprits", "Halyards"];
+    let model = |current| -> &'static Model {
+        let tab = |label: &str| Tab {
+            label: label.into(),
+            icon: widget::icon::from_name("computer-symbolic").handle(),
+        };
+        Box::leak(Box::new(Model {
+            ids: (0..5).map(|n| Id::from(format!("section {n}"))).collect(),
+            ..Model::new(names.map(tab).to_vec(), current)
+        }))
+    };
+    let view = move |model: &'static Model| {
+        let policy = Overflow::Scroll {
+            minimum_viewport: 100.0,
+        };
+        strip(model, policy, |index| {
+            (["0", "1", "2", "3", "4"][index], true)
+        })
+        .view(Level::Mild)
+    };
+    let (first, third) = (model(0), model(2));
+    let places = places(first, Level::Preferred, &renderer());
+    let in_view = |window: &mut crate::switch_tests::Window, tab: usize| {
+        let mut position = ScrollPosition::default();
+        window.operate(&mut position);
+        let (start, end) = (places[tab].x, places[tab].x + places[tab].width);
+        position.offset <= start + 0.5 && end <= position.offset + position.viewport + 0.5
+    };
+    let mut window = crate::switch_tests::Window::new(move || view(first));
+    window.tab();
+    for (named, to) in [
+        (Named::ArrowRight, 1),
+        (Named::ArrowRight, 2),
+        (Named::End, 4),
+        (Named::Home, 0),
+        (Named::End, 4),
+    ] {
+        window.send(key(keyboard::Key::Named(named), alone(), false));
+        assert!(in_view(&mut window, to), "{named:?} to {to}");
+    }
+    assert!(!in_view(&mut window, 2));
+    window.show(move || view(third));
+    assert_eq!(window.focused(), [true], "the last tab has the focus still");
+    assert!(in_view(&mut window, 2));
 }
 
 /// Each tab is told to assistive technology by its name, also where the compact

@@ -753,8 +753,13 @@ impl Window {
             }
         }
         let mut stops = Stops::default();
-        self.with(|ui, renderer, _| ui.operate(renderer, &mut stops));
+        self.operate(&mut stops);
         stops.0
+    }
+
+    /// Runs `operation` over the view
+    pub(crate) fn operate(&mut self, operation: &mut dyn Operation) {
+        self.with(|ui, renderer, _| ui.operate(renderer, operation));
     }
 
     pub(crate) fn focused(&mut self) -> Vec<bool> {

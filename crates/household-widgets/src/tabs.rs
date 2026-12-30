@@ -17,8 +17,9 @@
 //! in a tip at the pointer.
 //!
 //! **The keyboard.** The bar is one stop: Tab comes to the current tab and goes
-//! on past the others. Left and Right move the focus among the tabs, and Enter
-//! or Space goes to the one that has it.
+//! on past the others. Left, Right, Home and End move the focus among the tabs,
+//! and Enter or Space goes to the one that has it. A bar that scrolls brings the
+//! tab that gets the focus into view, and the current tab when that changes.
 //!
 //! The narrowest form is libcosmic's own dropdown still, given the `Interface`
 //! style's size, line and font.
@@ -26,11 +27,12 @@
 use crate::forward::InChild;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector, keyboard};
+use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::layout::{Child, Level, child};
-use crate::popup::{FocusProbe, RevealTarget};
+use crate::list_navigation::{Axis, Direction};
+use crate::popup::{FocusProbe, RevealTarget, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 use crate::spacing::{Kind, SPACE_S};
@@ -299,7 +301,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         layout::Node::with_children(Size::new(width, self.height), places)
     }
     /// One stop: the tab that has the focus, and while none has it the current
-    /// one
+    /// one. An operation that gives the focus to a tab by its name is handed them
+    /// all ([`Wanted`])
     fn operate(
         &mut self,
         tree: &mut Tree,
@@ -310,10 +313,15 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         operation.container(None, layout.bounds());
         let focused = self.focused(tree, layout, renderer);
         let stop = focused.unwrap_or(self.current);
+        let mut wanted = Wanted::default();
+        operation.custom(None, layout.bounds(), &mut wanted);
+        let wanted = wanted.0.is_some_and(|id| self.ids.contains(&id));
         operation.traverse(&mut |operation| {
-            if let Some(((tab, tree), layout)) = self.held(tree, layout).nth(stop) {
-                let tab = tab.as_widget_mut();
-                tab.operate(tree, layout, renderer, operation);
+            for (n, ((tab, tree), layout)) in self.held(tree, layout).enumerate() {
+                if wanted || n == stop {
+                    let tab = tab.as_widget_mut();
+                    tab.operate(tree, layout, renderer, operation);
+                }
             }
         });
     }
@@ -333,24 +341,20 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
         }
-        let Event::Keyboard(keyboard::Event::KeyPressed {
-            key: keyboard::Key::Named(key),
-            modifiers,
-            ..
-        }) = event
-        else {
+        let Some(direction) = Axis::Horizontal.direction(event) else {
             return;
         };
-        if shell.is_event_captured() || !modifiers.is_empty() {
+        if shell.is_event_captured() {
             return;
         }
         let Some(focused) = self.focused(tree, layout, renderer) else {
             return;
         };
-        let next = match key {
-            keyboard::key::Named::ArrowLeft => focused.saturating_sub(1),
-            keyboard::key::Named::ArrowRight => focused + 1,
-            _ => return,
+        let next = match direction {
+            Direction::Previous => focused.saturating_sub(1),
+            Direction::Next => focused + 1,
+            Direction::First => 0,
+            Direction::Last => self.ids.len().saturating_sub(1),
         };
         shell.capture_event();
         if let Some(id) = self.ids.get(next) {
@@ -431,23 +435,29 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
     }
 }
 
-/// What a [`Reveal`] last brought into view: which tab, where it was along the
-/// bar, and the room it had
+/// What a [`Reveal`] last brought into view
 #[derive(Default)]
 struct RevealState {
+    /// The current tab: which it was, where it was along the bar, and the room it
+    /// had
     last: Option<(usize, Rectangle, f32)>,
+    /// The tab that had the focus at the last event
+    focused: Option<Id>,
 }
 
 /// The scrolling bar, which brings the current tab into view when another tab
-/// is current, and when the tab or the room has changed its size. A person may
-/// scroll it out of view again
+/// is current, and when the tab or the room has changed its size. The current tab
+/// is known by its place, since the bar shows an operation the one tab that is its
+/// stop, and that is another while another has the focus. It brings the tab that
+/// has the focus into view when another has it, by the arrows or by Tab. A person
+/// may scroll either out of view again
 struct Reveal<'a, Message> {
     model: &'a Model,
     content: Element<'a, Message>,
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, draw, update, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<RevealState>()
@@ -471,13 +481,50 @@ impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         let state = tree.state.downcast_mut::<RevealState>();
         if state.last != shown {
             state.last = shown;
-            if let Some(id) = self.model.ids.get(selected) {
-                let mut reveal = RevealTarget::new(id.clone());
+            if let Some((bar, tab)) = bar.zip(place) {
+                let within = bar.bounds().position() - Point::ORIGIN;
+                let mut reveal = RevealTarget::at(tab.bounds() + within);
                 let place = Layout::new(&node);
                 content.operate_in(&mut tree.children, place, renderer, &mut reveal);
             }
         }
         node
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let content = self.content.as_widget_mut();
+        content.update_in(
+            &mut tree.children,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        let mut probe = FocusProbe::default();
+        content.operate_in(&mut tree.children, layout, renderer, &mut probe);
+        let state = tree.state.downcast_mut::<RevealState>();
+        if state.focused == probe.focused {
+            return;
+        }
+        state.focused.clone_from(&probe.focused);
+        if let Some(focused) = probe.focused {
+            let mut reveal = RevealTarget::new(focused);
+            content.operate_in(&mut tree.children, layout, renderer, &mut reveal);
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
+        }
     }
 }
 

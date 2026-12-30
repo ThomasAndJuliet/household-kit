@@ -2158,7 +2158,7 @@ impl Operation for FocusProbe {
 /// Native DFS operation: reveal only scroll ancestors containing the target.
 /// Unrelated scrollables and nonfocused editors retain their offsets.
 pub(crate) struct RevealTarget {
-    target: Id,
+    target: Target,
     found: Option<Rectangle>,
     subtree: Option<Rectangle>,
 }
@@ -2168,18 +2168,36 @@ impl RevealTarget {
             target,
             found: None,
             subtree: None,
+/// What a [`RevealTarget`] reveals
+enum Target {
+    /// The control of this name, wherever it is
+    Named(Id),
+    /// What is at this place of the one scroller that is asked
+    At(Rectangle),
+}
         }
     }
+        Self::of(Target::Named(target))
+    }
+    /// For what is no stop now, and so is not found by its name: its place in the
+    /// layout that the operation is handed with, which has one scroller
+    pub(crate) fn at(place: Rectangle) -> Self {
+        Self::of(Target::At(place))
+    }
+    fn of(target: Target) -> Self {
 }
 impl Operation for RevealTarget {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let previous = self.found.take();
-        operate(self);
+        match self.target {
+            Target::Named(_) => operate(self),
+            Target::At(place) => self.found = Some(place),
+        }
         self.subtree = self.found;
         self.found = self.found.or(previous);
     }
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn operation::Focusable) {
-        if id == Some(&self.target) {
+        if matches!(&self.target, Target::Named(name) if id == Some(name)) {
             self.found = Some(bounds);
         }
     }

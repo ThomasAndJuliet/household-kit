@@ -664,36 +664,31 @@ updates remain separate work. The engine does not solve arbitrary
 constraints or choose product policy: a declared stage deterministically
 allocates its ranges, measures the result and checks it.
 
-`tabs::Model::new(items, selected)` owns stable native tab entities and an ID.
+`tabs::Model::new(items, selected)` owns each tab's stable identity for the focus.
 Each `tabs::Tab` supplies its label and icon. Keep the model's selection derived
 from the app's canonical section by calling `select(index)` whenever it changes.
 `tabs::strip(&model, policy, on_select_index)` returns one queryable child; its
 parent knows no tab labels or icons. The default height is 44; use
 `.button_height(32)` for a native header slot. Every label is the
 `InterfaceEmphasised` style and every icon letter-sized beside it; a caller gives
-no size. Measurements, rendering, hover names and selection reveal use the
-same native tab builder and actual renderer. They do not use the same shaped
-labels: after a change of the interface size under tabs on screen the labels
-drawn stay at the old size, and hover names and selection reveal are worked out
-at the new one. Do not offer that change while tabs are shown (`tabs.rs`).
+no size. Measurements, rendering, hover names and selection reveal are of the
+same laid-out tabs, so tabs on screen follow a change of the interface size.
 
 `tabs::Overflow::Dropdown` uses labels at levels 0/1, the active label and icons
-at 2, and a named dropdown at 3. Inactive compact tabs keep native hover tooltips;
-the shared presentation wrapper delegates tab events and keyboard operations.
+at 2, and a named dropdown at 3. Inactive compact tabs say their names in a tip at the pointer.
 `Overflow::Scroll { minimum_viewport }` keeps all labels and permits a scrolling
 viewport from level 1. Its minimum viewport is distinct from its full content
 width. An embedded scrollbar has its own 8px lane plus a 2px gap below the tabs.
 The query therefore reports button height plus 10px, including when wide, so
 scrolling does not change the row height. A 32px header cannot fit this form
 without allocating more height or choosing a different overflow policy. Selection
-changes and viewport resizing reveal the selected tab using measured native tab
-bounds, while ordinary manual scrolling is retained. The native tab style is
+changes and viewport resizing reveal the selected tab by its place
+in the bar, while ordinary manual scrolling is retained. The look is
 the terminal's TabBar style with plain inactive title colours on hover and press.
-Native segmented tabs currently expose no accessibility nodes or per-item name
-API; that upstream limitation also applies through this component.
-Native keyboard navigation remains delegated; revealing an offscreen focused
-tab before activation needs a native focus-bounds hook that libcosmic does not
-currently expose. Selecting it reveals it through the normal selection path.
+Each tab is a button of the kit's: it is gone to as the mouse goes down on it, and
+tells assistive technology its name and whether it is current. The bar is one stop
+for the keyboard; Left, Right, Home and End move the focus among the tabs, and a
+tab that gets it is brought into view.
 
 The text box: "You were asked to implement a input text box. This obviously includes the usual functionality of such a box which includes ctrl + z" (Juliet, 6 Nov 2026). iced's `text_editor` with what it lacks: an undo history, Ctrl+Backspace and Ctrl+Delete, and Shift+click; iced already has the rest of the standard keys. Module `text_box`; its documentation has the steps Ctrl+Z goes back by.
 
