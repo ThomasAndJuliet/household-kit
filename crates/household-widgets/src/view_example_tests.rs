@@ -87,7 +87,7 @@ impl Control {
     /// The control as a part, for the setting of number `id`.
     fn part<'a>(self, id: usize) -> Part<'a, Message> {
         match self {
-            Self::Switch => Switch::new(false, Message::Set(id, true)).into(),
+            Self::Switch => Switch::new(false, move |on| Message::Set(id, on)).into(),
             Self::StandIn(size) => block(size.width, size.height).into(),
         }
     }
@@ -321,7 +321,7 @@ impl App {
         match self.links.iter().find(|(id, _)| *id == setting.id) {
             Some((id, follows)) => row.shared(
                 *follows,
-                Message::Follows(*id, !follows),
+                |follows| Message::Follows(*id, follows),
                 &crate::settings::shared_tests::shared_words(),
             ),
             None => row,
@@ -1010,7 +1010,7 @@ fn the_shared_row_against_its_frame(stage: usize) {
         .description(label.description.expect("it is drawn"))
         .shared(
             false,
-            Message::Follows(0, true),
+            |follows| Message::Follows(0, follows),
             &crate::settings::shared_tests::shared_words(),
         );
     let row = row.in_place(
@@ -1091,7 +1091,7 @@ fn preview_frames(page: &spec::Page) -> [&spec::Frame; 4] {
 fn row_with_a_preview<'a>(frame: &'a spec::Frame, sample: Part<'a, Message>) -> Part<'a, Message> {
     let label = label(frame, "setting-row/label");
     let row =
-        SettingRow::new(label.title, Switch::new(false, Message::Set(0, true))).preview(sample);
+        SettingRow::new(label.title, Switch::new(false, |on| Message::Set(0, on))).preview(sample);
     let row = match label.description {
         Some(description) => row.description(description),
         None => row,
@@ -1396,7 +1396,7 @@ fn render_the_settings_example() {
     let name = format!("settings-linked-{}x{}", room.width, room.height);
     shoot(dir, &name, &mut || app.settings().into(), room);
     let rows = || -> Element<'_, Message> {
-        let control = |id| Switch::new(id == 1, Message::Set(id, id != 1));
+        let control = |id| Switch::new(id == 1, |on| Message::Set(id, on));
         let section: Part<'_, Message> = SettingsSection::new("rows", "Setting rows")
             .rows([
                 (

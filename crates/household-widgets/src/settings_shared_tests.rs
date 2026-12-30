@@ -55,7 +55,7 @@ fn margin(follows: Option<bool>) -> SettingRow<'static, Sent> {
     let row = SettingRow::new("Margin of the sheet", paper)
         .description("How wide the room beside the text of each sheet is.");
     match follows {
-        Some(follows) => row.shared(follows, Sent::Follows(!follows), &shared_words()),
+        Some(follows) => row.shared(follows, Sent::Follows, &shared_words()),
         None => row,
     }
 }
@@ -208,7 +208,7 @@ fn a_strip_that_does_not_scroll_has_no_room_for_a_bar() {
     let under = |wide| {
         let words = shared_words();
         let row = SettingRow::new("Margin of the sheet", block(140.0, 32.0));
-        let row = row.shared(false, Sent::Follows(true), &words);
+        let row = row.shared(false, Sent::Follows, &words);
         let boxes = boxes(&card(vec![("margin", row)]), wide);
         let part = |name: &str| named(&boxes, &format!("sheets/card/margin/{name}"));
         let (row, control) = (named(&boxes, "sheets/card/margin"), part("control"));
@@ -271,7 +271,7 @@ fn in_a_window(follows: bool) -> View<'static, Sent> {
 
 fn in_a_window_with(follows: bool, words: &SharedWords) -> View<'static, Sent> {
     let copy = MenuItem::new("Copy its name", Sent::Copied);
-    let row = (margin(None).shared(follows, Sent::Follows(!follows), words))
+    let row = (margin(None).shared(follows, Sent::Follows, words))
         .menu(Menu::new().item(copy))
         .changed(true, Sent::Reset, &reset_words());
     card(vec![("margin", row)])
@@ -325,9 +325,8 @@ fn each_of_the_three_places_sends_the_one_message() {
 fn a_reset_says_whom_it_is_for() {
     let words = shared_words();
     let changed = |row: SettingRow<'static, Sent>| row.changed(true, Sent::Reset, &reset_words());
-    let shared = |row: SettingRow<'static, Sent>, follows: bool| {
-        row.shared(follows, Sent::Follows(!follows), &words)
-    };
+    let shared =
+        |row: SettingRow<'static, Sent>, follows: bool| row.shared(follows, Sent::Follows, &words);
     let (all, own) = ("Reset to default for every app", "Reset to default");
     type Make<'a> = &'a dyn Fn() -> SettingRow<'static, Sent>;
     let rows: [(Make<'_>, &str, &str); 5] = [

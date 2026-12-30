@@ -436,9 +436,9 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// `follows` says that it takes that value now, and not one of this
     /// application's own.
     ///
-    /// `message` says **where to**, and never "the other": while the setting
-    /// follows, that it is set for this application only, and while it does
-    /// not, that it follows again. So a second click, made before the first has
+    /// `message` is given **where to**: whether the setting is to follow. While
+    /// it follows that is no, it is set for this application only, and while it
+    /// does not it is yes, it follows again. So a second click, made before the first has
     /// come back in a view, is the same act once more. The chain, "Use shared"
     /// and the item in the row's menu all send it.
     ///
@@ -468,13 +468,19 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     ///     follows: bool,
     ///     words: &SharedWords,
     /// ) -> SettingRow<'a, Message> {
-    ///     SettingRow::new("Theme", control).shared(follows, Message::ThemeFollows(!follows), words)
+    ///     SettingRow::new("Theme", control).shared(follows, Message::ThemeFollows, words)
     /// }
     /// ```
-    pub fn shared(mut self, follows: bool, message: Message, words: &SharedWords) -> Self
+    pub fn shared(
+        mut self,
+        follows: bool,
+        message: impl Fn(bool) -> Message,
+        words: &SharedWords,
+    ) -> Self
     where
         Message: Clone,
     {
+        let message = message(!follows);
         let link = || (words.find_icon)("link-symbolic");
         let broken = || (words.find_icon)("link-broken-symbolic");
         let (icon, tip) = if follows {
@@ -482,7 +488,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         } else {
             (broken(), &words.is_own)
         };
-        let chain = IconToggle::new(icon, words.set_own.as_str(), !follows, message.clone());
+        let chain = IconToggle::new(icon, words.set_own.as_str(), !follows, |_| message.clone());
         let use_shared = ActionButton::tertiary(words.use_shared.as_str(), message.clone());
         // An item's icon is what choosing it does.
         let (does, icon) = if follows {
@@ -925,8 +931,8 @@ impl<'a, Message: 'static> SettingsSection<'a, Message> {
     ///     fog: bool,
     ///     words: &DisclosureWords,
     /// ) -> SettingsSection<'a, Message> {
-    ///     let more = Disclosure::new(open, Message::ShowBells(!open), words);
-    ///     let fog = Switch::new(fog, Message::Fog(!fog));
+    ///     let more = Disclosure::new(open, Message::ShowBells, words);
+    ///     let fog = Switch::new(fog, Message::Fog);
     ///     SettingsSection::new("harbour", "Harbour")
     ///         .rows([("bells", SettingRow::new("Bells", more))])
     ///         .inner(open, [("fog", SettingRow::new("Ring in a fog", fog))])

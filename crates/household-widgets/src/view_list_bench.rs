@@ -76,7 +76,7 @@ impl Rows {
                             let choices = ["High", "Low"].map(str::to_owned);
                             Dropdown::new(choices, Some(0), |_| Message::Typed).into()
                         } else {
-                            Switch::new(self.on[at], Message::Typed).into()
+                            Switch::new(self.on[at], |_| Message::Typed).into()
                         };
                         // One that turns, in the first view.
                         let control = if at == 1 {

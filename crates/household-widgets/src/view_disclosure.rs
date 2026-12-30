@@ -37,8 +37,8 @@ pub struct DisclosureWords {
 /// their own ([`SettingsSection::inner`](crate::settings::SettingsSection::inner)).
 ///
 /// **It does not open itself**, as a [`Switch`](super::Switch) does not turn. A
-/// press sends the message it was given, the application takes it, and the next
-/// view says `open` with the other value.
+/// press sends the message for whether it is to be open, the application takes
+/// it, and the next view says `open` with that value.
 ///
 /// ```
 /// use household_widgets::view::{Disclosure, DisclosureWords, Part};
@@ -49,7 +49,7 @@ pub struct DisclosureWords {
 /// }
 ///
 /// fn sizes<'a>(shown: bool, words: &DisclosureWords) -> Part<'a, Message> {
-///     Disclosure::new(shown, Message::ShowSizes(!shown), words).into()
+///     Disclosure::new(shown, Message::ShowSizes, words).into()
 /// }
 /// ```
 #[derive(Clone, Debug, Value)]
@@ -59,16 +59,16 @@ pub struct Disclosure<Message> {
 }
 
 impl<Message> Disclosure<Message> {
-    /// A disclosure of something that is there while it is `open`, which sends
-    /// `message` when it is pressed.
-    pub fn new(open: bool, message: Message, words: &DisclosureWords) -> Self {
+    /// A disclosure of something that is there while it is `open`. A press sends
+    /// what `message` makes of whether it is to be open.
+    pub fn new(open: bool, message: impl Fn(bool) -> Message, words: &DisclosureWords) -> Self {
         let does = if open {
             &words.hide_details
         } else {
             &words.show_details
         };
         Self {
-            button: IconButton::new(chevron(open), does.as_str(), message),
+            button: IconButton::new(chevron(open), does.as_str(), message(!open)),
             open,
         }
     }

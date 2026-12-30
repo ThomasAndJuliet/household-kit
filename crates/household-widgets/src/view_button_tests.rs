@@ -68,7 +68,7 @@ fn a_button_has_one_size_in_every_state() {
         assert_eq!(size_of(button.clone()), square);
         assert_eq!(check::<u8, _>(&button, &renderer()), []);
         for on in [false, true] {
-            let toggle = IconToggle::new(pin(), "Pinned", on, 1_u8);
+            let toggle = IconToggle::new(pin(), "Pinned", on, |_| 1_u8);
             let square = Size::new(toggle_height(), toggle_height());
             assert_eq!(size_of(toggle.clone()), square);
             assert_eq!(check::<u8, _>(&toggle, &renderer()), []);
@@ -117,7 +117,7 @@ fn a_button_with_an_icon_is_the_icon_alone_at_a_lower_level() {
 fn what_a_view_says_of_a_button_is_its_tip() {
     const SAID: &str = "Remove the harbour";
     let icon = || IconButton::new(pin(), "Remove", 1_u8);
-    let toggle = || IconToggle::new(pin(), "Pinned", true, 1_u8);
+    let toggle = || IconToggle::new(pin(), "Pinned", true, |_| 1_u8);
     let label = || ActionButton::secondary("Remove", 1_u8);
     let more = || MenuButton::more("More about the harbour");
     // A box with nothing of its own to say, of which the words are said
@@ -177,8 +177,8 @@ fn said(part: &dyn Fn() -> Part<'static, u8>) -> Vec<u8> {
 #[test]
 fn an_icon_sends_its_message_and_says_its_name() {
     let button = || alone(IconButton::new(pin(), "Pin", 1_u8)).into();
-    let off = || alone(IconToggle::new(pin(), "Pinned", false, 1_u8)).into();
-    let on = || alone(IconToggle::new(pin(), "Pinned", true, 1_u8)).into();
+    let off = || alone(IconToggle::new(pin(), "Pinned", false, |_| 1_u8)).into();
+    let on = || alone(IconToggle::new(pin(), "Pinned", true, |_| 1_u8)).into();
     let views: [&dyn Fn() -> Element<'static, u8>; 3] = [&button, &off, &on];
     for view in views {
         let mut window = Mounted::new(ROOM);
@@ -224,7 +224,7 @@ fn a_toggle_that_is_on_is_drawn_on_the_muted_accent() {
     let (muted, _) = crate::muted_colours(&cosmic::Theme::light());
     let muted = [muted.r, muted.g, muted.b].map(|part| (part * 255.0).round() as u8);
     for on in [false, true] {
-        let view = move || alone(IconToggle::new(pin(), "Pinned", on, 1_u8)).into();
+        let view = move || alone(IconToggle::new(pin(), "Pinned", on, |_| 1_u8)).into();
         let drawn = Mounted::new(ROOM).drawn(&view);
         // In the middle of its left side, clear of the icon
         let at = 13 * ROOM.width as usize + 2;
@@ -240,7 +240,7 @@ fn a_toggle_that_is_on_is_drawn_on_the_muted_accent() {
 fn assistive_technology_is_told_whether_a_toggle_is_on() {
     use iced_accessibility::accesskit::{Role, Toggled};
     for on in [false, true] {
-        let toggle = IconToggle::new(pin(), "Pinned", on, 1_u8);
+        let toggle = IconToggle::new(pin(), "Pinned", on, |_| 1_u8);
         let told = super::part_tests::told(&toggle.into(), ROOM);
         let button = told.iter().find(|node| node.role() == Role::Button);
         let node = button.expect("a button");

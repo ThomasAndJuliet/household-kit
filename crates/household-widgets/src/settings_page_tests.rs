@@ -175,7 +175,7 @@ impl Application for App {
     fn view(&self) -> View<'_, Message> {
         let row = |(id, title, description): (&'static str, &'static str, &'static str)| {
             let on = self.on.contains(&id);
-            let row = SettingRow::new(title, Switch::new(on, Message::Turn(id)))
+            let row = SettingRow::new(title, Switch::new(on, move |_| Message::Turn(id)))
                 .description(description)
                 .changed(on, Message::Turn(id), &self.reset);
             (id, row)
@@ -207,7 +207,7 @@ impl Application for App {
             page = page.header(PageHeader::new("Settings").back(Message::Close, "Back"));
         }
         if self.shape.after_search {
-            page = page.after_search(Switch::new(false, Message::Close));
+            page = page.after_search(Switch::new(false, |_| Message::Close));
         }
         if let Some(second) = self.shape.second {
             page = page.second_column_from(second);
@@ -1095,7 +1095,7 @@ fn a_search_is_marked_on_the_page() {
 fn what_is_marked_is_what_was_searched_for() {
     let mut state = State::new();
     drop(state.update::<Message>(Action(Done::Search(edited("dark tides")))));
-    let row = SettingRow::new("Chart in the dark", Switch::new(false, Message::Close));
+    let row = SettingRow::new("Chart in the dark", Switch::new(false, |_| Message::Close));
     let section = SettingsSection::new("s1", "Tides").rows([("a1", row)]);
     let section = section.filtered(&state.filter());
     let words = crate::view::SearchWords::typed("dark tides");

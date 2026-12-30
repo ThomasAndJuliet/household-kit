@@ -21,8 +21,8 @@ use std::rc::Rc;
 ///
 /// **It does not turn itself.** A press sends the message it was given,
 /// the application takes it, and the next view says `on` with the other
-/// value. The message is the one for the press, so it says the value the
-/// switch is to have. A switch made with [`Switch::disabled`] sends
+/// value. The message is given the value the switch is to have, so nobody
+/// writes the opposite of what is. A switch made with [`Switch::disabled`] sends
 /// nothing: it shows its value, faded, and nothing acts on it.
 ///
 /// Its value is whether it is on and whether it sends anything. It has
@@ -37,7 +37,7 @@ use std::rc::Rc;
 /// }
 ///
 /// fn thicken<'a>(on: bool) -> Part<'a, Message> {
-///     Switch::new(on, Message::ThickenText(!on)).into()
+///     Switch::new(on, Message::ThickenText).into()
 /// }
 /// ```
 #[derive(Clone, Debug, Value)]
@@ -47,11 +47,12 @@ pub struct Switch<Message> {
 }
 
 impl<Message> Switch<Message> {
-    /// A switch that shows `on` and sends `message` when it is pressed.
-    pub fn new(on: bool, message: Message) -> Self {
+    /// A switch that shows `on`. A press sends what `message` makes of the
+    /// value it is to have.
+    pub fn new(on: bool, message: impl Fn(bool) -> Message) -> Self {
         Self {
             on,
-            press: On::message(message),
+            press: On::message(message(!on)),
         }
     }
 

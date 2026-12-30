@@ -99,7 +99,7 @@ impl Harbour {
             Kind::GroupRelated,
             [
                 sizes(self.size, Did::Size).named("choice"),
-                Disclosure::new(shown, send(Did::ShowSizes(!shown)), &words).into(),
+                Disclosure::new(shown, |shown| send(Did::ShowSizes(shown)), &words).into(),
             ],
         );
         let strength = Slider::new(0..=100, 5, self.strength, move |strength| {

@@ -18,8 +18,8 @@ use cosmic::iced::{Point, Size, mouse};
 fn the_switch_may_be_kept_by_value() {
     let renderer = renderer();
     for switch in [
-        Switch::new(true, 1_u8),
-        Switch::new(false, 1),
+        Switch::new(true, |_| 1_u8),
+        Switch::new(false, |_| 1),
         Switch::disabled(true),
         Switch::disabled(false),
     ] {
@@ -36,7 +36,7 @@ fn a_switch_is_a_fixed_leaf_of_the_tracks_size() {
     for size in InterfaceSize::ALL {
         let _size = WithInterfaceSize::set(size);
         let track = Size::new(2.0 * toggle_height(), toggle_height());
-        for switch in [Switch::new(true, ()), Switch::disabled(false)] {
+        for switch in [Switch::new(true, |_| ()), Switch::disabled(false)] {
             let beside: Part<'static, ()> = row(
                 Kind::GroupRelated,
                 [
@@ -85,13 +85,18 @@ fn a_press_on_a_switch_in_a_view_sends_its_message() {
     };
     // The switch is at the end of the row: its middle.
     let at = Point::new(400.0 - 26.0, 13.0);
-    let (sent, shape) = click(view(Switch::new(false, 7)), room, at);
+    let (sent, shape) = click(view(Switch::new(false, |_| 7)), room, at);
     assert_eq!(sent, [7]);
     assert_eq!(shape, mouse::Interaction::Pointer);
-    assert_eq!(click(view(Switch::new(true, 8)), room, at).0, [8]);
+    assert_eq!(click(view(Switch::new(true, |_| 8)), room, at).0, [8]);
     // Beside the switch nothing is pressed.
     assert_eq!(
-        click(view(Switch::new(false, 7)), room, Point::new(100.0, 13.0)).0,
+        click(
+            view(Switch::new(false, |_| 7)),
+            room,
+            Point::new(100.0, 13.0)
+        )
+        .0,
         Vec::<u8>::new()
     );
     let (sent, shape) = click(view(Switch::disabled(true)), room, at);

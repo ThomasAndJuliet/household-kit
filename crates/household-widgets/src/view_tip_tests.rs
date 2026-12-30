@@ -245,7 +245,7 @@ fn every_structure(tip: &Tips) -> View<'static, u8> {
                     "The label",
                 )
                 .named("label"),
-                tip(Switch::new(false, 1_u8).into(), "The switch").named("control"),
+                tip(Switch::new(false, |_| 1_u8).into(), "The switch").named("control"),
             ],
         );
         item(tip(line.grows(), "The row"), name)
@@ -372,7 +372,7 @@ fn setting() -> View<'static, u8> {
                     .tooltip("Shown beside the conversation")
                     .named("label"),
                 block(60.0, 30.0).named("gap"),
-                Switch::new(false, 7_u8)
+                Switch::new(false, |_| 7_u8)
                     .tooltip("Turn the reading column on")
                     .named("switch"),
             ],

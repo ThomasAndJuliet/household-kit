@@ -33,13 +33,13 @@ enum First {
 fn two(first: First) -> View<'static, u8> {
     let menu = |label: &str| Menu::new().item(MenuItem::new(label, 9_u8));
     let part = match first {
-        First::Told(unseen) => Switch::new(true, 1_u8)
+        First::Told(unseen) => Switch::new(true, |_| 1_u8)
             .tooltip("The first of the two")
             .menu(menu("Of the first"))
             .unseen(unseen),
         First::Empty => block(52.0, 26.0).into(),
     };
-    let second = Switch::new(false, 2_u8).named("second");
+    let second = Switch::new(false, |_| 2_u8).named("second");
     let row = row(Kind::GroupSeparate, [part.named("first"), second])
         .named("row")
         .tooltip("The two of them")

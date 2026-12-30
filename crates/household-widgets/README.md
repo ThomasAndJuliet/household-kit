@@ -51,7 +51,7 @@ enum Message {
 fn view(thicken: bool) -> Element<'static, Message> {
     let text = SettingsSection::new("text", "Text").rows([(
         "thicken",
-        SettingRow::new("Thicken text", Switch::new(thicken, Message::Thicken(!thicken)))
+        SettingRow::new("Thicken text", Switch::new(thicken, Message::Thicken))
             .description("Draws text a little heavier."),
     )]);
     let page: Part<Message> = column(

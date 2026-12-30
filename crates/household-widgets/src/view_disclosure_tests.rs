@@ -19,7 +19,7 @@ pub(crate) fn words() -> DisclosureWords {
 }
 
 fn disclosure(open: bool) -> Disclosure<bool> {
-    Disclosure::new(open, !open, &words())
+    Disclosure::new(open, |open| open, &words())
 }
 
 // It is drawn with the open chevron, and not with the filled triangle of a

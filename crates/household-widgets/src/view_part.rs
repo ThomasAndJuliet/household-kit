@@ -929,7 +929,7 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     ///
     /// fn bell<'a>(rings: bool) -> Part<'a, bool> {
     ///     let words = "Ring the bell at high tide";
-    ///     let switch = Switch::new(rings, !rings).called(words);
+    ///     let switch = Switch::new(rings, |rings| rings).called(words);
     ///     row(Kind::GroupRelated, [Label::new(words).into(), switch])
     /// }
     /// ```

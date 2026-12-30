@@ -112,7 +112,7 @@ impl Large {
     /// switches, 6 are dropdowns, 6 are sets of choices and 5 are text boxes.
     fn control(&self, at: usize) -> Part<'_, Message> {
         match at * 11 % 28 {
-            0..=10 => Switch::new(self.on[at], Message::Close).into(),
+            0..=10 => Switch::new(self.on[at], |_| Message::Close).into(),
             11..=16 => {
                 let choices = self.settings[at].choices.iter().cloned();
                 Dropdown::new(choices, Some(0), |_| Message::Close).into()

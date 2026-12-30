@@ -155,7 +155,7 @@ fn words() -> DisclosureWords {
 /// A section whose setting `size` discloses two others
 fn sizes(open: bool) -> SettingsSection<'static, Sent> {
     let paper = Dropdown::new(["Plain", "Lined"], Some(0), Sent::Paper);
-    let more = Disclosure::new(open, Sent::Open(!open), &words());
+    let more = Disclosure::new(open, Sent::Open, &words());
     let control = row(Kind::GroupRelated, [paper.named("paper"), more.into()]);
     let inner = |title, changed| {
         SettingRow::new(title, block(140.0, 32.0)).changed(changed, Sent::Reset, &reset_words())
@@ -305,7 +305,7 @@ fn a_control_that_grows_has_its_own_width_beside_the_label() {
     };
     let shared = |row: SettingRow<'static, Sent>| {
         let words = super::shared_tests::shared_words();
-        row.shared(false, Sent::Reset, &words)
+        row.shared(false, |_| Sent::Reset, &words)
     };
     let title = "Where the charts of the harbour are read from";
     for row in [
@@ -334,15 +334,15 @@ fn a_rows_control_is_called_by_its_title() {
     use iced_accessibility::accesskit::Role;
     let rows = || {
         let paper = || Dropdown::new(["Plain", "Lined"], Some(1), Sent::Paper);
-        let more = Disclosure::new(false, Sent::Open(true), &words());
+        let more = Disclosure::new(false, Sent::Open, &words());
         let depth = Slider::new(0..=10, 1, 7, |_| Sent::Reset).says(|value| format!("{value} m"));
-        let own = Switch::new(true, Sent::Reset).called("Ring the bells at night");
+        let own = Switch::new(true, |_| Sent::Reset).called("Ring the bells at night");
         let pair = row(
             Kind::GroupRelated,
             [paper().called("Paper of the notes"), paper().into()],
         );
         [
-            ("Bells", Switch::new(true, Sent::Reset).into()),
+            ("Bells", Switch::new(true, |_| Sent::Reset).into()),
             ("Paper", paper().into()),
             ("Details", more.into()),
             ("Depth", depth.into()),

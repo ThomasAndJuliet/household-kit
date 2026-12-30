@@ -268,8 +268,8 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
 /// the state beside it.
 ///
 /// **It does not turn itself**, as a [`Switch`](super::Switch) does not. A
-/// press sends the message it was given, the application takes it, and the
-/// next view says `on` with the other value.
+/// press sends the message for the value it is to have, the application takes
+/// it, and the next view says `on` with that value.
 ///
 /// ```
 /// use cosmic::widget::icon;
@@ -282,7 +282,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
 ///
 /// fn pin<'a>(is_pinned: bool) -> Part<'a, Message> {
 ///     let pin = icon::from_name("pin-symbolic");
-///     IconToggle::new(pin, "Pinned", is_pinned, Message::Pin(!is_pinned)).into()
+///     IconToggle::new(pin, "Pinned", is_pinned, Message::Pin).into()
 /// }
 /// ```
 #[derive(Clone, Debug, Value)]
@@ -292,16 +292,16 @@ pub struct IconToggle<Message> {
 }
 
 impl<Message> IconToggle<Message> {
-    /// A toggle that shows `icon`, is called `name`, is `on` and sends
-    /// `message` when it is pressed.
+    /// A toggle that shows `icon`, is called `name` and is `on`. A press sends
+    /// what `message` makes of the value it is to have.
     pub fn new(
         icon: impl Into<icon::Handle>,
         name: impl Into<String>,
         on: bool,
-        message: Message,
+        message: impl Fn(bool) -> Message,
     ) -> Self {
         Self {
-            button: IconButton::new(icon, name, message),
+            button: IconButton::new(icon, name, message(!on)),
             on,
         }
     }

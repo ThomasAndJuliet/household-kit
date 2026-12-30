@@ -133,7 +133,7 @@ pub struct PageWords {
 ///
 /// impl App {
 ///     fn settings(&self) -> View<'_, Message> {
-///         let bell = Switch::new(self.bell, Message::Bell(!self.bell));
+///         let bell = Switch::new(self.bell, Message::Bell);
 ///         SettingsPage::new(&self.settings, Message::Settings, &self.words)
 ///             .header(PageHeader::new("Settings").back(Message::Close, "Back"))
 ///             .sections([SettingsSection::new("harbour", "Harbour")
@@ -274,14 +274,14 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
         .id(self.state.search_id.clone());
         let is_on = filter.changed_only.is_some();
         let changed = || sections.iter().flat_map(SettingsSection::changed).collect();
-        let turn = Action(Done::ChangedOnly((!is_on).then(changed)));
+        let turn = |on: bool| (self.send)(Action(Done::ChangedOnly(on.then(changed))));
         let changed = row(
             Kind::GroupRelated,
             [
                 Label::new(self.words.changed_only.as_str())
                     .one_line()
                     .into(),
-                Switch::new(is_on, (self.send)(turn)).into(),
+                Switch::new(is_on, turn).into(),
             ],
         );
         let after = self.after_search.clone().map(|part| part.named("after"));
