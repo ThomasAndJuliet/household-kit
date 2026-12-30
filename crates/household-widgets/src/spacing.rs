@@ -69,7 +69,7 @@
 //! | [`SettingUnder`](Kind::SettingUnder) | `SPACE_XXS` below, `SPACE_M` at the sides | `SPACE_XXXS` |
 //! | [`PanelSettingUnder`](Kind::PanelSettingUnder) | `SPACE_XXS` below and at the sides | `SPACE_XXXS` |
 //!
-//! **Surfaces.** Two kinds paint their box, and the paint is a value in
+//! **Surfaces.** Four kinds paint their box, and the paint is a value in
 //! this table too ([`Kind::surface`], `surface`): a container of the kind
 //! draws it, and no application styles a container to make one.
 //!
@@ -77,8 +77,13 @@
 //! |---|---|---|---|
 //! | [`Page`](Kind::Page) | the household's page tone | square | none |
 //! | [`SettingsCard`](Kind::SettingsCard) | the household's card tone | small | the theme's divider |
+//! | [`Card`](Kind::Card) | the household's card tone | small | none |
+//! | [`Popup`](Kind::Popup) | COSMIC's own for a component | small | none |
 //!
-//! Neither draws a border. No other kind has a surface: what the other
+//! A pop-up is raised: it has a border, and a shadow for which what places
+//! it keeps room ([`Raised`](crate::surface::Raised)). The others draw no
+//! border, unless one is given a contour, which says something
+//! ([`Contour`](crate::surface::Contour)). No other kind has a surface: what the other
 //! boxes paint changes with the pointer, the keys or the window's focus,
 //! and belongs to the component that has that state.
 //!
@@ -170,7 +175,7 @@
 //! assert_eq!(toggle_height(), 26.0);
 //! ```
 
-use crate::surface::{Corners, Surface};
+use crate::surface::{Corners, Raised, Surface};
 use crate::text_style::TextStyle;
 use cosmic::iced::Padding;
 
@@ -290,7 +295,7 @@ impl Kind {
             Self::Card => Padding::new(SPACE_S),
             Self::InputCard | Self::Header | Self::Panel => Padding::new(SPACE_XS),
             Self::InformationCard => Padding::from([SPACE_XS, SPACE_S]),
-            Self::Popup => Padding::from([SPACE_XXXS, crate::popup_surface::BORDER]),
+            Self::Popup => Padding::from([SPACE_XXXS, Raised::POPUP.border]),
             Self::Toolbar => Padding::new(SPACE_XXS),
             Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
             Self::ListRow | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
@@ -336,12 +341,13 @@ impl Kind {
     }
 
     /// What a container of this kind paints in its own box, where the
-    /// kind has a surface (`surface`): its fill, its corners and whether
-    /// a line is drawn in each gap between its parts. None for a kind
+    /// kind has a surface (`surface`): its fill, its corners, whether
+    /// a line is drawn in each gap between its parts and whether it is
+    /// raised. None for a kind
     /// whose box is not painted by its kind: a group, a row, and every
     /// box whose paint answers the pointer, the keys or the window's
-    /// focus, which the component with that state draws (a pop-up's
-    /// surface, an information card, the composer's box, a header).
+    /// focus, which the component with that state draws (an information
+    /// card, the composer's box, a header).
     ///
     /// A kind whose surface draws lines has no inset and no least height.
     /// The lines are drawn in the gaps between the kind's parts by the
@@ -356,16 +362,26 @@ impl Kind {
                 fill: household_tones::Surface::Page,
                 corners: Corners::Square,
                 lines: false,
+                raised: None,
+                contour: None,
             }),
             Self::SettingsCard => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: true,
+                raised: None,
+                contour: None,
             }),
-            Self::Card
-            | Self::InputCard
+            Self::Card => Some(Surface {
+                fill: household_tones::Surface::Card,
+                corners: Corners::Small,
+                lines: false,
+                raised: None,
+                contour: None,
+            }),
+            Self::Popup => Some(Surface::POPUP),
+            Self::InputCard
             | Self::InformationCard
-            | Self::Popup
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
