@@ -1252,9 +1252,9 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     // entries. One thing that can be typed in, the search box. 61 texts. And
     // what no part here knows: the 10 entries are buttons of the kit's, and
     // each hands over its place for whether the menu it opens is open; each of
-    // the 12 switches and the 10 entries says that it is a control; and each of
+    // the 12 switches, the search box and the 10 entries says that it is a control; and each of
     // the 23 scrollers asks whether the focus is lent to a menu.
-    let unknown = 10 * 18 + 22 * 18 + 2 * 23;
+    let unknown = 10 * 18 + 23 * 18 + 2 * 23;
     assert_eq!(tally.native, [23 * 18, 18, 61 * 18, unknown]);
     // At 685 points nothing answers the pointer, and two are on a
     // scrollbar. At 357 the pointer is over a leaf, which

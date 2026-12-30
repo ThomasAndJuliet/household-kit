@@ -60,8 +60,8 @@
 //! acts on is always seen. [`editor`] gives the box its colours and [`wrap`]
 //! draws it so; see [`kept_selection_colours`] for the look.
 //!
-//! **One-line boxes** are [`crate::short_text_box`]: the same history, steps
-//! and keys over a value the app keeps.
+//! **One-line boxes** are [`crate::view::TextEntry`] over a
+//! [`crate::short_text_box`]: the same history, steps and keys.
 
 use std::cell::Cell;
 use std::ops::Deref;
@@ -715,15 +715,7 @@ fn selection_fill(theme: &cosmic::Theme, style: &text_editor::Style) -> Color {
 fn selected_text(theme: &cosmic::Theme, style: &text_editor::Style) -> Color {
     match crate::kept::drawing() {
         Some(_) => kept_selection_colours(theme, style.value, beneath(theme, style)).1,
-        None => {
-            let srgb = |c: Color| household_tones::Srgb::new(c.r, c.g, c.b);
-            let on = household_tones::on_fill(
-                srgb(style.value),
-                srgb(style.selection),
-                srgb(theme.cosmic().accent.on.into()),
-            );
-            Color::from_rgb(on.r, on.g, on.b)
-        }
+        None => crate::kept::text_on_selection(theme, style.value, style.selection),
     }
 }
 

@@ -278,7 +278,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         let is_lent = crate::window::focus_is_lent();
         let has_moved = look != Look::No && reader.borrow_mut().focus_moved(&controls, is_lent);
         let top = last.scrolled.top;
-        let shows = has_moved && look == Look::Show;
+        let shows = has_moved && look == Look::Show || look == Look::Bring;
         let is_short = shows && self.show_focus(&controls, top, shell);
         if !leaves_out {
             return false;

@@ -14,7 +14,7 @@ use crate::button::{ButtonLook, action_icon};
 use crate::spacing::{SPACE_S, SPACE_XS, SPACE_XXS, SPACE_XXXS, control_height, toggle_height};
 use crate::test_renderer::renderer;
 use crate::window::fixture::Mounted;
-use cosmic::iced::{Point, Rectangle, Size, mouse};
+use cosmic::iced::{Event, Point, Rectangle, Size, mouse};
 use cosmic::widget::icon;
 
 const ROOM: Size = Size::new(400.0, 300.0);
@@ -237,7 +237,11 @@ fn a_shorter_word_without_a_box_begins_where_the_widest_does() {
     fn beside(button: &ActionButton<u8>) -> (f32, f32) {
         let part = || Part::from(button.clone()).named("button");
         let (_, at) = boxes(part()).pop().expect("the button");
-        let drawn = Mounted::new(ROOM).drawn(&|| alone(part()).into());
+        let mut window = Mounted::new(ROOM);
+        // In a window in front the mark of what is under way turns, and is not there yet
+        let behind = Event::Window(cosmic::iced::window::Event::Unfocused);
+        window.send(&|| alone(part()).into(), &[behind]);
+        let drawn = window.drawn(&|| alone(part()).into());
         let row = |y: usize| &drawn[y * ROOM.width as usize * 4..];
         // Inside the border that the box may have, clear of its corners
         let (from, to) = ((at.x + 4.0) as usize, (at.x + at.width - 4.0) as usize);

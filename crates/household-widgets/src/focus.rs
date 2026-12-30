@@ -287,6 +287,17 @@ pub(crate) fn count_a_move() {
     MOVES.set(moves().wrapping_add(1));
 }
 
+thread_local! {
+    static CARET_MOVES: Cell<u64> = const { Cell::new(0) };
+}
+/// A text that has the focus has done what a key or an input method asked of it: a letter
+/// was put in, the caret was moved. What it is in then brings it into view ([`Follow`]),
+/// though it had the focus before: it was cut when it was pressed, which moves nothing, or
+/// a person scrolled away from it since, and nobody types what they do not see
+pub(crate) fn caret_moved() {
+    CARET_MOVES.set(CARET_MOVES.get().wrapping_add(1));
+}
+
 /// When what scrolls looks who has the focus, and whether it brings that into view.
 /// The holder says what goes through it, and does what the answer says:
 ///
@@ -295,6 +306,8 @@ pub(crate) fn count_a_move() {
 ///   says so ([`moves`]). After any of them the holder looks, and what has the focus is
 ///   shown if it is another than at the last look. So it is shown once, and a person
 ///   who scrolls away from it is left alone.
+/// - What is typed is seen: where the text that has the focus says that its caret moved
+///   ([`caret_moved`]) it is brought into view, whoever had the focus at the last look.
 /// - After a press of the pointer the holder looks and moves nothing: what was pressed
 ///   is under the pointer. A press takes the focus away too, and what is gone back to
 ///   after is shown again.
@@ -315,6 +328,10 @@ pub(crate) struct Follow {
     is_due: bool,
     /// How many [`moves`] there were before what the holder shows had the event
     moves: u64,
+    /// The same of the caret ([`caret_moved`])
+    caret_moves: u64,
+    /// The caret was moved, and is not brought into view yet
+    types: bool,
 }
 /// What there is to do now about the focus ([`Follow`])
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,13 +367,16 @@ impl Follow {
     /// The holder is about to hand an event to what it shows
     pub(crate) fn hears(&mut self) {
         self.moves = moves();
+        self.caret_moves = CARET_MOVES.get();
     }
     /// What the holder shows has heard `event`, which it was handed after
     /// [`Self::hears`]
     #[must_use]
     pub(crate) fn heard<M>(&mut self, event: &Event, shell: &mut Shell<'_, M>) -> Look {
         self.is_due |= moves() != self.moves;
+        self.types |= CARET_MOVES.get() != self.caret_moves;
         let look = match event {
+            _ if self.types => Look::Bring,
             Event::Keyboard(keyboard::Event::KeyPressed { .. }) => Look::Show,
             Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
             | Event::Touch(
@@ -365,11 +385,13 @@ impl Follow {
             Event::Window(window::Event::RedrawRequested(_)) if self.is_due => Look::Show,
             _ => return Look::No,
         };
-        self.is_due = look == Look::Show && shell.is_layout_invalid();
+        let shows = matches!(look, Look::Show | Look::Bring);
+        self.is_due = shows && shell.is_layout_invalid();
         if self.is_due {
             crate::frames::redraw(shell, crate::frames::Kind::Change);
             return Look::No;
         }
+        self.types = false;
         look
     }
     /// The holder looks now, for a reason of its own
@@ -579,6 +601,35 @@ mod tests {
             Look::No,
             "it is shown already"
         );
+    }
+
+    /// A caret that moved is brought into view, whoever had the focus before, whatever moved
+    /// it, and once. Where the text is laid out anew that is in the next frame
+    #[test]
+    fn a_view_follows_a_caret_that_moved() {
+        use cosmic::iced::advanced::input_method;
+        let frame = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let given = Event::InputMethod(input_method::Event::Commit("elm".into()));
+        for is_laid_out_anew in [false, true] {
+            let mut follow = Follow::default();
+            let mut sent: Vec<()> = Vec::new();
+            let mut shell = Shell::new(&mut sent);
+            follow.hears();
+            caret_moved();
+            if is_laid_out_anew {
+                shell.invalidate_layout();
+            }
+            let mut looks = vec![follow.heard(&given, &mut shell)];
+            for _ in 0..2 {
+                follow.hears();
+                looks.push(follow.heard(&frame, &mut Shell::new(&mut Vec::<()>::new())));
+            }
+            let expected = match is_laid_out_anew {
+                true => [Look::No, Look::Bring, Look::No],
+                false => [Look::Bring, Look::No, Look::No],
+            };
+            assert_eq!(looks, expected);
+        }
     }
 
     /// What is in the scroller moved the focus itself, in a frame: it is shown. Where it

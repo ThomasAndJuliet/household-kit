@@ -10,12 +10,13 @@ use super::label::is_cut;
 use super::{
     Beside, Icon, Leaf, Mark, Mistake, On, Reason, SeenWithin, TipText, Unmeasured, Value, unnamed,
 };
+use crate::Tip;
 use crate::button::{Button, ButtonLook, action_icon, label_width};
 use crate::layout::Level;
 use crate::spacing::{control_height, toggle_height};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Id;
-use cosmic::widget::{self, icon};
+use cosmic::widget::{self, icon, tooltip::Position};
 
 /// Whether a button with this `icon` is that alone in `form`
 pub(super) fn is_the_icon_alone(icon: Option<&Icon>, form: Level) -> bool {
@@ -369,6 +370,23 @@ impl<Message> IconButton<Message> {
             Some(id) => button.id(id.clone()),
             None => button,
         }
+    }
+
+    /// It as a control in the box of another ([`TextEntry`](super::TextEntry)), as large as a
+    /// toggle, so that its fill is inside the contour of that. It says its tip itself, as
+    /// the view has one tip for each leaf
+    pub(super) fn in_a_box<'a>(&self) -> Element<'a, Message>
+    where
+        Message: Clone + 'a,
+    {
+        let mut button = self.button(&Beside::default());
+        if let Some(words) = self.says(None).words() {
+            button = button.tooltip(Tip::text(words), Position::Bottom);
+        }
+        widget::container(button)
+            .width(toggle_height())
+            .height(toggle_height())
+            .into()
     }
 
     /// Its tip, where the view `said` something or nothing

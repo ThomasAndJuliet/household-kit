@@ -21,8 +21,9 @@
 //! - [`text_box`]: a text box that does what a text box does: [`TextBox`],
 //!   iced's text and caret with an undo history, its standard keys and
 //!   Shift+click, and its selection drawn dimmed while unfocused.
-//! - [`short_text_box`]: the one-line text box, [`ShortTextBox`] and its
-//!   widget, sharing the text box's history, steps and keys.
+//! - [`short_text_box`]: what is in a one-line box, [`ShortTextBox`],
+//!   sharing the text box's history, steps and keys; [`view::TextEntry`]
+//!   is the box.
 //! - [`button`]: the one button every look is, [`Button`]: Primary,
 //!   Secondary, Tertiary, Destructive, TertiaryDestructive, Icon and Plain
 //!   differ only in paint and side inset; height, width in its largest
@@ -141,6 +142,7 @@ pub mod tab_strip;
 pub mod tabs;
 
 pub mod text_box;
+mod text_entry;
 pub mod text_menu;
 mod text_style;
 pub mod toasts;

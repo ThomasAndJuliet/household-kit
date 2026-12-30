@@ -137,6 +137,14 @@ pub mod measures {
     )]
     pub(crate) const SAID_OVER: Measure = Measure::named("SAID_OVER", LABEL.pixels() * 2.0);
 
+    /// The least width of a box that a line is typed into: a label's floor, above or beside
+    /// which it stands.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const ENTRY: Measure = Measure::named("ENTRY", LABEL.pixels());
+
     /// The least width of a search box.
     #[expect(
         clippy::disallowed_methods,

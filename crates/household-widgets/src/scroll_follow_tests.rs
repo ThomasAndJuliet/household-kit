@@ -10,7 +10,7 @@ use crate::focus_regions::Group;
 use crate::layout::{Level, child};
 use crate::list_navigation::Axis;
 use crate::menu::{Menu, MenuItem};
-use crate::view::{Kind, Leaf, Part, Value, column, row, scroller, sideways, stages};
+use crate::view::{Kind, Leaf, Part, TextEntry, Value, column, row, scroller, sideways, stages};
 use crate::window::fixture::{Mounted, blank};
 use crate::{segmented_control, tab_strip};
 use cosmic::iced::Point;
@@ -224,6 +224,50 @@ fn a_press_moves_nothing() {
         let seen = app.seen();
         assert!(seen.at.is_some() && seen.is_cut, "{page}: {seen:?}");
         assert_eq!(seen.moved, before, "{page}");
+    }
+}
+
+/// What is typed is seen. A text box that was cut as it was pressed, or that a person
+/// scrolled away from since, comes into view with the next letter, and also with one that
+/// an input method gives. A key that is no letter of its moves nothing
+#[test]
+fn what_is_typed_is_seen() {
+    use cosmic::iced::advanced::input_method;
+    use cosmic::iced::keyboard::{Event::KeyPressed, Key};
+    let typed: &'static crate::ShortTextBox =
+        Box::leak(Box::new(crate::ShortTextBox::starting_with("oak")));
+    let mut app = App::new(move || {
+        let boxes = (0..COUNT).map(|_| Part::from(TextEntry::new(typed, |_| ())));
+        shown(scroller(column(Kind::GroupRelated, boxes)))
+    });
+    app.wheel(15.0);
+    let at = Point::new(100.0, 4.0);
+    app.window.press(&app.view, at, mouse::Button::Left);
+    app.frame();
+    assert!(app.seen().is_cut, "a press moves nothing");
+    app.window.key(&app.view, Named::F5);
+    app.frame();
+    assert!(app.seen().is_cut, "the key is not the box's");
+    let mut letter = crate::window::fixture::key_down(Named::F5);
+    if let Event::Keyboard(KeyPressed {
+        key,
+        modified_key,
+        text,
+        ..
+    }) = &mut letter
+    {
+        *key = Key::Character("s".into());
+        modified_key.clone_from(key);
+        *text = Some("s".into());
+    }
+    let given = Event::InputMethod(input_method::Event::Commit("s".into()));
+    for event in [letter, given] {
+        assert_eq!(app.window.send(&app.view, &[event]).len(), 1);
+        app.frame();
+        let seen = app.seen();
+        assert!(seen.at.is_some() && !seen.is_cut, "{seen:?}");
+        app.wheel(80.0);
+        assert!(app.seen().is_cut, "scrolled away from");
     }
 }
 

@@ -313,6 +313,9 @@ pub enum Mistake {
     /// drawing is told nothing of it. An icon beside words that say the same is
     /// [`silent`](crate::view::Icon::silent); a mark always says what it marks.
     IconWithNoWords,
+    /// The part is a text entry with a [`Status`](crate::view::Status) whose words have
+    /// nothing in them: its colour says that something is so, and nobody what.
+    StatusWithNoWords,
     /// The scroller shows a list that has rows ([`Group::rows`](crate::view::Group::rows))
     /// and was asked for in two columns. There is one, as what is built of the rows is
     /// chosen down one column. Give the groups their items, or ask for one column.
@@ -562,6 +565,10 @@ impl std::fmt::Display for Problem {
                 formatter,
                 "{part} shows an icon, or a mark on one, whose words have nothing in them: give it \
                  words, or make an icon silent beside words that say the same"
+            ),
+            Mistake::StatusWithNoWords => write!(
+                formatter,
+                "{part} has a status whose words have nothing in them: say what is so, or `None`"
             ),
             Mistake::RowsInTwoColumns => write!(
                 formatter,

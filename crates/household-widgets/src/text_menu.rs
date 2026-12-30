@@ -41,6 +41,27 @@ pub struct TextMenuWords {
     pub nothing_to_redo: String,
 }
 
+/// In English, for an application that has no other language
+impl Default for TextMenuWords {
+    fn default() -> Self {
+        Self {
+            cut: "Cut".into(),
+            copy: "Copy".into(),
+            paste: "Paste".into(),
+            select_all: "Select all".into(),
+            no_selection: "Nothing is selected".into(),
+            hidden: "It is hidden".into(),
+            read_only: "It cannot be changed".into(),
+            clipboard_empty: "The clipboard is empty".into(),
+            empty_content: "There is nothing in it".into(),
+            undo: "Undo".into(),
+            redo: "Redo".into(),
+            nothing_to_undo: "There is nothing to undo".into(),
+            nothing_to_redo: "There is nothing to redo".into(),
+        }
+    }
+}
+
 /// A text box's undo history, as its menu offers it: Undo and Redo after Select
 /// all, each publishing the box's own message (7 Nov 2026). Made from a
 /// [`TextBox`](crate::TextBox) or a [`ShortTextBox`](crate::ShortTextBox) by
@@ -83,7 +104,16 @@ pub struct TextMenu<W, M> {
     find_icon: FindIcon,
     window: window::Id,
     read_only: bool,
-    history: Option<TextMenuHistory<M>>,
+    history: History<W, M>,
+}
+
+/// Where the menu has a text box's history from
+enum History<W, M> {
+    None,
+    Given(TextMenuHistory<M>),
+    /// The box is asked as the menu opens, so that the application makes no message for
+    /// what is only shown or measured
+    Asked(fn(&W) -> Option<TextMenuHistory<M>>),
 }
 
 /// Configure a native target before converting it into an element.
@@ -99,7 +129,7 @@ where
         find_icon,
         window: cosmic::widget::text_context_menu::current_window_id(),
         read_only: false,
-        history: None,
+        history: History::None,
     }
 }
 
@@ -113,7 +143,13 @@ impl<W, M> TextMenu<W, M> {
     /// A text box's Undo and Redo, after Select all; snapshotted when the
     /// menu opens, as the actions are
     pub fn history(mut self, history: TextMenuHistory<M>) -> Self {
-        self.history = Some(history);
+        self.history = History::Given(history);
+        self
+    }
+
+    /// The history of a box of the kit's own, which says it itself
+    pub(crate) fn asks_history(mut self, history: fn(&W) -> Option<TextMenuHistory<M>>) -> Self {
+        self.history = History::Asked(history);
         self
     }
 
@@ -405,11 +441,16 @@ where
             if self.read_only && context.kind == TextKind::Editable {
                 context.kind = TextKind::ReadOnlyInput;
             }
+            let history = match &self.history {
+                History::None => None,
+                History::Given(history) => Some(history.clone()),
+                History::Asked(history) => history(&self.content),
+            };
             let (menu, messages) = resolved_menu(
                 context,
                 &self.words,
                 self.actions.clone(),
-                self.history.clone(),
+                history,
                 self.find_icon,
             );
             let width = menu.width();
