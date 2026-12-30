@@ -402,7 +402,8 @@ the application's.
 Menus layer branch entry/return on this model; `focus_regions::regions` uses it
 for an editor and declared control groups. The native tree determines which
 configured IDs exist in the accepted responsive layout. F6 switches regions,
-Tab switches control groups, and each group's axis determines its arrow keys.
+Tab switches control groups and goes on past the last, and each group's axis
+determines its arrow keys.
 The editor retains its own Tab completion and selection. An open menu forwards
 region/group navigation after restoring its trigger.
 

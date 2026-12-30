@@ -263,6 +263,9 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             state.owned = (id != self.editor).then(|| id.clone());
             let mut focus = operation::focusable::focus::<()>(id.clone());
             self.content.as_widget_mut().operate_in(
+                        // At the last group Tab is not a key of the regions': it
+                        // goes on to what comes after them
+                        .filter(|next| *next != index)
                 &mut tree.children,
                 layout,
                 renderer,
@@ -272,5 +275,53 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             shell.capture_event();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::button::Button;
+    use crate::switch_tests::{Flip, Window, alone, enter, key};
+    use cosmic::iced::keyboard::{Key, key::Named};
+
+    /// Tab goes from one group of the regions to the next, and at the last it is
+    /// passed on, so that a person gets out. Shift+Tab does so at the first
+    #[test]
+    fn tab_goes_among_the_groups_and_on_past_the_last() {
+        let view = || -> Element<'static, Flip> {
+            let button = |name: &'static str| -> Element<'static, Flip> {
+                let button = Button::secondary("Go").id(Id::new(name));
+                button.on_press((name, true)).into()
+            };
+            let content = cosmic::widget::row::with_children(vec![
+                button("oak"),
+                button("elm"),
+                button("moss"),
+            ]);
+            let group = |ids: &[&'static str]| {
+                let ids = ids.iter().map(|id| Id::new(*id));
+                Group::new(Axis::Horizontal, ids.collect())
+            };
+            let groups = vec![group(&["oak", "elm"]), group(&["moss"])];
+            let editor = Id::new("an editor that is not there");
+            regions_owned(content.into(), editor, groups, Owner::WindowIfAny)
+        };
+        let mut window = Window::new(view);
+        window.tab();
+        let tab = |modifiers| key(Key::Named(Named::Tab), modifiers, false);
+        let has_it = |window: &mut Window, name| {
+            let heard = window.send(key(enter(), alone(), false));
+            assert_eq!(heard.messages, [(name, true)]);
+        };
+        has_it(&mut window, "oak");
+        assert!(window.send(tab(alone())).captured);
+        has_it(&mut window, "moss");
+        assert!(!window.send(tab(alone())).captured, "past the last");
+        has_it(&mut window, "moss");
+        let back = keyboard::Modifiers::SHIFT;
+        assert!(window.send(tab(back)).captured);
+        has_it(&mut window, "oak");
+        assert!(!window.send(tab(back)).captured, "before the first");
     }
 }
