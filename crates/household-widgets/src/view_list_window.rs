@@ -320,6 +320,10 @@ impl Reader {
         };
         jump.or_else(|| match self.place_among(items) {
             Place::Head(_) => first(&|_| true).map(from_the_top_of),
+            Place::End => items
+                .iter()
+                .rposition(|item| item.shown)
+                .map(from_the_top_of),
             Place::At { item: key, into } => {
                 let at = items.iter().position(|item| item.key == key)?;
                 let after = items.get(at..)?.iter().position(|item| item.shown);

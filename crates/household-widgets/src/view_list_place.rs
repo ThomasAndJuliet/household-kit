@@ -143,6 +143,12 @@ impl Boxes {
         self.of(key).map(|item| &item.reach)
     }
 
+    /// Whether an item that reaches into `seen` is left out.
+    pub(super) fn leaves_out(&self, seen: Range<f32>) -> bool {
+        let mut items = self.items.iter();
+        items.any(|item| !item.built && item.reach.start < seen.end && item.reach.end > seen.start)
+    }
+
     /// The part of the list that has what is `at` this point.
     pub(super) fn room_at(&self, at: Point) -> Room {
         let columns = self.columns.iter().enumerate();
@@ -285,7 +291,8 @@ pub(crate) enum RoomOf {
     Foot,
 }
 
-/// What the reader has at the top of the view.
+/// Where the reader is: what they have at the top of the view, or that they are at
+/// the end.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Place {
     /// The view begins above the list, or at the very top: so many pixels down
@@ -295,6 +302,12 @@ pub(super) enum Place {
     /// The view begins so many pixels below the top of this item. That is less
     /// than nothing where it begins above the item, at its group's heading.
     At { item: Name, into: f32 },
+    /// The view ends where everything ends, and something in it is left out. Only
+    /// what is built has its real length, so no item can be said to be at the top
+    /// yet. Once all that is seen there is built the place is the item at the top,
+    /// as anywhere: a reader at the end stays with what they read when more is
+    /// added after it.
+    End,
 }
 
 impl Default for Place {
@@ -336,6 +349,8 @@ pub(crate) struct Reader {
     pub(super) boxes: Rc<Boxes>,
     /// How high the view was in the last layout. None before there was one.
     pub(super) page: Option<f32>,
+    /// The furthest down that the view could begin in the last layout.
+    most: f32,
     /// What is known of the items, built or not.
     pub(super) known: Known,
     /// The control that had the focus when that was looked at last. The item it is
@@ -355,7 +370,19 @@ impl Reader {
     /// The scroller was moved to `top` since the list was laid out: that is
     /// where the reader is now.
     pub(crate) fn moved_to(&mut self, top: f32) {
-        self.place = self.boxes.place_at(top);
+        // A scroller says how far it is scrolled in whole pixels, the nearest.
+        let is_at_the_end = self.most > 0.0 && top >= self.most - 0.5;
+        self.place = if is_at_the_end && !self.is_built_from(top) {
+            Place::End
+        } else {
+            self.boxes.place_at(top)
+        };
+    }
+
+    /// Whether every item is built that is seen in a view that begins at `top`.
+    fn is_built_from(&self, top: f32) -> bool {
+        let page = self.page.unwrap_or_default();
+        !self.boxes.leaves_out(top..top + page)
     }
 
     /// The groups being read in a view that begins at `top`, one for each
@@ -367,7 +394,7 @@ impl Reader {
     /// until the reader moves away.
     pub(crate) fn groups_read(&self, top: f32) -> Vec<Name> {
         let read = match &self.place {
-            Place::Head(_) => None,
+            Place::Head(_) | Place::End => None,
             Place::At { item, .. } => self.shown_for(item),
         };
         let read = read.and_then(|item| self.boxes.groups.get(item.group));
@@ -402,7 +429,11 @@ impl Reader {
         self.place = self.place_among(&items);
         self.items = items;
         self.page = Some(page);
+        self.most = most;
         let top = self.top_of_place().clamp(0.0, most);
+        if self.place == Place::End && self.is_built_from(top) {
+            self.place = self.boxes.place_at(top);
+        }
         // What is not in the list, or is hidden in it, cannot be brought into
         // view, and the jump is over.
         let target = (self.jump.take()).and_then(|jump| self.target_of(jump, top));
@@ -475,6 +506,7 @@ impl Reader {
     fn top_of_place(&self) -> f32 {
         match &self.place {
             Place::Head(down) => self.boxes.start().map_or(*down, |start| down.min(start)),
+            Place::End => self.most,
             Place::At { item, into } => self.shown_for(item).map_or(0.0, |shown| {
                 let reaches = if shown.key == *item {
                     shown.reach.end - shown.reach.start

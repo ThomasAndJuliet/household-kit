@@ -182,6 +182,8 @@ struct Look {
     /// The control to look for, and its box.
     find: Option<Id>,
     found: Option<Rectangle>,
+    /// The tops of the controls of the trees.
+    trees: Vec<f32>,
 }
 
 impl Operation for Look {
@@ -207,6 +209,9 @@ impl Operation for Look {
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
         if self.find.is_some() && self.find.as_ref() == id {
             self.found = Some(bounds);
+        }
+        if id.is_some_and(|id| id.to_string().contains("tree-")) {
+            self.trees.push(bounds.y);
         }
         if self.focus.is_some() {
             if self.focus.as_ref() == id {
@@ -348,6 +353,20 @@ impl Window {
             ..Look::default()
         });
         self.settle();
+    }
+
+    /// In the view as it stands, and in one layout of it, the trees' controls follow
+    /// one another with no more than `most` between their tops.
+    fn assert_controls_follow(&mut self, most: f32) {
+        let look = self.look(Look::default());
+        let view = look.bounds.y..look.bounds.y + look.bounds.height;
+        let tops = look.trees.iter().map(|top| top - look.top);
+        let mut at = view.start;
+        for top in tops.filter(|top| view.contains(top)) {
+            assert!(top - at <= most, "blank from {at} to {top}");
+            at = top;
+        }
+        assert!(view.end - at <= most, "blank from {at} to {}", view.end);
     }
 
     fn wheel(&mut self, down: f32) {
@@ -508,10 +527,33 @@ impl Window {
     /// Nothing that the reader sees is left out: the trees in the view follow
     /// one another, with no more between them than a heading has.
     fn assert_no_blank(&mut self, what: &str) {
-        let look = self.look(Look::default());
-        let (top, end) = (look.top, look.top + look.bounds.height);
+        // How far it is scrolled is read in one view and the boxes in the next, which
+        // can take what is left out to be of another length. Once two views running
+        // have the same trees and begin at the same height nothing more is found out,
+        // and the two agree. That height is not the same to the pixel: a length is
+        // rounded by where it stands, so far down by a few hundredths of a pixel, and
+        // more than a thousand trees are taken to be as long as the mean of those.
+        let mut read = || {
+            let look = self.look(Look::default());
+            (look.top, look.bounds.height, self.built())
+        };
+        let names = |built: &[(usize, Rectangle)]| -> Vec<_> {
+            built.iter().map(|(number, _)| *number).collect()
+        };
+        let mut before = read();
+        let mut tops = vec![before.0];
+        let (top, height, built) = loop {
+            let now = read();
+            tops.push(now.0);
+            if (now.0 - before.0).abs() < 8.0 && names(&now.2) == names(&before.2) {
+                break now;
+            }
+            assert!(tops.len() < 20, "{what}: no two views agree: {tops:?}");
+            before = now;
+        };
+        let end = top + height;
         let mut at = top;
-        for (_, tree) in self.built() {
+        for (_, tree) in built {
             if tree.y + tree.height > top && tree.y < end {
                 assert!(tree.y - at < 90.0, "{what}: blank from {at} to {}", tree.y);
                 at = tree.y + tree.height;
@@ -673,15 +715,44 @@ fn what_is_scrolled_to_is_built() {
     let app = App::new(3000, 40, |at| {
         (100.0, if at % 400 < 200 { 15.0 } else { 130.0 })
     });
-    let mut window = Window::new(app);
+    let mut window = Window::new(with_all_controls(app));
     window.assert_no_blank("the first view");
     for to in [20_000.0, 90_000.0, 1.0e7, 50_000.0, 3000.0, 0.0] {
         window.scroll_to(to);
+        // A block, a control and a heading are no more than that together.
+        window.assert_controls_follow(290.0);
         window.assert_no_blank("dragged");
     }
     for _ in 0..60 {
         window.wheel(170.0);
         window.assert_no_blank("by the wheel");
+    }
+}
+
+// The trees at the end are far longer than those that were laid out, or shorter.
+// The scroller is let go at the very bottom, and the last tree is seen, whole, at
+// the bottom of the view. More trees come after it, and what is read stays.
+#[test]
+fn the_end_is_reached_where_estimates_are_wrong() {
+    for (near, far) in [(12.0, 240.0), (200.0, 15.0)] {
+        let app = App::new(2000, 50, |at| (100.0, if at < 500 { near } else { far }));
+        let mut window = Window::new(with_all_controls(app));
+        window.scroll_to(1.0e7);
+        let foot = |window: &mut Window| {
+            let (tree, look) = (window.tree("tree-1999"), window.look(Look::default()));
+            tree.y + tree.height - look.top - look.bounds.height
+        };
+        let below = foot(&mut window);
+        assert!((-30.0..=1.0).contains(&below), "{far}: {below} below");
+        window.assert_no_blank("the end");
+        let more = App::new(20, 20, |_| (100.0, 40.0)).woods.remove(0);
+        let more = more.into_iter().map(|tree| Tree {
+            name: format!("new-{}", tree.name),
+            ..tree
+        });
+        window.app.woods.push(more.collect());
+        window.settle();
+        assert!((foot(&mut window) - below).abs() <= 1.0, "{far}: it moved");
     }
 }
 
