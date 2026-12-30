@@ -127,7 +127,8 @@
 //!   counted in (`view_measure.rs`);
 //! - the state of a short text box (`short_text_box.rs`, `set_in`), which
 //!   holds paragraphs the toolkit has shaped, and with them the number they
-//!   were shaped under.
+//!   were shaped under;
+//! - a line of text that a widget draws itself ([`OneLine`]).
 //!
 //! The toolkit's own default text size is not the interface size. It is
 //! fixed when the renderer is made, and it is what a text that names no
@@ -190,7 +191,7 @@
 //! - a `text::Text { .. }` value given to a paragraph or to the renderer's
 //!   `fill_text`, whose size, line and font are fields and no method's; the
 //!   kit makes one only in this module, and a component that draws its text
-//!   itself fills its own in from that one (`dropdown.rs`);
+//!   itself has it from here ([`OneLine`]);
 //! - the spans of a rich text;
 //! - the size, line and font that a text input, an editor or a dropdown of
 //!   the toolkit's is given by its own methods (each is in this list or is

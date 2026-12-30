@@ -37,7 +37,7 @@
 //!
 //! The words are in the styles of the type module ([`LABEL`], [`CHOSEN`]). The
 //! styles are asked whenever the bar is laid out, and what is kept of a label is
-//! its text as it was set then ([`Face`]), which the next layout compares with
+//! its text as it was set then ([`OneLine`]), which the next layout compares with
 //! the style as it is by that time. So a bar that stands while the size of the
 //! text changes needs to be told nothing. One number is not the bar's own: a
 //! `part_width` its caller gave stays what it was until the caller gives
@@ -68,7 +68,6 @@
 
 use std::rc::Rc;
 
-use cosmic::iced::advanced::text::{self, Ellipsize, EllipsizeHeightLimit, Text, paragraph::Plain};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Border, Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
@@ -83,7 +82,7 @@ use crate::muted_colours;
 use crate::popup::{FocusProbe, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, keep_the_place};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
-use crate::text_style::TextStyle;
+use crate::text_style::{OneLine, TextStyle};
 
 /// A part's label
 const LABEL: TextStyle = TextStyle::Interface;
@@ -191,9 +190,8 @@ fn paint(n: usize, count: usize, chosen: bool, state: State, theme: &Theme) -> P
 }
 
 /// What stands on a part, in all of its box: the label, and an icon before it
-/// where every label fits beside one. The label is a paragraph in the face's
-/// state, since a text handed to the renderer as it is cannot be cut with an
-/// ellipsis
+/// where every label fits beside one. The label is a [`OneLine`] in the face's
+/// state
 struct Face {
     label: String,
     style: TextStyle,
@@ -232,16 +230,13 @@ impl Face {
     }
 }
 
-/// The label as it was set when the part was last laid out
-type SetLabel = Plain<<Renderer as text::Renderer>::Paragraph>;
-
 impl<M: 'static> Widget<M, Theme, Renderer> for Face {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<SetLabel>()
+        tree::Tag::of::<OneLine>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(SetLabel::default())
+        tree::State::new(OneLine::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -251,11 +246,8 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Face {
     fn layout(&mut self, tree: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
         let size = limits.max();
         let (_, room) = self.places(Rectangle::with_size(size));
-        tree.state.downcast_mut::<SetLabel>().update(Text {
-            bounds: room.size(),
-            ellipsize: Ellipsize::End(EllipsizeHeightLimit::Lines(1)),
-            ..self.style.plain(&self.label)
-        });
+        let words = tree.state.downcast_mut::<OneLine>();
+        words.set(self.style, &self.label, room.width);
         layout::Node::new(size)
     }
 
@@ -269,7 +261,6 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Face {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use text::Renderer as _;
         let (icon_place, room) = self.places(layout.bounds());
         if let (Some(icon), Some(place)) = (&self.icon, icon_place) {
             let node = layout::Node::new(place.size()).move_to(place.position());
@@ -285,8 +276,8 @@ impl<M: 'static> Widget<M, Theme, Renderer> for Face {
             );
         }
         if let Some(visible) = room.intersection(viewport) {
-            let label = tree.state.downcast_ref::<SetLabel>().raw();
-            renderer.fill_paragraph(label, room.position(), style.text_color, visible);
+            let words = tree.state.downcast_ref::<OneLine>();
+            words.draw(renderer, room.position(), style.text_color, visible);
         }
     }
 }
