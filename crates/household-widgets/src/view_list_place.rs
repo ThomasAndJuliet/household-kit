@@ -234,6 +234,10 @@ impl Boxes {
 
     /// The key of the first item that is left out in `between`, or of the last
     /// where it is not `forward`, those in `but` passed over.
+    ///
+    /// So is one whose key was given to another item before it that is built. An item
+    /// is built by its key, so that one would be built again and again, and this one
+    /// never ([`Mistake::KeyGivenTwice`](super::super::Mistake::KeyGivenTwice)).
     pub(super) fn left_out_in(
         &self,
         between: Range<f32>,
@@ -245,6 +249,7 @@ impl Boxes {
                 && item.reach.start >= between.start
                 && item.reach.end <= between.end
                 && but.is_none_or(|but| !but.contains(&item.key))
+                && self.of(&item.key).is_some_and(|first| !first.built)
         };
         let mut items = self.items.iter();
         let item = if forward {

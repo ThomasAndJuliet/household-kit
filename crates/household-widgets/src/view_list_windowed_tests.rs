@@ -1035,6 +1035,21 @@ fn tab_finds_a_control_that_came_later() {
     }
 }
 
+// An application gives a tree far away the key of one that is built, which is a
+// mistake. Tab does not look for it for ever: it goes on to the next control.
+#[test]
+fn tab_ends_where_a_key_is_given_twice() {
+    let mut window = with_controls(&[0, 2, 390]);
+    window.focus("tree-2");
+    let built = window.built().into_iter().map(|(at, _)| at);
+    // The first that is left out, so the first that Tab would look in.
+    let twin = built.max().expect("some are built") + 1;
+    let twin = window.app.trees().nth(twin).expect("there is such a tree");
+    twin.name = "tree-0".into();
+    window.settle();
+    assert_eq!(window.tab(true).as_deref(), Some("tree-390"));
+}
+
 // Nothing follows the list, or comes before it: the focus goes round, as it does
 // in a window from the last control to the first. So it does in a dialog, and
 // what is under the dialog never has it.
