@@ -290,7 +290,11 @@ impl Reader {
     /// that is still looking for the next control began at the one noted before. Where
     /// another has the focus now, or none, somebody moved it meanwhile, and the search
     /// is let go of: it would take the focus away again.
-    pub(crate) fn focus_moved(&mut self, controls: &Controls) -> bool {
+    ///
+    /// Where a menu is open (`has_menu`) and no control has the focus, the menu has it
+    /// on loan. The control that had it is still the one that the list builds and
+    /// remembers.
+    pub(crate) fn focus_moved(&mut self, controls: &Controls, has_menu: bool) -> bool {
         let focused = controls.focused.and_then(|at| {
             let room = self.boxes.room_at(controls.boxes.get(at)?.center());
             let before = controls.boxes.iter().take(at);
@@ -302,26 +306,12 @@ impl Reader {
         if focused.is_none() || focused != self.focused {
             self.search = None;
         }
-        if focused.is_none() && self.is_borrowed {
+        if focused.is_none() && has_menu {
             return false;
         }
-        self.is_borrowed = false;
         let has_moved = focused.is_some() && focused != self.focused;
         self.focused = focused;
         has_moved
-    }
-
-    /// A menu has opened and has the focus. The control that had it is still the
-    /// one that the list builds and remembers.
-    pub(crate) fn focus_is_borrowed(&mut self) {
-        self.is_borrowed = true;
-    }
-
-    /// The menu is closed, and the focus is where `controls` say. Nobody moved it
-    /// there: it is noted, and nothing is brought into view for it.
-    pub(crate) fn focus_is_given_back(&mut self, controls: &Controls) {
-        self.is_borrowed = false;
-        self.focus_moved(controls);
     }
 
     /// Have the next layout bring the one of `controls` that has the focus into a

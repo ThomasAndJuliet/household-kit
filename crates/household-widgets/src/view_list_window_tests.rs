@@ -129,10 +129,13 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
     // It is at the top.
     let top = lay_out(&mut reader, &all, 10.0);
     let control = Rectangle::new((10.0, top + 2.0).into(), (50.0, 6.0).into());
-    assert!(reader.focus_moved(&Controls {
-        boxes: vec![control],
-        focused: Some(0),
-    }));
+    assert!(reader.focus_moved(
+        &Controls {
+            boxes: vec![control],
+            focused: Some(0),
+        },
+        false
+    ));
     reader.go_to(Jump::Top);
     settle(&mut reader, &mut all, 10.0);
     choose(&reader, &mut all);
@@ -169,8 +172,8 @@ fn the_next_stop_passes_over_items_with_no_control() {
             .into(),
         focused: Some(focused),
     };
-    assert!(reader.focus_moved(&at(0)));
-    assert!(!reader.focus_moved(&at(0)), "it is where it was");
+    assert!(reader.focus_moved(&at(0), false));
+    assert!(!reader.focus_moved(&at(0), false), "it is where it was");
     let first = Stop::LeftOut("tree-2".into());
     assert_eq!(reader.next_stop(&at(0), true), first);
     let last = Stop::LeftOut("tree-3".into());

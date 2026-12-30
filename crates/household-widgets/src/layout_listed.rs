@@ -285,7 +285,9 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         }
         let controls = self.controls(children, layout, renderer, None).found;
         let reader = self.list.reader.clone();
-        let has_moved = reader.borrow_mut().focus_moved(&controls);
+        let has_moved = reader
+            .borrow_mut()
+            .focus_moved(&controls, crate::window::has_open_menu());
         let is_due = std::mem::take(&mut last.focus_due);
         let top = last.scrolled.top;
         let shows = has_moved && is_due && !by_pointer;
@@ -327,7 +329,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
                 crate::frames::redraw(shell, crate::frames::Kind::Change);
                 let mut noted = reader.borrow_mut();
                 noted.seek_no_more();
-                noted.focus_moved(&given.found);
+                noted.focus_moved(&given.found, false);
                 drop(noted);
                 self.show_focus(&given.found, top, shell)
             }
@@ -521,11 +523,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         };
         match loan {
             Loan::None => last.focus_due = true,
-            Loan::Taken => self.list.reader.borrow_mut().focus_is_borrowed(),
+            Loan::Taken => {}
             Loan::GivenBack => {
+                // Nobody moved the focus there: it is noted, and nothing is
+                // brought into view for it.
                 let controls = self.controls(children, layout, renderer, None).found;
-                let mut reader = self.list.reader.borrow_mut();
-                reader.focus_is_given_back(&controls);
+                self.list.reader.borrow_mut().focus_moved(&controls, false);
             }
         }
     }

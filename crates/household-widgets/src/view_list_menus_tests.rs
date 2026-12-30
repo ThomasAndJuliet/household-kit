@@ -36,7 +36,7 @@ impl<'a> Leaf<'a, Message> for Note {
 }
 
 /// A list of 300 trees, each with a box to write in, a menu, and a button that
-/// opens it.
+/// opens it. Under the list is one more box, `outside`.
 fn trees(state: &ListState, has_rows: bool) -> Element<'static, Message> {
     let list = list(state, Message::Trees);
     let tree = |name: &String| {
@@ -58,7 +58,9 @@ fn trees(state: &ListState, has_rows: bool) -> Element<'static, Message> {
     };
     let trees = list.groups([wood]);
     let trees = trees.in_one_column(ColumnWidth::between(LEAST, TREES));
-    stages([] as [Part<'_, Message>; 0], trees.grows()).into()
+    let parts: [Part<'_, Message>; 2] = [trees.grows().into(), Note("outside".into()).into()];
+    let all = column(Kind::GroupSeparate, parts);
+    stages([] as [Part<'_, Message>; 0], all).into()
 }
 
 /// The boxes of the controls in the window, as they are seen, and which has the
@@ -191,6 +193,15 @@ impl Trees {
         });
     }
 
+    /// Give the box `name` the focus, as an application does.
+    fn give(&mut self, name: &'static str) {
+        self.does(|window, view| {
+            let mut focus = operation::focusable::focus::<()>(Id::new(name));
+            window.operate(view, &mut focus);
+            Vec::new()
+        });
+    }
+
     /// Give the second tree's box the focus, and scroll far away from it.
     fn write_and_scroll_away(&mut self) {
         let stops = self.stops();
@@ -309,5 +320,29 @@ fn a_box_that_a_menus_row_gives_the_focus_is_brought_into_view() {
         assert_eq!(sent, [Message::Copy]);
         assert_eq!(trees.writes_in().as_deref(), Some("tree-1"), "{by_key}");
         assert!(trees.top() < 200.0, "{by_key}: {}", trees.top());
+    }
+}
+
+// While a menu is open the application gives the focus to a box outside the list, and
+// then the menu closes. The box that was being written in has lost it: its item is no
+// longer built for it, and when the focus comes back to it that is a move.
+#[test]
+fn a_list_knows_that_a_menu_has_closed_when_the_focus_went_elsewhere() {
+    for has_rows in [false, true] {
+        let mut trees = Trees::new(has_rows);
+        trees.write_and_scroll_away();
+        trees.open_a_menu();
+        trees.give("outside");
+        trees.close_the_menu(true);
+        assert_eq!(trees.writes_in().as_deref(), Some("outside"));
+        if has_rows {
+            let left = Id::new("tree-1");
+            let stops = trees.stops().all;
+            let is_built = stops.iter().any(|(id, _)| id.as_ref() == Some(&left));
+            assert!(!is_built, "nothing keeps it");
+        } else {
+            trees.give("tree-1");
+            assert!(trees.top() < 200.0, "it is brought into view");
+        }
     }
 }

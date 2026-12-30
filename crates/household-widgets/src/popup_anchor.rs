@@ -472,6 +472,10 @@ impl Anchors {
     pub fn is_open(&self, id: &Id) -> bool {
         self.0.borrow().open.contains(&SourceKey::of(id))
     }
+    /// Whether any menu is open. Every menu hangs from a source.
+    pub(crate) fn has_open(&self) -> bool {
+        !self.0.borrow().open.is_empty()
+    }
     /// Existing committed panel rectangles, in paint order, for hover avoidance.
     pub fn surfaces(&self) -> Vec<Rectangle> {
         self.0.borrow().surfaces.clone()
