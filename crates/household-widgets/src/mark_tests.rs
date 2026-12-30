@@ -133,6 +133,16 @@ fn a_mark_stands_in_a_hole_in_the_icon() {
     }
 }
 
+// The renderer leaves a picture out of an SVG that is in an SVG, so an icon with one
+// in it is not cut: its mark stands beside it.
+#[test]
+fn an_icon_with_a_picture_in_it_is_left_whole() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image width="16" height="16" href="data:image/png;base64,"/></svg>"#;
+    for _ in 0..2 {
+        assert!(cut_into(&icon(svg), Sign::Finished).is_none());
+    }
+}
+
 // Each marked icon is a picture that the renderer reads, up to nine is a digit of
 // its own, and above it there is one plus.
 #[test]

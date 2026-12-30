@@ -22,7 +22,8 @@
 //! It is made once for each icon and mark, and kept. No file is read: the icon has
 //! to be there as bytes, as an application's own are. One that is known by its
 //! path alone has its mark beside it, and so has a picture that is not a symbolic
-//! SVG, whose colours would be lost.
+//! SVG, whose colours would be lost, and one that has another picture in it (an
+//! `<image>`), which the renderer leaves out of an SVG that is in an SVG.
 
 use cosmic::iced::advanced::svg;
 use cosmic::widget::icon;
@@ -192,7 +193,8 @@ fn triangle(colour: &str, line: f32) -> String {
 }
 
 /// `icon` with `sign` cut into it, or none where it cannot be: it is no symbolic
-/// SVG, or its bytes are not here (the module's documentation).
+/// SVG, or has a picture in it, or its bytes are not here (the module's
+/// documentation).
 pub(crate) fn cut_into(icon: &icon::Handle, sign: Sign) -> Option<icon::Handle> {
     let icon::Data::Svg(picture) = &icon.data else {
         return None;
@@ -205,7 +207,10 @@ pub(crate) fn cut_into(icon: &icon::Handle, sign: Sign) -> Option<icon::Handle> 
     }
     let shape = sign.shape();
     let key = (picture.id(), shape);
-    let make = || symbolic(with_a_hole(bytes, shape));
+    let make = || {
+        let has_a_picture = bytes.windows(6).any(|tag| tag == b"<image");
+        (!has_a_picture).then(|| symbolic(with_a_hole(bytes, shape)))
+    };
     let kept = CUT.try_with(|kept| {
         let mut kept = kept.try_borrow_mut().ok()?;
         if kept.len() >= KEPT {
@@ -214,7 +219,7 @@ pub(crate) fn cut_into(icon: &icon::Handle, sign: Sign) -> Option<icon::Handle> 
         Some(kept.entry(key).or_insert_with(make).clone())
     });
     // A thread that is ending keeps nothing
-    Some(kept.ok().flatten().unwrap_or_else(make))
+    kept.ok().flatten().unwrap_or_else(make)
 }
 
 /// How many marked icons a thread keeps before it starts again: more than an
@@ -222,8 +227,9 @@ pub(crate) fn cut_into(icon: &icon::Handle, sign: Sign) -> Option<icon::Handle> 
 const KEPT: usize = 512;
 
 thread_local! {
-    /// The marked icons made so far, by the icon and the shape of its mark
-    static CUT: RefCell<HashMap<(u64, Shape), icon::Handle>> = RefCell::default();
+    /// The marked icons made so far, by the icon and the shape of its mark, or none
+    /// where it cannot be cut
+    static CUT: RefCell<HashMap<(u64, Shape), Option<icon::Handle>>> = RefCell::default();
 }
 
 /// The picture of the SVG in `icon` with `shape` in a hole in it.
