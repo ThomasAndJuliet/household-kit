@@ -14,9 +14,12 @@
 //!
 //! A layer that is a child of the root can say something to assistive technology,
 //! which an overlay cannot. Such a layer covers what is under it: that gets no
-//! pointer, key or operation, shows nothing over itself, and is not in the tree for
+//! pointer and no key, shows nothing over itself, and is not in the tree for
 //! assistive technology. It still hears of the frames, and of the end of a press that
-//! began in it ([`heard_when_covered`]).
+//! began in it ([`heard_when_covered`]). An operation goes through it as ever and finds
+//! nothing there that can have the focus ([`Covered`]), which stays in the dialog: a list is put back to its place
+//! and a conversation followed to its end while a dialog is open, and Tab goes round in
+//! the dialog.
 //!
 //! What is open is not the root's to say. It is given the layers of each view, and
 //! compares them with those of the last. From that alone it keeps two rules, which are
@@ -34,14 +37,14 @@
 //!    not the dialog under it too; and Enter held on a row of a menu does not answer the
 //!    dialog that the row opened.
 
-use crate::focus::{FocusEffect, FocusProbe, give_focus};
+use crate::focus::{FocusEffect, FocusProbe, Wanted, give_focus};
 use crate::popup::{
     Anchors, ChainState, Open, OpenChain, Panel, PanelState, is_escape, is_leaving_key,
     is_navigation_event, is_opening_event,
 };
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
 use cosmic::iced::advanced::renderer::Renderer as _;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{
     Clipboard, Layout, Shell, Widget, input_method, layout, mouse, overlay, renderer,
 };
@@ -413,11 +416,11 @@ impl<'a, Message: 'a> Layer<'a, Message> {
             reason = "the dialog itself comes next, and is made with it"
         )
     )]
-    pub(crate) fn dialog(name: Id, content: Element<'a, Message>, begins_at: Option<Id>) -> Self {
+    pub(crate) fn dialog(name: Id, content: Element<'a, Message>, begins_at: Id) -> Self {
         let takes = Taking {
             kind: Kind::Dialog,
             name: Some(name),
-            begins_at,
+            begins_at: Some(begins_at),
             asked: Asked::default(),
         };
         Self {
@@ -462,6 +465,75 @@ impl<Message> Laid<'_, '_, Message> {
     fn operate(&mut self, renderer: &Renderer, operation: &mut dyn Operation) {
         let content = self.content.as_widget_mut();
         content.operate(self.tree, self.layout, renderer, operation);
+    }
+
+    /// As [`Self::operate`], where the focus is not to leave the layer. An application
+    /// that gives it to a control of the view takes it from every other, and the one
+    /// here has it back
+    fn operate_and_keep_the_focus(&mut self, renderer: &Renderer, operation: &mut dyn Operation) {
+        let mut effect = FocusEffect::default();
+        operation.custom(None, self.layout.bounds(), &mut effect);
+        if effect != FocusEffect::MayMove {
+            return self.operate(renderer, operation);
+        }
+        let focused = |it: &mut Self| {
+            let mut probe = FocusProbe::default();
+            it.operate(renderer, &mut probe);
+            probe.focused
+        };
+        let before = focused(self);
+        self.operate(renderer, operation);
+        if before.is_some() && focused(self).is_none() {
+            self.operate(renderer, &mut give_focus(before, FocusEffect::GivesBack));
+        }
+    }
+}
+
+/// An operation, as it goes through a layer that is covered: all of it but what asks for
+/// the focus or moves it. What can have the focus there is not shown to it, and what
+/// follows the focus is told that it stays where it is
+struct Covered<'o>(&'o mut dyn Operation);
+
+impl Operation for Covered<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        (self.0).traverse(&mut |operation| operate(&mut Covered(operation)));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.0.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        self.0.scrollable(id, bounds, content, translation, state);
+    }
+    fn text_input(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::TextInput,
+    ) {
+        self.0.text_input(id, bounds, state);
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(effect) = state.downcast_mut::<FocusEffect>() {
+            *effect = FocusEffect::Leaves;
+        } else if !state.is::<Wanted>() {
+            self.0.custom(id, bounds, state);
+        }
+    }
+    fn set_window_id(&mut self, id: cosmic::iced::window::Id) {
+        self.0.set_window_id(id);
+    }
+    fn pre_operation(&mut self, id: Option<&Id>) {
+        self.0.pre_operation(id);
     }
 }
 
@@ -974,7 +1046,19 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         operation: &mut dyn Operation,
     ) {
         let _window = self.enter();
-        if let Some(mut top) = laid(&mut self.layers, &mut tree.children, layout).pop() {
+        let lend = lending(self.window.as_ref(), self.has_menus());
+        let mut layers = laid(&mut self.layers, &mut tree.children, layout);
+        let top = layers.pop();
+        let is_covering = !layers.is_empty();
+        lend(true);
+        for mut layer in layers {
+            layer.operate(renderer, &mut Covered(operation));
+        }
+        lend(false);
+        let Some(mut top) = top else { return };
+        if is_covering {
+            top.operate_and_keep_the_focus(renderer, operation);
+        } else {
             top.operate(renderer, operation);
         }
     }

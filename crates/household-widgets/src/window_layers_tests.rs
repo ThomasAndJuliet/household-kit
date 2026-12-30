@@ -163,11 +163,7 @@ impl App {
                 button("last", Answered(name)),
             ];
             let content = page("dialog", &notes, content);
-            Some(Layer::dialog(
-                Id::new(name),
-                content,
-                Some(Id::new("answer")),
-            ))
+            Some(Layer::dialog(Id::new(name), content, Id::new("answer")))
         });
         let mut app = Self { window, scene, log };
         app.frame();
@@ -621,7 +617,7 @@ fn a_list_in_a_dialog_shows_the_control_that_is_gone_back_to() {
             [list.grows(), After.into_part()],
         );
         let content = stages(Vec::<Part<'static, Message>>::new(), content);
-        let begins_at = Some(Id::new("after"));
+        let begins_at = Id::new("after");
         Some(Layer::dialog(Id::new("elms"), content.into(), begins_at))
     });
     let moved = |window: &mut Mounted| {
@@ -654,4 +650,55 @@ fn a_list_in_a_dialog_shows_the_control_that_is_gone_back_to() {
     let after = moved(&mut window);
     assert_eq!(focused(&mut window), Some(Id::new("row")));
     assert_eq!(after, 0.0, "it is in view");
+}
+
+/// While a dialog is open the application scrolls the page as ever. What asks for the
+/// focus finds the dialog's controls alone
+#[test]
+fn an_operation_goes_through_what_a_dialog_covers_and_not_for_the_focus() {
+    use cosmic::iced::widget::scrollable::AbsoluteOffset;
+    let view = || -> Element<'static, Message> {
+        let rows = native::column((0..20).map(|_| button("row", Pressed)));
+        let list = native::scrollable(rows).id(Id::new("list"));
+        crate::scroll::Follows::new(list.into()).into()
+    };
+    let is_open = Rc::new(RefCell::new(true));
+    let open = is_open.clone();
+    let mut window = Mounted::new(ROOM).covered_by(move || {
+        let content = vec![button("answer", Chose), button("last", Chose)];
+        let content = page("dialog", &Log::default(), content);
+        let begins_at = Id::new("answer");
+        let dialog = Layer::dialog(Id::new("rename"), content, begins_at);
+        open.borrow().then_some(dialog)
+    });
+    window.frame(&view, Instant::now());
+    let list = |window: &mut Mounted| {
+        let mut probe = crate::focus::ScrollProbe::new(Id::new("list"), None);
+        window.operate(&view, &mut probe);
+        let (_, _, moved) = probe.found.expect("the list is gone through");
+        moved.y
+    };
+    assert_eq!(list(&mut window), 0.0);
+    let to = AbsoluteOffset {
+        x: None,
+        y: Some(150.0),
+    };
+    let mut scroll = operation::scrollable::scroll_to::<()>(Id::new("list"), to);
+    window.operate(&view, &mut scroll);
+    assert_eq!(list(&mut window), 150.0);
+    let focused = |window: &mut Mounted| {
+        let mut probe = FocusProbe::default();
+        window.operate(&view, &mut probe);
+        assert_eq!(probe.ids, [Id::new("answer"), Id::new("last")]);
+        probe.focused
+    };
+    let mut on_the_page = operation::focusable::focus::<()>(Id::new("row"));
+    window.operate(&view, &mut on_the_page);
+    for name in ["answer", "last", "answer"] {
+        assert_eq!(focused(&mut window), Some(Id::new(name)));
+        window.tab(&view, false);
+    }
+    *is_open.borrow_mut() = false;
+    window.frame(&view, Instant::now());
+    assert_eq!(list(&mut window), 150.0, "it is where it was put");
 }
