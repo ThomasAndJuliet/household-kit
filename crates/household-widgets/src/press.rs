@@ -28,7 +28,7 @@
 //! | the same, on it or elsewhere, while another pointer's press stands | that press is left as it is and none begins; the keyboard's focus is dropped | the same, and it does not act | the same | |
 //! | what began the press comes up: the button, or that finger | if the pointer is still over it: it acts, and the event is taken. The press is over either way | the same, but by the mouse it does not act, which it did as it went down | the same, but it does not act | nothing |
 //! | the finger that began the press is lost | the press is over, and it does not act | the same | the same | nothing |
-//! | the mouse's pointer leaves the window | the press is over, the mouse's or a finger's, and it does not act | the same | the same | nothing |
+//! | the mouse leaves the window | a press of the mouse is over, and it does not act; a finger's stands | the same | the same | nothing |
 //! | Space or Enter, with the focus and no modifier | it acts, and the key is taken; a repeat is taken and does nothing | the same | the key is passed on, and so is a repeat | the key is taken, and it does not act |
 //! | Tab and the other focus operations | a stop | a stop | a stop | a stop only while it has the focus, or where it is said to be one ([`operate`](Press::operate)) |
 //! | an accessibility Click for its own `Id` | it acts, and the event is taken | the same | it is passed on | nothing |
@@ -45,7 +45,8 @@
 //! - *A press is ended by what began it, and by nothing else's press*
 //!   ([`Pointer`]). The mouse is one pointer and each finger is another. A
 //!   second finger may come down and be lifted while the first holds the
-//!   control, and the first one's lift still counts.
+//!   control, and the first one's lift still counts. So it does where the
+//!   mouse leaves the window meanwhile.
 //! - *A new press by the same pointer ends the earlier one.* A release can be
 //!   kept from the control altogether, by a widget that lies over it and
 //!   takes it. But a pointer that goes down again has come up.
@@ -282,7 +283,7 @@ impl Pointer {
     /// Whether `event` says this pointer is gone without coming up
     pub(crate) fn is_lost(self, event: &Event) -> bool {
         match event {
-            Event::Mouse(mouse::Event::CursorLeft) => true,
+            Event::Mouse(mouse::Event::CursorLeft) => self == Self::Mouse,
             Event::Touch(touch::Event::FingerLost { id, .. }) => self == Self::Finger(*id),
             _ => false,
         }

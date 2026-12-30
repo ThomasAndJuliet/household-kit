@@ -20,7 +20,7 @@
 //! | that finger comes up without having moved | it goes to where the finger went down, and lets go |
 //! | what holds it moves, wherever it is | it follows, to an end and no further |
 //! | what holds it comes up | it lets go |
-//! | that finger is lost, the pointer leaves the window, or Escape, while it is held | it lets go, and puts back the value it began with |
+//! | that finger is lost, the mouse that holds it leaves the window, or Escape, while it is held | it lets go, and puts back the value it began with |
 //! | Right or Up, with the focus and no modifier | one step up; Left or Down, one down |
 //! | Page Up and Page Down | a tenth of the way, in whole steps and at least one |
 //! | Home and End | to the ends |

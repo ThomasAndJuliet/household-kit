@@ -906,12 +906,12 @@ fn a_lost_finger_and_a_pointer_that_leaves_end_the_press() {
     let left = Event::Mouse(mouse::Event::CursorLeft);
     let button_down = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     let button_up = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-    // Each press is let go by what began it, back on the switch: that would
-    // turn it, had the press not been over
-    for (down, ends, up) in [
-        (down.clone(), lost, up.clone()),
-        (down, left.clone(), up),
-        (button_down, left, button_up),
+    // Each press is let go by what began it, back on the switch: that turns it
+    // where the press is not over, as a finger's is not when the mouse leaves
+    for (down, ends, up, turns) in [
+        (down.clone(), lost, up.clone(), false),
+        (down, left.clone(), up, true),
+        (button_down, left, button_up, false),
     ] {
         let mut window = one(false);
         window.move_to(ON_IT);
@@ -919,7 +919,7 @@ fn a_lost_finger_and_a_pointer_that_leaves_end_the_press() {
         assert!(window.send(ends.clone()).messages.is_empty());
         window.move_to(ON_IT);
         let up = window.send(up);
-        assert!(up.messages.is_empty(), "{down:?}, then {ends:?}");
+        assert_eq!(!up.messages.is_empty(), turns, "{down:?}, then {ends:?}");
     }
 }
 
