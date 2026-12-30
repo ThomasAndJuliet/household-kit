@@ -1963,7 +1963,9 @@ pub enum Mistake {
     /// what kind it is: it shows no words of its own, and nothing says what it is
     /// for. A setting's row calls the control in it by its title; elsewhere the
     /// view says it, by the words that stand beside it
-    /// ([`IntoPart::called`]). An icon alone was given an empty name.
+    /// ([`IntoPart::called`]). A button or an entry was given no words, or an icon
+    /// alone an empty name: such a control is called by its own name and by
+    /// nothing else.
     ControlWithNoName,
     /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
     /// told that a value is chosen which none of its choices has, so it shows none
@@ -1979,7 +1981,14 @@ pub enum Mistake {
         /// The place of the other.
         second: usize,
     },
-    /// The part is a control, a choice of its or a row of its menu, that cannot be
+    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
+    /// with a choice that has no words. One that shows its icon alone needs them
+    /// too: assistive technology can say nothing else of it.
+    ChoiceWithNoWords {
+        /// The place of it among the choices, from 0.
+        at: usize,
+    },
+    /// The part is a control, one of its choices or a row of its menu, that cannot be
     /// used and does not say why: `.disabled` was given a text with nothing in it.
     /// It is disabled all the same. Where nothing is in the way, say `None`
     /// ([`Reason`](super::Reason)).
@@ -2192,7 +2201,7 @@ impl std::fmt::Display for Problem {
             Mistake::ControlWithNoName => write!(
                 formatter,
                 "{part} is a control with no name for assistive technology: say what stands beside \
-                 it with `.called`"
+                 it with `.called`, or give the icon or the button its name"
             ),
             Mistake::ChosenIsNoChoice => write!(
                 formatter,
@@ -2203,6 +2212,11 @@ impl std::fmt::Display for Problem {
                 formatter,
                 "{part} has one value in two choices, {first} and {second}, counted from 0: the \
                  second is never shown chosen"
+            ),
+            Mistake::ChoiceWithNoWords { at } => write!(
+                formatter,
+                "{part} has a choice with no words, {at} counted from 0: assistive technology can \
+                 say nothing of it"
             ),
             Mistake::DisabledWithNoReason => write!(
                 formatter,
@@ -2261,7 +2275,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// the mistakes in what is said of menus (listed at the end of "Menus" in
     /// the module's documentation); a control that has no name for assistive
     /// technology ([`Mistake::ControlWithNoName`]), and a choice of several whose values are not
-    /// right ([`Mistake::ChosenIsNoChoice`], [`Mistake::TwoChoicesOfOneValue`]);
+    /// right ([`Mistake::ChosenIsNoChoice`], [`Mistake::TwoChoicesOfOneValue`]) or
+    /// that lacks its words ([`Mistake::ChoiceWithNoWords`]);
     /// what cannot be used and does not say why
     /// ([`Mistake::DisabledWithNoReason`]);
     /// and each part that came out, when the stage was laid out, as its

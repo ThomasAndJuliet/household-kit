@@ -3528,6 +3528,11 @@ fn a_control_with_no_name_is_a_mistake() {
             no_name(IconToggle::new(icon(), name, true, |_| ()).into()),
             count
         );
+        assert_eq!(
+            no_name(ActionButton::primary(name, ()).icon(icon()).into()),
+            count
+        );
+        assert_eq!(no_name(NavigationEntry::new(name, ()).into()), count);
         let more = MenuButton::more(name).menu(Menu::new().item(MenuItem::new("Oak", ())));
         assert_eq!(no_name(more.named("more")), count);
     }

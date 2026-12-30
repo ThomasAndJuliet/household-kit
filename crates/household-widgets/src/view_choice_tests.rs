@@ -94,6 +94,20 @@ fn values_that_are_not_right_are_mistakes() {
     assert_eq!(offers.chosen, Some(0));
 }
 
+// A choice needs its words also where it shows an icon.
+#[test]
+fn a_choice_with_no_words_is_a_mistake() {
+    let icon = || cosmic::widget::icon::from_name("view-pin-symbolic");
+    for words in ["", " "] {
+        let mut wordless = trees().to_vec();
+        wordless[1] = Choice::new(Tree::Own("larch".into()), words).icon(icon());
+        for control in controls(&wordless, Some(&Tree::Oak)) {
+            let found: Vec<_> = mistakes_in(control).into_iter().map(|(_, it)| it).collect();
+            assert_eq!(found, [Mistake::ChoiceWithNoWords { at: 1 }]);
+        }
+    }
+}
+
 // A segment has its icon where its choice has one, and room for it; and one that
 // is disabled sends nothing.
 #[test]

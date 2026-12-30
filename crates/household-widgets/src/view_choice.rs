@@ -118,16 +118,19 @@ impl<'a, Message> Offers<'a, Message> {
             .unzip();
         let at = chosen.and_then(|chosen| values.iter().position(|value| value == chosen));
         let is_missing = chosen.is_some() && at.is_none();
-        let unexplained: Vec<Mistake> = all
-            .iter()
-            .filter_map(|offer| offer.reason.mistake())
+        let of_each: Vec<Mistake> = (all.iter().enumerate())
+            .flat_map(|(at, offer)| {
+                let has_words = !offer.words.trim().is_empty();
+                let wordless = (!has_words).then_some(Mistake::ChoiceWithNoWords { at });
+                wordless.into_iter().chain(offer.reason.mistake())
+            })
             .collect();
         Self {
             all,
             chosen: at,
             wrong: Wrong(Rc::new(move || {
                 let mut mistakes = mistakes(&values, is_missing);
-                mistakes.extend(&unexplained);
+                mistakes.extend(&of_each);
                 mistakes
             })),
         }

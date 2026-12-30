@@ -5,7 +5,9 @@
 //! to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, Width, measures};
+use super::{
+    Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, Width, measures, unnamed,
+};
 use crate::layout::Level;
 use crate::navigation_style::{NavigationButton, Prominence};
 use crate::spacing::{SPACE_XS, SPACE_XXS, control_height, toggle_height};
@@ -169,7 +171,9 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
-        self.reason.mistake().into_iter().collect()
+        let mut mistakes = unnamed(Some(&self.words));
+        mistakes.extend(self.reason.mistake());
+        mistakes
     }
 
     fn width(&self) -> Width {

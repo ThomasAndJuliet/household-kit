@@ -175,7 +175,9 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
-        self.reason.mistake().into_iter().collect()
+        let mut mistakes = unnamed(Some(&self.label));
+        mistakes.extend(self.reason.mistake());
+        mistakes
     }
 
     fn forms(&self) -> &'static [Level] {
