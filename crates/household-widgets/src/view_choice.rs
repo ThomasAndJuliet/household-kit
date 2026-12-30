@@ -6,7 +6,7 @@
 //! by its value too. No place in a list is counted, so none can be wrong after
 //! the list has changed.
 
-use super::{Mistake, TipText};
+use super::{Mistake, Reason};
 use cosmic::widget::icon;
 use std::fmt;
 use std::rc::Rc;
@@ -44,7 +44,7 @@ pub struct Choice<T> {
     value: T,
     words: String,
     icon: Option<icon::Handle>,
-    reason: Option<String>,
+    reason: Reason,
 }
 
 impl<T> Choice<T> {
@@ -54,7 +54,7 @@ impl<T> Choice<T> {
             value,
             words: words.into(),
             icon: None,
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
@@ -67,8 +67,8 @@ impl<T> Choice<T> {
     /// It cannot be chosen now, for `reason`, which it says to a person who comes
     /// to it. The reason is as an [`ActionButton`](super::ActionButton)'s
     /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 }
@@ -80,7 +80,7 @@ pub(crate) struct Offer<Message> {
     pub(crate) words: String,
     pub(crate) icon: Option<icon::Handle>,
     /// Why it cannot be chosen, where it cannot
-    pub(crate) reason: Option<String>,
+    pub(crate) reason: Reason,
     pub(crate) message: Message,
 }
 
@@ -118,10 +118,18 @@ impl<'a, Message> Offers<'a, Message> {
             .unzip();
         let at = chosen.and_then(|chosen| values.iter().position(|value| value == chosen));
         let is_missing = chosen.is_some() && at.is_none();
+        let unexplained: Vec<Mistake> = all
+            .iter()
+            .filter_map(|offer| offer.reason.mistake())
+            .collect();
         Self {
             all,
             chosen: at,
-            wrong: Wrong(Rc::new(move || mistakes(&values, is_missing))),
+            wrong: Wrong(Rc::new(move || {
+                let mut mistakes = mistakes(&values, is_missing);
+                mistakes.extend(&unexplained);
+                mistakes
+            })),
         }
     }
 }

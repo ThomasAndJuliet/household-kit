@@ -62,8 +62,8 @@ fn view(thicken: bool) -> Element<'static, Message> {
   function of the new one, `Switch::new(on, Message::Thicken)`. The choices of a
   `Dropdown` and of `Segments` carry their values, `Choice::new(value, words)`,
   and the chosen one is given by its value too. A control, or one choice, that
-  cannot be used says why: `.disabled(reason)`, where a reason that is `None`
-  leaves it as it was. A control with no words of its own is named by the
+  cannot be used says why: `.disabled(reason)`, where `None` leaves it
+  as it was and any text disables it. A control with no words of its own is named by the
   setting's row it is in; elsewhere, `.called(words)` gives it the words that
   stand beside it.
 - A component of the app's own is a value that derives `Value` and one function

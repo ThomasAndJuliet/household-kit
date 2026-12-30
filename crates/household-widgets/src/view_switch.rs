@@ -3,7 +3,7 @@
 //! The switch as a part of a view: the kit's own switch (`crate::switch`)
 //! with no label of its own. One leaf to the engine.
 
-use super::{Beside, Leaf, Mistake, On, TipText, Value, unnamed};
+use super::{Beside, Leaf, Mistake, On, Reason, TipText, Value, unnamed};
 use crate::layout::Level;
 use cosmic::Element;
 
@@ -45,7 +45,7 @@ pub struct Switch<Message> {
     on: bool,
     press: On<Message>,
     /// Why it cannot be turned now, where it cannot
-    reason: Option<String>,
+    reason: Reason,
 }
 
 impl<Message> Switch<Message> {
@@ -55,7 +55,7 @@ impl<Message> Switch<Message> {
         Self {
             on,
             press: On::message(message(!on)),
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
@@ -63,8 +63,8 @@ impl<Message> Switch<Message> {
     /// view says of it. The reason is as an
     /// [`ActionButton`](super::ActionButton)'s
     /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 }
@@ -77,20 +77,22 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
     fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
         // The kit's switch publishes the message for the value it is to
         // have; a view's switch was given that one message already.
-        let press = self.press.get().filter(|_| self.reason.is_none());
+        let press = self.press.get().filter(|_| !self.reason.disables());
         crate::switch::toggler(self.on)
             .on_toggle_maybe(press.map(|message| move |_: bool| message.clone()))
             .called(beside.name())
-            .reason(beside.unsaid(self.reason.as_deref()))
+            .reason(beside.unsaid(self.reason.words()))
             .into()
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
-        Some(TipText::lines([said, self.reason.as_deref()]))
+        Some(TipText::lines([said, self.reason.words()]))
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
-        unnamed(beside.name().as_deref())
+        let mut mistakes = unnamed(beside.name().as_deref());
+        mistakes.extend(self.reason.mistake());
+        mistakes
     }
 }

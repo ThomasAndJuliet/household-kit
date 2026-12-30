@@ -316,7 +316,7 @@
 //! ```
 
 use super::list::{InList, ScrolledList};
-use super::{Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
+use super::{Beside, Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
 use crate::layout::faults::Differs;
 use crate::layout::shown::Shown;
 use crate::layout::{self, Child, OwnStage};
@@ -736,10 +736,14 @@ impl<'a, Message: 'a> Part<'a, Message> {
         Message: 'static,
     {
         let menu = Rc::new(menu);
+        let rows = menu.clone();
+        let wrong = move |_: &Beside| rows.mistakes();
         let source = Rc::new(move |id, content| declare(id, menu.clone(), answers, content));
         self.child = match answers {
-            AnswersTo::EveryPress => self.child.menu(source),
-            AnswersTo::ItsControl | AnswersTo::ItsDropdown { .. } => self.child.opens(source),
+            AnswersTo::EveryPress => self.child.menu(source).mistaking(wrong),
+            AnswersTo::ItsControl => self.child.opens(source).mistaking(wrong),
+            // Its rows are its choices, which the dropdown itself reports
+            AnswersTo::ItsDropdown { .. } => self.child.opens(source),
         };
         self
     }
@@ -1975,6 +1979,11 @@ pub enum Mistake {
         /// The place of the other.
         second: usize,
     },
+    /// The part is a control, a choice of its or a row of its menu, that cannot be
+    /// used and does not say why: `.disabled` was given a text with nothing in it.
+    /// It is disabled all the same. Where nothing is in the way, say `None`
+    /// ([`Reason`](super::Reason)).
+    DisabledWithNoReason,
     /// The scroller shows a list that builds only what is near the reader
     /// ([`NewList::windowed`](super::NewList::windowed)) and was asked for in two
     /// columns. There is one. Leave the word out, or ask for one column.
@@ -2195,6 +2204,11 @@ impl std::fmt::Display for Problem {
                 "{part} has one value in two choices, {first} and {second}, counted from 0: the \
                  second is never shown chosen"
             ),
+            Mistake::DisabledWithNoReason => write!(
+                formatter,
+                "{part} is disabled, or a choice or a menu's row of it is, by a text with nothing \
+                 in it: say why, or `None` where nothing is in the way"
+            ),
             Mistake::WindowedInTwoColumns => write!(
                 formatter,
                 "{} shows a windowed list, which has one column, in two",
@@ -2248,6 +2262,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// the module's documentation); a control that has no name for assistive
     /// technology ([`Mistake::ControlWithNoName`]), and a choice of several whose values are not
     /// right ([`Mistake::ChosenIsNoChoice`], [`Mistake::TwoChoicesOfOneValue`]);
+    /// what cannot be used and does not say why
+    /// ([`Mistake::DisabledWithNoReason`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when

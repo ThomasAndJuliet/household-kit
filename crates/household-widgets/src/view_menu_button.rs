@@ -4,7 +4,7 @@
 //! (`super::button`) that asks for a menu where another sends a message. One
 //! leaf to the engine.
 
-use super::{ActionButton, Beside, IconButton, Leaf, Mistake, TipText, Value, unnamed};
+use super::{ActionButton, Beside, IconButton, Leaf, Mistake, Reason, TipText, Value, unnamed};
 use crate::button::ButtonLook;
 use crate::layout::Level;
 use crate::window::{Toggle, menu_control};
@@ -50,7 +50,7 @@ pub struct MenuButton {
     look: Option<ButtonLook>,
     words: String,
     /// Why it opens nothing now, where it does not
-    reason: Option<String>,
+    reason: Reason,
 }
 
 impl MenuButton {
@@ -59,7 +59,7 @@ impl MenuButton {
         Self {
             look: Some(look),
             words: label.into(),
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
@@ -69,21 +69,21 @@ impl MenuButton {
         Self {
             look: None,
             words: name.into(),
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
     /// It cannot be pressed now, for `reason`, as an
     /// [`ActionButton`] ([`ActionButton::disabled`]).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 
     /// The kit's button that this is
     fn button(&self) -> Shown {
         let words = self.words.as_str();
-        let reason = self.reason.as_deref();
+        let reason = self.reason.clone();
         match self.look {
             Some(look) => {
                 let button = ActionButton::new(look, words, Toggle).opening_a_menu();
@@ -127,6 +127,8 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
-        unnamed(Some(&self.words))
+        let mut mistakes = unnamed(Some(&self.words));
+        mistakes.extend(self.reason.mistake());
+        mistakes
     }
 }

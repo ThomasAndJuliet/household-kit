@@ -4,8 +4,8 @@
 //! value it has in words beside it.
 
 use super::{
-    Beside, IntoPart, Leaf, Mistake, Part, TextStyle, TipText, Unmeasured, Value, Width, measures,
-    row, unnamed,
+    Beside, IntoPart, Leaf, Mistake, Part, Reason, TextStyle, TipText, Unmeasured, Value, Width,
+    measures, row, unnamed,
 };
 use crate::layout::Level;
 use crate::slider::{self, OnValue, Steps};
@@ -63,7 +63,7 @@ pub struct Slider<'a, Message> {
     on_value: OnValue<'a, Message>,
     says: Rc<dyn Fn(i32) -> String + 'a>,
     /// Why it cannot be moved now, where it cannot
-    reason: TipText,
+    reason: Reason,
 }
 
 impl<'a, Message> Slider<'a, Message> {
@@ -81,7 +81,7 @@ impl<'a, Message> Slider<'a, Message> {
             value,
             on_value: Rc::new(message),
             says: Rc::new(|value| value.to_string()),
-            reason: TipText::from(None::<&str>),
+            reason: Reason::default(),
         }
     }
 
@@ -95,9 +95,10 @@ impl<'a, Message> Slider<'a, Message> {
     }
 
     /// It cannot be moved now, for `reason`, which its tip says, after what the
-    /// view says of it. The reason is a text, or an `Option` of one: with `None`
-    /// nothing is in the way, and it is as it was.
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+    /// view says of it. The reason is as an
+    /// [`ActionButton`](super::ActionButton)'s
+    /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
         self.reason = reason.into();
         self
     }
@@ -105,7 +106,7 @@ impl<'a, Message> Slider<'a, Message> {
 
 impl<'a, Message: 'a> Slider<'a, Message> {
     /// Its rail and its value in words, and why it cannot be moved
-    fn leaves(self) -> (Rail<'a, Message>, Said, TipText) {
+    fn leaves(self) -> (Rail<'a, Message>, Said, Reason) {
         let now = (self.says)(self.value);
         let says = |value| (self.says)(value);
         let mut all: Vec<_> = if self.steps.outnumber_the_rail() {
@@ -117,12 +118,12 @@ impl<'a, Message: 'a> Slider<'a, Message> {
         if !all.contains(&now) {
             all.push(now.clone());
         }
-        let is_enabled = self.reason.words().is_none();
+        let is_enabled = !self.reason.disables();
         let rail = Rail {
             steps: self.steps,
             now: Unmeasured((self.value, now.clone())),
             on_value: Unmeasured(is_enabled.then_some(self.on_value)),
-            reason: Unmeasured(self.reason.words().map(str::to_owned)),
+            reason: Unmeasured(self.reason.clone()),
         };
         let said = Said {
             all,
@@ -162,7 +163,7 @@ struct Rail<'a, Message> {
     /// The value, and what it is in words
     now: Unmeasured<(i32, String)>,
     on_value: Unmeasured<Option<OnValue<'a, Message>>>,
-    reason: Unmeasured<Option<String>>,
+    reason: Unmeasured<Reason>,
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Rail<'a, Message> {
@@ -174,12 +175,14 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Rail<'a, Message> {
         let (value, said) = self.now.0.clone();
         slider::Slider::new(self.steps, value, said, self.on_value.0.clone())
             .called(beside.name())
-            .reason(beside.unsaid(self.reason.0.as_deref()))
+            .reason(beside.unsaid(self.reason.0.words()))
             .into()
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
-        unnamed(beside.name().as_deref())
+        let mut mistakes = unnamed(beside.name().as_deref());
+        mistakes.extend(self.reason.0.mistake());
+        mistakes
     }
 
     fn width(&self) -> Width {

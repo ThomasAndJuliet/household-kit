@@ -4,7 +4,7 @@
 //! (`crate::segmented_control`), as it is.
 
 use super::choice::{Offer, Offers};
-use super::{Beside, Choice, Leaf, Mistake, TipText, Unmeasured, Value, unnamed};
+use super::{Beside, Choice, Leaf, Mistake, Reason, TipText, Unmeasured, Value, unnamed};
 use crate::layout::Level;
 use crate::segmented_control;
 use cosmic::Element;
@@ -44,7 +44,7 @@ pub struct Segments<'a, Message> {
     /// a label has the room of both its styles.
     offers: Unmeasured<Offers<'a, Message>>,
     /// Why nothing can be chosen now, where nothing can. It changes no size
-    reason: Unmeasured<Option<String>>,
+    reason: Unmeasured<Reason>,
 }
 
 impl<'a, Message> Segments<'a, Message> {
@@ -64,7 +64,7 @@ impl<'a, Message> Segments<'a, Message> {
         Self {
             faces: offers.all.iter().map(face).collect(),
             offers: Unmeasured(offers),
-            reason: Unmeasured(None),
+            reason: Unmeasured(Reason::default()),
         }
     }
 
@@ -73,8 +73,8 @@ impl<'a, Message> Segments<'a, Message> {
     /// [`ActionButton`](super::ActionButton)'s
     /// ([`ActionButton::disabled`](super::ActionButton::disabled)). One choice
     /// alone is disabled by [`Choice::disabled`].
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = Unmeasured(reason.into().words().map(str::to_owned));
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = Unmeasured(reason.into());
         self
     }
 }
@@ -86,11 +86,11 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<'a, Message> {
 
     fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
         // Where nothing can be chosen, the whole says why, and no choice does.
-        let reason = self.reason.0.as_deref();
+        let reason = &self.reason.0;
         let offers = &self.offers.0;
         let choices = offers.all.iter().map(|offer| {
-            let can_be_had = reason.is_none() && offer.reason.is_none();
-            let of_its_own = offer.reason.as_deref().filter(|_| reason.is_none());
+            let can_be_had = !reason.disables() && !offer.reason.disables();
+            let of_its_own = offer.reason.words().filter(|_| !reason.disables());
             segmented_control::Choice {
                 label: offer.words.clone(),
                 icon: offer.icon.clone().map(icon::icon),
@@ -104,17 +104,18 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<'a, Message> {
             None,
             false,
             beside.name(),
-            beside.unsaid(reason),
+            beside.unsaid(reason.words()),
         )
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
-        Some(TipText::lines([said, self.reason.0.as_deref()]))
+        Some(TipText::lines([said, self.reason.0.words()]))
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(beside.name().as_deref());
+        mistakes.extend(self.reason.0.mistake());
         mistakes.extend(self.offers.0.wrong.mistakes());
         mistakes
     }

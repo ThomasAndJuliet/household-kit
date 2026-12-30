@@ -782,9 +782,9 @@ struct Note<'a, Message> {
     /// (`Child::mistaken`). It is read for the mistakes of a view alone
     /// (`Child::component_mistakes`).
     mistake: Option<crate::view::Mistake>,
-    /// What is wrong with the component that the part is, asked when the
-    /// mistakes are (`Child::component_mistakes`)
-    mistakes: Option<Mistakes<'a>>,
+    /// What is wrong with the component that the part is, and with the menus it
+    /// was given, asked when the mistakes are (`Child::component_mistakes`)
+    mistakes: Vec<Mistakes<'a>>,
     /// What the view says about this part (`view::Words`): what it was
     /// made as, and the words said on it. The view layer writes it and
     /// declares the part from it (`view::Part::into_child`); a part that
@@ -835,7 +835,7 @@ impl<Message> Default for Note<'_, Message> {
             opens_already: false,
             asks: false,
             mistake: None,
-            mistakes: None,
+            mistakes: Vec::new(),
             words: crate::view::Words::default(),
             surface: None,
             highlighted: None,
@@ -1136,13 +1136,14 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
-    /// Say what finds the mistakes in the component that this part is
+    /// Say what finds the mistakes in the component that this part is, or in a
+    /// menu that it was given
     /// (`Note::mistakes`).
     pub(crate) fn mistaking(
         mut self,
         mistakes: impl Fn(&Beside) -> Vec<crate::view::Mistake> + 'a,
     ) -> Self {
-        self.part.note_mut().mistakes = Some(Rc::new(mistakes));
+        self.part.note_mut().mistakes.push(Rc::new(mistakes));
         self
     }
 

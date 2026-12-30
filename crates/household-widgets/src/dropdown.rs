@@ -59,7 +59,8 @@ use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::{OneLine, TextStyle};
 use crate::view::choice::{Offer, Offers, Wrong};
 use crate::view::{
-    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, TipText, Unmeasured, Value, leaf, unnamed,
+    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, Reason, TipText, Unmeasured, Value, leaf,
+    unnamed,
 };
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
@@ -128,9 +129,9 @@ fn choice_item<M>(offer: Offer<M>, chosen: bool) -> MenuItem<M> {
     MenuItem {
         icon: offer.icon,
         mark: Some(MenuMark::Radio(chosen)),
-        disabled_reason: offer.reason,
         ..MenuItem::new(offer.words, offer.message)
     }
+    .disabled(offer.reason)
 }
 
 /// A dropdown: a value of several, shown on a trigger that opens the list of
@@ -164,7 +165,7 @@ pub struct Dropdown<'a, M> {
     offers: Offers<'a, M>,
     reveal: Option<(usize, String)>,
     /// Why it does not open now, where it does not
-    reason: Option<String>,
+    reason: Reason,
 }
 
 impl<'a, M> Dropdown<'a, M> {
@@ -182,7 +183,7 @@ impl<'a, M> Dropdown<'a, M> {
         Self {
             offers: Offers::new(choices, chosen.into(), message),
             reveal: None,
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
@@ -240,8 +241,8 @@ impl<'a, M> Dropdown<'a, M> {
     /// [`ActionButton`](crate::view::ActionButton)'s
     /// ([`ActionButton::disabled`](crate::view::ActionButton::disabled)). One
     /// choice alone is disabled by [`Choice::disabled`].
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 }
@@ -284,7 +285,7 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
             label: chosen.map(|offer| offer.words.clone()).unwrap_or_default(),
             leading: chosen.and_then(|offer| offer.icon.clone()),
             widest: self.widest(),
-            opens: self.reason.is_none() && !self.offers.all.is_empty(),
+            opens: !self.reason.disables() && !self.offers.all.is_empty(),
             reason: self.reason.clone(),
             wrong: Unmeasured(self.offers.wrong.clone()),
         }
@@ -298,7 +299,7 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
         let answers = AnswersTo::ItsDropdown {
             selected: self.offers.chosen,
         };
-        let list = if self.reason.is_some() {
+        let list = if self.reason.disables() {
             Menu::new()
         } else {
             self.list()
@@ -332,7 +333,7 @@ struct Closed<'v> {
     /// A press on it opens the list: it is not disabled, and has a choice
     opens: bool,
     /// Why it is disabled, where it is
-    reason: Option<String>,
+    reason: Reason,
     /// What is wrong with its choices
     wrong: Unmeasured<Wrong<'v>>,
 }
@@ -350,7 +351,7 @@ impl Closed<'_> {
         let said = Said {
             name: beside.name().map(|name| name.to_string()),
             standing: Standing::Shows(label.clone()),
-            reason: beside.unsaid(self.reason.as_deref()),
+            reason: beside.unsaid(self.reason.words()),
         };
         let face = Face::new(label, leading, width, !self.opens);
         if self.opens {
@@ -379,7 +380,7 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
-        Some(TipText::lines([said, self.reason.as_deref()]))
+        Some(TipText::lines([said, self.reason.words()]))
     }
 
     fn asks_for_a_menu(&self) -> bool {
@@ -388,6 +389,7 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(beside.name().as_deref());
+        mistakes.extend(self.reason.mistake());
         mistakes.extend(self.wrong.0.mistakes());
         mistakes
     }

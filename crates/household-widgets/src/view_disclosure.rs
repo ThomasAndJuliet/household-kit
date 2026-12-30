@@ -2,7 +2,7 @@
 
 //! What shows and hides something of a page, and the chevron it is drawn with.
 
-use super::{Beside, IconButton, Leaf, Mistake, TipText, Value};
+use super::{Beside, IconButton, Leaf, Mistake, Reason, TipText, Value};
 use crate::layout::Level;
 use cosmic::Element;
 use cosmic::widget::icon;
@@ -76,7 +76,7 @@ impl<Message> Disclosure<Message> {
     /// It cannot be pressed now, for `reason`, as an
     /// [`ActionButton`](super::ActionButton)
     /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
         self.button = self.button.disabled(reason);
         self
     }

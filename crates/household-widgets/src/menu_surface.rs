@@ -904,7 +904,7 @@ impl<M: Clone + 'static> Content<M> {
                             item.disabled_reason
                                 .is_none()
                                 .then(|| (self.on_action)(item.message.clone())),
-                            item.disabled_reason.clone(),
+                            item.reason().words().map(str::to_owned),
                             item.tone(),
                             item.detail.clone(),
                             false,

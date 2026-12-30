@@ -5,7 +5,7 @@
 //! to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Leaf, On, TextStyle, TipText, Value, Width, measures};
+use super::{Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, Width, measures};
 use crate::layout::Level;
 use crate::navigation_style::{NavigationButton, Prominence};
 use crate::spacing::{SPACE_XS, SPACE_XXS, control_height, toggle_height};
@@ -72,7 +72,7 @@ pub struct NavigationEntry<'a, Message> {
     current: bool,
     press: On<Message>,
     /// Why it cannot be pressed, where it cannot.
-    reason: Option<String>,
+    reason: Reason,
     in_a_row: bool,
 }
 
@@ -84,7 +84,7 @@ impl<'a, Message> NavigationEntry<'a, Message> {
             icon: None,
             current: false,
             press: On::message(message),
-            reason: None,
+            reason: Reason::default(),
             in_a_row: false,
         }
     }
@@ -92,8 +92,8 @@ impl<'a, Message> NavigationEntry<'a, Message> {
     /// It cannot be pressed now, for `reason`, as an
     /// [`ActionButton`](super::ActionButton)
     /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 
@@ -148,9 +148,9 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
             .padding([0.0, SPACE_XS])
             .width(width)
             .height(height)
-            .on_press_maybe(self.press.get().filter(|_| self.reason.is_none()))
+            .on_press_maybe(self.press.get().filter(|_| !self.reason.disables()))
             .name(self.words.clone());
-        match beside.unsaid(self.reason.as_deref()) {
+        match beside.unsaid(self.reason.words()) {
             Some(reason) => entry.reason(reason),
             None => entry,
         }
@@ -164,8 +164,12 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
         Some(TipText::lines([
             is_cut(needs, width).then_some(&*self.words),
             said.as_ref().and_then(TipText::words),
-            self.reason.as_deref(),
+            self.reason.words(),
         ]))
+    }
+
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        self.reason.mistake().into_iter().collect()
     }
 
     fn width(&self) -> Width {

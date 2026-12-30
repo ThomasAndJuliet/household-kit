@@ -7,7 +7,7 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Leaf, Mistake, On, TextStyle, TipText, Value, unnamed};
+use super::{Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, unnamed};
 use crate::button::{Button, ButtonLook, label_width};
 use crate::layout::Level;
 use crate::spacing::toggle_height;
@@ -55,7 +55,7 @@ pub struct ActionButton<Message> {
     opens_a_menu: bool,
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
-    reason: Option<String>,
+    reason: Reason,
 }
 
 impl<Message> ActionButton<Message> {
@@ -69,7 +69,7 @@ impl<Message> ActionButton<Message> {
             icon: None,
             opens_a_menu: false,
             press: On::message(message),
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
@@ -112,10 +112,11 @@ impl<Message> ActionButton<Message> {
     }
 
     /// It cannot be pressed now, for `reason`, which its tip says. The reason
-    /// is a text, or an `Option` of one: with `None`, or a text with nothing in
-    /// it, nothing is in the way, and the button is as it was.
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    /// is a text, or an `Option` of one: with `None` nothing is in the way, and
+    /// the button is as it was. Any text disables it, and one with nothing in it
+    /// is a mistake ([`Reason`]).
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 
@@ -146,15 +147,12 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     }
 
     fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
-        let press = match self.reason {
-            Some(_) => None,
-            None => self.press.get(),
-        };
+        let press = self.press.get().filter(|_| !self.reason.disables());
         let mut button = Button::new(self.look, self.label.clone())
             .other_labels(self.other_labels.clone())
             .compact(self.is_the_icon_alone(form))
             .on_press_maybe(press)
-            .reason(beside.unsaid(self.reason.as_deref()));
+            .reason(beside.unsaid(self.reason.words()));
         if let Some(icon) = self.icon.clone() {
             button = button.leading_icon(icon);
         }
@@ -172,8 +170,12 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
         Some(TipText::lines([
             label.then_some(self.label.as_str()),
             said.as_ref().and_then(TipText::words),
-            self.reason.as_deref(),
+            self.reason.words(),
         ]))
+    }
+
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        self.reason.mistake().into_iter().collect()
     }
 
     fn forms(&self) -> &'static [Level] {
@@ -212,7 +214,7 @@ pub struct IconButton<Message> {
     name: String,
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
-    reason: Option<String>,
+    reason: Reason,
 }
 
 impl<Message> IconButton<Message> {
@@ -223,14 +225,14 @@ impl<Message> IconButton<Message> {
             icon: icon.into(),
             name: name.into(),
             press: On::message(message),
-            reason: None,
+            reason: Reason::default(),
         }
     }
 
     /// It cannot be pressed now, for `reason`, as an
     /// [`ActionButton`] ([`ActionButton::disabled`]).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
-        self.reason = reason.into().words().map(str::to_owned);
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 
@@ -239,20 +241,17 @@ impl<Message> IconButton<Message> {
     where
         Message: Clone + 'a,
     {
-        let press = match self.reason {
-            Some(_) => None,
-            None => self.press.get(),
-        };
+        let press = self.press.get().filter(|_| !self.reason.disables());
         Button::new(ButtonLook::Icon, self.name.clone())
             .leading_icon(self.icon.clone())
             .on_press_maybe(press)
-            .reason(beside.unsaid(self.reason.as_deref()))
+            .reason(beside.unsaid(self.reason.words()))
     }
 
     /// Its tip, where the view `said` something or nothing
     fn says(&self, said: Option<&TipText>) -> TipText {
         let said = said.and_then(TipText::words);
-        TipText::lines([said.or(Some(&self.name)), self.reason.as_deref()])
+        TipText::lines([said.or(Some(&self.name)), self.reason.words()])
     }
 }
 
@@ -270,7 +269,9 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
-        unnamed(Some(&self.name))
+        let mut mistakes = unnamed(Some(&self.name));
+        mistakes.extend(self.reason.mistake());
+        mistakes
     }
 }
 
@@ -322,7 +323,7 @@ impl<Message> IconToggle<Message> {
 
     /// It cannot be turned now, for `reason`, as an
     /// [`ActionButton`] ([`ActionButton::disabled`]).
-    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
         self.button = self.button.disabled(reason);
         self
     }
@@ -347,7 +348,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
         Some(self.button.says(said.as_ref()))
     }
 
-    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
-        unnamed(Some(&self.button.name))
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        self.button.mistakes(beside)
     }
 }

@@ -192,6 +192,10 @@ mod part;
 #[path = "view_preview.rs"]
 mod preview;
 pub use preview::{Ground, Swatches, on_ground};
+#[path = "view_reason.rs"]
+mod reason;
+pub use reason::Reason;
+
 #[path = "view_search_box.rs"]
 mod search_box;
 pub use search_box::SearchBox;
