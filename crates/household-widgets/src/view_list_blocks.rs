@@ -80,8 +80,20 @@ impl<'a, T, K> Rows<'a, T, K> {
     /// The rows of this vector, each known by its `key`, which is made from the thing
     /// and not from its place. All are shown.
     ///
-    /// `key` captures nothing. The list asks it again only of rows that may have
-    /// changed, so it says the same of the same row each time.
+    /// **What the application promises.** The list asks `key` again only of rows that
+    /// were put into the vector since the last view. `key` captures nothing, and two
+    /// things that would still make its answer another are for the application to
+    /// leave alone:
+    ///
+    /// - A row is not changed inside itself, through a `RefCell`, a lock or an atomic
+    ///   in it, also behind an `Arc`. One that changes is put into the vector again.
+    /// - `key` reads no clock and no static.
+    ///
+    /// Where a promise is broken the row keeps its old key: [`ListState::reveal`]
+    /// with the new one finds nothing. What a row that is built looks like, and what it
+    /// sends, is right all the same, as its part is made in every view.
+    ///
+    /// [`ListState::reveal`]: super::ListState::reveal
     pub fn of(vector: &'a Vector<T>, key: fn(&T) -> K) -> Self {
         Self {
             of: vector,
@@ -97,8 +109,19 @@ impl<'a, T, K> Rows<'a, T, K> {
     /// does: a hidden row keeps its place among the others.
     ///
     /// All that decides besides the row is in `by`. The list keeps a copy of it and
-    /// asks every row again when it is another. `shown` captures nothing, so it cannot
-    /// depend on what the list does not see.
+    /// asks every row again when it is another. `shown` captures nothing, so what it
+    /// needs has to be given there.
+    ///
+    /// The promises of [`Rows::of`] hold for `shown` and for `by` too: neither is
+    /// `by` changed inside itself, nor does `shown` read a clock or a static. Where
+    /// one is broken a row stays hidden, or shown, as it was, and is counted so for a
+    /// screen reader.
+    ///
+    /// **What `by` costs.** It is compared in every view, and copied in each in which
+    /// the vector or `by` is another. The words of a search cost nothing to speak of. A
+    /// set of thousands of ids would cost its whole size each time, so it goes in an
+    /// `Arc` that is replaced when the set changes: two that are the same `Arc` are
+    /// compared by their address, if what is in it is [`Eq`].
     ///
     /// ```compile_fail
     /// # use household_widgets::view::Rows;

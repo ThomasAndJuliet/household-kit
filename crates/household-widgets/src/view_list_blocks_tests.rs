@@ -256,6 +256,43 @@ fn only_what_changed_is_asked() {
     assert_eq!(list.view(&trees, 3), (10_001, 10_001));
 }
 
+// The same through a list as an application writes it, with what its state keeps: two
+// groups, one of which has two vectors. A tree that goes from the one group to the other
+// takes its length along.
+#[test]
+fn a_list_asks_only_what_changed_from_view_to_view() {
+    use crate::view::{Group, Kind, Label, List, ListState, list};
+    let state = ListState::new();
+    let some = |from: u32| -> Vector<_> { (from..from + 1000).map(|at| tree(at, 0)).collect() };
+    let (mut pines, elms, mut oaks) = (some(0), some(1000), some(2000));
+    let view = |pines: &Vector<Tree>, oaks: &Vector<Tree>| {
+        ASKED.set((0, 0));
+        let part = |tree: &Tree| Label::new(tree.name.to_string());
+        let hill = Group::new(Kind::RowList, "hill")
+            .rows(rows(pines, &0), part)
+            .rows(rows(&elms, &0), part);
+        let shore = Group::new(Kind::RowList, "shore").rows(rows(oaks, &0), part);
+        let _: List<'_, ()> = list(&state, |_| ()).groups([hill, shore]);
+        ASKED.take()
+    };
+    let latest = || state.reader.borrow().latest.clone();
+    assert_eq!(view(&pines, &oaks), (3000, 3000));
+    assert_eq!(view(&pines, &oaks), (0, 0));
+    let last = Name::from("tree-999");
+    assert_eq!(latest().number(&last), Some(999));
+    latest().laid_out(999, 77.0);
+    oaks.push_back(pines.pop_back().expect("there are pines"));
+    // The leaf at the end of each of the two.
+    let (keys, shown) = view(&pines, &oaks);
+    assert!(
+        (1..=128).contains(&keys) && shown == keys,
+        "{keys}, {shown}"
+    );
+    assert_eq!(latest().number(&last), Some(2999));
+    assert_eq!(latest().length(2999), 77.0);
+    assert_eq!(view(&pines, &oaks), (0, 0));
+}
+
 // A vector so small that its items are in the vector itself is changed where it is, so
 // the item is at the address it was at. The change is seen.
 #[test]

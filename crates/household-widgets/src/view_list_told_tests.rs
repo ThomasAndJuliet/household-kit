@@ -74,29 +74,48 @@ fn place((_, node): &(NodeId, Node)) -> usize {
     node.position_in_set().expect("an item says which it is")
 }
 
+/// A shape of a list, by what it is called and what makes the trees one.
+type Shape = (&'static str, fn(&mut App));
+
 // Hidden trees are not counted and trees that are left out are, so the numbers are
-// those of a list that is built whole. Which tree an item is, its height says.
+// those of a list that is built whole. Which tree an item is, its height says. It is so
+// in every shape a list has.
 #[test]
 fn a_list_tells_how_many_it_shows_and_each_item_which_it_is() {
-    for windowed in [true, false] {
+    /// A list of items has no more than 150.
+    fn of_items(app: &mut App) {
+        app.windowed = false;
+        app.woods.truncate(3);
+    }
+    let shapes: [Shape; 5] = [
+        ("rows", |_| ()),
+        ("items", of_items),
+        ("a page with a title", |app| app.is_a_page = true),
+        ("two columns", |app| {
+            of_items(app);
+            app.is_in_two = true;
+        }),
+        ("a wood hidden whole", |app| {
+            app.woods[1].iter_mut().for_each(|tree| tree.hidden = true);
+        }),
+    ];
+    for (shape, make) in shapes {
         let mut told = Told::new();
-        told.app.windowed = windowed;
-        if !windowed {
-            // A list of items has no more than 150.
-            told.app.woods.truncate(3);
-        }
+        make(&mut told.app);
+        let is_whole = !told.app.windowed;
         let trees = told.app.trees().map(|tree| tree.hidden).enumerate();
-        let shown: Vec<_> = trees.filter(|(_, hidden)| !hidden).collect();
-        let shown: Vec<usize> = shown.into_iter().map(|(number, _)| number).collect();
+        let shown = trees.filter(|(_, hidden)| !hidden);
+        let shown: Vec<usize> = shown.map(|(number, _)| number).collect();
         for to in [shown[0], shown[shown.len() / 2], shown[shown.len() - 1]] {
+            let what = format!("{shape}, at {to}");
             let (list, items) = told.at(to);
-            assert_eq!(list.1.size_of_set(), Some(shown.len()), "at {to}");
+            assert_eq!(list.1.size_of_set(), Some(shown.len()), "{what}");
             let places: Vec<_> = items.iter().map(place).collect();
             let has = |place: &usize| shown.get(*place) == Some(&to);
-            assert!(places.iter().any(has), "at {to}: {places:?}");
+            assert!(places.iter().any(has), "{what}: {places:?}");
             let follow = places.windows(2).all(|two| two[0] + 1 == two[1]);
-            assert!(follow, "at {to}: {places:?}");
-            assert_eq!(places.len() == shown.len(), !windowed, "at {to}");
+            assert!(follow, "{what}: {places:?}");
+            assert_eq!(places.len() == shown.len(), is_whole, "{what}");
             // What an item has round its tree is the same for all.
             let round = items.iter().map(|item| {
                 let bounds = item.1.bounds().expect("an item says where it is");
@@ -104,7 +123,7 @@ fn a_list_tells_how_many_it_shows_and_each_item_which_it_is() {
             });
             let round: Vec<_> = round.collect();
             let is_same = round.iter().all(|more| (more - round[0]).abs() < 0.1);
-            assert!(is_same, "at {to}: {round:?}");
+            assert!(is_same, "{what}: {round:?}");
         }
     }
 }

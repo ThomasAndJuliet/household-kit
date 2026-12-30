@@ -118,8 +118,9 @@
 //! **What a view costs.** The rows are in an `imbl::Vector`, of which two that are
 //! nearly the same share what is the same. The list compares the one of this view
 //! with that of the view before, and asks for keys, and for what is shown, only where
-//! they differ. The application raises no number and says nothing of what it changed,
-//! so there is nothing for it to forget. A vector that is made anew each time is right
+//! they differ. The application raises no number and says nothing of what it changed. It
+//! promises one thing: a row that changes is put into the vector again, and is not
+//! changed inside itself ([`Rows::of`] has this in full). A vector that is made anew each time is right
 //! too, and every row of it is asked again.
 //!
 //! A group's heading is built wherever the reader is, so a view costs something for
