@@ -26,6 +26,8 @@ fn kinds() -> Vec<Kind> {
         Kind::InputCard,
         Kind::InformationCard,
         Kind::Popup,
+        Kind::Dialog,
+        Kind::LowDialog,
         Kind::DenseRow,
         Kind::ListRow,
         Kind::MenuRow,
@@ -52,6 +54,8 @@ fn kinds() -> Vec<Kind> {
             | Kind::InputCard
             | Kind::InformationCard
             | Kind::Popup
+            | Kind::Dialog
+            | Kind::LowDialog
             | Kind::DenseRow
             | Kind::ListRow
             | Kind::MenuRow
@@ -205,11 +209,11 @@ fn card() -> Part<'static, ()> {
     .named("card")
 }
 
-// Condition 1, the table: four kinds have a surface, each the value the
+// Condition 1, the table: six kinds have a surface, each the value the
 // design gives it. Condition 2: no kind whose paint answers the pointer,
 // the keys or the window's focus has one, and neither has any other.
 #[test]
-fn four_kinds_have_a_surface_and_the_table_says_which() {
+fn six_kinds_have_a_surface_and_the_table_says_which() {
     for kind in kinds() {
         let surface = match kind {
             Kind::Page => Some(Surface {
@@ -233,7 +237,7 @@ fn four_kinds_have_a_surface_and_the_table_says_which() {
                 raised: None,
                 contour: None,
             }),
-            Kind::Popup => Some(Surface {
+            Kind::Popup | Kind::Dialog | Kind::LowDialog => Some(Surface {
                 fill: household_tones::Surface::Popup,
                 corners: Corners::Small,
                 lines: false,

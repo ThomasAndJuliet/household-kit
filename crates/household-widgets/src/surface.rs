@@ -183,6 +183,12 @@ pub struct Filled {
     pub on: Color,
 }
 
+/// What lies over a window under something that covers it, a dialog: the theme's shade,
+/// which the shadow of what is raised is in too.
+pub(crate) fn shade(theme: &Theme) -> Color {
+    theme.cosmic().shade.into()
+}
+
 /// The fill of a household surface in `theme`, and what stands on it:
 /// `tone` is the household's tone for the surface's place, in the
 /// household's arrangement of tones ([`household_tones::Arrangement::A`]).
@@ -271,7 +277,7 @@ impl Surface {
             (None, None) => None,
         };
         let shadow = self.raised.map(|raised| Shadow {
-            color: cosmic.shade.into(),
+            color: shade(theme),
             offset: Vector::new(0.0, raised.down),
             blur_radius: raised.blur,
         });

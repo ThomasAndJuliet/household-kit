@@ -7,11 +7,12 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Icon, Leaf, Mark, Mistake, On, Reason, TipText, Value, unnamed};
+use super::{Beside, Icon, Leaf, Mark, Mistake, On, Reason, TipText, Unmeasured, Value, unnamed};
 use crate::button::{Button, ButtonLook, action_icon, label_width};
 use crate::layout::Level;
 use crate::spacing::toggle_height;
 use cosmic::Element;
+use cosmic::iced::advanced::widget::Id;
 use cosmic::widget::{self, icon};
 
 /// A button that says in words what a press of it does.
@@ -72,6 +73,8 @@ pub struct ActionButton<Message> {
     reason: Reason,
     /// It was pressed, and what it does is not done
     under_way: bool,
+    /// What the keyboard's focus is given to it by, where a component does that
+    id: Unmeasured<Option<Id>>,
 }
 
 impl<Message> ActionButton<Message> {
@@ -87,6 +90,7 @@ impl<Message> ActionButton<Message> {
             press: On::message(message),
             reason: Reason::default(),
             under_way: false,
+            id: Unmeasured(None),
         }
     }
 
@@ -158,6 +162,34 @@ impl<Message> ActionButton<Message> {
         self
     }
 
+    /// The control that `id` is
+    pub(super) fn known_as(mut self, id: Id) -> Self {
+        self.id = Unmeasured(Some(id));
+        self
+    }
+
+    /// As the one main action, or the one that cannot be undone, if it is that
+    pub(super) fn main(mut self) -> Self {
+        self.look = match self.is_destructive() {
+            true => ButtonLook::Destructive,
+            false => ButtonLook::Primary,
+        };
+        self
+    }
+
+    /// Whether what it does cannot be undone
+    pub(super) fn is_destructive(&self) -> bool {
+        matches!(
+            self.look,
+            ButtonLook::Destructive | ButtonLook::TertiaryDestructive
+        )
+    }
+
+    /// Whether it is ready: nothing is in the way, and it is not under way
+    pub(super) fn can_be_pressed(&self) -> bool {
+        !self.under_way && !self.reason.disables()
+    }
+
     /// With a ▾ after the label, as its press opens a menu.
     pub(super) fn opening_a_menu(mut self) -> Self {
         self.opens_a_menu = true;
@@ -186,14 +218,16 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     }
 
     fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
-        let is_ready = !self.under_way && !self.reason.disables();
-        let press = self.press.get().filter(|_| is_ready);
+        let press = self.press.get().filter(|_| self.can_be_pressed());
         let mut button = Button::new(self.look, self.label.clone())
             .under_way(self.under_way)
             .other_labels(self.other_labels.clone())
             .compact(self.is_the_icon_alone(form))
             .on_press_maybe(press)
             .reason(beside.unsaid(self.reason.words()));
+        if let Some(id) = &self.id.0 {
+            button = button.id(id.clone());
+        }
         if let Some(icon) = &self.icon {
             button = button
                 .leading(icon.draw(action_icon(self.look), form))

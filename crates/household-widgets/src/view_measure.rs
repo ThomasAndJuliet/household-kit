@@ -129,6 +129,14 @@ pub mod measures {
     )]
     pub const RAIL: Measure = Measure::named("RAIL", LABEL.pixels() / 2.0);
 
+    /// The most width of a dialog, which is what it has where the window has it:
+    /// two labels' floors, as the design library draws it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const DIALOG: Measure = Measure::named("DIALOG", LABEL.pixels() * 2.0);
+
     /// The least width of a search box.
     #[expect(
         clippy::disallowed_methods,

@@ -72,6 +72,11 @@ fn view(thicken: bool) -> Element<'static, Message> {
 - `settings` has the Settings components. A `SettingRow` puts its title, its
   description, its control and a preview beside or under one another by the
   room it has. A `SettingsSection` is a heading over a card of rows.
+- `Dialog` stands over the window's view until the person has answered it:
+  `Dialog::asks` for a question, `Dialog::tells` for something to read. The
+  window is told at each view which is open,
+  `WindowUi::mount(..).dialog(self.question.as_ref().map(Question::dialog))`, and
+  sees itself to the focus, to Escape and to what is under it.
 - `.tooltip("...")` gives any part a tip, shown on the window's one information
   card. For that the app mounts the window's view through
   `window::WindowUi::mount`, as it does for menus. A one-line label that is

@@ -386,12 +386,13 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         content: impl Into<Element<'a, M>>,
         provided: Vec<Panel<'a, UiEvent<R, M>>>,
         lift: impl Fn(V) -> M + 'a,
-    ) -> Mount<'a, R, M> {
+    ) -> Mount<'a, R, V, M> {
         debug_assert!(
             provided.is_empty() || self.chain().is_some(),
             "panels provided for a window with no open chain of the app's"
         );
         self.context.view_begins::<V>();
+        let lift: Rc<dyn Fn(V) -> M + 'a> = Rc::new(lift);
         let event = |action: Internal<R>| UiEvent::Internal(WindowAction(action));
         let session = self.chain.as_ref().map_or(0, |chain| chain.session);
         let binding = Binding {
@@ -423,10 +424,13 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 Root::Application(_) => (provided.first().and_then(Panel::hangs_from), None),
                 Root::Declared(opened) => (Some(&opened.source), opened.control.as_ref()),
             };
+            let lift = lift.clone();
             host = host.chain_from(source.cloned(), control.cloned(), move || {
                 let panels = match &chain.root {
                     Root::Application(_) => provided,
-                    Root::Declared(opened) => self.declared_panels(chain, opened, lift),
+                    Root::Declared(opened) => {
+                        self.declared_panels(chain, opened, |message| lift(message))
+                    }
                 };
                 let panels = panels.into_iter();
                 panels
@@ -448,7 +452,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 UiEvent::Internal(WindowAction(Internal::NoFit { session, depth }))
             })
             .window(binding);
-        Mount { host }
+        Mount { host, lift }
     }
 
     /// The panels of the menu that is open from a source, made of what the
@@ -642,11 +646,32 @@ impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
 }
 
 /// A mounted window root; an [`Element`] of the window's [`UiEvent`]s.
-pub struct Mount<'a, R, M> {
+///
+/// `V` is the type of the messages that menus of the view and its dialogs are declared in
+/// ([`WindowUi::mount`]).
+pub struct Mount<'a, R, V, M> {
     host: crate::window_layers::Host<'a, UiEvent<R, M>>,
+    lift: Rc<dyn Fn(V) -> M + 'a>,
 }
 
-impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
+impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R, V, M> {
+    /// `dialog` stands over the view, where there is one. The view under it is seen and
+    /// cannot be used; the menus of the dialog's own controls open as the view's do.
+    ///
+    /// The application says at each view which dialog is open, as it says everything
+    /// else, and the window finds by itself that one has opened, closed or taken the
+    /// place of another: it moves the focus there and back
+    /// ([`Dialog`](crate::view::Dialog)).
+    ///
+    /// ```ignore
+    /// self.window
+    ///     .mount(self.view(), Vec::new(), Message::into_window)
+    ///     .dialog(self.question.as_ref().map(Question::dialog))
+    /// ```
+    pub fn dialog(self, dialog: Option<crate::view::Dialog<'a, V>>) -> Self {
+        let lift = self.lift.clone();
+        self.over(dialog.map(|dialog| dialog.layer().map(move |message| lift(message))))
+    }
     /// While true, the root handles no key: Escape, Alt+H and keyboard
     /// openings all go to the protected input, such as an embedded browser
     /// page that receives keys only when the tree leaves them. An open chain
@@ -656,13 +681,6 @@ impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
         self
     }
     /// `layer` stands over the view and covers it, where there is one
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the dialog itself comes next, and is made with it"
-        )
-    )]
     pub(crate) fn over(mut self, layer: Option<crate::window_layers::Layer<'a, M>>) -> Self {
         self.host = (self.host).over(layer.map(|layer| layer.map(UiEvent::Application)));
         self
@@ -674,8 +692,10 @@ impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
     }
 }
 
-impl<'a, R: Clone + 'static, M: Clone + 'a> From<Mount<'a, R, M>> for Element<'a, UiEvent<R, M>> {
-    fn from(mount: Mount<'a, R, M>) -> Self {
+impl<'a, R: Clone + 'static, V, M: Clone + 'a> From<Mount<'a, R, V, M>>
+    for Element<'a, UiEvent<R, M>>
+{
+    fn from(mount: Mount<'a, R, V, M>) -> Self {
         mount.host.into()
     }
 }

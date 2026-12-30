@@ -8,7 +8,7 @@
 //! | Layer | Takes the focus | Laid out as | Presses beside it |
 //! |---|---|---|---|
 //! | the view | | a child of the root | |
-//! | a dialog ([`Layer`]) | yes | a child of the root | are taken, and do nothing |
+//! | a dialog ([`Dialog`](crate::view::Dialog)) | yes | a child of the root | are taken, and do nothing |
 //! | the chain of menus ([`crate::popup`]) | yes | an overlay | close it |
 //! | the information card (`crate::hover_card`) | no | an overlay | |
 //!
@@ -409,13 +409,6 @@ pub(crate) struct Layer<'a, Message> {
 impl<'a, Message: 'a> Layer<'a, Message> {
     /// A dialog, which `name` tells from another that takes its place. `begins_at` has
     /// the focus as it opens
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the dialog itself comes next, and is made with it"
-        )
-    )]
     pub(crate) fn dialog(name: Id, content: Element<'a, Message>, begins_at: Id) -> Self {
         let takes = Taking {
             kind: Kind::Dialog,
@@ -719,13 +712,6 @@ impl<'a, Message: 'a> Host<'a, Message> {
         self
     }
     /// `layer` covers the view, where there is one
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the dialog itself comes next, and is made with it"
-        )
-    )]
     pub(crate) fn over(mut self, layer: Option<Layer<'a, Message>>) -> Self {
         self.layers.truncate(1);
         self.layers.extend(layer);

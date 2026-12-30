@@ -50,6 +50,8 @@
 //! | [`InputCard`](Kind::InputCard) | `SPACE_XS` | `SPACE_XS` |
 //! | [`InformationCard`](Kind::InformationCard) | `SPACE_XS` above and below, `SPACE_S` at the sides | `SPACE_XXXS` |
 //! | [`Popup`](Kind::Popup) | `SPACE_XXXS` above and below, the surface's 1 px border at the sides | none between rows |
+//! | [`Dialog`](Kind::Dialog) | `SPACE_S` | `SPACE_XS` |
+//! | [`LowDialog`](Kind::LowDialog) | `SPACE_XXS` | `SPACE_XXS` |
 //! | [`DenseRow`](Kind::DenseRow) | `SPACE_XXXS` / `SPACE_XXS` | `SPACE_XXS` |
 //! | [`ListRow`](Kind::ListRow) | `SPACE_XXS` / `SPACE_XS` | `SPACE_XXS` |
 //! | [`MenuRow`](Kind::MenuRow) | half a control's room about its line above and below (6); `SPACE_XXS` at the sides | `SPACE_XXS` |
@@ -69,7 +71,7 @@
 //! | [`SettingUnder`](Kind::SettingUnder) | `SPACE_XXS` below, `SPACE_M` at the sides | `SPACE_XXXS` |
 //! | [`PanelSettingUnder`](Kind::PanelSettingUnder) | `SPACE_XXS` below and at the sides | `SPACE_XXXS` |
 //!
-//! **Surfaces.** Four kinds paint their box, and the paint is a value in
+//! **Surfaces.** Six kinds paint their box, and the paint is a value in
 //! this table too ([`Kind::surface`], `surface`): a container of the kind
 //! draws it, and no application styles a container to make one.
 //!
@@ -78,7 +80,7 @@
 //! | [`Page`](Kind::Page) | the household's page tone | square | none |
 //! | [`SettingsCard`](Kind::SettingsCard) | the household's card tone | small | the theme's divider |
 //! | [`Card`](Kind::Card) | the household's card tone | small | none |
-//! | [`Popup`](Kind::Popup) | COSMIC's own for a component | small | none |
+//! | [`Popup`](Kind::Popup), [`Dialog`](Kind::Dialog), [`LowDialog`](Kind::LowDialog) | COSMIC's own for a component | small | none |
 //!
 //! A pop-up is raised: it has a border, and a shadow for which what places
 //! it keeps room ([`Raised`](crate::surface::Raised)). The others draw no
@@ -212,6 +214,11 @@ pub enum Kind {
     InformationCard,
     /// A menu or popup's frame: rows run to its sides
     Popup,
+    /// A dialog: its title, its words and its actions
+    /// ([`view::Dialog`](crate::view::Dialog), which chooses it)
+    Dialog,
+    /// A dialog in a window that is too low for the room a [`Kind::Dialog`] has
+    LowDialog,
     /// A row in a sidebar
     DenseRow,
     /// A row in a content list
@@ -295,11 +302,11 @@ impl Kind {
     pub fn inset(self) -> Padding {
         match self {
             Self::Page => Padding::from([0.0, SPACE_M]),
-            Self::Card => Padding::new(SPACE_S),
+            Self::Card | Self::Dialog => Padding::new(SPACE_S),
             Self::InputCard | Self::Header | Self::Panel => Padding::new(SPACE_XS),
             Self::InformationCard => Padding::from([SPACE_XS, SPACE_S]),
             Self::Popup => Padding::from([SPACE_XXXS, Raised::POPUP.border]),
-            Self::Toolbar => Padding::new(SPACE_XXS),
+            Self::Toolbar | Self::LowDialog => Padding::new(SPACE_XXS),
             Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
             Self::ListRow | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
             Self::MenuRow => Padding::from([control_line_inset(), SPACE_XXS]),
@@ -322,14 +329,15 @@ impl Kind {
     pub fn gap(self) -> f32 {
         match self {
             Self::Page | Self::Card | Self::GroupSeparate => SPACE_M,
-            Self::InputCard | Self::GroupRelated | Self::Panel => SPACE_XS,
+            Self::InputCard | Self::Dialog | Self::GroupRelated | Self::Panel => SPACE_XS,
             Self::Toolbar => 0.0,
             Self::InformationCard
             | Self::RowList
             | Self::Indented
             | Self::SettingUnder
             | Self::PanelSettingUnder => SPACE_XXXS,
-            Self::DenseRow
+            Self::LowDialog
+            | Self::DenseRow
             | Self::ListRow
             | Self::Sample
             | Self::MenuRow
@@ -382,7 +390,7 @@ impl Kind {
                 raised: None,
                 contour: None,
             }),
-            Self::Popup => Some(Surface::POPUP),
+            Self::Popup | Self::Dialog | Self::LowDialog => Some(Surface::POPUP),
             Self::InputCard
             | Self::InformationCard
             | Self::DenseRow
@@ -430,6 +438,8 @@ impl Kind {
             | Self::InputCard
             | Self::InformationCard
             | Self::Popup
+            | Self::Dialog
+            | Self::LowDialog
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
