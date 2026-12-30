@@ -67,6 +67,8 @@ struct Tree {
     words: usize,
     /// Over its block, so the control's top is the tree's.
     has_a_control: bool,
+    /// Its control is under its block.
+    is_under: bool,
     hidden: bool,
 }
 
@@ -77,6 +79,8 @@ struct App {
     windowed: bool,
     /// The list is a page's, with its title in the scroller.
     is_a_page: bool,
+    /// The list is in two columns, the second from the second wood on.
+    is_in_two: bool,
     /// Which of the two controls beside the list there are.
     beside: Vec<&'static str>,
     /// How many trees' parts were made.
@@ -92,6 +96,7 @@ impl App {
                 size: size(at),
                 words: 0,
                 has_a_control: false,
+                is_under: false,
                 hidden: false,
             })
             .collect();
@@ -100,6 +105,7 @@ impl App {
             woods: trees.chunks(wood).map(<[_]>::to_vec).collect(),
             windowed: true,
             is_a_page: false,
+            is_in_two: false,
             beside: vec!["before", "after"],
             made: Rc::default(),
         }
@@ -128,10 +134,12 @@ impl App {
                             (tree.words > 0).then(|| Label::new("pine ".repeat(tree.words)).into());
                         let control = tree.has_a_control.then(|| TextBox(tree.name).into());
                         let block = block(width, height).into();
-                        column(
-                            Kind::GroupRelated,
-                            [control, Some(block), words].into_iter().flatten(),
-                        )
+                        let parts = if tree.is_under {
+                            [Some(block), words, control]
+                        } else {
+                            [control, Some(block), words]
+                        };
+                        column(Kind::GroupRelated, parts.into_iter().flatten())
                     },
                 )
         }));
@@ -144,7 +152,12 @@ impl App {
             });
             return stages(last, page.named("trees"));
         }
-        let trees = list.in_one_column(width).grows().named("trees");
+        let trees = if self.is_in_two {
+            list.in_two_columns("wood-1", width)
+        } else {
+            list.in_one_column(width)
+        };
+        let trees = trees.grows().named("trees");
         let control = |name: &str| {
             let is_there = self.beside.contains(&name);
             is_there.then(|| TextBox(name.to_owned()).into_part())
@@ -166,9 +179,9 @@ struct Look {
     top: f32,
     bounds: Rectangle,
     focused: Option<String>,
-    /// The control to look for, and the top of its box.
+    /// The control to look for, and its box.
     find: Option<Id>,
-    found: Option<f32>,
+    found: Option<Rectangle>,
 }
 
 impl Operation for Look {
@@ -193,7 +206,7 @@ impl Operation for Look {
     }
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
         if self.find.is_some() && self.find.as_ref() == id {
-            self.found = Some(bounds.y);
+            self.found = Some(bounds);
         }
         if self.focus.is_some() {
             if self.focus.as_ref() == id {
@@ -214,6 +227,7 @@ struct Window {
     app: App,
     id: window::Id,
     room: Size,
+    pointer: Point,
     /// The view is in a dialog of the toolkit's, over a control of the window's.
     in_a_dialog: bool,
     renderer: cosmic::Renderer,
@@ -230,6 +244,7 @@ impl Window {
             app,
             id: window::Id::unique(),
             room: ROOM,
+            pointer: Point::new(ROOM.width / 2.0, ROOM.height / 2.0),
             in_a_dialog,
             renderer: renderer(),
             cache: None,
@@ -264,7 +279,7 @@ impl Window {
     /// it kept the event for itself. What it sent is taken in, and the tasks that
     /// gives are run.
     fn send(&mut self, event: Event) -> (usize, event::Status) {
-        let at = Point::new(self.room.width / 2.0, self.room.height / 2.0);
+        let at = self.pointer;
         let (sent, status) = self.with_ui(|ui, renderer| {
             let mut sent = Vec::new();
             let (_, status) = ui.update(
@@ -347,6 +362,83 @@ impl Window {
         self.settle();
     }
 
+    /// Where on the window the control `name` is seen, whether in view or not.
+    fn control(&mut self, name: &str) -> Rectangle {
+        let look = self.look(Look {
+            find: Some(Id::new(name.to_owned())),
+            ..Look::default()
+        });
+        let there = look.found.expect("the control is built");
+        let is_in_the_list = name.starts_with("tree-");
+        let scrolled = if is_in_the_list { look.top } else { 0.0 };
+        Rectangle {
+            y: there.y - scrolled,
+            ..there
+        }
+    }
+
+    /// All of the control `name` of a tree is seen. Where the list moved from
+    /// `before` to show it, so is all of its tree, if the view is high enough.
+    fn assert_seen(&mut self, name: &str, before: f32) {
+        let control = self.control(name);
+        let look = self.look(Look::default());
+        let view = look.bounds;
+        let is_seen =
+            |y: f32, height: f32| y >= view.y - 1.0 && y + height <= view.y + view.height + 1.0;
+        assert!(
+            is_seen(control.y, control.height),
+            "{name}'s control: {control:?}"
+        );
+        let tree = self.tree(name);
+        if look.top != before && tree.height <= view.height {
+            let y = tree.y + view.y - look.top;
+            assert!(is_seen(y, tree.height), "{name}: {tree:?}");
+        }
+    }
+
+    /// The box of the tree `name`, down from the top of what the list scrolls.
+    fn tree(&self, name: &str) -> Rectangle {
+        let ends = format!("/{name}");
+        let boxes = self.boxes();
+        let tree = boxes.iter().find(|(path, _)| path.ends_with(&ends));
+        tree.expect("the tree is built").1
+    }
+
+    /// Press the control `name` with the pointer where it is seen, near its top or
+    /// its foot.
+    fn press(&mut self, name: &str, near_its_top: bool) {
+        let control = self.control(name);
+        let down = if near_its_top {
+            3.0
+        } else {
+            control.height - 3.0
+        };
+        self.pointer = Point::new(control.center_x(), control.y + down);
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            self.send(Event::Mouse(event));
+        }
+        self.settle();
+        assert_eq!(self.focused().as_deref(), Some(name), "it was pressed");
+    }
+
+    /// Type a letter.
+    fn type_a_letter(&mut self) {
+        let key = keyboard::Key::Character("b".into());
+        self.send(Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            modifiers: keyboard::Modifiers::empty(),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyB),
+            location: keyboard::Location::Standard,
+            text: Some("b".into()),
+            repeat: false,
+        }));
+        self.settle();
+    }
+
     /// Press Tab as a person does: where no widget keeps it for itself, the
     /// application's window goes on to the next control.
     fn tab(&mut self, forward: bool) -> Option<String> {
@@ -410,7 +502,7 @@ impl Window {
             find: Some(Id::new(name.to_owned())),
             ..Look::default()
         });
-        look.found.expect("the tree is built") - look.bounds.y - look.top
+        look.found.expect("the tree is built").y - look.bounds.y - look.top
     }
 
     /// Nothing that the reader sees is left out: the trees in the view follow
@@ -849,6 +941,152 @@ fn tab_goes_on_in_the_lists_own_window() {
             assert_eq!(there.focused().as_deref(), Some("tree-3"));
         }
     }
+}
+
+/// A windowed list and a whole one.
+fn both(app: impl Fn() -> App) -> [Window; 2] {
+    [true, false].map(|windowed| {
+        let mut app = app();
+        app.windowed = windowed;
+        Window::new(app)
+    })
+}
+
+// Every tree has a control and they are of many heights. Tab goes from one to the
+// next, on and back, and each that has the focus is seen, tree and all. Some three
+// have room in the view, and while the next is in view already the list stays.
+#[test]
+fn what_tab_goes_to_is_brought_into_view() {
+    let heights = |at: usize| (100.0, 10.0 + (at * 37 % 90) as f32);
+    for mut window in both(|| with_all_controls(App::new(300, 7, heights))) {
+        window.focus("before");
+        let way = (0..40).map(|at| (at, true));
+        let way = way.chain((0..39).rev().map(|at| (at, false)));
+        let mut stayed = 0;
+        for (at, forward) in way {
+            let next = format!("tree-{at}");
+            let before = window.top();
+            assert_eq!(window.tab(forward), Some(next.clone()));
+            window.assert_seen(&next, before);
+            stayed += usize::from(window.top() == before);
+        }
+        assert!(stayed > 4, "it stayed {stayed} times");
+    }
+}
+
+// A control that is half in view is pressed. It has the focus and the list stays,
+// also after a letter is typed in it.
+#[test]
+fn a_press_does_not_move_the_list() {
+    let trees = |_| (100.0, 60.0);
+    for mut window in both(|| with_all_controls(App::new(300, 300, trees))) {
+        window.go_to("tree-20");
+        window.wheel(12.0);
+        let top = window.top();
+        window.press("tree-20", false);
+        assert_eq!(window.top(), top, "it is pressed");
+        window.type_a_letter();
+        assert_eq!(window.top(), top, "a letter is typed");
+    }
+}
+
+// The focus goes to a control by Tab, and the reader scrolls away from it. They
+// are not brought back, whatever they type. Tab from there shows the next control.
+#[test]
+fn a_reader_who_scrolls_away_is_left_alone() {
+    let trees = |_| (100.0, 60.0);
+    for mut window in both(|| with_all_controls(App::new(300, 300, trees))) {
+        window.focus("before");
+        window.tab(true);
+        window.tab(true);
+        window.wheel(9000.0);
+        let top = window.top();
+        assert!(top > 8000.0);
+        window.frame();
+        window.type_a_letter();
+        assert_eq!(window.focused().as_deref(), Some("tree-1"));
+        assert_eq!(window.top(), top);
+        assert_eq!(window.tab(true).as_deref(), Some("tree-2"));
+        window.assert_seen("tree-2", top);
+    }
+}
+
+// The control that had the focus is left with a press beside the list, scrolled
+// out of view, and gone back to with Tab: that is a change, though it is the same
+// control. The list is short enough for it to be built all the time.
+#[test]
+fn a_control_that_is_gone_back_to_is_shown_again() {
+    for mut window in both(|| with_all_controls(App::new(4, 4, |_| (100.0, 150.0)))) {
+        window.go_to("tree-3");
+        window.press("tree-3", true);
+        window.press("after", true);
+        window.scroll_to(0.0);
+        assert_eq!(window.tab(false).as_deref(), Some("tree-3"));
+        window.assert_seen("tree-3", 0.0);
+    }
+}
+
+// A tree is three times as high as the view, with its control under it. The
+// control is brought into view, and not the tree's top.
+#[test]
+fn a_control_far_down_a_long_item_is_shown() {
+    let app = || {
+        let mut app = with_all_controls(App::new(40, 40, |at| {
+            (100.0, if at == 1 { 1500.0 } else { 40.0 })
+        }));
+        app.trees().for_each(|tree| tree.is_under = true);
+        app
+    };
+    for mut window in both(app) {
+        window.focus("before");
+        for (tree, forward) in [("tree-0", true), ("tree-1", true), ("tree-2", true)] {
+            let before = window.top();
+            assert_eq!(window.tab(forward).as_deref(), Some(tree));
+            window.assert_seen(tree, before);
+        }
+        // From above it, and from far below it.
+        for from in [0.0, 1.0e6] {
+            window.focus("tree-2");
+            window.scroll_to(from);
+            let before = window.top();
+            assert_eq!(window.tab(false).as_deref(), Some("tree-1"));
+            window.assert_seen("tree-1", before);
+        }
+    }
+}
+
+// In two columns a control's own tree is shown, and not the one beside it. The
+// first column's are 420 high, which the view just has room for.
+#[test]
+fn a_control_in_the_second_column_is_shown() {
+    let trees = |at| (100.0, if at < 12 { 330.0 } else { 25.0 });
+    let mut app = with_all_controls(App::new(24, 12, trees));
+    (app.windowed, app.is_in_two) = (false, true);
+    let mut window = Window::new(app);
+    window.room = Size::new(900.0, 500.0);
+    window.settle();
+    window.focus("tree-11");
+    let mut stayed_for_a_cut_tree = false;
+    for at in 12..24 {
+        let next = format!("tree-{at}");
+        let before = window.top();
+        let control = window.control(&next);
+        let view = window.look(Look::default()).bounds;
+        let foot = view.y + view.height;
+        let was_seen = control.y >= view.y && control.y + control.height <= foot;
+        assert_eq!(window.tab(true), Some(next.clone()));
+        window.assert_seen(&next, before);
+        // The list stays, or comes up by no more than the tree needs.
+        let (tree, look) = (window.tree(&next), window.look(Look::default()));
+        let foot = look.top + look.bounds.height;
+        let is_nearest = (foot - tree.y - tree.height).abs() <= 1.0;
+        let stays = look.top == before;
+        assert!(at == 12 || stays || is_nearest, "{next}");
+        // Its foot can be out of view: it is the control that has to be seen.
+        assert!(stays || !was_seen, "{next} was seen");
+        stayed_for_a_cut_tree |= stays && tree.y + tree.height > foot + 1.0;
+    }
+    assert!(stayed_for_a_cut_tree);
 }
 
 // The tree that has the focus is scrolled far away and keeps it. Another that was

@@ -34,8 +34,9 @@
 //! where the place says. All lengths are down from the top of what the scroller scrolls.
 
 use super::super::Name;
-use super::window::{Item, Known};
+use super::window::{Control, Item, Known};
 use crate::scroll_list;
+use cosmic::iced::Point;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -72,8 +73,8 @@ pub(crate) struct Boxes {
     numbers: HashMap<Name, usize>,
     /// The groups shown, in the same order.
     groups: Vec<GroupBox>,
-    /// How many columns there are.
-    columns: usize,
+    /// From where to where each column goes across.
+    columns: Vec<Range<f32>>,
 }
 
 /// The box of one item.
@@ -97,9 +98,9 @@ struct GroupBox {
 }
 
 impl Boxes {
-    /// A column begins. The groups told after it stand in it.
-    pub(crate) fn column(&mut self) {
-        self.columns += 1;
+    /// A column begins, which goes `across`. The groups told after it stand in it.
+    pub(crate) fn column(&mut self, across: Range<f32>) {
+        self.columns.push(across);
     }
 
     /// A group is shown at `reach`. The items told after it are its own.
@@ -107,7 +108,7 @@ impl Boxes {
         self.groups.push(GroupBox {
             id,
             reach,
-            column: self.columns,
+            column: self.columns.len().saturating_sub(1),
         });
     }
 
@@ -142,12 +143,63 @@ impl Boxes {
         self.of(key).map(|item| &item.reach)
     }
 
-    /// The key of the item that has what is so far `down`. None where that is
-    /// in no item: in a heading, or above the list.
-    pub(super) fn item_at(&self, down: f32) -> Option<&Name> {
-        let mut items = self.items.iter();
-        let item = items.find(|item| item.reach.contains(&down))?;
-        Some(&item.key)
+    /// The part of the list that has what is `at` this point.
+    pub(super) fn room_at(&self, at: Point) -> Room {
+        let columns = self.columns.iter().enumerate();
+        let column = columns
+            .filter(|(_, across)| across.contains(&at.x))
+            .map(|(number, across)| (number, across.clone()))
+            .next();
+        if let Some((column, across)) = column {
+            let is_here = |group: &GroupBox| group.column == column;
+            let of = |item: &ItemBox| self.groups.get(item.group);
+            let mut items = self.items.iter();
+            let item =
+                items.find(|item| item.reach.contains(&at.y) && of(item).is_some_and(is_here));
+            if let Some(item) = item {
+                return Room {
+                    of: RoomOf::Item(item.key.clone()),
+                    across,
+                    reach: item.reach.clone(),
+                };
+            }
+            let mut groups = self.groups.iter();
+            let group = groups.find(|group| is_here(group) && group.reach.contains(&at.y));
+            if let Some((group, first)) = group.and_then(|group| self.of_group(&group.id)) {
+                return Room {
+                    of: RoomOf::Heading(group.id.clone()),
+                    across,
+                    reach: group.reach.start..first.reach.start,
+                };
+            }
+        }
+        let start = self.start().unwrap_or(f32::INFINITY);
+        let (of, reach) = if at.y < start {
+            (RoomOf::Head, 0.0..start)
+        } else {
+            (RoomOf::Foot, self.end()..f32::INFINITY)
+        };
+        Room {
+            of,
+            across: f32::NEG_INFINITY..f32::INFINITY,
+            reach,
+        }
+    }
+
+    /// Where this part of the list begins. None where it is not shown.
+    fn top_of(&self, room: &RoomOf) -> Option<f32> {
+        match room {
+            RoomOf::Item(key) => self.reach(key).map(|reach| reach.start),
+            RoomOf::Heading(id) => self.of_group(id).map(|(group, _)| group.reach.start),
+            RoomOf::Head => Some(0.0),
+            RoomOf::Foot => Some(self.end()),
+        }
+    }
+
+    /// Where the list ends, which is where the longest of its columns does.
+    fn end(&self) -> f32 {
+        let ends = self.groups.iter().map(|group| group.reach.end);
+        ends.fold(0.0, f32::max)
     }
 
     /// The key of the first item that is left out in `between`, or of the last
@@ -203,6 +255,36 @@ impl Boxes {
     }
 }
 
+/// A part of what a list's scroller scrolls, as one that a control can be in.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Room {
+    pub(super) of: RoomOf,
+    /// From where to where it goes across, and down.
+    pub(super) across: Range<f32>,
+    pub(super) reach: Range<f32>,
+}
+
+impl Room {
+    /// Whether what is `at` this point is in it.
+    pub(super) fn has(&self, at: Point) -> bool {
+        self.across.contains(&at.x) && self.reach.contains(&at.y)
+    }
+}
+
+/// What a [`Room`] is the room of. It is the same in every layout, wherever the
+/// room is and whatever else is built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RoomOf {
+    /// The item of this key.
+    Item(Name),
+    /// What the group of this id has above its items.
+    Heading(Name),
+    /// What a page has above the list ([`List::in_a_page`](super::List::in_a_page)).
+    Head,
+    /// What it has below the list.
+    Foot,
+}
+
 /// What the reader has at the top of the view.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Place {
@@ -233,6 +315,10 @@ pub(crate) enum Jump {
     Group(Name),
     /// To the item of this key.
     Item(Name, Reveal),
+    /// To the control that reaches so far down from the top of this room, the
+    /// nearest way. If it is an item's and all of the item can be seen at once,
+    /// all of it is brought into view.
+    Control(RoomOf, Range<f32>),
 }
 
 /// The reader of a list: their place, and what it is read among. A list keeps
@@ -252,8 +338,9 @@ pub(crate) struct Reader {
     pub(super) page: Option<f32>,
     /// What is known of the items, built or not.
     pub(super) known: Known,
-    /// The item that has the focus in it, which is built wherever it is.
-    pub(super) focused: Option<Name>,
+    /// The control that had the focus when that was looked at last. The item it is
+    /// in is built wherever it is.
+    pub(super) focused: Option<Control>,
     /// The item that was left out in which Tab looks for a control next, and
     /// whether it goes forward.
     pub(super) sought: Option<(Name, bool)>,
@@ -354,6 +441,23 @@ impl Reader {
                     into: 0.0,
                 };
                 Some((reach, place, reveal))
+            }
+            Jump::Control(room, control) => {
+                let top = self.boxes.top_of(&room)?;
+                let whole = match &room {
+                    RoomOf::Item(key) => self.boxes.reach(key),
+                    RoomOf::Heading(_) | RoomOf::Head | RoomOf::Foot => None,
+                };
+                let fits = |reach: &&Range<f32>| {
+                    self.page
+                        .is_some_and(|page| reach.end - reach.start <= page)
+                };
+                let reach = whole
+                    .filter(fits)
+                    .cloned()
+                    .unwrap_or(top + control.start..top + control.end);
+                let place = self.boxes.place_at(reach.start);
+                Some((reach, place, Reveal::Nearest))
             }
             Jump::Group(id) => {
                 let (group, first) = self.boxes.of_group(&id)?;

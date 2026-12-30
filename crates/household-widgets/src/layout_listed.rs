@@ -8,9 +8,9 @@ use crate::list_navigation::Axis;
 use crate::scroll_list::Probe;
 use crate::view::list::{Boxes, Controls, Item, ScrolledList, Stop};
 use crate::view::{Mistake, Name};
-use cosmic::iced::Point;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
+use cosmic::iced::{Point, touch};
 use std::collections::HashSet;
 
 /// The boxes of the list of these `items` in `content`, which `plan` lays out at
@@ -24,12 +24,12 @@ pub(super) fn boxes<'a, Message: 'a>(
 ) -> Boxes {
     let mut found = Boxes::default();
     let path = &mut Vec::new();
-    collect(content, level, plan, corner.y, path, items, &mut found);
+    collect(content, level, plan, corner, path, items, &mut found);
     found
 }
 
 /// Tell `found` of what the node of `plan` at `path` is in the list, and then
-/// of the nodes in it. `top` is where the node stands. Nothing in an item is
+/// of the nodes in it. `corner` is where the node stands. Nothing in an item is
 /// looked at, nor in another list's scroller. What is hidden is not in a plan,
 /// so it has no box here. Items that are left out are in it as one empty part, and
 /// each is told with what it is taken to have of that.
@@ -37,7 +37,7 @@ fn collect<'a, Message: 'a>(
     content: &Part<'a, Message>,
     level: Level,
     plan: &GeometryPlan,
-    top: f32,
+    corner: Point,
     path: &mut Vec<usize>,
     items: &[Item],
     found: &mut Boxes,
@@ -45,14 +45,14 @@ fn collect<'a, Message: 'a>(
     let Some(part) = content.part_at(level, path) else {
         return;
     };
-    let reach = || top..top + plan.size.height;
+    let reach = || corner.y..corner.y + plan.size.height;
     match &part.note().in_list {
         Some(InList::Item(item)) => {
             found.item(item.key.clone(), reach());
             return;
         }
         Some(InList::LeftOut(run)) => {
-            let mut top = top;
+            let mut top = corner.y;
             let run_of = items.get(run.items.clone()).unwrap_or_default();
             for item in run_of.iter().filter(|item| item.shown) {
                 let end = top + item.length;
@@ -61,7 +61,7 @@ fn collect<'a, Message: 'a>(
             }
             return;
         }
-        Some(InList::Column { .. }) => found.column(),
+        Some(InList::Column { .. }) => found.column(corner.x..corner.x + plan.size.width),
         Some(InList::Group(id)) => found.group(id.clone(), reach()),
         None => {}
     }
@@ -70,8 +70,8 @@ fn collect<'a, Message: 'a>(
     }
     for placed in &plan.children {
         path.push(placed.index);
-        let top = top + placed.position.y;
-        collect(content, level, &placed.geometry, top, path, items, found);
+        let corner = Point::new(corner.x + placed.position.x, corner.y + placed.position.y);
+        collect(content, level, &placed.geometry, corner, path, items, found);
         path.pop();
     }
 }
@@ -87,12 +87,22 @@ fn collect<'a, Message: 'a>(
 /// event. What it reads is a place among the boxes of the layout before, so it
 /// is read before those are replaced.
 ///
+/// **What takes the focus is brought into view**, by the keyboard or by the
+/// application. The toolkit moves the focus with an operation, which passes
+/// through this widget (`operate`), and a widget in an item can move it with a key.
+/// After either, when the window is drawn, this widget looks which control has the
+/// focus, and brings it into view if that is another than before. So it is done
+/// once, and a reader who scrolls away from the control is left alone. After a
+/// press of the pointer it looks at once and moves nothing: what was pressed is
+/// under the pointer.
+///
 /// Of a list that leaves items out (`crate::view::list`'s `window`) it does three
 /// things more, none of which a layout can do:
 ///
 /// - it asks for a view where the one there is has too little built round the
 ///   reader;
-/// - it notes which item has the focus, so that the next view has it built;
+/// - it looks which control has the focus each time the window is drawn, so that
+///   the next view has its item built;
 /// - it takes Tab where the next control may be in an item that is left out. The
 ///   items there are built, a view's height of them at a time, until one has a
 ///   control, and that is given the focus. Where none has one, it tells the
@@ -122,6 +132,9 @@ struct LastLayout {
     /// Whether the reader may see other things now than when that was looked
     /// at last: since this layout, or since the scrollable was moved.
     due: bool,
+    /// Whether the keyboard or the application may have moved the focus since that
+    /// was looked at last.
+    focus_due: bool,
     /// The groups in view that were sent last.
     sent: Option<Arc<[Name]>>,
 }
@@ -235,30 +248,53 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         find
     }
 
-    /// Note which item has the focus, and go on with Tab. It is done as the
-    /// window is drawn, which it is after whatever moved the focus, and as Tab is
-    /// pressed. The answer is whether an item has to be built that is left out.
+    /// Note which control has the focus, bring it into view where the keyboard or
+    /// the application moved it there, and go on with Tab. The window is drawn
+    /// after whatever moved the focus, so it is mostly done then. The answer is
+    /// whether the list needs a view, with items built that are left out.
     fn mind_the_focus(
         &mut self,
+        last: &mut LastLayout,
         children: &mut [Tree],
         event: &Event,
         layout: Layout<'_>,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
     ) -> bool {
-        let pressed = tab(event).filter(|_| !shell.is_event_captured());
+        let is_windowed = self.list.windowed;
+        let pressed = tab(event).filter(|_| is_windowed && !shell.is_event_captured());
+        let by_pointer = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
+                | Event::Touch(
+                    touch::Event::FingerPressed { .. } | touch::Event::FingerLifted { .. }
+                )
+        );
         let is_drawn = matches!(
             event,
             Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
         );
-        if pressed.is_none() && !is_drawn {
+        last.focus_due |= matches!(
+            event,
+            Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed { .. })
+        );
+        let looks = is_drawn && (is_windowed || last.focus_due);
+        if !looks && !by_pointer && pressed.is_none() {
             return false;
         }
         let controls = self.controls(children, layout, renderer, None).found;
         let reader = self.list.reader.clone();
+        let has_moved = reader.borrow_mut().focus_moved(&controls);
+        let is_due = std::mem::take(&mut last.focus_due);
+        let top = last.scrolled.top;
+        let shows = has_moved && is_due && !by_pointer;
+        let is_short = shows && self.show_focus(&controls, top, shell);
+        if !is_windowed {
+            return false;
+        }
         reader.borrow_mut().looked(&controls);
         let Some(forward) = pressed.or(reader.borrow().is_seeking()) else {
-            return false;
+            return is_short;
         };
         let stop = reader.borrow().next_stop(&controls, forward);
         match stop {
@@ -272,29 +308,42 @@ impl<'a, Message: 'a> Listed<'a, Message> {
             // The next control is built and nothing is left out before it, or
             // there is none: that is the window's to go to.
             _ if pressed.is_some() => {
-                reader.borrow_mut().found(None);
-                false
+                reader.borrow_mut().seek_no_more();
+                is_short
             }
             // The press was taken to look, so the list has to say that it goes
             // on.
             Stop::End => {
-                reader.borrow_mut().found(None);
+                reader.borrow_mut().seek_no_more();
                 shell.publish(self.list.tab_goes_on(forward));
-                false
+                is_short
             }
             Stop::Control(at) => {
                 let given = self.controls(children, layout, renderer, Some(at));
                 if let Some(id) = given.given {
                     crate::window::keyboard_target(&id);
                 }
-                let middle = controls.middles.get(at).copied();
-                reader.borrow_mut().found(middle);
-                // The layout brings it into view.
-                shell.invalidate_layout();
                 crate::frames::redraw(shell, crate::frames::Kind::Change);
-                false
+                let mut noted = reader.borrow_mut();
+                noted.seek_no_more();
+                noted.focus_moved(&given.found);
+                drop(noted);
+                self.show_focus(&given.found, top, shell)
             }
         }
+    }
+
+    /// Bring the one of `controls` that has the focus into a view that begins at
+    /// `top` now. The next layout does it. In a list that leaves items out that has
+    /// to be the next view's, with what is round the control built, and the answer
+    /// is whether it needs one.
+    fn show_focus(&self, controls: &Controls, top: f32, shell: &mut Shell<'_, Message>) -> bool {
+        let moves = self.list.reader.borrow_mut().show_focus(controls, top);
+        if moves && !self.list.windowed {
+            shell.invalidate_layout();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
+        }
+        moves && self.list.windowed
     }
 }
 
@@ -343,7 +392,7 @@ impl widget::Operation for FindControls {
         bounds: Rectangle,
         state: &mut dyn operation::Focusable,
     ) {
-        let at = self.found.middles.len();
+        let at = self.found.boxes.len();
         if self.give == Some(at) {
             state.focus();
             self.given = id.cloned();
@@ -353,12 +402,12 @@ impl widget::Operation for FindControls {
         if state.is_focused() {
             self.found.focused = Some(at);
         }
-        self.found.middles.push(bounds.center_y());
+        self.found.boxes.push(bounds);
     }
 
     fn pre_operation(&mut self, id: Option<&widget::Id>) {
         if let Some(id) = id {
-            self.inside.push((id.clone(), self.found.middles.len()));
+            self.inside.push((id.clone(), self.found.boxes.len()));
         }
     }
 
@@ -375,18 +424,19 @@ impl widget::Operation for FindControls {
         let Some((_, before)) = begun else {
             return;
         };
-        for middle in self.found.middles.iter_mut().skip(before) {
+        for control in self.found.boxes.iter_mut().skip(before) {
             if id == Some(&self.list) {
-                *middle -= content.y;
+                control.x -= content.x;
+                control.y -= content.y;
             } else {
-                *middle = bounds.center_y();
+                *control = bounds;
             }
         }
     }
 }
 
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, draw, operate, a11y_nodes, mouse_interaction, overlay, drag_destinations);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, draw, a11y_nodes, mouse_interaction, overlay, drag_destinations);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Last>()
@@ -447,9 +497,26 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         last.0 = Some(LastLayout {
             scrolled,
             due: true,
+            focus_due: before.as_ref().is_some_and(|before| before.focus_due),
             sent: before.and_then(|before| before.sent),
         });
         node
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        use crate::forward::InChild;
+        let (last, children) = Last::of(tree);
+        let content = self.content.as_widget_mut();
+        content.operate_in(children, layout, renderer, operation);
+        if let Some(last) = last.and_then(|last| last.0.as_mut()) {
+            last.focus_due = true;
+        }
     }
 
     fn update(
@@ -475,9 +542,9 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         let is_due = std::mem::take(&mut last.due);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
-        let is_short = self.list.windowed
-            && (is_due && self.list.reader.borrow().is_short()
-                || self.mind_the_focus(children, event, layout, renderer, shell));
+        let needs_a_view = self.mind_the_focus(last, children, event, layout, renderer, shell);
+        let is_short =
+            needs_a_view || self.list.windowed && is_due && self.list.reader.borrow().is_short();
         let asks = is_short && !self.asked;
         self.asked |= is_short;
         if !is_due && !asks {

@@ -38,7 +38,7 @@
 //! asked for without end.
 
 use super::super::Name;
-use super::place::{Jump, Place, Reader, Reveal};
+use super::place::{Jump, Place, Reader, Reveal, RoomOf};
 use cosmic::iced::advanced::widget::operation::{self, Operation, Outcome, focusable};
 use cosmic::iced::runtime::{Action, task};
 use cosmic::iced::{Rectangle, Task, Vector, window};
@@ -168,11 +168,31 @@ pub(crate) enum Stop {
 /// The controls in a list's scroller, as they were found in it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Controls {
-    /// How far down the middle of each is, in what the scroller scrolls, in the
-    /// order Tab goes through them.
-    pub(crate) middles: Vec<f32>,
+    /// The box of each, in what the scroller scrolls, in the order Tab goes
+    /// through them.
+    pub(crate) boxes: Vec<Rectangle>,
     /// The number of the one that has the focus.
     pub(crate) focused: Option<usize>,
+}
+
+/// Which control of a list one is, whatever else is built and wherever it stands:
+/// the first, the second or another in its room. The id its widget has is not used:
+/// not every widget has one, and one it gave itself can be new in every view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Control {
+    pub(super) room: RoomOf,
+    /// How many controls in that room come before it.
+    number: usize,
+}
+
+impl Control {
+    /// The key of the item it is in.
+    fn item(&self) -> Option<&Name> {
+        match &self.room {
+            RoomOf::Item(key) => Some(key),
+            RoomOf::Heading(_) | RoomOf::Head | RoomOf::Foot => None,
+        }
+    }
 }
 
 impl Reader {
@@ -215,7 +235,8 @@ impl Reader {
             wanted.push(start..end);
         }
         let at = |key: &Name| items.iter().position(|item| item.key == *key);
-        if let Some(at) = self.focused.as_ref().and_then(at) {
+        let focused = self.focused.as_ref().and_then(Control::item);
+        if let Some(at) = focused.and_then(at) {
             wanted.push(at..at + 1);
         }
         if let Some((sought, forward)) = &self.sought
@@ -280,6 +301,22 @@ impl Reader {
                 },
                 ..from_the_top_of(at)
             }),
+            Some(Jump::Control(room, control)) => match room {
+                RoomOf::Item(key) => first(&|item| item.key == *key).map(|at| View {
+                    at,
+                    above: page,
+                    below: control.end.max(0.0) + page,
+                }),
+                RoomOf::Heading(id) => first(&|item| item.group == *id).map(|at| View {
+                    above: page,
+                    ..from_the_top_of(at)
+                }),
+                RoomOf::Head => first(&|_| true).map(from_the_top_of),
+                RoomOf::Foot => items
+                    .iter()
+                    .rposition(|item| item.shown)
+                    .map(from_the_top_of),
+            },
         };
         jump.or_else(|| match self.place_among(items) {
             Place::Head(_) => first(&|_| true).map(from_the_top_of),
@@ -304,21 +341,53 @@ impl Reader {
         })
     }
 
-    /// `controls` were found in the list as it was laid out last: note which
-    /// item has the focus, and which have no control.
-    pub(crate) fn looked(&mut self, controls: &Controls) {
-        let boxes = self.boxes.clone();
-        self.focused = controls
-            .focused
-            .and_then(|at| boxes.item_at(*controls.middles.get(at)?))
-            .cloned();
-        if self.focused.is_none() {
+    /// `controls` were found in the list as it was laid out last: note which has
+    /// the focus, and say whether it is another than when this was asked last.
+    pub(crate) fn focus_moved(&mut self, controls: &Controls) -> bool {
+        let focused = controls.focused.and_then(|at| {
+            let room = self.boxes.room_at(controls.boxes.get(at)?.center());
+            let before = controls.boxes.iter().take(at);
+            Some(Control {
+                number: before.filter(|other| room.has(other.center())).count(),
+                room: room.of,
+            })
+        });
+        if focused.is_none() {
             self.sought = None;
         }
+        let has_moved = focused.is_some() && focused != self.focused;
+        self.focused = focused;
+        has_moved
+    }
+
+    /// Have the next layout bring the one of `controls` that has the focus into a
+    /// view that begins at `top` now. The answer is whether there is need to: where
+    /// all of it is seen already, nothing moves.
+    pub(crate) fn show_focus(&mut self, controls: &Controls, top: f32) -> bool {
+        let focused = controls.focused.and_then(|at| controls.boxes.get(at));
+        let Some(control) = focused else {
+            return false;
+        };
+        let (start, end) = (control.y, control.y + control.height);
+        // A scroller says how far it is scrolled in whole pixels, the nearest.
+        if start >= top - 0.5 && end <= top + self.page() + 0.5 {
+            return false;
+        }
+        let room = self.boxes.room_at(control.center());
+        let from = room.reach.start;
+        self.jump = Some(Jump::Control(room.of, start - from..end - from));
+        true
+    }
+
+    /// `controls` were found in the list as it was laid out last: note which items
+    /// that are built have none. It is asked of a list that leaves items out, so
+    /// there are few.
+    pub(crate) fn looked(&mut self, controls: &Controls) {
+        let boxes = self.boxes.clone();
         for item in self.items.iter().filter(|item| item.shown && item.built) {
             let has = boxes.reach(&item.key).is_some_and(|reach| {
-                let mut middles = controls.middles.iter();
-                middles.any(|middle| reach.contains(middle))
+                let mut controls = controls.boxes.iter();
+                controls.any(|control| reach.contains(&control.center_y()))
             });
             if has {
                 self.known.without.remove(&item.key);
@@ -339,8 +408,8 @@ impl Reader {
         } else {
             here.checked_sub(1)
         };
-        let next = next.filter(|at| *at < controls.middles.len());
-        let middle = |at: usize| controls.middles.get(at).copied();
+        let next = next.filter(|at| *at < controls.boxes.len());
+        let middle = |at: usize| controls.boxes.get(at).map(Rectangle::center_y);
         let far = if forward {
             f32::INFINITY
         } else {
@@ -371,15 +440,9 @@ impl Reader {
         self.sought.as_ref().map(|(_, forward)| *forward)
     }
 
-    /// The search is over, and the control whose middle is at `middle` is given
-    /// the focus: its item is brought into view. Where there is no `middle`
-    /// nothing was found, and the focus stays where it is.
-    pub(crate) fn found(&mut self, middle: Option<f32>) {
+    /// The search is over, whether a control was found or not.
+    pub(crate) fn seek_no_more(&mut self) {
         self.sought = None;
-        if let Some(key) = middle.and_then(|middle| self.boxes.item_at(middle)) {
-            self.focused = Some(key.clone());
-            self.jump = Some(Jump::Item(key.clone(), Reveal::Nearest));
-        }
     }
 }
 

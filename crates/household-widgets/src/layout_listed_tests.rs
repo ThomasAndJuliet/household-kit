@@ -19,7 +19,7 @@ fn listed(state: &ListState) -> Listed<'static, ()> {
     let child: Child<'static, ()> = scroller.into_part().into();
     let list = child.part.note().list.clone().expect("a list's scroller");
     let mut boxes = Boxes::default();
-    boxes.column();
+    boxes.column(0.0..100.0);
     boxes.group("hill".into(), 0.0..330.0);
     for (tree, top) in [("pine", 30.0), ("elm", 130.0), ("larch", 230.0)] {
         boxes.item(tree.into(), top..top + 100.0);

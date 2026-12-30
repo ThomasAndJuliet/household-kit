@@ -2,7 +2,7 @@
 
 //! Which items are chosen, by itself: no view, and lengths that are told.
 
-use super::super::place::Boxes;
+use super::super::place::{Boxes, RoomOf};
 use super::*;
 use std::rc::Rc;
 
@@ -15,6 +15,14 @@ fn items(count: usize, hidden: &[usize]) -> Vec<Item> {
     (0..count).map(item).collect()
 }
 
+/// The first control in the item of this key.
+fn first_in(key: &'static str) -> Control {
+    Control {
+        room: RoomOf::Item(key.into()),
+        number: 0,
+    }
+}
+
 /// The numbers of the items that are built.
 fn built(items: &[Item]) -> Vec<usize> {
     let built = items.iter().enumerate().filter(|(_, item)| item.built);
@@ -24,7 +32,7 @@ fn built(items: &[Item]) -> Vec<usize> {
 /// Lay `items` out in a view 100 high, every item that is built `length` long.
 fn lay_out(reader: &mut Reader, items: &[Item], length: f32) -> f32 {
     let mut boxes = Boxes::default();
-    boxes.column();
+    boxes.column(0.0..100.0);
     boxes.group("wood".into(), 0.0..f32::MAX);
     let mut top = 0.0;
     for item in items.iter().filter(|item| item.shown) {
@@ -94,7 +102,7 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
     let mut reader = Reader::default();
     let mut all = items(1000, &hidden);
     settle(&mut reader, &mut all, 10.0);
-    reader.focused = Some("tree-700".into());
+    reader.focused = Some(first_in("tree-700"));
     reader.choose(&mut all);
     let shown: Vec<_> = built(&all).into_iter().filter(|at| at % 10 == 0).collect();
     let expected = (0..20).map(|at| at * 10).chain([700]);
@@ -114,11 +122,15 @@ fn the_next_stop_passes_over_items_with_no_control() {
     lay_out(&mut reader, &all, 10.0);
     // One in tree 1, one in tree 4.
     let at = |focused| Controls {
-        middles: vec![15.0, 45.0],
+        boxes: [12.0, 42.0]
+            .map(|top| Rectangle::new((10.0, top).into(), (50.0, 6.0).into()))
+            .into(),
         focused: Some(focused),
     };
     reader.looked(&at(0));
-    assert_eq!(reader.focused, Some("tree-1".into()));
+    assert!(reader.focus_moved(&at(0)));
+    assert!(!reader.focus_moved(&at(0)), "it is where it was");
+    assert_eq!(reader.focused, Some(first_in("tree-1")));
     assert_eq!(
         reader.next_stop(&at(0), true),
         Stop::LeftOut("tree-2".into())

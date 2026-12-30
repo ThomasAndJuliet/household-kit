@@ -21,7 +21,7 @@ fn boxes(shown: &[&'static str], height: f32) -> Boxes {
 /// The same under something `head` high.
 fn boxes_under(head: f32, shown: &[&'static str], height: f32) -> Boxes {
     let mut boxes = Boxes::default();
-    boxes.column();
+    boxes.column(0.0..100.0);
     let mut top = head;
     for (id, trees) in [("hill", &TREES[..3]), ("shore", &TREES[3..])] {
         let trees: Vec<_> = trees.iter().filter(|tree| shown.contains(tree)).collect();
@@ -136,11 +136,11 @@ fn a_jump_is_made_by_the_next_layout_alone() {
 #[test]
 fn the_first_column_that_reaches_the_view_has_the_place() {
     let mut boxes = Boxes::default();
-    boxes.column();
+    boxes.column(0.0..100.0);
     boxes.group("hill".into(), 0.0..230.0);
     boxes.item("pine".into(), 30.0..130.0);
     boxes.item("elm".into(), 130.0..230.0);
-    boxes.column();
+    boxes.column(120.0..220.0);
     boxes.group("shore".into(), 0.0..330.0);
     boxes.item("willow".into(), 30.0..330.0);
     boxes.group("bank".into(), 354.0..484.0);
@@ -174,6 +174,28 @@ fn the_first_column_that_reaches_the_view_has_the_place() {
         let top = reader.laid_out(reader.items.clone(), boxes, 400.0, 84.0);
         assert_eq!(reader.groups_read(top), read.map(Name::from), "{id}");
     }
+}
+
+// In two columns what stands side by side is told apart, a heading from its
+// items, and what a page has above and below the list from them all.
+#[test]
+fn a_room_is_found_in_its_own_column() {
+    let mut boxes = Boxes::default();
+    boxes.column(0.0..100.0);
+    boxes.group("hill".into(), 50.0..230.0);
+    boxes.item("pine".into(), 80.0..230.0);
+    boxes.column(120.0..220.0);
+    boxes.group("shore".into(), 50.0..330.0);
+    boxes.item("willow".into(), 80.0..130.0);
+    boxes.item("cedar".into(), 130.0..330.0);
+    let room = |x, y| boxes.room_at(Point::new(x, y)).of;
+    assert_eq!(room(50.0, 140.0), RoomOf::Item("pine".into()));
+    assert_eq!(room(150.0, 100.0), RoomOf::Item("willow".into()));
+    assert_eq!(room(150.0, 140.0), RoomOf::Item("cedar".into()));
+    assert_eq!(room(50.0, 60.0), RoomOf::Heading("hill".into()));
+    assert_eq!(room(150.0, 60.0), RoomOf::Heading("shore".into()));
+    assert_eq!(room(50.0, 20.0), RoomOf::Head);
+    assert_eq!(room(150.0, 340.0), RoomOf::Foot);
 }
 
 // An item that became shorter than what was read of it is read to its end, and
