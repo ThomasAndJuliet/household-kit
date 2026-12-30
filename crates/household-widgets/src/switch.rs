@@ -22,49 +22,21 @@
 //! and nothing acts on it.
 //!
 //! What a switch remembers between views is in its [`State`], in iced's
-//! tree: a press that has begun, the keyboard's focus, where the pointer
-//! was, and the knob's slide. iced hands it on from one view to the next by
-//! the widget's place; the [`Id`] the switch makes for itself is handed on
-//! with it (`id` and `set_id`), and by that the focus, the accessibility
-//! node and an accessibility request name this switch and no other.
+//! tree: its press and the keyboard's focus, where the pointer was, and the
+//! knob's slide. iced hands it on from one view to the next by the widget's
+//! place; the [`Id`] the switch makes for itself is handed on with it (`id`
+//! and `set_id`), and by that the focus, the accessibility node and an
+//! accessibility request name this switch and no other.
 //!
 //! # What it does
+//!
+//! It is pressed as every control is, and [`Press`] says when it acts. To
+//! act is to publish `message(!on)`. Its own are these:
 //!
 //! | What happens | Enabled | Disabled |
 //! |---|---|---|
 //! | the pointer is over the target | the pointer cursor, the hovered fill | the ordinary cursor, the disabled fill |
-//! | the left button or a finger goes down on it | an earlier press by the same pointer is over and a new one has begun, captured; the keyboard's focus is dropped | nothing |
-//! | the same, anywhere else | an earlier press by the same pointer is over; the keyboard's focus is dropped | nothing |
-//! | the same, on it or elsewhere, while another pointer's press stands | that press is left as it is and none begins; the keyboard's focus is dropped | nothing |
-//! | what began the press comes up: the button, or that finger | if the pointer is still over it: the message, captured. The press is over either way | nothing |
-//! | that finger is lost, or the pointer leaves the window | the press is over, with no message | nothing |
-//! | Space or Enter, with the focus and no modifier | the message, captured; a repeat is captured and does nothing | cannot have the focus |
-//! | Tab and the other focus operations | a stop | no stop |
-//! | an accessibility Click for its own `Id` | the message | nothing |
-//! | the window itself loses the keyboard, or has it back, while the switch has the focus | a frame: the outline does not show while the keyboard is elsewhere | |
-//! | any of these, already captured by another widget | no message, and no press begins; an earlier press still ends, and the focus is still dropped | nothing |
-//!
-//! Why some of these are as they are:
-//!
-//! - *A release counts only where the press began.* Otherwise a drag that
-//!   happens to end over a switch would turn it. A finger that comes down on
-//!   a switch and then scrolls the page never comes up as far as the switch
-//!   is told: the scrolling region says the finger is lost. If that did not
-//!   end the press, the next drag to end here would turn the switch.
-//! - *A press is ended by what began it, and by nothing else's press*
-//!   ([`Press`]). The mouse is one pointer and each finger is another. A
-//!   second finger may come down and be lifted while the first holds the
-//!   switch, and the first one's lift still turns it.
-//! - *A new press by the same pointer ends the earlier one.* A release can be
-//!   kept from the switch altogether, by a widget that lies over it and
-//!   captures it. But a pointer that goes down again has come up.
-//! - *A repeat is captured.* A key held down is this switch's key until it is
-//!   let go. If the repeats were passed on, the application would hear a
-//!   Space nobody meant for it.
-//! - *A switch that is disabled forgets its focus and its press*, in `diff`,
-//!   where it first learns that it has no message. It is no longer a stop, so
-//!   no focus operation could take the focus from it, and both would be back
-//!   when it is enabled again.
+//! | the outline comes or goes, with the focus or with the window's keyboard | a frame | |
 //!
 //! # The slide
 //!
@@ -92,27 +64,26 @@
 //!
 //! The outline and the slide go by two different facts about the window.
 //! The outline shows where a key will go, so it goes by *the window itself
-//! has the keyboard* ([`TargetState`]). The slide is motion for the eye, so
-//! it goes by *the window is in front* (the frame policy's
-//! [`Presence`](crate::frames::Presence)). They part while a pop-up of the
-//! window has the keyboard: the window is in front and a knob slides, and
-//! no key goes to the switch, so there is no outline.
+//! has the keyboard* ([`TargetState`](crate::keyboard_target::TargetState)).
+//! The slide is motion for the eye, so it goes by *the window is in front*
+//! (the frame policy's [`Presence`](crate::frames::Presence)). They part
+//! while a pop-up of the window has the keyboard: the window is in front and
+//! a knob slides, and no key goes to the switch, so there is no outline.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cosmic::iced::advanced::widget::operation::Focusable as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
 use cosmic::iced::advanced::{layout, mouse, renderer};
+use cosmic::iced::window;
 use cosmic::iced::{Border, Color, Event, Length, Point, Rectangle, Size};
-use cosmic::iced::{touch, window};
-use cosmic::widget::list::{self, ListButton};
-use cosmic::widget::settings::item::Item;
 use cosmic::{Element, Renderer, Theme};
 use household_tones::{Srgb, Srgba, muted_accent, on_muted, over};
 
 use crate::frames::{self, Kind};
-use crate::keyboard_target::{self, Activation, TargetState};
+use crate::keyboard_target;
+use crate::press::{Can, Heard, Press};
 use crate::spacing::{SPACE_XS, toggle_height};
 use crate::text_style::TextStyle;
 
@@ -146,6 +117,8 @@ pub fn toggler<'a, M>(on: bool) -> Toggler<'a, M> {
         on,
         on_toggle: None,
         label: None,
+        called: None,
+        reason: None,
         width: Length::Shrink,
         track: Size::new(2.0 * toggle_height(), toggle_height()),
         gap: SPACE_XS,
@@ -160,6 +133,10 @@ pub struct Toggler<'a, M> {
     /// The message for the value it is given; `None` disables the switch
     on_toggle: Option<Box<dyn Fn(bool) -> M + 'a>>,
     label: Option<Label<'a, M>>,
+    /// Its name where it has no label
+    called: Option<Rc<str>>,
+    /// Why it is disabled, where it is
+    reason: Option<String>,
     width: Length,
     /// The track's size and the gap before it, read when the view is built,
     /// as the label's style is: the parts of one switch are of one interface
@@ -187,6 +164,21 @@ impl<'a, M> Toggler<'a, M> {
             words: words.clone(),
             text: TextStyle::Interface.text(words).into(),
         });
+        self
+    }
+
+    /// What a switch without a label is called to assistive technology: the
+    /// words that stand beside it on the screen. Nothing is drawn of it, and a
+    /// label is the name of a switch that has one
+    pub(crate) fn called(mut self, name: Option<Rc<str>>) -> Self {
+        self.called = name;
+        self
+    }
+
+    /// Why it is disabled, for assistive technology alone: what shows the switch
+    /// shows the reason
+    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
+        self.reason = reason;
         self
     }
 
@@ -233,56 +225,12 @@ impl<'a, M: 'static> From<Toggler<'a, M>> for Element<'a, M> {
 
 /// What a switch remembers from one view to the next
 struct State {
-    /// The press that began on it and is not over
-    press: Option<Press>,
-    /// The keyboard's focus, and whether it shows
-    focus: TargetState,
+    /// Being pressed, and the keyboard's focus
+    press: Press,
     /// The pointer was over it at the last event: only to know when that
     /// changes, and a frame is due. What is drawn goes by the pointer itself
     hovered: bool,
     slide: Slide,
-}
-
-/// The pointer that is pressing the switch: the mouse, or one finger.
-///
-/// A press is ended by what began it, and by nothing else's press. A new
-/// press by the same pointer ends the earlier one and may begin a new one; a
-/// press by another pointer, wherever it is, leaves the earlier press as it
-/// is and begins none of its own while that one stands
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Press {
-    /// The mouse's left button
-    Mouse,
-    Finger(touch::Finger),
-}
-
-impl Press {
-    /// The press `event` begins, wherever it is
-    fn begun_by(event: &Event) -> Option<Self> {
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Self::Mouse),
-            Event::Touch(touch::Event::FingerPressed { id, .. }) => Some(Self::Finger(*id)),
-            _ => None,
-        }
-    }
-
-    /// The press `event` is the release of
-    fn released_by(event: &Event) -> Option<Self> {
-        match event {
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Self::Mouse),
-            Event::Touch(touch::Event::FingerLifted { id, .. }) => Some(Self::Finger(*id)),
-            _ => None,
-        }
-    }
-
-    /// Whether `event` ends this press with no release
-    fn is_lost_by(self, event: &Event) -> bool {
-        match event {
-            Event::Mouse(mouse::Event::CursorLeft) => true,
-            Event::Touch(touch::Event::FingerLost { id, .. }) => self == Self::Finger(*id),
-            _ => false,
-        }
-    }
 }
 
 /// Where the knob is, and how it gets there.
@@ -374,8 +322,8 @@ struct Paint {
 }
 
 impl Paint {
-    /// Off, the track is the theme's middle grey; on, the muted accent (rule
-    /// 6: "yes use the muted accent for them all", Juliet, 30 Oct). Hovered,
+    /// Off, the track is the theme's middle grey; on, the muted accent, as
+    /// everything that is on has it (rule 6, 30 Oct). Hovered,
     /// the theme's furthest neutral lies over either at a tenth. Disabled,
     /// track and knob are at half their strength. These are the rules of
     /// libcosmic's own switch, and `switch_tests.rs` holds the two equal.
@@ -424,8 +372,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
 
     fn state(&self) -> tree::State {
         tree::State::new(State {
-            press: None,
-            focus: TargetState::default(),
+            press: Press::default(),
             hovered: false,
             slide: Slide::at_rest(self.on),
         })
@@ -444,9 +391,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
             None => tree.children.clear(),
         }
         if !self.is_enabled() {
-            let state = tree.state.downcast_mut::<State>();
-            state.press = None;
-            state.focus.unfocus();
+            tree.state.downcast_mut::<State>().press.let_go();
         }
     }
 
@@ -502,10 +447,8 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        if self.is_enabled() {
-            let focus = &mut tree.state.downcast_mut::<State>().focus;
-            operation.focusable(Some(&self.id), layout.bounds(), focus);
-        }
+        let press = &mut tree.state.downcast_mut::<State>().press;
+        press.operate(self.is_enabled(), &self.id, layout.bounds(), operation);
         if let (Some(label), Some(tree), Some(layout)) = (
             &mut self.label,
             tree.children.first_mut(),
@@ -532,61 +475,25 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         let state = tree.state.downcast_mut::<State>();
         let over = cursor.is_over(layout.bounds());
 
-        // Another widget may have captured the event. Then it is not the
-        // switch's to act on; what it says of the pointer, the window and
-        // the time is as true as ever
-        let free = !shell.is_event_captured();
-
         // What the application has changed since the last event
         let new_value = state.slide.turn(self.on);
 
-        state.focus.hear(event);
-
-        if let Some(message) = &self.on_toggle {
-            if let Some(press) = Press::begun_by(event) {
-                state.focus.unfocus();
-                if state.press.is_none_or(|earlier| earlier == press) {
-                    state.press = (over && free).then_some(press);
-                    if state.press.is_some() {
-                        shell.capture_event();
-                    }
-                }
-            }
-            if let Some(press) = Press::released_by(event)
-                && state.press == Some(press)
-            {
-                state.press = None;
-                if over && free {
-                    shell.publish(message(!self.on));
-                    shell.capture_event();
-                }
-            }
-            if state.press.is_some_and(|press| press.is_lost_by(event)) {
-                state.press = None;
-            }
-            if let Some(key) = keyboard_target::activation(event)
-                && state.focus.is_focused()
-                && free
-            {
-                if key == Activation::Pressed {
-                    shell.publish(message(!self.on));
-                }
-                shell.capture_event();
-            }
-            #[cfg(feature = "a11y")]
-            if let Event::A11y(id, request) = event
-                && *id == self.id
-                && request.action == iced_accessibility::accesskit::Action::Click
-                && free
-            {
-                shell.publish(message(!self.on));
-                shell.capture_event();
-            }
+        let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
+        let enabled = self.is_enabled();
+        let can = if enabled { Can::Act } else { Can::Nothing };
+        let heard = (state.press).hear(event, bounds, cursor, can, free, &self.id);
+        if heard == Heard::Acted
+            && let Some(message) = &self.on_toggle
+        {
+            shell.publish(message(!self.on));
+        }
+        if heard != Heard::Passed {
+            shell.capture_event();
         }
         // A disabled switch has no hovered look
-        let new_hover = self.is_enabled() && over != state.hovered;
+        let new_hover = enabled && over != state.hovered;
         state.hovered = over;
-        let new_outline = state.focus.take_redraw();
+        let new_outline = state.press.outline_changed();
 
         // The frames it asks for. In a frame, the slide's next one, and what
         // changed is drawn in this one; otherwise one for what changed. A
@@ -657,6 +564,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
                     radius: corners.into(),
                     ..Border::default()
                 },
+                snap: true,
                 ..renderer::Quad::default()
             },
             paint.track,
@@ -675,11 +583,13 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
                     radius: corners.map(|corner| (corner - MARGIN).max(0.0)).into(),
                     ..Border::default()
                 },
+                // Not put on whole pixels, which it would slide by in steps
+                snap: false,
                 ..renderer::Quad::default()
             },
             paint.knob,
         );
-        if state.focus.shows() {
+        if state.press.outlined() {
             // A fill that shows what is under it is no fill to choose the
             // strokes by
             let solid = (paint.track.a >= 1.0).then_some(paint.track);
@@ -687,8 +597,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         }
     }
 
-    /// One node for the whole switch, named by the label's words; the label
-    /// adds none of its own, or its words would be read twice
+    /// One node for the whole switch, named by the label's words, or by what it
+    /// is called where it has no label; the label adds none of its own, or its
+    /// words would be read twice
     #[cfg(feature = "a11y")]
     fn a11y_nodes(
         &self,
@@ -710,9 +621,13 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
             node.add_action(Action::Click);
         } else {
             node.set_disabled();
+            if let Some(reason) = &self.reason {
+                node.set_description(reason.clone());
+            }
         }
-        if let Some(label) = &self.label {
-            node.set_label(label.words.clone());
+        let label = self.label.as_ref().map(|label| label.words.as_str());
+        if let Some(name) = label.or(self.called.as_deref()) {
+            node.set_label(name);
         }
         iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }
@@ -722,49 +637,4 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
 /// state.
 pub fn switch<'a, M: 'static>(on: bool, message: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
     toggler(on).on_toggle(message).into()
-}
-
-/// A switch in the muted accent, disabled without a message.
-pub fn switch_maybe<'a, M: 'static>(
-    on: bool,
-    message: Option<impl Fn(bool) -> M + 'a>,
-) -> Element<'a, M> {
-    toggler(on).on_toggle_maybe(message).into()
-}
-
-/// A settings row with a switch in the muted accent: libcosmic's
-/// `settings::item::builder(title).toggler(on, message)` and
-/// `.toggler_maybe(on, message)`, with the same row that a click anywhere
-/// flips. Import this and write `.switch` and `.switch_maybe` instead.
-///
-/// The row's title and description are libcosmic's settings item's, in its
-/// own type and not in a style of the type scale: they do not follow the
-/// interface size (`text_style.rs`, "Where the rule is not kept yet").
-pub trait SwitchItem<'a, M> {
-    /// libcosmic's `.toggler`, in the muted accent
-    fn switch(self, on: bool, message: impl Fn(bool) -> M + 'static) -> ListButton<'a, M>;
-
-    /// libcosmic's `.toggler_maybe`, in the muted accent: disabled without a
-    /// message
-    fn switch_maybe(
-        self,
-        on: bool,
-        message: Option<impl Fn(bool) -> M + 'static>,
-    ) -> ListButton<'a, M>;
-}
-
-impl<'a, M: Clone + 'static> SwitchItem<'a, M> for Item<'a, M> {
-    fn switch(self, on: bool, message: impl Fn(bool) -> M + 'static) -> ListButton<'a, M> {
-        let press = message(!on);
-        list::button(self.control(switch(on, message))).on_press(press)
-    }
-
-    fn switch_maybe(
-        self,
-        on: bool,
-        message: Option<impl Fn(bool) -> M + 'static>,
-    ) -> ListButton<'a, M> {
-        let press = message.as_ref().map(|message| message(!on));
-        list::button(self.control(switch_maybe(on, message))).on_press_maybe(press)
-    }
 }

@@ -14,20 +14,74 @@
 //! its own is given back to it (`WindowUi::apply`); and what the view
 //! published is what the test is handed.
 //!
-//! The window has no menus (`NoMenus`): a chain of panels is an
-//! application's, and the tests of those have an application of their own
-//! (`window::tests`).
+//! The window has no roots of its application's own (`NoMenus`): a chain of
+//! panels that the application makes has tests, and an application, of its
+//! own (`window::tests`). A menu that a part declares opens here.
 
 use super::*;
-use crate::popup::INFORMATION_DELAY;
-use cosmic::iced::Point;
+use crate::popup::{FrozenClock, INFORMATION_DELAY};
 use cosmic::iced::advanced::renderer::Headless;
+use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::window as native_window;
+use cosmic::iced::{Point, touch};
 use std::time::Instant;
 
-/// The menus of a window that has none: a type with no value, so no chain
-/// can be open in it.
+/// The icons of a menu's marks, which an application gives its window's
+/// owner: the desktop theme's.
+pub(crate) fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
+    cosmic::widget::icon::from_name(name).handle()
+}
+
+/// A control `width` by `height`, with nothing on it, that opens a menu: a
+/// button of the kit's inside
+pub(crate) fn opener(id: impl Into<Id>, width: f32, height: f32) -> Element<'static, Toggle> {
+    blank(id, width, height, Some(Toggle))
+}
+
+/// A button of the kit's `width` by `height`, with nothing on it, which
+/// publishes `message`. It is a stop for the keyboard also where there is none,
+/// as a row of a menu is
+pub(crate) fn blank<'a, M: Clone + 'a>(
+    id: impl Into<Id>,
+    width: f32,
+    height: f32,
+    message: Option<M>,
+) -> Element<'a, M> {
+    let space = cosmic::iced::widget::space().width(width).height(height);
+    pressed(id, space, message)
+}
+
+/// As [`blank`], round `content`
+pub(crate) fn pressed<'a, M: Clone + 'a>(
+    id: impl Into<Id>,
+    content: impl Into<Element<'a, M>>,
+    message: Option<M>,
+) -> Element<'a, M> {
+    use crate::button::{ButtonLook, paint};
+    let look = |state, theme: &Theme| paint(ButtonLook::Plain, false, None, state, theme);
+    let button = crate::pressable::Pressable::new(content.into(), look);
+    Element::new(button.id(id.into()).on_press_maybe(message).always_a_stop())
+}
+
+/// The key `key` goes down.
+pub(crate) fn key_down(key: cosmic::iced::keyboard::key::Named) -> Event {
+    use cosmic::iced::keyboard;
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: keyboard::Key::Named(key),
+        key: keyboard::Key::Named(key),
+        modifiers: keyboard::Modifiers::default(),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        text: None,
+        repeat: false,
+    })
+}
+
+/// The application's own menus of a window that has none: a type with no
+/// value, so no chain can be open in it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum NoMenus {}
 
@@ -38,24 +92,36 @@ pub(crate) enum NoMenus {}
 /// so a test can hand another function on another pass and see what the
 /// window keeps for a view that changed (a tip that came or went).
 pub(crate) struct Mounted {
+    /// The delay before information shows passes only as the test says
+    clock: FrozenClock,
     window: WindowUi<NoMenus>,
     renderer: Renderer,
     /// The tree of widgets, kept between builds as the runtime keeps it.
     cache: Option<user_interface::Cache>,
     cursor: mouse::Cursor,
     room: Size,
+    theme: Theme,
 }
 
 impl Mounted {
     /// A window `room` large, with the pointer outside it.
     pub(crate) fn new(room: Size) -> Self {
         Self {
-            window: WindowUi::new(),
+            clock: FrozenClock::new(),
+            window: WindowUi::new(icon),
             renderer: crate::test_renderer::renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,
             room,
+            theme: Theme::light(),
         }
+    }
+
+    /// The window under `theme` from now on: it is in the light one until it is
+    /// told another.
+    pub(crate) fn under(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
     }
 
     /// The window is resized to `room`, as a person drags its edge: the
@@ -80,7 +146,7 @@ impl Mounted {
     ) -> (T, Vec<M>) {
         let mut published = Vec::new();
         let result = {
-            let root = self.window.mount(view(), Vec::new());
+            let root = self.window.mount(view(), Vec::new(), |message| message);
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
             let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);
@@ -131,6 +197,21 @@ impl Mounted {
         )
     }
 
+    /// What a finger does, with the pointer where the finger is, as the runtime
+    /// has it.
+    pub(crate) fn finger<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        does: touch::Event,
+    ) -> Vec<M> {
+        let (touch::Event::FingerPressed { position, .. }
+        | touch::Event::FingerMoved { position, .. }
+        | touch::Event::FingerLifted { position, .. }
+        | touch::Event::FingerLost { position, .. }) = does;
+        self.cursor = mouse::Cursor::Available(position);
+        self.send(view, &[Event::Touch(does)])
+    }
+
     /// Move the pointer to `at`.
     pub(crate) fn point<M: Clone + 'static>(
         &mut self,
@@ -165,13 +246,142 @@ impl Mounted {
         sent
     }
 
+    /// Press `button` at `at` and, after the view is built again, release it.
+    /// The window then draws a frame, as after every event of a person's.
+    pub(crate) fn press<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        at: Point,
+        button: mouse::Button,
+    ) -> Vec<M> {
+        let mut sent = self.point(view, at);
+        for event in [
+            mouse::Event::ButtonPressed(button),
+            mouse::Event::ButtonReleased(button),
+        ] {
+            sent.extend(self.send(view, &[Event::Mouse(event)]));
+        }
+        sent.extend(self.frame(view, Instant::now()));
+        sent
+    }
+
+    /// Press the key `key`, and draw a frame.
+    pub(crate) fn key<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        key: cosmic::iced::keyboard::key::Named,
+    ) -> Vec<M> {
+        let mut sent = self.send(view, &[key_down(key)]);
+        sent.extend(self.frame(view, Instant::now()));
+        sent
+    }
+
+    /// The source of the menu that is open, where a part declares it.
+    pub(crate) fn open_menu(&self) -> Option<Id> {
+        let declared = self.window.declared()?;
+        Some(declared.source().clone())
+    }
+
+    /// The box of the row labelled `label` in the open menu's root card.
+    pub(crate) fn menu_row(&self, label: &str) -> Option<Rectangle> {
+        let namespace = format!("declared-{:?}", self.open_menu()?);
+        let key = crate::menu_surface::row_key(label, false, 0);
+        self.shown(&crate::menu_surface::row_id(&namespace, &[], key))
+    }
+
+    /// The box of the source `id` as last laid out, where it is shown.
+    pub(crate) fn shown(&self, id: &Id) -> Option<Rectangle> {
+        self.window.anchors().visible(id)
+    }
+
+    /// The open menu's root card as last laid out, without its shadow.
+    pub(crate) fn menu_card(&self) -> Option<Rectangle> {
+        let shadow = crate::popup_surface::shadow_padding();
+        let surface = *self.window.anchors().surfaces().first()?;
+        Some(Rectangle {
+            x: surface.x + shadow.left,
+            y: surface.y + shadow.top,
+            width: surface.width - shadow.left - shadow.right,
+            height: surface.height - shadow.top - shadow.bottom,
+        })
+    }
+
+    /// Give the keyboard's focus to the control whose box is `at`, as Tab does
+    /// on its way through a view, and say the box that has it then. A press by
+    /// pointer does not move the focus.
+    pub(crate) fn focus_at<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        at: Rectangle,
+    ) -> Option<Rectangle> {
+        struct Focus(Rectangle);
+        impl Operation for Focus {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn focusable(
+                &mut self,
+                _: Option<&Id>,
+                bounds: Rectangle,
+                state: &mut dyn operation::Focusable,
+            ) {
+                if bounds == self.0 {
+                    state.focus();
+                } else {
+                    state.unfocus();
+                }
+            }
+        }
+        self.operate(view, &mut Focus(at));
+        self.focused(view)
+    }
+
+    /// Go on to the next control as Tab does, or `back` as Shift+Tab does, and
+    /// say the box of the one that has the focus then.
+    pub(crate) fn tab<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        back: bool,
+    ) -> Option<Rectangle> {
+        let mut step: Box<dyn Operation> = if back {
+            Box::new(operation::focusable::focus_previous())
+        } else {
+            Box::new(operation::focusable::focus_next())
+        };
+        loop {
+            self.operate(view, &mut *step);
+            match step.finish() {
+                operation::Outcome::Chain(next) => step = next,
+                operation::Outcome::None | operation::Outcome::Some(()) => break,
+            }
+        }
+        self.focused(view)
+    }
+
+    /// The box of the control that has the keyboard's focus.
+    pub(crate) fn focused<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+    ) -> Option<Rectangle> {
+        let mut probe = crate::popup::FocusProbe::default();
+        self.operate(view, &mut probe);
+        probe.focused_bounds()
+    }
+
+    /// What is wrong in the menus of the view last built.
+    pub(crate) fn menu_mistakes(&self) -> Vec<MenuMistake> {
+        self.window.menu_mistakes()
+    }
+
     /// Let the delay before information shows pass, with the pointer where
-    /// it is.
+    /// it is. It passes in no other way, however slow the machine is
+    /// ([`FrozenClock`]).
     pub(crate) fn wait<M: Clone + 'static>(
         &mut self,
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Vec<M> {
-        self.frame(view, Instant::now() + INFORMATION_DELAY)
+        self.clock.pass(INFORMATION_DELAY);
+        self.frame(view, Instant::now())
     }
 
     /// Run `operation` over the view.
@@ -183,16 +393,16 @@ impl Mounted {
         self.mounted(view, |ui, renderer, _, _| ui.operate(renderer, operation));
     }
 
-    /// The window as it is drawn now, in the light theme: `room` rows of
-    /// pixels, four bytes each. A frame is delivered first, as the runtime
-    /// delivers one before it draws.
+    /// The window as it is drawn now, in its theme: `room` rows of pixels,
+    /// four bytes each. A frame is delivered first, as the runtime delivers
+    /// one before it draws.
     pub(crate) fn drawn<M: Clone + 'static>(
         &mut self,
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Vec<u8> {
         let size = Size::new(self.room.width as u32, self.room.height as u32);
+        let theme = self.theme.clone();
         self.mounted(view, |ui, renderer, cursor, published| {
-            let theme = Theme::light();
             let colour = theme.cosmic().on_bg_color().into();
             let style = renderer::Style {
                 icon_color: colour,
@@ -212,6 +422,22 @@ impl Mounted {
             renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
         })
         .0
+    }
+
+    /// What the window's card says of a part whose box is `part`, in pixels: the
+    /// window under that box while the pointer rests on it. So two parts of one
+    /// box, with nothing under them, are told apart by what is said of them.
+    pub(crate) fn said_of<M: Clone + 'static>(
+        view: &dyn Fn() -> Element<'static, M>,
+        room: Size,
+        part: Rectangle,
+    ) -> Vec<u8> {
+        let mut window = Self::new(room);
+        window.frame(view, Instant::now());
+        window.point(view, part.center());
+        window.wait(view);
+        let above = (part.y + part.height).ceil() as usize * room.width as usize * 4;
+        window.drawn(view).split_off(above)
     }
 
     /// The keyboard goes to `source`, as a list's navigation tells the

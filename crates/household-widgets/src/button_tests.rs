@@ -78,7 +78,7 @@ fn the_icon_look_is_the_square_with_a_letter_sized_icon() {
     ] {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
         let icon = widget::icon::from_name("edit-copy-symbolic").icon();
-        let (button, tip) = Button::icon(icon, "Copy", tip()).on_press(()).into_native();
+        let (button, tip, _) = Button::icon(icon, "Copy", tip()).on_press(()).assemble();
         assert!(tip.is_some(), "an icon button carries its tooltip");
         let node = layout_of(button, &renderer);
         assert_eq!(node.size(), Size::new(square, square), "{size:?}");
@@ -193,10 +193,10 @@ fn size_never_depends_on_selection_enablement_or_which_label_is_shown() {
         assert_eq!(copy, alone, "{look:?}: as wide as its widest label");
     }
     let icon = |selected: bool, enabled: bool| {
-        let (button, _) = Button::icon_with(sized_mark(16.0), "Pin", tip())
+        let (button, ..) = Button::icon_with(sized_mark(16.0), "Pin", tip())
             .selected(selected)
             .on_press_maybe(enabled.then_some(()))
-            .into_native();
+            .assemble();
         layout_of(button, &renderer).size()
     };
     for (selected, enabled) in [(true, true), (false, false), (true, false)] {
@@ -289,6 +289,15 @@ fn outside(pixels: &[[u8; 4]], bounds: Rectangle) -> usize {
         .count()
 }
 
+/// The pixels of a 96-wide picture inside `bounds`
+fn within(pixels: &[[u8; 4]], bounds: Rectangle) -> Vec<[u8; 4]> {
+    let inside = pixels.iter().enumerate().filter(|(n, _)| {
+        let (x, y) = ((n % 96) as f32 + 0.5, (n / 96) as f32 + 0.5);
+        bounds.contains(Point::new(x, y))
+    });
+    inside.map(|(_, pixel)| *pixel).collect()
+}
+
 #[test]
 fn washes_are_drawn_inside_the_buttons_box() {
     let renderer = renderer();
@@ -338,18 +347,14 @@ fn every_tertiary_washes_on_hover_and_press_and_has_none_at_rest() {
 
 #[test]
 fn the_menus_more_row_washes_on_hover_as_a_tertiary_does() {
-    use cosmic::iced::widget::button::{Catalog, Status};
-    let theme = <cosmic::Theme as Default>::default();
-    let class = crate::menu_parts::tertiary_row_style(crate::menu_parts::RowContour::Rounded);
-    let style = |status| Catalog::style(&theme, &class, status);
-    assert_eq!(style(Status::Active).background, None);
+    use crate::menu_parts::{RowContour, tertiary_row_paint};
+    let theme = cosmic::Theme::default();
+    let row = |state| tertiary_row_paint(RowContour::Rounded, state, &theme);
+    assert_eq!(row(State::Rest).background, None);
     let hovered = paint(ButtonLook::Tertiary, false, None, State::Hovered, &theme);
-    assert_eq!(
-        style(Status::Hovered).background,
-        hovered.background.map(Background::Color)
-    );
-    assert!(style(Status::Pressed).background.is_some());
-    assert_eq!(Some(style(Status::Active).text_color), hovered.text);
+    assert_eq!(row(State::Hovered).background, hovered.background);
+    assert!(row(State::Pressed).background.is_some());
+    assert_eq!(row(State::Rest).text, hovered.text);
 }
 
 #[test]
@@ -358,7 +363,7 @@ fn a_selected_icon_is_the_muted_accent_and_a_fill_hook_replaces_the_theme() {
     let (muted, on) = crate::muted_colours(&theme);
     let selected = paint(ButtonLook::Icon, true, None, State::Rest, &theme);
     assert_eq!(selected.background, Some(muted));
-    assert_eq!(selected.text, Some(on));
+    assert_eq!(selected.text, Ink::Colour(on));
     let fill = FillColours {
         base: Color::from_rgb(0.2, 0.3, 0.4),
         hovered: Color::from_rgb(0.3, 0.3, 0.4),
@@ -369,7 +374,7 @@ fn a_selected_icon_is_the_muted_accent_and_a_fill_hook_replaces_the_theme() {
     assert_eq!(at(State::Rest).background, Some(fill.base));
     assert_eq!(at(State::Hovered).background, Some(fill.hovered));
     assert_eq!(at(State::Pressed).background, Some(fill.pressed));
-    assert_eq!(at(State::Rest).text, Some(Color::WHITE));
+    assert_eq!(at(State::Rest).text, Ink::Colour(Color::WHITE));
 }
 
 #[test]
@@ -446,8 +451,7 @@ fn a_labelled_tertiary_responds_to_a_click_on_its_label() {
     assert_eq!(messages.len(), 1, "the label does not swallow the click");
 }
 
-/// Every look in every state: nothing is drawn outside the box (no outline
-/// field is used), and no border is thicker than the look's thickest, which
+/// Every look in every state: no border is thicker than the look's thickest, which
 /// its side inset covers, so a border never meets the content
 #[test]
 fn every_looks_borders_are_inside_and_within_its_inset() {
@@ -471,31 +475,13 @@ fn every_looks_borders_are_inside_and_within_its_inset() {
         );
         for selected in [false, true] {
             for state in [State::Rest, State::Hovered, State::Pressed, State::Disabled] {
-                let style = style(look, selected, None, state, None, false, &theme);
-                assert_eq!(
-                    style.outline_width, 0.0,
-                    "{look:?} {state:?}: no outline outside"
-                );
+                let border = paint(look, selected, None, state, &theme).border;
                 assert!(
-                    style.border_width <= look.thickest_border(),
+                    border.is_none_or(|border| border.width <= look.thickest_border()),
                     "{look:?} {state:?}"
                 );
             }
         }
-    }
-    // Focus is the shared target outline, not a border of the button's own:
-    // the libcosmic class the button draws with changes nothing when focused
-    use cosmic::widget::button::Catalog;
-    for look in [ButtonLook::Primary, ButtonLook::Secondary, ButtonLook::Icon] {
-        let class = class(look, false, None, None, false, None);
-        assert_eq!(
-            format!("{:?}", theme.active(true, false, &class)),
-            format!("{:?}", theme.active(false, false, &class))
-        );
-        assert_eq!(
-            format!("{:?}", theme.hovered(true, false, &class)),
-            format!("{:?}", theme.hovered(false, false, &class))
-        );
     }
 }
 
@@ -563,7 +549,8 @@ fn a_focused_button_is_the_shared_outline_inside_its_box() {
             focused[y * 96 + x],
             focused[y * 96 + x + 1]
         );
-        let double = displayed_fill(look, false, State::Rest, None, &theme)
+        let double = paint(look, false, None, State::Rest, &theme)
+            .solid()
             .is_some_and(|fill| household_tones::lighter_on(Srgb::new(fill.r, fill.g, fill.b)));
         if double {
             assert!(
@@ -591,10 +578,10 @@ fn a_focused_icon_button_wears_the_shared_outline_inside_its_square() {
     let dark = target_colours(&theme);
     for selected in [false, true] {
         let build = || -> Element<'static, ()> {
-            let (button, _) = Button::icon_with(sized_mark(16.0), "Pin", tip())
+            let (button, ..) = Button::icon_with(sized_mark(16.0), "Pin", tip())
                 .selected(selected)
                 .on_press(())
-                .into_native();
+                .assemble();
             button
         };
         let size = layout_of(build(), &renderer).size();
@@ -615,7 +602,8 @@ fn a_focused_icon_button_wears_the_shared_outline_inside_its_square() {
             focused[y * 96 + x],
             focused[y * 96 + x + 1]
         );
-        let double = displayed_fill(ButtonLook::Icon, selected, State::Rest, None, &theme)
+        let double = paint(ButtonLook::Icon, selected, None, State::Rest, &theme)
+            .solid()
             .is_some_and(|fill| household_tones::lighter_on(Srgb::new(fill.r, fill.g, fill.b)));
         assert_eq!(
             is_rgb(focused[y * 96 + x + 1], [255, 255, 255]),
@@ -825,6 +813,46 @@ fn a_cut_label_is_drawn_inside_its_box() {
     }
 }
 
+/// A label that is cut ends in an ellipsis on every look, Tertiary's underlined
+/// one too: what is cut away is not seen, so two labels that differ there alone
+/// are the same picture, and the end of the room holds dots on the baseline and
+/// no tall letter
+#[test]
+fn a_cut_label_ends_in_an_ellipsis() {
+    for look in [
+        ButtonLook::Tertiary,
+        ButtonLook::Secondary,
+        ButtonLook::Plain,
+    ] {
+        let style = label_style(look);
+        let width = 80.0;
+        let build = |letter: &str| -> Element<'static, ()> {
+            Button::new(look, letter.repeat(30))
+                .width(Length::Fixed(width))
+                .on_press(())
+                .into()
+        };
+        let (tall, low) = (build("H"), build("."));
+        let (tall, low) = (
+            drawn(tall, Point::new(1.0, 1.0), false),
+            drawn(low, Point::new(1.0, 1.0), false),
+        );
+        // The label's room ends an inset before the button's end, and the
+        // ellipsis at the last place a letter leaves for it before that
+        let start = (96.0 - width) / 2.0 + look.inset();
+        let room = width - 2.0 * look.inset();
+        let ellipsis = style.width_of("\u{2026}");
+        let letters = ((room - ellipsis) / style.width_of("H")).floor();
+        let dots = start + letters * style.width_of("H") + 1.0;
+        let upper = Rectangle::new(
+            Point::new(dots, (48.0 - style.line()) / 2.0),
+            Size::new(start + room - dots, style.line() / 2.0),
+        );
+        // Dots alone have nothing in the line's upper half
+        assert_eq!(within(&tall, upper), within(&low, upper), "{look:?}");
+    }
+}
+
 #[test]
 fn a_selected_labelled_look_is_the_muted_accent_and_the_same_size() {
     let renderer = renderer();
@@ -833,7 +861,7 @@ fn a_selected_labelled_look_is_the_muted_accent_and_the_same_size() {
     for look in LABELLED {
         let selected = paint(look, true, None, State::Rest, &theme);
         assert_eq!(selected.background, Some(muted), "{look:?}");
-        assert_eq!(selected.text, Some(on), "{look:?}");
+        assert_eq!(selected.text, Ink::Colour(on), "{look:?}");
         assert_eq!(
             selected.border.is_some(),
             look == ButtonLook::Secondary,
@@ -923,7 +951,8 @@ fn plain_is_the_icon_looks_paint_with_a_body_text_label_in_the_same_box() {
         "the icon button's wash"
     );
     // Not the accent
-    assert_ne!(rest.text, Some(theme.cosmic().accent_text_color().into()));
+    let accent = theme.cosmic().accent_text_color().into();
+    assert_ne!(rest.text, Ink::Colour(accent));
     // The same box: a control high, `SPACE_S` at each side of the content
     let node = layout_of(
         Button::<()>::new(ButtonLook::Plain, "\u{00d7}4")
@@ -1003,9 +1032,8 @@ fn a_label_is_in_its_looks_style_at_every_interface_size() {
 }
 
 // Tertiary's label is semibold as Primary's is, so the same words make the
-// same box in both (Juliet, 21 Nov 2026: "all button types have exactly the
-// same box size and the only difference is the styling"). Its underline is
-// not type and changes no size.
+// same box in both (21 Nov 2026: every look has the same box, and only the
+// paint differs). Its underline is not type and changes no size.
 #[test]
 fn a_tertiary_is_as_wide_as_a_primary_of_the_same_words() {
     let renderer = renderer();

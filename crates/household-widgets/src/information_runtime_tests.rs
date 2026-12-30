@@ -3,6 +3,7 @@
 use super::*;
 use crate::layout::{Alignment, AnchorCandidate, Level, Side, child};
 use crate::test_renderer::renderer;
+use crate::window::fixture::blank;
 use cosmic::iced::event::Status;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::{Point, window};
@@ -37,12 +38,8 @@ fn view(anchors: &Anchors, scroll: bool) -> Host<'static, Message> {
         let rows = (0..count)
             .map(|at| {
                 let id = Id::new(format!("information-row-{at}"));
-                let target = focus_target(id.clone(), widget::space().width(120).height(32));
-                let target: Element<'static, Message> = if at == 0 {
-                    target.on_activate(Message::Activate).into()
-                } else {
-                    target.into()
-                };
+                let message = (at == 0).then_some(Message::Activate);
+                let target = blank(id.clone(), 120.0, 32.0, message);
                 crate::hover_card::hover_box(
                     render.clone(),
                     id,
@@ -73,14 +70,7 @@ fn view(anchors: &Anchors, scroll: bool) -> Host<'static, Message> {
     .focus_first()
     .focus_targets(
         (0..count)
-            .map(|at| {
-                let target = FocusTarget::new(format!("information-row-{at}"));
-                if at == 0 {
-                    target.activate(Message::Activate)
-                } else {
-                    target
-                }
-            })
+            .map(|at| FocusTarget::new(format!("information-row-{at}")))
             .collect(),
     );
     host(widget::space().width(Length::Fill).height(Length::Fill))
@@ -131,11 +121,11 @@ fn native_disabled_navigation_delays_information_without_pointer_reclaim_or_acti
     );
     let first = Id::new("information-row-0");
     let second = Id::new("information-row-1");
-    assert_eq!(focused(&mut ui, &renderer), Some(first.clone()));
+    assert_eq!(focused(&mut ui, &renderer), None);
     assert_eq!(
         anchors.hovered(),
         None,
-        "structural initial focus does not create information ownership"
+        "a menu no key has opened creates no information ownership"
     );
     let p = anchors.visible(&first).unwrap().center();
     let cursor = mouse::Cursor::Available(p);
@@ -146,13 +136,15 @@ fn native_disabled_navigation_delays_information_without_pointer_reclaim_or_acti
         cursor,
     );
     assert_eq!(anchors.hovered(), Some(first.clone()));
-    update(
-        &mut ui,
-        &mut renderer,
-        named(keyboard::key::Named::ArrowDown),
-        cursor,
-    );
-    assert_eq!(focused(&mut ui, &renderer), Some(second.clone()));
+    for row in [&first, &second] {
+        update(
+            &mut ui,
+            &mut renderer,
+            named(keyboard::key::Named::ArrowDown),
+            cursor,
+        );
+        assert_eq!(focused(&mut ui, &renderer).as_ref(), Some(row));
+    }
     assert_eq!(anchors.hovered(), Some(second.clone()));
     assert!(!anchors.information_visible(&second));
     let now = Instant::now();
@@ -293,7 +285,7 @@ fn native_deactivation_cancels_pending_information_and_dismisses_menu() {
         named(keyboard::key::Named::ArrowDown),
         mouse::Cursor::Unavailable,
     );
-    assert_eq!(anchors.hovered(), Some(Id::new("information-row-1")));
+    assert_eq!(anchors.hovered(), Some(Id::new("information-row-0")));
     assert_eq!(
         update(
             &mut ui,
@@ -379,10 +371,7 @@ fn native_external_open_source_cancels_information_until_new_targeting_after_clo
     let make = |open: bool| {
         let target = anchors.trigger(
             source.clone(),
-            focus_target(
-                "external-native-control",
-                widget::space().width(80).height(32),
-            ),
+            blank("external-native-control", 80.0, 32.0, None),
         );
         let hover = crate::hover_card::hover_box(
             anchors.clone(),
@@ -466,14 +455,17 @@ fn native_external_open_source_cancels_information_until_new_targeting_after_clo
     assert!(anchors.information_visible(&source));
 }
 
+/// The controls that show the keyboard's outline. Every one of them is a
+/// button of the kit's, which shows it wherever it has the focus in a window
+/// that has the keyboard
 #[derive(Default)]
 struct TargetPresentation(Vec<Id>);
 impl Operation for TargetPresentation {
     fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
         visit(self);
     }
-    fn custom(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
-        if focus::keyboard_target_visible(state) == Some(true)
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn operation::Focusable) {
+        if state.is_focused()
             && let Some(id) = id
         {
             self.0.push(id.clone());
@@ -494,16 +486,11 @@ fn native_target_modality_survives_beside_inline_composition_and_target_remappin
     use crate::layout::Side;
     let mut renderer = renderer();
     let anchors = Anchors::default();
-    let render_row = |name: &'static str| {
-        child(move |_| focus_target(name, widget::space().width(120).height(32)).into())
-    };
+    let render_row = |name: &'static str| child(move |_| blank(name, 120.0, 32.0, None));
     let make = |remove_first: bool| {
         let parent = anchors.clone();
         let root = child(move |_| {
-            parent.anchor(
-                "submenu-owning-row",
-                focus_target("root-row", widget::space().width(100).height(32)),
-            )
+            parent.anchor("submenu-owning-row", blank("root-row", 100.0, 32.0, None))
         });
         let child_rows = if remove_first {
             vec![render_row("remaining-row")]
@@ -696,17 +683,12 @@ fn native_scrolling_current_source_away_clears_card_without_resurrection_on_retu
 }
 
 #[test]
-fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stays_structural() {
+fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_targets_none() {
     let mut renderer = renderer();
     let anchors = Anchors::default();
     let information_row = |id: &'static str, render: Anchors, action: bool| {
         child(move |_| {
-            let native = focus_target(id, widget::space().width(130).height(32));
-            let native: Element<'static, Message> = if action {
-                native.on_activate(Message::Activate).into()
-            } else {
-                native.into()
-            };
+            let native = blank(id, 130.0, 32.0, action.then_some(Message::Activate));
             crate::hover_card::hover_box(
                 render.clone(),
                 id,
@@ -719,8 +701,7 @@ fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stay
     let make = |depth: usize| {
         let trigger = anchors.trigger(
             "keyboard-trigger",
-            focus_target("keyboard-trigger", widget::space().width(80).height(32))
-                .on_activate(Message::Activate),
+            blank("keyboard-trigger", 80.0, 32.0, Some(Message::Activate)),
         );
         let mut panels = Vec::new();
         if depth > 0 {
@@ -740,9 +721,7 @@ fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stay
                 .focus_first()
                 .focus_targets(vec![
                     FocusTarget::new("keyboard-disabled"),
-                    FocusTarget::new("keyboard-folder")
-                        .activate(Message::Activate)
-                        .open(Message::Activate),
+                    FocusTarget::new("keyboard-folder").open(Message::Activate),
                 ]),
             );
         }
@@ -855,7 +834,7 @@ fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stay
         mouse::Cursor::Unavailable,
     );
     assert!(anchors.information_visible(&child));
-    // A separate mouse opening carries no one-shot keyboard entry intent.
+    // A menu the mouse opens has no target, and so tells of none
     let mut ui = UserInterface::build(make(0), size, user_interface::Cache::new(), &mut renderer);
     update(
         &mut ui,
@@ -872,7 +851,7 @@ fn native_keyboard_opening_targets_first_disabled_entry_while_mouse_opening_stay
     );
     let mut ui = UserInterface::build(make(1), size, ui.into_cache(), &mut renderer);
     update(&mut ui, &mut renderer, redraw(Instant::now()), cursor);
-    assert_eq!(focused(&mut ui, &renderer), Some(first));
+    assert_eq!(focused(&mut ui, &renderer), None);
     assert!(presentation(&mut ui, &renderer).is_empty());
     assert_eq!(anchors.hovered(), None);
 }
@@ -906,11 +885,11 @@ fn plain(anchors: &Anchors) -> Host<'static, Message> {
     let informed = crate::hover_card::hover_box(
         anchors.clone(),
         first.clone(),
-        focus_target(first, widget::space().width(120).height(32)),
+        blank(first, 120.0, 32.0, None),
         child(|_| widget::text("Shared explanation").into()),
         vec![AnchorCandidate::new(Side::Right, Alignment::StartBounded)],
     );
-    let bare = focus_target(Id::new("plain-bare"), widget::space().width(120).height(32));
+    let bare = blank("plain-bare", 120.0, 32.0, None);
     host(widget::column![informed, bare]).anchors(anchors.clone())
 }
 

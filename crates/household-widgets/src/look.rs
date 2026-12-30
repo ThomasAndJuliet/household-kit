@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! How a text box looks: household rule 25a, "Text boxes come in two
-//! kinds" (Juliet, 8 Nov 2026, from `sheets/text-box-look-sheet-*.png`:
-//! "the look should move into the shared widget but we have two cases a
-//! prominant text box (like the composer) which uses a thicker border width
-//! and the accent colour and normal text boxes which should be more
-//! subtle"). One place for both boxes: [`crate::text_box::editor`] and
-//! [`crate::short_text_box`]'s fields draw by it; apps do not style text
-//! boxes themselves.
+//! How a text box looks: household rule 25a, "Text boxes come in two kinds" (8
+//! Nov 2026). A prominent one, such as the composer, has a thicker border in
+//! the accent colour; a normal one is more subtle. One place for both boxes:
+//! [`crate::text_box::editor`] and [`crate::short_text_box`]'s fields draw by
+//! it; apps do not style text boxes themselves.
 //!
 //! | | at rest | hovered | focused | focused, window behind others |
 //! |---|---|---|---|---|

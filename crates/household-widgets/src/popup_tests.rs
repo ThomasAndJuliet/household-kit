@@ -13,7 +13,6 @@ enum Message {
     Input(String),
     Dismiss,
     Close(usize),
-    Action,
     NoFit(usize),
 }
 
@@ -141,9 +140,7 @@ fn editor(value: Rc<RefCell<String>>) -> Panel<'static, Message> {
         )],
     )
     .key(1)
-    .focus_targets(vec![
-        FocusTarget::new("popup-editor").activate(Message::Action),
-    ])
+    .focus_targets(vec![FocusTarget::new("popup-editor")])
 }
 
 #[test]
@@ -218,41 +215,28 @@ fn native_editor_edits_and_its_focus_survive_popup_resize() {
 fn replacing_a_panel_key_resets_native_focus_but_same_key_retains_it() {
     let renderer = renderer();
     let size = Size::new(500.0, 300.0);
-    let mut host = host(base()).chain(vec![editor(Rc::new(RefCell::new(String::new())))]);
-    let mut tree = Tree::new(&host as &dyn Widget<Message, Theme, Renderer>);
+    // Each view makes its host and its panel anew
+    let view =
+        |key| host(base()).chain(vec![editor(Rc::new(RefCell::new(String::new()))).key(key)]);
+    let mut first = view(1);
+    let mut tree = Tree::new(&first as &dyn Widget<Message, Theme, Renderer>);
     focus(
-        &mut host,
+        &mut first,
         &mut tree,
         &renderer,
         size,
         Id::new("popup-editor"),
     );
-    assert!(
-        !dispatch(
-            &mut host,
-            &mut tree,
-            &renderer,
-            size,
-            &character("a"),
-            mouse::Cursor::Unavailable
-        )
-        .0
-        .is_empty()
-    );
-    host.panels[0].key = 2;
-    assert!(
-        dispatch(
-            &mut host,
-            &mut tree,
-            &renderer,
-            size,
-            &character("b"),
-            mouse::Cursor::Unavailable
-        )
-        .0
-        .is_empty()
-    );
-    assert_eq!(tree.state.downcast_ref::<State>().focused, vec![None]);
+    let mut typed_in = |key| {
+        let event = character("a");
+        let cursor = mouse::Cursor::Unavailable;
+        dispatch(&mut view(key), &mut tree, &renderer, size, &event, cursor).0
+    };
+    assert_eq!(typed_in(1), [Message::Input("a".into())], "the same panel");
+    assert_eq!(typed_in(2), [], "another panel");
+    let kept = &tree.state.downcast_ref::<State>().panels;
+    assert_eq!(kept.len(), 1);
+    assert!(kept.iter().all(|panel| panel.focused.is_none()));
 }
 
 fn empty_panel(anchor: Rectangle) -> Panel<'static, Message> {
@@ -296,8 +280,8 @@ fn submenu_anchors_follow_committed_parent_and_escape_closes_one_level() {
     );
     assert!(captured);
     assert_eq!(messages, vec![Message::Close(1)]);
-    let parent = host.panels[0].selection().as_ref().unwrap().bounds;
-    let submenu = host.panels[1].selection().as_ref().unwrap().bounds;
+    let parent = host.open.panels()[0].selection().as_ref().unwrap().bounds;
+    let submenu = host.open.panels()[1].selection().as_ref().unwrap().bounds;
     assert_eq!(
         submenu.x + submenu.width,
         parent.x,
@@ -339,7 +323,7 @@ fn outside_press_dismisses_and_no_fit_is_reported_without_implicit_clipping() {
         mouse::Cursor::Unavailable,
     );
     assert_eq!(messages, vec![Message::NoFit(0)]);
-    assert!(host.panels[0].selection().is_err());
+    assert!(host.open.panels()[0].selection().is_err());
 }
 
 #[test]
@@ -393,7 +377,7 @@ fn disabled_native_child_can_show_its_nested_explanation() {
 }
 
 #[test]
-fn unrelated_base_hover_is_available_and_its_overlay_paints_after_the_menu() {
+fn unrelated_base_hover_is_available_and_its_overlay_paints_under_the_menu() {
     let mut renderer = renderer();
     let base: Element<'_, Message> = widget::tooltip(
         widget::space().width(80).height(30),
@@ -431,7 +415,7 @@ fn unrelated_base_hover_is_available_and_its_overlay_paints_after_the_menu() {
     );
     let node = root_node(&mut host, &mut tree, &renderer, size);
     let viewport = Rectangle::with_size(size);
-    let mut overlay = host
+    let overlay = host
         .overlay(
             &mut tree,
             Layout::new(&node),
@@ -440,26 +424,16 @@ fn unrelated_base_hover_is_available_and_its_overlay_paints_after_the_menu() {
             Vector::ZERO,
         )
         .unwrap();
-    let overlay_node = overlay.as_overlay_mut().layout(&renderer, size);
-    assert_eq!(
-        overlay_node.children().len(),
-        2,
-        "both chain and unrelated tooltip remain exposed"
-    );
-    assert_eq!(
-        overlay_node.children()[0].size(),
-        size,
-        "chain is first paint child at index 0.5"
-    );
-    // Tooltip::overlay returns a Group even for one bubble. Both outer
-    // children therefore have viewport-sized roots; inspect the bubble inside
-    // the second group and verify the actual overlapping paint below.
-    let bubble = &overlay_node.children()[1].children()[0];
+    // Tooltip::overlay returns a Group even for one bubble: the layer has the
+    // window's size, and the bubble is in it. The menu is over the layer.
+    let mut overlay = overlay::Nested::new(overlay);
+    let overlay_node = overlay.layout(&renderer, size);
+    let bubble = &overlay_node.children()[0].children()[0];
     assert_eq!(bubble.size(), Size::new(80.0, 40.0));
     assert!(bubble.bounds().contains(Point::new(10.0, 50.0)));
     assert!(!bubble.bounds().contains(Point::new(90.0, 50.0)));
     assert_eq!(
-        overlay.as_overlay().mouse_interaction(
+        overlay.mouse_interaction(
             Layout::new(&overlay_node),
             mouse::Cursor::Available(at),
             &renderer
@@ -468,7 +442,7 @@ fn unrelated_base_hover_is_available_and_its_overlay_paints_after_the_menu() {
         "full-window overlay root does not blanket-block base hover"
     );
     let theme = Theme::light();
-    overlay.as_overlay().draw(
+    overlay.draw(
         &mut renderer,
         &theme,
         &renderer::Style {
@@ -488,13 +462,13 @@ fn unrelated_base_hover_is_available_and_its_overlay_paints_after_the_menu() {
     let pixel = |x: usize, y: usize| &pixels[(y * size.width as usize + x) * 4..][..4];
     assert_eq!(
         pixel(10, 50),
-        &[0, 255, 0, 255],
-        "tooltip wins where its green content overlaps the red menu"
+        &[255, 0, 0, 255],
+        "the red menu is over the tooltip's green where they overlap"
     );
     assert_eq!(
-        pixel(90, 50),
-        &[255, 0, 0, 255],
-        "the menu remains visible beside the tooltip"
+        pixel(10, 33),
+        &[0, 255, 0, 255],
+        "and the tooltip is seen above it"
     );
 }
 

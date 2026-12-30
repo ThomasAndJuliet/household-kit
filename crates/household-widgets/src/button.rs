@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The household's one button. "These buttons should not actually behave
-//! that differently in any case and should share most of their code"
-//! (Juliet, 21 Nov 2026): every button look, Primary, Secondary, Tertiary,
-//! Destructive and Icon, is this one [`Button`]; a look changes only its
-//! paint and its side inset.
+//! The household's one button. Buttons differ in how they look and hardly in
+//! what they do, so they share their code (21 Nov 2026): every button look,
+//! Primary, Secondary, Tertiary, Destructive and Icon, is this one [`Button`];
+//! a look changes only its paint and its side inset. How a button is pressed,
+//! and what it draws round its content, is `pressable.rs`', which the
+//! navigation entry is made of too.
 //!
 //! # What every button shares
 //!
@@ -16,16 +17,15 @@
 //!   [`toggle_height`](crate::spacing::toggle_height) tall
 //!   ([`crate::segmented_control`], the switch).
 //! - **Width:** its content plus its look's side inset on each side
-//!   ([`ButtonLook::inset`]), *measured in its largest state*. A button's
-//!   size never depends on its state ("the hovered size should be the same
-//!   as the non-hovered size from a layout perspective", Juliet, 21 Nov):
-//!   hover, press, focus, selection and the disabled fade only repaint, and a
-//!   label that changes with the button's own state (Copy, then Copied) is
-//!   given to [`Button::other_labels`], so the button is laid out as wide as
-//!   its widest label whichever one it shows. A *value* shown as the label
-//!   (which model is chosen) is not a state: a new value is a new button.
-//!   [`Button::width`] gives a fixed or filling width instead, the content
-//!   centred in it.
+//!   ([`ButtonLook::inset`]), *measured in its largest state*. A button's size
+//!   never depends on its state, so nothing beside it moves as the pointer
+//!   comes and goes (21 Nov): hover, press, focus, selection and the disabled
+//!   fade only repaint, and a label that changes with the button's own state
+//!   (Copy, then Copied) is given to [`Button::other_labels`], so the button is
+//!   laid out as wide as its widest label whichever one it shows. A *value*
+//!   shown as the label (which model is chosen) is not a state: a new value is
+//!   a new button. [`Button::width`] gives a fixed or filling width instead,
+//!   the content centred in it.
 //! - **The compact form** ([`Button::compact`]; rule 48, a responsive
 //!   component owns its compact form): a control-high square showing only the
 //!   leading icon or element, centred, with no side inset, so a mark up to
@@ -80,15 +80,14 @@
 //!
 //! # Borders
 //!
-//! A border is part of its box (Juliet, 21 Nov 2026: "the iced approach of
-//! considering the border as drawn inside the box ... makes the measurements
-//! much more predictable"). A button draws every border it has, Secondary's
-//! and the keyboard-target outline, *inside its own edge*, over its fill, and none of
-//! them takes layout room: a button is the same size at rest, hovered,
-//! pressed, focused and disabled, and whatever the width of its border.
-//! Nothing is drawn outside the box. The side inset is measured from the
-//! box's outer edge and is at least [`ButtonLook::thickest_border`], so a
-//! border that thickens with state never meets the content.
+//! A border is part of its box (21 Nov 2026), as iced has it, which makes its
+//! measurements predictable. A button draws every border it has, Secondary's
+//! and the keyboard-target outline, *inside its own edge*, over its fill, and
+//! none of them takes layout room: a button is the same size at rest, hovered,
+//! pressed, focused and disabled, and whatever the width of its border. Nothing
+//! is drawn outside the box. The side inset is measured from the box's outer
+//! edge and is at least [`ButtonLook::thickest_border`], so a border that
+//! thickens with state never meets the content.
 //!
 //! The keyboard's focus is the household's keyboard-target outline
 //! ([`crate::keyboard_target`], rule 6a), the same for every look, and the
@@ -126,12 +125,14 @@ use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, mouse, overlay};
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Background, Color, Event, Length, Padding, Rectangle, Size, Vector};
+use cosmic::widget;
 use cosmic::widget::tooltip::Position;
-use cosmic::widget::{self, button};
 use cosmic::{Element, Renderer, Theme, theme};
 use household_tones::Srgb;
 
 use crate::forward::InChild;
+pub use crate::pressable::{Ink, Paint, State, Stroke};
+use crate::pressable::{Pressable, Said, ShownAs, Standing};
 use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
 use crate::text_style::TextStyle;
 use crate::tooltip::{Tip, tooltip_when_cut, tooltip_with};
@@ -145,7 +146,7 @@ use std::rc::Rc;
 fn action_icon(look: ButtonLook) -> u16 {
     label_style(look).letter_sized()
 }
-/// Secondary's border, drawn inside its box (Juliet, 15 Oct: 2 px)
+/// Secondary's border, drawn inside its box (15 Oct)
 pub(crate) const SECONDARY_BORDER: f32 = 2.0;
 
 /// The corner radii of part `n` of `count` buttons joined in a row (top
@@ -193,9 +194,7 @@ pub enum ButtonLook {
 impl ButtonLook {
     /// The space at each side of a labelled button's content: `SPACE_S`
     /// for every labelled look, so the same content makes the same box
-    /// whatever the look, and only the paint differs (Juliet, 21 Nov 2026:
-    /// "all button types have exactly the same box size and the only
-    /// difference is the styling"; "Make all the buttons the same").
+    /// whatever the look, and only the paint differs (21 Nov 2026).
     /// None for Icon, which is always the square
     pub fn inset(self) -> f32 {
         match self {
@@ -232,15 +231,6 @@ impl ButtonLook {
     }
 }
 
-/// A button's state as its paint shows it. None of these changes its size
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum State {
-    Rest,
-    Hovered,
-    Pressed,
-    Disabled,
-}
-
 /// A filled look's colours where the app knows them better than the theme
 /// it is drawn in: libcosmic draws every window in the theme of the window
 /// in front, so a window behind others gives its Send button its own faded
@@ -255,24 +245,11 @@ pub struct FillColours {
     pub on: Color,
 }
 
-/// What a button's look draws in one state, for an app's tests to say
-/// what they expect ([`paint`])
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Paint {
-    /// The fill inside the button's box: a filled look's fill, or a wash
-    pub background: Option<Color>,
-    /// A wash laid over the fill (a selected Icon's hover and press)
-    pub overlay: Option<Color>,
-    /// The label's and icons' colour; `None` leaves libcosmic's
-    pub text: Option<Color>,
-    /// A border drawn inside the box (Secondary's)
-    pub border: Option<Color>,
-}
-
 /// The paint of `look` in `state`, `selected` (an Icon's toggle that is
-/// on), with `fill` replacing a filled look's theme colours. For the Icon
-/// look unselected this is libcosmic's own icon button, read back from
-/// its theme
+/// on), with `fill` replacing a filled look's theme colours. Its corners are
+/// the pill's, for every look, washes too (rule 25d). For the Icon look
+/// unselected this is libcosmic's own icon button, whose colours are read
+/// back from its theme
 pub fn paint(
     look: ButtonLook,
     selected: bool,
@@ -288,7 +265,7 @@ pub fn paint(
         // the outlined pill it was
         let mut chosen = muted_paint(state, theme);
         if look == ButtonLook::Secondary {
-            chosen.border = Some(unselected_border(state, theme));
+            chosen.border = paint(look, false, None, state, theme).border;
         }
         return chosen;
     }
@@ -301,8 +278,10 @@ pub fn paint(
         return Paint {
             background: colour(style.background),
             overlay: colour(style.overlay),
-            text: style.icon_color,
+            text: style.text_color.map_or(Ink::HolderWords, Ink::Colour),
+            icon: style.icon_color.map_or(Ink::HolderIcons, Ink::Colour),
             border: None,
+            corners: cosmic.radius_xl(),
         };
     }
     if look.filled() {
@@ -335,8 +314,10 @@ pub fn paint(
         return Paint {
             background: Some(background),
             overlay: None,
-            text: Some(text),
+            text: Ink::Colour(text),
+            icon: Ink::Colour(text),
             border: None,
+            corners: cosmic.radius_xl(),
         };
     }
     // Secondary and the Tertiary looks: no fill, COSMIC's button washes
@@ -357,16 +338,14 @@ pub fn paint(
     Paint {
         background,
         overlay: None,
-        text: Some(text),
-        border: (look == ButtonLook::Secondary).then_some(text),
+        text: Ink::Colour(text),
+        icon: Ink::Colour(text),
+        border: (look == ButtonLook::Secondary).then_some(Stroke {
+            color: text,
+            width: SECONDARY_BORDER,
+        }),
+        corners: cosmic.radius_xl(),
     }
-}
-
-/// Secondary's border colour in `state`
-fn unselected_border(state: State, theme: &Theme) -> Color {
-    paint(ButtonLook::Secondary, false, None, state, theme)
-        .border
-        .unwrap_or(Color::TRANSPARENT)
 }
 
 /// A toggle that is on (rule 6): the muted accent, COSMIC's washes laid
@@ -375,32 +354,28 @@ fn unselected_border(state: State, theme: &Theme) -> Color {
 fn muted_paint(state: State, theme: &Theme) -> Paint {
     let cosmic = theme.cosmic();
     let (muted, on) = crate::muted_colours(theme);
-    match state {
+    let (fill, wash, on) = match state {
+        State::Rest => (muted, None, on),
+        State::Hovered => (muted, Some(cosmic.icon_button.hover.into()), on),
+        State::Pressed => (muted, Some(cosmic.icon_button.pressed.into()), on),
         State::Disabled => {
             let fill = fade(muted, crate::look::page(theme));
-            Paint {
-                background: Some(fill),
-                overlay: None,
-                text: Some(on_disabled_fill(fill)),
-                border: None,
-            }
+            (fill, None, on_disabled_fill(fill))
         }
-        _ => Paint {
-            background: Some(muted),
-            overlay: match state {
-                State::Hovered => Some(cosmic.icon_button.hover.into()),
-                State::Pressed => Some(cosmic.icon_button.pressed.into()),
-                _ => None,
-            },
-            text: Some(on),
-            border: None,
-        },
+    };
+    Paint {
+        background: Some(fill),
+        overlay: wash,
+        text: Ink::Colour(on),
+        icon: Ink::Colour(on),
+        border: None,
+        corners: cosmic.radius_xl(),
     }
 }
 
 /// libcosmic's icon button in `state`; disabled, its icon faded, as the
 /// Icon class draws a disabled icon as strongly as an enabled one
-fn icon_style(state: State, theme: &Theme) -> button::Style {
+fn icon_style(state: State, theme: &Theme) -> widget::button::Style {
     use cosmic::widget::button::Catalog;
     let class = theme::Button::Icon;
     match state {
@@ -409,75 +384,20 @@ fn icon_style(state: State, theme: &Theme) -> button::Style {
         State::Pressed => theme.pressed(false, false, &class),
         State::Disabled => {
             let colour = crate::look::disabled_text(theme);
-            button::Style {
+            widget::button::Style {
                 icon_color: Some(colour),
                 text_color: Some(colour),
-                ..button::Style::new()
+                ..widget::button::Style::new()
             }
         }
     }
 }
 
-/// The libcosmic style of `look` in `state`
-fn style(
-    look: ButtonLook,
-    selected: bool,
-    fill: Option<FillColours>,
-    state: State,
-    corners: Option<[f32; 4]>,
-    joined: bool,
-    theme: &Theme,
-) -> button::Style {
-    let radius: [f32; 4] = corners.unwrap_or_else(|| theme.cosmic().corner_radii.radius_xl);
-    if look.washed() && !selected {
-        let mut style = icon_style(state, theme);
-        style.border_radius = radius.into();
-        style
-    } else {
-        let paint = paint(look, selected, fill, state, theme);
-        button::Style {
-            shadow_offset: Vector::default(),
-            background: paint.background.map(Background::Color),
-            overlay: paint.overlay.map(Background::Color),
-            // Pills, every look, washes too (rule 25d); a joined part (a split
-            // button's) is a pill only at the row's ends
-            border_radius: radius.into(),
-            border_width: if paint.border.is_some() && !joined {
-                SECONDARY_BORDER
-            } else {
-                0.0
-            },
-            border_color: paint
-                .border
-                .filter(|_| !joined)
-                .unwrap_or(Color::TRANSPARENT),
-            outline_width: 0.0,
-            outline_color: Color::TRANSPARENT,
-            icon_color: paint.text,
-            text_color: paint.text,
-        }
-    }
-}
-
-/// The solid fill `look` shows in `state` (its fill and any wash over it),
-/// which the keyboard-target outline resolves its contrast against
-pub(crate) fn displayed_fill(
-    look: ButtonLook,
-    selected: bool,
-    state: State,
-    corners: Option<[f32; 4]>,
-    theme: &Theme,
-) -> Option<Color> {
-    crate::keyboard_target::displayed_solid(&style(
-        look, selected, None, state, corners, false, theme,
-    ))
-}
-
 /// libcosmic's own button `class` with its focus ring left off. libcosmic
 /// draws focus as a 1 px accent line round the button, *outside* it, which
 /// breaks the border rule (module documentation); a widget that draws the
-/// household's keyboard-target outline itself (a menu row's contour, a menu
-/// bar's title) uses this so that nothing else is drawn
+/// household's keyboard-target outline itself (a menu row's contour) uses this
+/// so that nothing else is drawn
 pub(crate) fn unringed(class: theme::Button) -> theme::Button {
     use cosmic::widget::button::Catalog;
     let class = std::rc::Rc::new(class);
@@ -498,65 +418,8 @@ pub(crate) fn unringed(class: theme::Button) -> theme::Button {
     }
 }
 
-/// The libcosmic class drawing `look`
-fn class(
-    look: ButtonLook,
-    selected: bool,
-    fill: Option<FillColours>,
-    corners: Option<[f32; 4]>,
-    joined: bool,
-    shown: Option<State>,
-) -> theme::Button {
-    theme::Button::Custom {
-        active: Box::new(move |_, theme| {
-            style(
-                look,
-                selected,
-                fill,
-                shown.unwrap_or(State::Rest),
-                corners,
-                joined,
-                theme,
-            )
-        }),
-        disabled: Box::new(move |theme| {
-            style(
-                look,
-                selected,
-                fill,
-                State::Disabled,
-                corners,
-                joined,
-                theme,
-            )
-        }),
-        hovered: Box::new(move |_, theme| {
-            style(
-                look,
-                selected,
-                fill,
-                shown.unwrap_or(State::Hovered),
-                corners,
-                joined,
-                theme,
-            )
-        }),
-        pressed: Box::new(move |_, theme| {
-            style(
-                look,
-                selected,
-                fill,
-                shown.unwrap_or(State::Pressed),
-                corners,
-                joined,
-                theme,
-            )
-        }),
-    }
-}
-
 /// The Tertiary look's wash and label colour in `state`, for a Tertiary
-/// drawn by another widget: the menu's More row ([`crate::menu_parts::tertiary_row_style`])
+/// drawn by another widget: the menu's More row ([`crate::menu_parts::tertiary_row_paint`])
 pub(crate) fn tertiary_paint(state: State, theme: &Theme) -> Paint {
     paint(ButtonLook::Tertiary, false, None, state, theme)
 }
@@ -612,8 +475,15 @@ pub struct Button<'a, M> {
     leading: Option<Element<'a, M>>,
     trailing: Option<widget::icon::Handle>,
     compact: bool,
-    selected: bool,
+    /// Whether it is chosen, where it was told
+    selected: Option<bool>,
+    /// Whether what it shows and hides is there, where it was told
+    opens: Option<bool>,
+    /// Why it cannot be pressed, where the caller said it for assistive
+    /// technology (`Button::reason`)
+    reason: Option<String>,
     on_press: Option<M>,
+    offered: Option<Box<dyn Fn() -> bool + 'a>>,
     id: Option<widget::Id>,
     width: Length,
     start: bool,
@@ -621,7 +491,7 @@ pub struct Button<'a, M> {
     fill: Option<FillColours>,
     corners: Option<[f32; 4]>,
     joined: bool,
-    shown: Option<State>,
+    shown: Option<ShownAs<'a>>,
 }
 
 impl<'a, M: Clone + 'a> Button<'a, M> {
@@ -637,8 +507,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             leading: None,
             trailing: None,
             compact: false,
-            selected: false,
+            selected: None,
+            opens: None,
+            reason: None,
             on_press: None,
+            offered: None,
             id: None,
             width: Length::Shrink,
             start: false,
@@ -725,6 +598,15 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// The button is disabled while `offered` says no, which is asked at each
+    /// event and each frame: for a holder that knows only by its layout
+    /// whether there is anything to press the button for
+    /// ([`crate::tab_strip`]'s overflow buttons)
+    pub(crate) fn offered_while(mut self, offered: impl Fn() -> bool + 'a) -> Self {
+        self.offered = Some(Box::new(offered));
+        self
+    }
+
     /// A stable identity for focus navigation and for a menu it opens
     pub fn id(mut self, id: widget::Id) -> Self {
         self.id = Some(id);
@@ -760,11 +642,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
 
     /// The compact form: the control-high square with the leading icon or
     /// element centred in it and no side inset, the label kept as the
-    /// accessible name. A mark up to the square's size is drawn whole; one
-    /// larger is a design error, which layout limits to the square and
-    /// clips (`button_tests::clipped` finds it in a test). With nothing
-    /// leading there is nothing to show alone, and the button stays
-    /// labelled
+    /// accessible name. A mark up to the square's size is drawn whole. One
+    /// larger is a design error: layout gives it the square, and what it draws
+    /// beyond that is drawn outside the button (`button_tests::clipped` finds
+    /// one in a test). With nothing leading there is nothing to show alone,
+    /// and the button stays labelled
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self
@@ -779,21 +661,21 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// The button is one of boxes joined with no gap, so it draws no border
-    /// of its own: its parent draws one outline round the group and any
-    /// lines between the boxes ([`crate::spacing`], Borders; it is
-    /// [`crate::split_button`]'s). Fill, washes, label colours and the
-    /// keyboard-target outline are the look's as ever
+    /// The button is one of boxes joined with no gap, and its parent draws
+    /// every border of it: one round the group, the lines between the boxes,
+    /// and over them the keyboard's outline ([`crate::spacing`], Borders; it
+    /// is [`crate::split_button`]'s). Fill, washes and label colours are the
+    /// look's as ever
     pub(crate) fn joined(mut self, joined: bool) -> Self {
         self.joined = joined;
         self
     }
 
-    /// The button is drawn in `state` whatever the pointer does (a disabled
-    /// button stays disabled): a part of [`crate::split_button`] whose menu
-    /// is open is drawn pressed, as the whole button is
-    pub(crate) fn shown_as(mut self, state: Option<State>) -> Self {
-        self.shown = state;
+    /// The state the button is drawn in, as
+    /// [`Pressable::shown_as`](crate::pressable::Pressable::shown_as) has it:
+    /// the action part of [`crate::split_button`] is lit with its menu part
+    pub(crate) fn shown_as(mut self, shown: impl Fn(State, bool) -> State + 'a) -> Self {
+        self.shown = Some(Box::new(shown));
         self
     }
 
@@ -802,9 +684,26 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     /// its on colours, on every look (Secondary keeps its 2 px border); the
     /// button's size does not change. For a chosen option of a list or a
     /// question use Secondary (a chip with a border) or Plain (a row or a
-    /// strip part with no border at rest)
+    /// strip part with no border at rest).
+    ///
+    /// Told either way, the button is a toggle to assistive technology, on or
+    /// off; so a button that is never chosen is not told
     pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
+        self.selected = Some(selected);
+        self
+    }
+
+    /// The button shows and hides something of the page, which is there while it
+    /// is `open`. Assistive technology is told; the look does not change
+    pub(crate) fn opens(mut self, open: bool) -> Self {
+        self.opens = Some(open);
+        self
+    }
+
+    /// Why it cannot be pressed, for assistive technology alone: what shows the
+    /// button shows the reason
+    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
+        self.reason = reason;
         self
     }
 
@@ -901,22 +800,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         label_forms(self.look, cut, &self.label, &self.other_labels)
     }
 
-    /// The libcosmic button itself, wearing the household's keyboard-target
-    /// outline ([`crate::keyboard_target`]), and its tooltip, for a place
-    /// that wraps the button in something of its own (a menu opening from
-    /// it) and shows the tooltip there. The tooltip is the one given; the
-    /// full label's that shows only when a label is cut belongs to the
-    /// finished [`Element`]
-    pub fn into_native(self) -> (Element<'a, M>, Option<(Tip<'a, M>, Position)>) {
-        let (button, tip, _) = self.assemble();
-        (button, tip)
-    }
-
     /// The button, its given tooltip, and, for a label that a narrow room may
     /// cut, the flag layout sets when it did cut it, with the tip that then
     /// says the label whole
     #[allow(clippy::type_complexity)]
-    fn assemble(
+    pub(crate) fn assemble(
         mut self,
     ) -> (
         Element<'a, M>,
@@ -924,104 +812,103 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         Option<(Rc<Cell<bool>>, Tip<'a, M>)>,
     ) {
         let square = control_height();
-        let compact = self.is_compact();
-        #[cfg(feature = "a11y")]
-        let name = self.label.clone();
+        let (width, inset) = if self.is_compact() {
+            (Length::Fixed(square), 0.0)
+        } else {
+            (self.width, self.look.inset())
+        };
+        let (content, cut) = self.content();
         let look = self.look;
-        let mut cut_flag = None;
-        let content: Element<'a, M> = if compact {
-            self.leading
-                .take()
-                .unwrap_or_else(|| widget::Space::new().into())
-        } else {
-            let mut parts: Vec<Element<'a, M>> = Vec::with_capacity(3);
-            parts.extend(self.leading.take());
-            // An icon alone (a part with no label): no label to
-            // make a gap for, so the icon is all the content
-            let icon_only = self.content.is_none() && self.label.is_empty() && !parts.is_empty();
-            let labelled = self.content.is_none() && !icon_only;
-            let shown = if labelled {
-                Some(label(look, true, self.label.clone()))
-            } else {
-                None
-            };
-            let flag = Rc::new(Cell::new(false));
-            if labelled {
-                cut_flag = Some((flag.clone(), Tip::text(self.label.clone())));
+        let chosen = self.selected.unwrap_or(false);
+        let (fill, corners) = (self.fill, self.corners);
+        let drawn = move |state: State, theme: &Theme| {
+            let mut paint = paint(look, chosen, fill, state, theme);
+            if let Some(corners) = corners {
+                paint.corners = corners;
             }
-            // The row has already set aside the gap before the icon, so only
-            // the icon's own width is kept
-            let reserve = if self.trailing.is_some() {
-                f32::from(action_icon(look))
-            } else {
-                0.0
-            };
-            if !icon_only {
-                let forms = self.forms(false);
-                parts.push(Element::new(Widest {
-                    labels: forms,
-                    cut: shown,
-                    reserve,
-                    is_cut: flag,
-                }));
-            }
-            parts.extend(
-                self.trailing
-                    .take()
-                    .map(|icon| widget::icon::icon(icon).size(action_icon(look)).into()),
-            );
-            Element::new(Whole {
-                content: widget::row::with_children(parts)
-                    .spacing(SPACE_XXS)
-                    .align_y(Alignment::Center)
-                    .into(),
-            })
+            paint
         };
-        let (width, padding) = if compact {
-            (Length::Fixed(square), Padding::ZERO)
-        } else {
-            let inset = look.inset();
-            (self.width, Padding::from([0.0, inset]))
+        let standing = match (self.opens, self.selected) {
+            (Some(open), _) => Standing::Opens(open),
+            (None, Some(selected)) => Standing::Chosen(selected),
+            (None, None) => Standing::Plain,
         };
-        let enabled = self.on_press.is_some();
-        let button = button::custom(content)
-            .class(class(
-                look,
-                self.selected,
-                self.fill,
-                self.corners,
-                self.joined,
-                self.shown,
-            ))
-            .padding(padding)
-            .height(Length::Fixed(square))
+        let mut button = Pressable::new(content, drawn)
+            .padding(Padding::from([0.0, inset]))
             .width(width)
+            .height(Length::Fixed(square))
             .align_x(if self.start {
                 Alignment::Start
             } else {
                 Alignment::Center
             })
-            .align_y(Alignment::Center)
-            .on_press_maybe(self.on_press);
-        let button = match self.id {
-            Some(id) => button.id(id),
-            None => button,
+            .on_press_maybe(self.on_press)
+            .joined(self.joined)
+            .said(Said {
+                name: Some(self.label),
+                standing,
+                reason: self.reason,
+            });
+        if let Some(offered) = self.offered {
+            button = button.offered_while(offered);
+        }
+        if let Some(shown) = self.shown {
+            button = button.shown_as(shown);
+        }
+        if let Some(id) = self.id {
+            button = button.id(id);
+        }
+        (button.into(), self.tip, cut)
+    }
+
+    /// What stands inside the button's inset, taken out of it: in the compact
+    /// form the leading element alone, else the leading element, the label or
+    /// the caller's content, and the trailing icon in a row. With it, for a
+    /// label that may be cut, the flag and the tip of [`Button::assemble`]
+    #[allow(clippy::type_complexity)]
+    fn content(&mut self) -> (Element<'a, M>, Option<(Rc<Cell<bool>>, Tip<'a, M>)>) {
+        if self.is_compact()
+            && let Some(leading) = self.leading.take()
+        {
+            return (leading, None);
+        }
+        let look = self.look;
+        let mut parts: Vec<Element<'a, M>> = Vec::with_capacity(3);
+        parts.extend(self.leading.take());
+        // An icon alone (a part with no label): no label to
+        // make a gap for, so the icon is all the content
+        let icon_only = self.content.is_none() && self.label.is_empty() && !parts.is_empty();
+        let labelled = self.content.is_none() && !icon_only;
+        let shown = labelled.then(|| label(look, true, self.label.clone()));
+        let is_cut = Rc::new(Cell::new(false));
+        let cut = labelled.then(|| (is_cut.clone(), Tip::text(self.label.clone())));
+        // The row has already set aside the gap before the icon, so only
+        // the icon's own width is kept
+        let reserve = if self.trailing.is_some() {
+            f32::from(action_icon(look))
+        } else {
+            0.0
         };
-        #[cfg(feature = "a11y")]
-        let button = button.name(name);
-        let button = Element::new(crate::keyboard_target::Target {
-            content: button.into(),
-            class: class(
-                look,
-                self.selected,
-                self.fill,
-                self.corners,
-                self.joined,
-                self.shown,
-            ),
-            enabled,
+        if !icon_only {
+            parts.push(Element::new(Widest {
+                labels: self.forms(false),
+                cut: shown,
+                reserve,
+                is_cut,
+            }));
+        }
+        parts.extend(
+            self.trailing
+                .take()
+                .map(|icon| widget::icon::icon(icon).size(action_icon(look)).into()),
+        );
+        let content = Element::new(Whole {
+            content: widget::row::with_children(parts)
+                .spacing(SPACE_XXS)
+                .align_y(Alignment::Center)
+                .into(),
         });
-        (button, self.tip, cut_flag)
+        (content, cut)
     }
 }
 
@@ -1161,25 +1048,75 @@ fn label_forms<'a, M: 'a>(
 }
 
 /// A label of `look`, in its style ([`label_style`]), on one line. Tertiary's
-/// is underlined ([`TextStyle::underlined`]). `cut` makes the label fill the
-/// room it is given and end in an ellipsis if that is too little
+/// is underlined ([`Underlined`]). Where `cut`, the label ends in an ellipsis if
+/// the room it is given is too little for it
 fn label<'a, M: 'a>(look: ButtonLook, cut: bool, text: String) -> Element<'a, M> {
     use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
-    let ellipsis = Ellipsize::End(EllipsizeHeightLimit::Lines(1));
     let style = label_style(look);
-    if look.tertiary() {
-        let rich = style.underlined(text).wrapping(Wrapping::None);
-        return if cut {
-            rich.ellipsize(ellipsis).width(Length::Fill).into()
-        } else {
-            rich.into()
-        };
-    }
-    let text = style.text(text).wrapping(Wrapping::None);
+    let mut text = style.text(text).wrapping(Wrapping::None);
     if cut {
-        text.ellipsize(ellipsis).width(Length::Fill).into()
+        text = text.ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+    }
+    if look.tertiary() {
+        let content = text.into();
+        Element::new(Underlined { content, style })
     } else {
         text.into()
+    }
+}
+
+/// A label on one line with a line under it, as wide as the words that are drawn:
+/// in a label that is cut it ends with the ellipsis.
+///
+/// The toolkit can say an underline of a span of a text and not of a text, and
+/// it never cuts a text in spans with an ellipsis. So the label is a text like
+/// any other button's, and its line is drawn here, where the toolkit draws a
+/// span's (`rich.rs`): a pixel high, and above the text's baseline as reckoned
+/// there by 0.08 of its size.
+struct Underlined<'a, M> {
+    content: Element<'a, M>,
+    style: TextStyle,
+}
+
+impl<M> Widget<M, Theme, Renderer> for Underlined<'_, M> {
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, a11y_nodes);
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use cosmic::iced::advanced::Renderer as _;
+        let bounds = layout.bounds();
+        let size = self.style.size();
+        let baseline = size + (self.style.line() - size) / 2.0;
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: Rectangle {
+                    y: bounds.y + baseline - size * 0.08,
+                    height: 1.0,
+                    ..bounds
+                },
+                snap: true,
+                ..renderer::Quad::default()
+            },
+            style.text_color,
+        );
+        let content = self.content.as_widget();
+        content.draw_in(
+            &tree.children,
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 }
 
@@ -1322,20 +1259,9 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
             _ => self.labels.first().zip(tree.children.first()),
         };
         if let Some((label, state)) = shown {
-            if self.is_cut.get() {
-                // A cut label's underline is measured on the whole label and
-                // would run on past the ellipsis: clip it to the room given
-                use cosmic::iced::advanced::Renderer as _;
-                renderer.with_layer(layout.bounds(), |renderer| {
-                    label
-                        .as_widget()
-                        .draw(state, renderer, theme, style, layout, cursor, viewport);
-                });
-            } else {
-                label
-                    .as_widget()
-                    .draw(state, renderer, theme, style, layout, cursor, viewport);
-            }
+            label
+                .as_widget()
+                .draw(state, renderer, theme, style, layout, cursor, viewport);
         }
     }
 
@@ -1358,6 +1284,9 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
     }
 }
 
+#[cfg(test)]
+#[path = "button_look_tests.rs"]
+mod look_tests;
 #[cfg(test)]
 #[path = "button_tests.rs"]
 mod tests;

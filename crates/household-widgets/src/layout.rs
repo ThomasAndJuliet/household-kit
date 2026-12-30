@@ -14,6 +14,8 @@
 // not match the child given it is refused; a widget tree or layout without the
 // part it should hold does nothing there.
 
+use crate::view::list::{InList, ScrolledList};
+use crate::view::{Beside, TipText};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
@@ -24,10 +26,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// The hooks of a widget whose node holds the node of its content as its
-/// one child, and whose tree holds the content's tree as its first child:
-/// a list of stages (`ResponsiveLevels`) and a view's root (`root::Root`),
-/// which make that node in their own `layout`. Each hook is passed
-/// straight on to the content, with the child's layout (`child_layout`).
+/// one child, and which says where in its own tree the content's tree is
+/// (`Self::shown_in`, `Self::shown_in_mut`): a list of stages
+/// (`ResponsiveLevels`) and a view's root (`root::Root`), which make that
+/// node in their own `layout`. Each hook is passed straight on to the content, with the child's layout (`child_layout`).
 /// Given a layout without the child, or a tree without the content's tree,
 /// which neither widget's layout makes, a hook does nothing and answers
 /// with its neutral value: no user application may panic over one.
@@ -46,8 +48,7 @@ macro_rules! forward_through_child_node {
             cursor: mouse::Cursor,
             viewport: &Rectangle,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return;
             };
             self.content
@@ -66,7 +67,7 @@ macro_rules! forward_through_child_node {
             shell: &mut Shell<'_, $message>,
             viewport: &Rectangle,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first_mut())
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in_mut(tree))
             else {
                 return;
             };
@@ -82,7 +83,7 @@ macro_rules! forward_through_child_node {
             renderer: &Renderer,
             operation: &mut dyn Operation,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first_mut())
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in_mut(tree))
             else {
                 return;
             };
@@ -99,8 +100,7 @@ macro_rules! forward_through_child_node {
             viewport: &Rectangle,
             renderer: &Renderer,
         ) -> mouse::Interaction {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return mouse::Interaction::default();
             };
             self.content
@@ -117,7 +117,7 @@ macro_rules! forward_through_child_node {
             translation: Vector,
         ) -> Option<overlay::Element<'node, $message, Theme, Renderer>> {
             let layout = child_layout(layout)?;
-            let content = tree.children.first_mut()?;
+            let content = Self::shown_in_mut(tree)?;
             self.content
                 .as_widget_mut()
                 .overlay(content, layout, renderer, viewport, translation)
@@ -130,8 +130,7 @@ macro_rules! forward_through_child_node {
             renderer: &Renderer,
             destinations: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
         ) {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return;
             };
             self.content
@@ -146,8 +145,7 @@ macro_rules! forward_through_child_node {
             tree: &Tree,
             cursor: mouse::Cursor,
         ) -> iced_accessibility::A11yTree {
-            let (Some(layout), Some(content)) = (child_layout(layout), tree.children.first())
-            else {
+            let (Some(layout), Some(content)) = (child_layout(layout), Self::shown_in(tree)) else {
                 return iced_accessibility::A11yTree::default();
             };
             self.content.as_widget().a11y_nodes(layout, content, cursor)
@@ -166,10 +164,17 @@ use placing::{Held, Placing, Published, Whose};
 mod information;
 #[path = "layout_kept.rs"]
 mod kept;
+#[path = "layout_listed.rs"]
+mod listed;
 #[path = "layout_navigation.rs"]
 mod navigation;
 #[path = "layout_scroller.rs"]
 mod scroller;
+#[cfg(feature = "a11y")]
+#[path = "layout_told.rs"]
+mod told;
+#[path = "layout_unseen.rs"]
+mod unseen;
 pub use frame::framed_child;
 pub(crate) use frame::inset_child;
 pub use navigation::*;
@@ -196,6 +201,8 @@ pub(crate) mod shown;
 pub(crate) use answers::Pass;
 use faults::{Differs, Fault, Faults, Path};
 pub(crate) use root::Root;
+#[cfg(test)]
+pub(crate) use root::shown_by_a_view;
 
 /// How many questions were put to native views on this thread since this
 /// was last asked, and how many different ones: for a test of what a
@@ -484,14 +491,21 @@ impl GeometryPlan {
 }
 
 /// What a part is rendered with, beside its plan: where its widgets record
-/// what is not as planned, and, in a view, what a part that is kept by its
-/// name is kept under (an item, a named scroller).
+/// what is not as planned; in a view, what a part that is kept by its name is
+/// kept under (an item, a named scroller); and what stands beside the control
+/// in it (`view::Beside`).
 struct Rendering<'r, 'a, Message> {
     faults: &'r Faults,
     /// None outside a view: a list of the layout module, a pop-up and a
     /// part's own view have no key, and everything there keeps its state
     /// by its place in the tree of widgets.
-    kept: Option<Kept<'r, 'a, Message>>,
+    kept: Option<&'r Kept<'r, 'a, Message>>,
+    /// What a part round this one said that the control in it is called
+    /// (`Child::called`), the innermost that did.
+    called: Option<&'r Rc<str>>,
+    /// What a part round this one said that is read beside the control in it
+    /// (`Child::beside`), the innermost that did.
+    says: Option<&'r Rc<str>>,
 }
 
 /// What a view's items and its named scrollers keep their state under:
@@ -513,25 +527,132 @@ impl<Message> Rendering<'_, '_, Message> {
     }
 }
 
-impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
-    /// What the named part that made the node at `at` keeps its state
-    /// under (a scroller its reading position, an item everything in it):
-    /// the view's key, `/`, and the part's name path, which is read
-    /// from the stage's part and the path to the node (`Child::names_at`).
-    /// None outside a view.
-    ///
-    /// A part of the same name path in another stage of the view, or at
-    /// another place among its neighbours, is built under the same key,
-    /// so it is given the state this one had.
-    fn key_of(&self, at: &Path) -> Option<String> {
-        let kept = self.kept.as_ref()?;
-        let names = kept.stage.names_at(kept.level, at.steps()).part;
-        Some(format!("{}/{names}", kept.key))
+impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
+    /// This, for a part with this `note`: what stands beside its control is
+    /// what it says, or what a part round it said.
+    fn of_a_part<'p>(&'p self, note: &'p Note<'a, Message>) -> Rendering<'p, 'a, Message>
+    where
+        'r: 'p,
+    {
+        Rendering {
+            faults: self.faults,
+            kept: self.kept,
+            called: note.called.as_ref().or(self.called),
+            says: note.says.as_ref().or(self.says),
+        }
     }
 }
 
-type ViewFactory<'a, Message> = Rc<dyn Fn(Level) -> Element<'a, Message> + 'a>;
+impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
+    /// What the named part that made the node at `at` keeps its state
+    /// under: a scroller its reading position, an item everything in it.
+    /// None outside a view.
+    fn key_of(&self, at: &Path) -> Option<String> {
+        Some(self.kept?.under(at.steps()))
+    }
+
+    /// The items of the list that the part that made the node at `at` is in: of the
+    /// innermost, where one list is in another. None outside a view.
+    #[cfg(feature = "a11y")]
+    fn items_round(&self, at: &Path) -> Option<Rc<crate::view::list::Items>> {
+        let kept = self.kept?;
+        let path = at.steps();
+        (0..path.len()).rev().find_map(|steps| {
+            let part = kept.stage.part.part_at(kept.level, path.get(..steps)?)?;
+            Some(part.note().list.as_ref()?.items.clone())
+        })
+    }
+
+    /// What the menus of the part that made the node at `at` are known by in
+    /// the window: what the part keeps its state under, or where it has no
+    /// name of its own, what the part that is known in its place does
+    /// (`Child::known_at`). None outside a view, and for a part that is known
+    /// by none.
+    fn known_as(&self, at: &Path) -> Option<String> {
+        let kept = self.kept?;
+        let known = kept.stage.known_at(kept.level, at.steps())?;
+        Some(kept.under(known))
+    }
+}
+
+impl<'a, Message: 'a> Kept<'_, 'a, Message> {
+    /// The key of the named part at `path`: which it is among all that is kept
+    /// in the window.
+    ///
+    /// Where the part is in no list it is the view's key, `/`, and the part's
+    /// name path, which is read from the stage's part (`Child::names_at`). So a
+    /// part of the same name path in another stage of the view, or at another
+    /// place among its neighbours, has the same key, and is given the state
+    /// this one had.
+    ///
+    /// An item of a list is the same item in whichever column, group and stage
+    /// it stands, and its name path has all three in it. So its key is which
+    /// list and which item it is (`crate::view::list::ItemOf`), and what is in
+    /// it has that and the names from the item down.
+    fn under(&self, path: &[usize]) -> String {
+        let item = (0..=path.len()).rev().find_map(|steps| {
+            let (over, below) = path.split_at_checked(steps)?;
+            let part = self.stage.part.part_at(self.level, over)?;
+            match &part.note().in_list {
+                Some(InList::Item(item, _)) => Some((item, over, below)),
+                _ => None,
+            }
+        });
+        let Some((item, over, below)) = item else {
+            let names = self.stage.names_at(self.level, path).part;
+            return format!("{}/{names}", self.key);
+        };
+        // The names below the item, whose own is not among them.
+        let names = (1..=below.len()).filter_map(|steps| {
+            let path = path.get(..over.len() + steps)?;
+            let part = self.stage.part.part_at(self.level, path)?;
+            part.note().name.as_ref()
+        });
+        names.fold(item.kept_under(), |key, name| {
+            format!("{key}/{}", name.as_str())
+        })
+    }
+}
+
+/// What is wrong with the component a part is, given what stands beside the
+/// control in it (`view::Leaf::mistakes`).
+type Mistakes<'a> = Rc<dyn Fn(&Beside) -> Vec<crate::view::Mistake> + 'a>;
+
+/// What draws a leaf: given the level, and what stands beside the control in it
+/// (`view::Leaf::view_beside`). Its size is the same whatever that is.
+type ViewFactory<'a, Message> = Rc<dyn Fn(Level, &Beside) -> Element<'a, Message> + 'a>;
 type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Message> + 'a>;
+
+/// A part of a stage that was given a menu, as the mistakes of a view are
+/// looked for (`Child::menu_mistakes`)
+struct HasMenu {
+    /// How deep in the stage it is
+    depth: usize,
+    /// The path of the part its menus are known by (`Child::known_at`)
+    known_at: Option<Vec<usize>>,
+    /// It was given a menu of its own
+    menu: bool,
+    /// It was given what the control in it opens
+    opens: bool,
+}
+
+impl HasMenu {
+    /// Whether a menu of this part and one of `holder`, which it is in, are
+    /// known by one name and one word
+    fn is_one_with(&self, holder: &Self) -> bool {
+        self.known_at == holder.known_at && (self.menu && holder.menu || self.opens && holder.opens)
+    }
+}
+
+/// What makes a part the source of a menu (`crate::window::declare`): it is
+/// given the source's identity and all that is held for the part. It holds
+/// the menu, so the note asks nothing of the message type.
+pub(crate) type MenuSource<'a, Message> =
+    Rc<dyn Fn(widget::Id, Element<'a, Message>) -> Element<'a, Message> + 'a>;
+
+/// What a part's tip is, given the level it is shown at, how wide it is there,
+/// and what the view said of it.
+type Tells<'a> = Rc<dyn Fn(Level, f32, Option<TipText>) -> Option<TipText> + 'a>;
 
 /// The widgets as the engine's host (`household_layout::Host`): a leaf is a
 /// native view, built by its factory at a level; measuring needs the
@@ -560,6 +681,8 @@ impl<'a, Message> Host for Native<'a, Message> {
     type Context = Renderer;
     type Note = Note<'a, Message>;
     type Chrome = frame::Chrome<'a, Message>;
+    /// The bar that `scroller::held` gives a strip, and the gap over it
+    const BAR: f32 = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
 
     fn size(
         leaf: &Self::Leaf,
@@ -601,7 +724,8 @@ pub struct Child<'a, Message> {
 /// Planning never reads any of it: it is the host's note on the engine's
 /// part (`household_layout::Host::Note`).
 ///
-/// What hangs from a part is here too (`tip`), beside its name: a part's
+/// What hangs from a part is here too (`tip`, `menu`, `opens`), beside its
+/// name: a part's
 /// size never depends on what hangs from it, because nothing that
 /// measures or plans reads the note, and nothing that hangs is built
 /// until the part is rendered.
@@ -623,11 +747,59 @@ struct Note<'a, Message> {
     /// the one word that makes an item, so no item is without a name.
     /// Planning never reads it.
     item: bool,
-    /// The part's tip, where the view said one (`view::IntoPart::tooltip`,
-    /// `crate::view::TipText`). Planning never reads it. Where the part is rendered, what
-    /// is held for it is made a source of the window's one information
-    /// card (`Child::held`, step 5).
-    tip: Option<crate::view::TipText>,
+    /// What the part is in a list, where the view layer made it a part of one
+    /// (`crate::view::list`, `Child::in_list`). An item of a list has a name
+    /// and is an `item` too. Planning never reads it. Where the part is
+    /// rendered, the list's items are kept by their keys (`Kept::under`).
+    in_list: Option<InList>,
+    /// The list this part is the scroller of (`Child::of_list`). Planning never
+    /// reads it. Where the part is rendered, it stands where the list's reader
+    /// is (`listed::Listed`).
+    list: Option<ScrolledList<'a, Message>>,
+    /// What the view said for the part's tip, where it said something
+    /// (`view::IntoPart::tooltip`, `crate::view::TipText`). Planning never
+    /// reads it. Where the part is rendered, what is held for it is made a
+    /// source of the window's one information card (`Child::held`, step 5).
+    tip: Option<TipText>,
+    /// What the part says of itself, given what the view said: a leaf's
+    /// (`crate::view::Leaf::tip`), or a component's that is made of several
+    /// (`Child::telling`). Without it the tip is what the view said. Planning
+    /// never reads it.
+    tells: Option<Tells<'a>>,
+    /// The part's own menu, and the menu that the control in it opens, where
+    /// the view said one (`view::IntoPart::menu`, `view::IntoPart::opens`).
+    /// Planning never reads them. Where the part is rendered, what is held
+    /// for it is made the source of each (`Child::held`, step 6).
+    menu: Option<MenuSource<'a, Message>>,
+    opens: Option<MenuSource<'a, Message>>,
+    /// Whether the part keeps its room and is not there otherwise, where the
+    /// view said one or the other (`view::IntoPart::unseen`). Planning never
+    /// reads it, so the part's box is the same. Where the part is rendered,
+    /// what is held for it is wrapped, seen or not (`Child::held`, step 7).
+    unseen: Option<bool>,
+    /// What the control in the part is called, where the view said it
+    /// (`view::IntoPart::called`). Planning never reads it. Where the part is
+    /// rendered, every leaf in it is told it as it is drawn, unless a part
+    /// nearer to the leaf says another (`Rendering::called`).
+    called: Option<Rc<str>>,
+    /// What is read beside the control in the part (`view::Part::beside`), kept
+    /// and told as `called` is. The part's tip leaves it out.
+    says: Option<Rc<str>>,
+    /// Whether the view said what the control opens where that was said
+    /// already, or the control has it with it (a dropdown its list). It is
+    /// read for the mistakes of a view alone (`Child::menu_mistakes`).
+    opens_already: bool,
+    /// Whether the part is a control that asks for a menu
+    /// (`view::Leaf::asks_for_a_menu`). It is read for the mistakes of a view
+    /// alone (`Child::menu_mistakes`).
+    asks: bool,
+    /// What the component that made the part was given that it cannot be
+    /// (`Child::mistaken`). It is read for the mistakes of a view alone
+    /// (`Child::component_mistakes`).
+    mistake: Option<crate::view::Mistake>,
+    /// What is wrong with the component that the part is, and with the menus it
+    /// was given, asked when the mistakes are (`Child::component_mistakes`)
+    mistakes: Vec<Mistakes<'a>>,
     /// What the view says about this part (`view::Words`): what it was
     /// made as, and the words said on it. The view layer writes it and
     /// declares the part from it (`view::Part::into_child`); a part that
@@ -645,6 +817,11 @@ struct Note<'a, Message> {
     /// one of those is made and nowhere else (`arranged_child`,
     /// `inset_child`), so no part holds a surface that nothing draws.
     surface: Option<crate::surface::Surface>,
+    /// The name of the part in it that this part's surface highlights, where
+    /// the view layer said one (`Child::highlighting`). Planning never reads
+    /// it: a wash takes no room. It is read where the surface is painted
+    /// (`Child::held`), and a name that no part in it has highlights nothing.
+    highlighted: Option<crate::view::Name>,
 }
 
 /// A child's note before anything is declared: a fresh preparation
@@ -661,9 +838,22 @@ impl<Message> Default for Note<'_, Message> {
             regions: Vec::new(),
             name: None,
             item: false,
+            in_list: None,
+            list: None,
             tip: None,
+            tells: None,
+            menu: None,
+            opens: None,
+            unseen: None,
+            called: None,
+            says: None,
+            opens_already: false,
+            asks: false,
+            mistake: None,
+            mistakes: Vec::new(),
             words: crate::view::Words::default(),
             surface: None,
+            highlighted: None,
         }
     }
 }
@@ -680,9 +870,22 @@ impl<Message> Clone for Note<'_, Message> {
             regions: self.regions.clone(),
             name: self.name.clone(),
             item: self.item,
+            in_list: self.in_list.clone(),
+            list: self.list.clone(),
             tip: self.tip.clone(),
+            tells: self.tells.clone(),
+            menu: self.menu.clone(),
+            opens: self.opens.clone(),
+            unseen: self.unseen,
+            called: self.called.clone(),
+            says: self.says.clone(),
+            opens_already: self.opens_already,
+            asks: self.asks,
+            mistake: self.mistake,
+            mistakes: self.mistakes.clone(),
             words: self.words,
             surface: self.surface,
+            highlighted: self.highlighted.clone(),
         }
     }
 }
@@ -850,14 +1053,112 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
-    /// Give this part a tip (`view::IntoPart::tooltip`): what the window's
-    /// one information card says about it, or nothing now (`crate::view::TipText`). Like
-    /// a name, it is kept in the part's note and read by nothing in
-    /// measuring or planning, so it changes nothing that was prepared: a
-    /// plan made before is still this child's, and the part asks its views
-    /// no question more or fewer for it. Rendering reads it (`held`).
-    pub(crate) fn tooltip(mut self, tip: crate::view::TipText) -> Self {
+    /// Say what this part is in a list (`view::list`), kept in its note as a
+    /// name is. An item of a list is an item of its holder (`Self::item`), and
+    /// has its key for its name unless it was given another.
+    pub(crate) fn in_list(mut self, is: InList) -> Self {
+        let note = self.part.note_mut();
+        if let InList::Item(item, _) = &is {
+            note.name.get_or_insert_with(|| item.key.clone());
+            note.item = true;
+        }
+        note.in_list = Some(is);
+        self
+    }
+
+    /// Say that this part, a scroller, scrolls `list` (`view::list`), kept in
+    /// its note as a name is.
+    pub(crate) fn of_list(mut self, list: ScrolledList<'a, Message>) -> Self {
+        self.part.note_mut().list = Some(list);
+        self
+    }
+
+    /// Say this about the part (`view::IntoPart::tooltip`) on the window's one
+    /// information card, or nothing now (`crate::view::TipText`). Like a name,
+    /// it is kept in the part's note and read by nothing in measuring or
+    /// planning, so it changes nothing that was prepared: a plan made before is
+    /// still this child's, and the part asks its views no question more or
+    /// fewer for it. Rendering reads it (`held`).
+    pub(crate) fn tooltip(mut self, tip: TipText) -> Self {
         self.part.note_mut().tip = Some(tip);
+        self
+    }
+
+    /// Say what this part's tip is, given what the view says of it: the part's
+    /// own words, and in which order they stand. Whether the view speaks before
+    /// or after this is one and the same.
+    pub(crate) fn telling(
+        mut self,
+        tells: impl Fn(Level, f32, Option<TipText>) -> Option<TipText> + 'a,
+    ) -> Self {
+        self.part.note_mut().tells = Some(Rc::new(tells));
+        self
+    }
+
+    /// Give this part a menu of its own (`view::IntoPart::menu`). Like a tip,
+    /// it is kept in the part's note and read by nothing in measuring or
+    /// planning. Rendering reads it (`held`).
+    pub(crate) fn menu(mut self, source: MenuSource<'a, Message>) -> Self {
+        self.part.note_mut().menu = Some(source);
+        self
+    }
+
+    /// Say whether this part is unseen (`view::IntoPart::unseen`), kept as a
+    /// tip is.
+    pub(crate) fn unseen(mut self, unseen: bool) -> Self {
+        self.part.note_mut().unseen = Some(unseen);
+        self
+    }
+
+    /// Say what the control in this part is called (`view::IntoPart::called`),
+    /// kept as a tip is. What was said first stays: a component that names a
+    /// control it was given by what stands beside it does not take away the
+    /// name it came with.
+    pub(crate) fn called(mut self, words: Rc<str>) -> Self {
+        self.part.note_mut().called.get_or_insert(words);
+        self
+    }
+
+    /// Say what is read beside the control in this part
+    /// (`view::Part::beside`), kept as a tip is.
+    pub(crate) fn beside(mut self, words: Rc<str>) -> Self {
+        self.part.note_mut().says = Some(words);
+        self
+    }
+
+    /// Say what the control in this part opens (`view::IntoPart::opens`),
+    /// kept as [`Self::menu`] is. A control opens one thing: what it has
+    /// already it keeps, and that it was told another is a mistake of the
+    /// view (`Self::menu_mistakes`).
+    pub(crate) fn opens(mut self, source: MenuSource<'a, Message>) -> Self {
+        let note = self.part.note_mut();
+        note.opens_already = note.opens.is_some();
+        note.opens.get_or_insert(source);
+        self
+    }
+
+    /// Say whether this part is a control that asks for a menu
+    /// (`Note::asks`).
+    pub(crate) fn asking(mut self, asks: bool) -> Self {
+        self.part.note_mut().asks = asks;
+        self
+    }
+
+    /// Say what the component that made this part was given that it cannot be
+    /// (`Note::mistake`).
+    pub(crate) fn mistaken(mut self, mistake: Option<crate::view::Mistake>) -> Self {
+        self.part.note_mut().mistake = mistake;
+        self
+    }
+
+    /// Say what finds the mistakes in the component that this part is, or in a
+    /// menu that it was given
+    /// (`Note::mistakes`).
+    pub(crate) fn mistaking(
+        mut self,
+        mistakes: impl Fn(&Beside) -> Vec<crate::view::Mistake> + 'a,
+    ) -> Self {
+        self.part.note_mut().mistakes.push(Rc::new(mistakes));
         self
     }
 
@@ -888,6 +1189,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// say a surface on one.
     fn painted(mut self, surface: Option<crate::surface::Surface>) -> Self {
         self.part.note_mut().surface = surface;
+        self
+    }
+
+    /// This part, whose surface highlights the part in it called `name`, or
+    /// none (`Note::highlighted`).
+    pub(crate) fn highlighting(mut self, name: Option<crate::view::Name>) -> Self {
+        self.part.note_mut().highlighted = name;
         self
     }
 
@@ -974,6 +1282,28 @@ impl<'a, Message: 'a> Child<'a, Message> {
             part,
             holder,
             root: path.is_empty(),
+        }
+    }
+
+    /// The path of the part that the one at `path` is known by: its own, or
+    /// where it has no name and is all that a named scroller or own root shows,
+    /// that one's. Neither has a space of its own, and the design draws it and
+    /// what it shows as one frame, with one name (`shown_by`). So a setting's
+    /// control is `control` in every stage of its row, though in the last that
+    /// is the name of the strip it scrolls in. None where the part is known by
+    /// no name.
+    fn known_at<'p>(&self, level: Level, path: &'p [usize]) -> Option<&'p [usize]> {
+        let mut path = path;
+        loop {
+            if !self.names_at(level, path).part.is_empty() {
+                return Some(path);
+            }
+            path = path.split_last()?.1;
+            let holder = self.part.part_at(level, path)?;
+            match holder.structure() {
+                Structure::Scroller(_) | Structure::OwnRoot(_) => {}
+                _ => return None,
+            }
         }
     }
 
@@ -1103,6 +1433,88 @@ impl<'a, Message: 'a> Child<'a, Message> {
         found
     }
 
+    /// The mistakes in what `plan`, which this child made at `level`, says of
+    /// menus, each with the names of the part it is about:
+    ///
+    /// - a part that has a menu and no name to know it by (`known_at`);
+    /// - a part known by the name of what holds it, where the holder was given
+    ///   a menu with the same word: the two menus would be one to the window;
+    /// - a control that was told what it opens and had that already;
+    /// - a control that asks for a menu where no part round it, and not the
+    ///   control itself, was given one.
+    ///
+    /// They are read from what the view said, whatever the menus hold now.
+    pub(crate) fn menu_mistakes(
+        &self,
+        level: Level,
+        plan: &household_layout::Plan,
+    ) -> Vec<(Names, crate::view::Mistake)> {
+        use crate::view::Mistake;
+        let mut found = Vec::new();
+        // The parts with a menu on the way down to the node being visited
+        let mut above: Vec<HasMenu> = Vec::new();
+        self.part.walk(level, plan, |visit| {
+            let depth = visit.path.len();
+            above.retain(|holder| holder.depth < depth);
+            if visit.plan.is_hidden() {
+                return;
+            }
+            let note = visit.part.note();
+            let mut mistaken = |mistake| found.push((self.names_at(level, visit.path), mistake));
+            if note.menu.is_some() || note.opens.is_some() {
+                let part = HasMenu {
+                    depth,
+                    known_at: self.known_at(level, visit.path).map(<[usize]>::to_vec),
+                    menu: note.menu.is_some(),
+                    opens: note.opens.is_some(),
+                };
+                if part.known_at.is_none() {
+                    mistaken(Mistake::MenuWithNoName);
+                } else if above.iter().any(|holder| part.is_one_with(holder)) {
+                    mistaken(Mistake::MenuOfItsHoldersName);
+                }
+                above.push(part);
+            }
+            if note.opens_already {
+                mistaken(Mistake::OpensAlready);
+            }
+            if note.asks && above.is_empty() {
+                mistaken(Mistake::OpensNothing);
+            }
+        });
+        found
+    }
+
+    /// The mistakes that the components in `plan`, which this child made at
+    /// `level`, found in what they were given (`Child::mistaken`), each with the
+    /// names of its part.
+    pub(crate) fn component_mistakes(
+        &self,
+        level: Level,
+        plan: &household_layout::Plan,
+    ) -> Vec<(Names, crate::view::Mistake)> {
+        let mut found = Vec::new();
+        // What the parts on the way down to the one being visited call the
+        // control in them, each with its depth
+        let mut above: Vec<(usize, Rc<str>)> = Vec::new();
+        self.part.walk(level, plan, |visit| {
+            let depth = visit.path.len();
+            above.retain(|(holder, _)| *holder < depth);
+            if visit.plan.is_hidden() {
+                return;
+            }
+            let note = visit.part.note();
+            above.extend(note.called.clone().map(|called| (depth, called)));
+            let called = above.last().map(|(_, called)| called.clone());
+            let beside = Beside::new(called, None);
+            let of_the_value = note.mistakes.iter().flat_map(|mistakes| mistakes(&beside));
+            for mistake in note.mistake.into_iter().chain(of_the_value) {
+                found.push((self.names_at(level, visit.path), mistake));
+            }
+        });
+        found
+    }
+
     /// What `part` shows in its box in `plan`, which it made at `level`,
     /// by what that was made as (`view::NamedPart::shows`).
     ///
@@ -1220,7 +1632,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     && note.presentation.is_none()
                     && note.information.is_none() =>
             {
-                leaf.content().build(level)
+                let beside = Beside::new(note.called.clone(), note.says.clone());
+                leaf.content().build(level, &beside)
             }
             Structure::Leaf(_)
             | Structure::Composition(_)
@@ -1342,13 +1755,16 @@ impl<'a, Message: 'a> Child<'a, Message> {
         faults: &Faults,
         key: Option<&str>,
     ) -> Element<'a, Message> {
+        let kept = key.map(|key| Kept {
+            key,
+            stage: self,
+            level,
+        });
         let rendering = Rendering {
             faults,
-            kept: key.map(|key| Kept {
-                key,
-                stage: self,
-                level,
-            }),
+            kept: kept.as_ref(),
+            called: None,
+            says: None,
         };
         let root = Path::root();
         let part = self.part.held(level, plan, position, &root, &rendering);
@@ -1526,10 +1942,22 @@ trait Commit<'a, Message> {
     ///    (`crate::hover_card::tip`), the same whether the tip says words
     ///    now or nothing. The source is the part's box, so a leaf's bare
     ///    view, which may be smaller than its box, is put in a placing
-    ///    widget of the box's size first (`placing::Held::with_tip`).
-    /// 6. An item of a view (`Child::item`) is kept by its name: step 5's
+    ///    widget of the box's size first (`placing::Held::made_a_source`).
+    /// 6. A part with a menu is the source of it, in the same way: step 5's
+    ///    thing is wrapped as the source of what its control opens
+    ///    (`Child::opens`), and that as the source of the part's own menu
+    ///    (`Child::menu`), the same whether a menu has rows now or none. The
+    ///    identity is what the part is known by in its view
+    ///    (`Rendering::known_as`): a part known by none, or outside a view,
+    ///    has none, and declares nothing.
+    ///    An item of a list is then wrapped as one for assistive technology
+    ///    (`told::ToldAsAnItem`), where the toolkit was built to tell it.
+    /// 7. A part that was told whether it is unseen (`Child::unseen`) is
+    ///    wrapped so that it can be, its tip and its menus with it, and the
+    ///    same whether it is now (`unseen::Unseen`).
+    /// 8. An item of a view (`Child::item`) is kept by its name: step 7's
     ///    thing is wrapped in the keeper (`kept::KeepsState`), which the
-    ///    holder matches by the item's name path.
+    ///    holder matches by the item's key (`Rendering::key_of`).
     fn held(
         &self,
         level: Level,
@@ -1604,6 +2032,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         rendering: &Rendering<'_, 'a, Message>,
     ) -> Result<Held<'a, Message>, Path> {
         let note = self.note();
+        let rendering = &rendering.of_a_part(note);
         // 1. The plan is not the part's.
         let bound = plan
             .bindings
@@ -1636,7 +2065,8 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     return Err(at.clone());
                 };
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
-                let view = leaf.content().build(level);
+                let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned());
+                let view = leaf.content().build(level, &beside);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
             }
             Structure::Composition(composition) => {
@@ -1657,9 +2087,13 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 });
                 let placing = Placing::of(plan.size, at.clone(), parts, rendering.faults());
                 let placing = match note.surface {
-                    Some(surface) => {
-                        placing.painting(surface, gaps(composition.arrangement(), plan))
-                    }
+                    Some(surface) => placing.painting(
+                        surface,
+                        gaps(composition.arrangement(), plan),
+                        note.highlighted
+                            .as_ref()
+                            .and_then(|name| highlighted_part(composition.children(), plan, name)),
+                    ),
                     None => placing,
                 };
                 Held::filling(placing.into(), within, plan.size, at.clone())
@@ -1691,13 +2125,18 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
             Structure::Scroller(scroller) => {
                 // A named scroller of a view keeps its reading position by
                 // its name path, under the view's key (`KeepsState`). One
-                // that is an item is kept whole under that key (step 6),
-                // its reading position with it, and is not kept twice.
-                let kept_under = match (&note.name, note.item) {
-                    (Some(_), false) => rendering.key_of(at),
+                // that is an item is kept whole under that key (step 8),
+                // its reading position with it, and is not kept twice. A
+                // list's scroller is the same one whatever it is called in
+                // another stage, and is kept as the list it scrolls.
+                let list = note.list.as_ref();
+                let kept_under = match (list, &note.name, note.item) {
+                    (Some(list), _, _) => rendering.kept.map(|_| list.kept_under()),
+                    (None, Some(_), false) => rendering.key_of(at),
                     _ => None,
                 };
-                scroller::held(scroller, level, plan, within, at, rendering, kept_under)?
+                let keeps = scroller::Keeps { kept_under, list };
+                scroller::held(scroller, level, plan, within, at, rendering, keeps)?
             }
             Structure::Forms(forms) => forms
                 .select(level)
@@ -1721,20 +2160,59 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     .publishing(own)
             }
         };
-        // 5. A tip. The source goes round the whole of what is held for
-        // the part, the decoration too, so the pointer anywhere on the
-        // part's box is on it; and inside the keeper of step 6, so an item
-        // is still matched by its name.
-        let held = match &note.tip {
-            Some(tip) => held.with_tip(tip, rendering.faults()),
+        // 5. A tip: the part's own words with the view's, or the view's alone,
+        // without what is read beside it already.
+        // The source goes round the whole of what is held for the part, the
+        // decoration too, so the pointer anywhere on the part's box is on it;
+        // and inside the keeper of step 8, so an item is still matched by its
+        // name.
+        let tip = match &note.tells {
+            Some(tells) => tells(level, plan.size.width, note.tip.clone()),
+            None => note.tip.clone(),
+        };
+        let tip = match rendering.says {
+            Some(says) => tip.map(|tip| tip.without(says)),
+            None => tip,
+        };
+        let held = match tip {
+            Some(tip) => held.made_a_source(rendering.faults(), |whole| {
+                crate::hover_card::tip(whole, tip.words())
+            }),
             None => held,
         };
-        // 6. An item is kept by its name. The toolkit gives a widget the
+        // 6. The menus, round the tip and inside the keeper too. Each word
+        // has an identity of its own, as one part may have both.
+        let sources = [("opens", &note.opens), ("menu", &note.menu)];
+        let held = sources
+            .into_iter()
+            .fold(held, |held, (word, source)| match source {
+                Some(source) if let Some(key) = rendering.known_as(at) => {
+                    let id = widget::Id::new(format!("{key}:{word}"));
+                    held.made_a_source(rendering.faults(), |whole| source(id, whole))
+                }
+                _ => held,
+            });
+        // An item of a list says to assistive technology that it is one, and
+        // which. It is round all that is in the item, and inside what may
+        // be unseen, of which nothing is told.
+        #[cfg(feature = "a11y")]
+        let held = match &note.in_list {
+            Some(InList::Item(_, number)) if let Some(items) = rendering.items_round(at) => {
+                held.told_as_an_item(items, *number)
+            }
+            _ => held,
+        };
+        // 7. Unseen, or seen by one that may be unseen.
+        let held = match note.unseen {
+            Some(unseen) => held.that_may_be_unseen(unseen),
+            None => held,
+        };
+        // 8. An item is kept by its name. The toolkit gives a widget the
         // state of whatever stood at its place among its siblings, and an
         // item's neighbours come and go: by place, the item after one that
         // went would be given that one's state. So the outermost thing
         // held for an item is the keeper (`kept::KeepsState`), which its
-        // holder matches by the item's name path (`Placing::diff`) and
+        // holder matches by the item's key (`Placing::diff`) and
         // which keeps everything in the item under it. It goes round the
         // whole of what is held, the decoration too, so nothing of the
         // item is matched by place, whatever the item is made of. Outside
@@ -1789,11 +2267,39 @@ fn gaps(arrangement: household_layout::Arrangement, plan: &GeometryPlan) -> Vec<
         .collect()
 }
 
+/// The box in `plan` of the one of `parts` that is called `name`, and whether
+/// it is the first or the last of those that are shown: what a surface needs
+/// of the part it highlights. None where no part has the name, or the one
+/// that has it is hidden.
+///
+/// First and last are said of parts that stand one under another. Only a
+/// column of the kit's highlights a part (a section's card).
+fn highlighted_part<Message>(
+    parts: &[Part<'_, Message>],
+    plan: &GeometryPlan,
+    name: &crate::view::Name,
+) -> Option<crate::surface::Highlighted> {
+    let mut shown = (plan.children.iter()).filter(|placed| !placed.geometry.hidden);
+    let mut before = 0;
+    let placed = shown.by_ref().find(|placed| {
+        let is_it = parts
+            .get(placed.index)
+            .is_some_and(|part| part.note().name.as_ref() == Some(name));
+        before += usize::from(!is_it);
+        is_it
+    })?;
+    Some(crate::surface::Highlighted {
+        bounds: Rectangle::new(placed.position, placed.geometry.size),
+        first: before == 0,
+        last: shown.next().is_none(),
+    })
+}
+
 /// A leaf that is a value (`crate::view::leaf`): `view` draws the form it is
-/// given, and the leaf's answers are kept under `value` between passes
-/// (`layout_answers.rs`).
+/// given, told what stands beside it, and the leaf's answers are kept under
+/// `value` between passes (`layout_answers.rs`).
 pub(crate) fn value_child<'a, Message: 'a>(
-    view: impl Fn(Level) -> Element<'a, Message> + 'a,
+    view: impl Fn(Level, &Beside) -> Element<'a, Message> + 'a,
     value: answers::Value,
 ) -> Child<'a, Message> {
     let view: ViewFactory<'a, Message> = Rc::new(view);
@@ -1803,7 +2309,7 @@ pub(crate) fn value_child<'a, Message: 'a>(
 pub fn child<'a, Message: 'a>(
     view: impl Fn(Level) -> Element<'a, Message> + 'a,
 ) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(view);
+    let view: ViewFactory<'a, Message> = Rc::new(move |level, _: &Beside| view(level));
     Child::from_part(Part::leaf(LeafView::new(view)))
 }
 
@@ -1963,7 +2469,7 @@ pub fn scroll_child_with_minimum<'a, Message: 'a>(
     view: impl Fn(Level) -> Element<'a, Message> + 'a,
     minimum: impl Fn(Level, &Renderer) -> Size + 'a,
 ) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(view);
+    let view: ViewFactory<'a, Message> = Rc::new(move |level, _: &Beside| view(level));
     Child::from_part(Part::ranged_leaf(
         LeafView::new(view),
         move |level, renderer: &Renderer, _| core_size(minimum(level, renderer)),
@@ -2389,13 +2895,6 @@ pub(crate) fn isolate_named_state() -> impl Drop {
     }))
 }
 
-pub(crate) fn measure_element<'a, Message>(
-    view: impl FnOnce() -> Element<'a, Message>,
-    renderer: &Renderer,
-) -> Size {
-    measure_element_in(view, renderer, Size::INFINITE, true)
-}
-
 pub(crate) fn measure_element_in<'a, Message>(
     view: impl FnOnce() -> Element<'a, Message>,
     renderer: &Renderer,
@@ -2428,6 +2927,18 @@ impl<F: FnOnce()> Drop for NamedStateGuard<F> {
         if let Some(restore) = self.0.take() {
             restore();
         }
+    }
+}
+
+impl<Message> ResponsiveLevels<'_, Message> {
+    /// The tree of what this list shows, in the list's own tree
+    /// (`layout_content`).
+    fn shown_in(tree: &Tree) -> Option<&Tree> {
+        tree.children.first()
+    }
+
+    fn shown_in_mut(tree: &mut Tree) -> Option<&mut Tree> {
+        tree.children.first_mut()
     }
 }
 

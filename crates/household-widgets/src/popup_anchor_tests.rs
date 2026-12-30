@@ -3,6 +3,7 @@
 use super::*;
 use crate::layout::{Level, child};
 use crate::test_renderer::renderer;
+use crate::window::fixture::blank;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::{Point, window};
@@ -24,50 +25,21 @@ fn panel() -> Panel<'static, Message> {
         Attachment::below(Rectangle::default()),
         vec![Stage::new(
             Level::Preferred,
-            child(|_| {
-                focus_target(
-                    "menu-first",
-                    native::button(native::space().width(80).height(40))
-                        .padding(0)
-                        .on_press(Message::Action),
-                )
-                .on_activate(Message::Action)
-                .into()
-            }),
+            child(|_| blank("menu-first", 80.0, 40.0, Some(Message::Action))),
         )],
     )
     .source("a")
     .key(1)
     .focus_first()
-    .focus_targets(vec![
-        FocusTarget::new("menu-first").activate(Message::Action),
-    ])
+    .focus_targets(vec![FocusTarget::new("menu-first")])
 }
 fn view(anchors: &Anchors, open: bool, show_a: bool) -> Host<'static, Message> {
     let a = if show_a {
-        anchors.trigger(
-            "a",
-            focus_target(
-                "a",
-                native::button(native::space().width(40).height(20))
-                    .padding(0)
-                    .on_press(Message::OpenA),
-            )
-            .on_activate(Message::OpenA),
-        )
+        anchors.trigger("a", blank("a", 40.0, 20.0, Some(Message::OpenA)))
     } else {
         native::space().width(40).height(20).into()
     };
-    let b = anchors.trigger(
-        "b",
-        focus_target(
-            "b",
-            native::button(native::space().width(40).height(20))
-                .padding(0)
-                .on_press(Message::OpenB),
-        )
-        .on_activate(Message::OpenB),
-    );
+    let b = anchors.trigger("b", blank("b", 40.0, 20.0, Some(Message::OpenB)));
     host(native::row(vec![a, native::space().width(40).into(), b]))
         .anchors(anchors.clone())
         .chain(if open { vec![panel()] } else { Vec::new() })
@@ -417,21 +389,31 @@ fn native_focus_moves_into_the_menu_and_returns_to_its_visible_trigger() {
         &mut cosmic::iced::advanced::clipboard::Null,
         &mut Vec::new(),
     );
+    let key = |named, code| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(named),
+            modified_key: keyboard::Key::Named(named),
+            physical_key: keyboard::key::Physical::Code(code),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    };
+    use keyboard::key::{Code, Named};
+    ui.update(
+        &[key(Named::ArrowDown, Code::ArrowDown)],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut cosmic::iced::advanced::clipboard::Null,
+        &mut Vec::new(),
+    );
     let mut focused = Focused::default();
     ui.operate(&renderer, &mut focused);
     assert_eq!(focused.0, vec![Id::new("menu-first")]);
-    let enter = Event::Keyboard(keyboard::Event::KeyPressed {
-        key: keyboard::Key::Named(keyboard::key::Named::Enter),
-        modified_key: keyboard::Key::Named(keyboard::key::Named::Enter),
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
-        location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::empty(),
-        text: None,
-        repeat: false,
-    });
     let mut actions = Vec::new();
     ui.update(
-        &[enter],
+        &[key(Named::Enter, Code::Enter)],
         mouse::Cursor::Unavailable,
         &mut renderer,
         &mut cosmic::iced::advanced::clipboard::Null,

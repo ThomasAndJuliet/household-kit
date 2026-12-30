@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::test_renderer::renderer;
-use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface::Cache};
-use cosmic::iced::{keyboard, window};
+use cosmic::iced::{Alignment, window};
+use cosmic::theme;
+use cosmic::widget::icon;
 use std::time::Instant;
 
 fn choices(middle: Option<usize>) -> Vec<Choice<usize>> {
@@ -50,7 +51,7 @@ fn the_bar_is_a_toggles_height() {
         let mut control = view(choices(None), Some(0), None, false);
         let node = lay_out(&mut control, &mut tree, &renderer, 900.0);
         assert_eq!(node.size().height, toggle, "{size:?}");
-        for part in Layout::new(&node).children().skip(1) {
+        for part in Layout::new(&node).children() {
             assert_eq!(part.bounds().height, toggle, "{size:?}");
         }
     }
@@ -68,7 +69,7 @@ fn segment_bounds_fill_the_bar_and_scale_down_with_it() {
         // The parts share the room inside the bar's outline equally; their
         // regions (tooltips, hover) tile the whole bar, over the outline
         let part = (expected - 2.0 * OUTLINE).max(0.0) / 3.0;
-        let regions: Vec<_> = Layout::new(&node).children().skip(1).collect();
+        let regions: Vec<_> = Layout::new(&node).children().collect();
         assert_eq!(regions.len(), 3);
         let mut end = 0.0;
         for (index, region) in regions.iter().enumerate() {
@@ -107,7 +108,6 @@ fn segment_bounds_fill_the_bar_and_scale_down_with_it() {
 
 #[test]
 fn icon_slots_restore_only_when_the_widest_label_fits_in_full() {
-    let renderer = renderer();
     // At the largest size, where a label is widest
     let _size =
         crate::text_style::tests::WithInterfaceSize::set(crate::view::InterfaceSize::Eighteen);
@@ -122,36 +122,28 @@ fn icon_slots_restore_only_when_the_widest_label_fits_in_full() {
         preferred_part_width(widest_label, false),
         (padding + widest_width).ceil(),
     );
-    let mut choices = choices(None);
-    choices[0].icon = Some(icon::from_name("folder-symbolic").size(16).icon());
-    choices[2].label = widest_label.into();
-    let mut control = Control::new(choices, Some(0), Some(breakpoint + 2.0), true);
-    let mut tree = Tree::new(&control as &dyn Widget<usize, Theme, Renderer>);
-
-    for (width, fits) in [
-        (breakpoint - 0.5, false),
-        (breakpoint + 0.5, true),
-        (breakpoint - 0.5, false),
-    ] {
-        let node = control.layout(
-            &mut tree,
-            &renderer,
-            // Three parts of `width` inside the outline
-            &layout::Limits::new(Size::ZERO, Size::new(width * 3.0 + 2.0 * OUTLINE, 100.0)),
-        );
-        for (entity, region) in control
-            .model
-            .iter()
-            .zip(Layout::new(&node).children().skip(1))
-        {
-            let has_icon = control.model.icon(entity).is_some();
-            assert_eq!(has_icon, fits);
-            let text_budget =
-                region.bounds().width - padding - if has_icon { icon_slot } else { 0.0 };
-            let label = control.model.text(entity).expect("choice label");
+    let labels = Rc::new(Labels {
+        all: vec!["Choice 1".into(), "Choice 2".into(), widest_label.into()],
+        with_icons: true,
+    });
+    for (width, fits) in [(breakpoint - 0.5, false), (breakpoint + 0.5, true)] {
+        for (n, label) in labels.all.iter().enumerate() {
+            let face = Face {
+                label: label.clone(),
+                style: LABEL,
+                // The first alone has an icon, and the others keep room for one
+                icon: (n == 0).then(|| icon::from_name("folder-symbolic").icon()),
+                keeps_slot: true,
+                labels: labels.clone(),
+            };
+            let part = Rectangle::new(Point::new(7.0, 1.0), Size::new(width, 28.0));
+            let (shown, room) = face.places(part);
+            assert_eq!(shown.is_some(), fits && n == 0, "{label} at {width}");
+            let slot = if fits { icon_slot } else { 0.0 };
+            assert_eq!(room.x, part.x + crate::spacing::SPACE_S + slot);
             assert!(
-                text_budget >= label_width(label),
-                "{label} must fit at segment width {width}, with icon slot {has_icon}",
+                room.width >= label_width(label),
+                "{label} must fit at segment width {width}, with icon slot {fits}",
             );
         }
     }
@@ -179,6 +171,27 @@ fn natural_width_follows_the_interface_size() {
         widths.push(node.size().width);
     }
     assert!(widths.is_sorted_by(|a, b| a < b), "{widths:?}");
+}
+
+/// The label and the icon of a part that cannot be had are pale, chosen or not:
+/// the wash the bar lays on it is under them
+#[test]
+fn a_part_that_cannot_be_had_has_a_pale_label() {
+    use crate::pressable::Ink::Colour;
+    for theme in [Theme::light(), Theme::dark()] {
+        let ground: Color = theme.current_container().component.base.into();
+        for chosen in [false, true] {
+            let of = |state| paint(1, 3, chosen, state, &theme);
+            let Colour(rest) = of(State::Rest).text else {
+                panic!("a part's label has a colour of its own");
+            };
+            let pale = Colour(crate::button::fade(rest, ground));
+            assert_ne!(pale, Colour(rest));
+            let disabled = of(State::Disabled);
+            assert_eq!((disabled.text, disabled.icon), (pale, pale), "{chosen}");
+            assert_eq!(disabled.background, of(State::Rest).background);
+        }
+    }
 }
 
 /// A window kept between builds, as the event loop keeps it, and drawn
@@ -383,8 +396,7 @@ fn a_bars_labels_are_drawn_in_the_modules_type() {
 }
 
 /// A bar kept in the tree while the interface size changes is drawn as a
-/// bar built at the new size is: the toolkit's paragraphs of its labels,
-/// which it keeps under each label and its font, are made anew
+/// bar built at the new size is: it keeps nothing that text was set in
 #[test]
 fn a_bar_kept_through_a_change_of_size_knows_it() {
     use crate::view::InterfaceSize;
@@ -546,136 +558,29 @@ fn a_parts_icon_is_letter_sized_at_every_interface_size() {
     }
 }
 
-/// The toolkit's own control, shown a change of size alone, keeps the
-/// paragraphs it shaped at the old size: that is the fault the bar works
-/// round in `settle`, until the control is the kit's own on iced. This test
-/// is of the toolkit, not of the kit, and it tells whether a move of the
-/// libcosmic pin changes the toolkit: if the toolkit then shapes a label
-/// again when its size changes, the control below is drawn at 18 as a new
-/// one is, this fails, and the work-round (`settle`'s showing in another
-/// font, and `undrawn_font`) can be taken out.
-#[test]
-fn the_toolkit_keeps_a_labels_paragraph_through_a_change_of_size() {
-    use crate::view::InterfaceSize;
-    use cosmic::iced::advanced::renderer::{Headless, Style};
-    type Native<'a> = dyn Widget<Entity, Theme, Renderer> + 'a;
-    let limits = layout::Limits::new(Size::new(400.0, 30.0), Size::new(400.0, 30.0));
-    // Each picture from a renderer of its own
-    let drawn = |native: &mut Native<'_>, tree: &mut Tree| {
-        let mut renderer = renderer();
-        let node = native.layout(tree, &renderer, &limits);
-        let theme = Theme::light();
-        native.draw(
-            tree,
-            &mut renderer,
-            &theme,
-            &Style {
-                text_color: theme.cosmic().on_bg_color().into(),
-                ..Style::default()
-            },
-            Layout::new(&node),
-            mouse::Cursor::Unavailable,
-            &Rectangle::with_size(PAGE),
-        );
-        renderer.screenshot(
-            Size::new(PAGE.width as u32, PAGE.height as u32),
-            1.0,
-            Color::WHITE,
-        )
-    };
-    let control = Control::new(choices(Some(2)), Some(0), None, false);
-    let made = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
-    let mut tree = {
-        let mut native = control.native(None, 400.0);
-        let mut tree = Tree::new(&native as &Native<'_>);
-        native.diff(&mut tree);
-        drawn(&mut native, &mut tree);
-        tree
-    };
-    drop(made);
-    let _later = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
-    let mut native = control.native(None, 400.0);
-    native.diff(&mut tree);
-    let through = drawn(&mut native, &mut tree);
-    let mut fresh_tree = Tree::new(&native as &Native<'_>);
-    native.diff(&mut fresh_tree);
-    let fresh = drawn(&mut native, &mut fresh_tree);
-    let mut again_tree = Tree::new(&native as &Native<'_>);
-    native.diff(&mut again_tree);
-    assert!(
-        fresh == drawn(&mut native, &mut again_tree),
-        "two new controls are drawn alike, so a difference below is the kept paragraphs'"
-    );
-    assert!(
-        through != fresh,
-        "this libcosmic shapes a label again when its size changes, which the one \
-         pinned before did not: take the work-round out of the segmented control \
-         (`settle`, `undrawn_font`)"
-    );
-}
-
-/// And it keeps its keyboard focus through that change, on the part that
-/// had it: only the paragraphs are stale, so only they are remade. The
-/// second part is pressed at 14; at 18, Enter activates it again.
+/// The keyboard's focus stays on the part that has it while the size of the
+/// text changes: the second part is gone to at 14, and at 18 Enter chooses it
 #[test]
 fn a_bar_keeps_its_keyboard_focus_through_a_change_of_size() {
     use crate::view::InterfaceSize;
-    let renderer = renderer();
-    let mut tree = Tree::empty();
-    let mut messages = Vec::new();
-    let mut send = |control: &mut Element<'_, usize>,
-                    tree: &mut Tree,
-                    node: &layout::Node,
-                    event: &Event,
-                    cursor: mouse::Cursor| {
-        control.as_widget_mut().update(
-            tree,
-            event,
-            Layout::new(node),
-            cursor,
-            &renderer,
-            &mut cosmic::iced::advanced::clipboard::Null,
-            &mut Shell::new(&mut messages),
-            &Rectangle::with_size(Size::new(400.0, 100.0)),
-        );
-    };
-    let key = keyboard::Key::Named(keyboard::key::Named::Enter);
-    let enter = Event::Keyboard(keyboard::Event::KeyReleased {
-        key: key.clone(),
-        modified_key: key,
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
-        location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::empty(),
-    });
+    use cosmic::iced::keyboard::key::Named;
+    let view = || view(choices(Some(2)), Some(0), Some(70.0), false);
+    let mut window = crate::window::fixture::Mounted::new(PAGE);
     {
         let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
-        let mut control = view(choices(Some(2)), Some(0), Some(70.0), false);
-        let node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-        let at = mouse::Cursor::Available(Point::new(105.0, toggle_height() / 2.0));
-        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-        send(&mut control, &mut tree, &node, &press, at);
-        send(&mut control, &mut tree, &node, &release, at);
+        window.tab(&view, false);
+        window.key(&view, Named::ArrowRight);
     }
     let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
-    let mut control = view(choices(Some(20)), Some(1), Some(70.0), false);
-    let node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-    send(
-        &mut control,
-        &mut tree,
-        &node,
-        &enter,
-        mouse::Cursor::Unavailable,
-    );
-    assert_eq!(messages, [2, 20]);
+    assert_eq!(window.key(&view, Named::Enter), [2]);
 }
 
 #[test]
 fn disabled_choice_keeps_its_own_hover_region_at_narrow_width() {
     let mut renderer = renderer();
-    let owner = crate::window::WindowUi::<()>::new();
+    let owner = crate::window::WindowUi::<()>::new(crate::window::fixture::icon);
     let control = view(choices(None), Some(0), Some(70.0), true);
-    let root: Element<'_, _> = owner.mount(control, Vec::new()).into();
+    let root: Element<'_, _> = owner.mount(control, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
         root,
         Size::new(111.0, 300.0),
@@ -711,112 +616,4 @@ fn disabled_choice_keeps_its_own_hover_region_at_narrow_width() {
             Size::new((111.0 - 2.0 * OUTLINE) / 3.0, toggle_height())
         ))
     );
-}
-
-#[test]
-fn alt_h_on_the_bar_opens_disabled_reasons_without_an_extra_focus_stop() {
-    let mut renderer = renderer();
-    let owner = crate::window::WindowUi::<()>::new();
-    let control = view(choices(None), Some(0), Some(70.0), false);
-    let root: Element<'_, _> = owner.mount(control, Vec::new()).into();
-    let mut ui = UserInterface::build(
-        root,
-        Size::new(250.0, 300.0),
-        Cache::default(),
-        &mut renderer,
-    );
-    let mut probe = crate::popup::FocusProbe::default();
-    ui.operate(&renderer, &mut probe);
-    let [id] = probe.ids.as_slice() else {
-        panic!("the bar should have one native focus target");
-    };
-    ui.operate(
-        &renderer,
-        &mut operation::focusable::focus::<()>(id.clone()),
-    );
-
-    let key = keyboard::Key::Character("h".into());
-    let alt_h = Event::Keyboard(keyboard::Event::KeyPressed {
-        key: key.clone(),
-        modified_key: key,
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyH),
-        location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::ALT,
-        text: None,
-        repeat: false,
-    });
-    let mut published = Vec::new();
-    let (_, statuses) = ui.update(
-        &[alt_h],
-        mouse::Cursor::Unavailable,
-        &mut renderer,
-        &mut cosmic::iced::advanced::clipboard::Null,
-        &mut published,
-    );
-    assert_eq!(statuses, [cosmic::iced::event::Status::Captured]);
-    assert!(owner.anchors().information_visible(id));
-    assert!(published.is_empty());
-}
-
-#[test]
-fn native_pointer_and_keyboard_use_current_availability() {
-    let renderer = renderer();
-    let mut tree = Tree::empty();
-    let mut control = view(choices(Some(2)), Some(0), Some(70.0), false);
-    let mut node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-    let at = |x| mouse::Cursor::Available(Point::new(x, toggle_height() / 2.0));
-    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-    let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-    let key = keyboard::Key::Named(keyboard::key::Named::Enter);
-    let enter = Event::Keyboard(keyboard::Event::KeyReleased {
-        key: key.clone(),
-        modified_key: key,
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
-        location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::empty(),
-    });
-    let mut messages = Vec::new();
-    let mut send = |control: &mut Element<'_, usize>,
-                    tree: &mut Tree,
-                    node: &layout::Node,
-                    event: &Event,
-                    cursor: mouse::Cursor| {
-        control.as_widget_mut().update(
-            tree,
-            event,
-            Layout::new(node),
-            cursor,
-            &renderer,
-            &mut cosmic::iced::advanced::clipboard::Null,
-            &mut Shell::new(&mut messages),
-            &Rectangle::with_size(Size::new(400.0, 100.0)),
-        );
-    };
-    send(&mut control, &mut tree, &node, &press, at(105.0));
-    send(&mut control, &mut tree, &node, &release, at(105.0));
-
-    // Selection changes rebuild the view while native keyboard focus stays.
-    control = view(choices(Some(20)), Some(1), Some(70.0), false);
-    node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-    send(
-        &mut control,
-        &mut tree,
-        &node,
-        &enter,
-        mouse::Cursor::Unavailable,
-    );
-
-    // That same focused entity can be disabled in a later view.
-    control = view(choices(None), Some(1), Some(70.0), false);
-    node = lay_out(&mut control, &mut tree, &renderer, 400.0);
-    send(
-        &mut control,
-        &mut tree,
-        &node,
-        &enter,
-        mouse::Cursor::Unavailable,
-    );
-    send(&mut control, &mut tree, &node, &press, at(105.0));
-    send(&mut control, &mut tree, &node, &release, at(105.0));
-    assert_eq!(messages, [2, 20]);
 }

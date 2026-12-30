@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Inline content: a short text, such as a title or a label, read with
-//! the same inline rules as a message's text (Juliet's decision D2,
-//! 18 Nov) — emphasis, code spans, links, maths — while what would make a
-//! block of it (`# `, `- `, `> `, a fence) stays as it was written, as in
-//! a one-line control it has no block to make. Every run of it keeps its
-//! source range, so the text can be edited as written and copied as
-//! written.
+//! Inline content: a short text, such as a title or a label, read with the same
+//! inline rules as a message's text (18 Nov) — emphasis, code spans, links,
+//! maths — while what would make a block of it (`# `, `- `, `> `, a fence)
+//! stays as it was written, as in a one-line control it has no block to make.
+//! Every run of it keeps its source range, so the text can be edited as written
+//! and copied as written.
 
 use std::ops::Range;
 

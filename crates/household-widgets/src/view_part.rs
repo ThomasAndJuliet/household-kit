@@ -92,7 +92,7 @@
 //! what it holds. A name may itself be a path (`setting-row/label`), for a
 //! component that names its parts and has no part of its own round them.
 //!
-//! **What a name does.** Three things, and nothing else:
+//! **What a name does.** Four things, and nothing else:
 //!
 //! - *It is how a part's box is found.* The boxes are read from what a
 //!   view showed ([`View::shown`]), each under its name path, which is
@@ -106,6 +106,9 @@
 //!   a section of settings does for every item of its card. An item is
 //!   matched by its name among its neighbours and keeps everything in
 //!   it, where the toolkit alone would give it what stood at its place.
+//!   (An item of a [`list`](super::list()) keeps its state by its key, in
+//!   whichever column and stage it stands.)
+//! - *A menu is known by it* ("Menus", below).
 //!
 //! So a name path is one part's in a stage, and [`View::problems`] reports
 //! one that two parts have ([`Mistake::NamePathUsedTwice`]). A name on any
@@ -145,9 +148,130 @@
 //!   owner is (a pop-up of the toolkit's own, the file chooser) a tip
 //!   shows nothing; the part is otherwise as it is anywhere.
 //!
-//! A component's own tips are its own and inside it: a button's name
-//! where it is an icon alone, a [`Label`](super::Label)'s whole text while
-//! it is cut.
+//! *A component may have words of its own to say*: a button's name where it
+//! is an icon alone, why it cannot be pressed, a [`Label`](super::Label)'s
+//! whole text while it is cut. They and what the view says are one tip, and
+//! which of them it says, on which line, is the component's
+//! ([`Leaf::tip`](super::Leaf::tip)). So a view says its word at any place
+//! among the others and hides nothing by it.
+//!
+//! # Menus
+//!
+//! A part has a menu because of what it shows: a row's menu acts on the
+//! thing the row is. The view says the menu where it says the part, whole and
+//! as it is now, and that is all it does: the window opens it, draws it,
+//! moves it with its part and closes it when the part goes.
+//!
+//! | Written | A right press on the part | The press of a control in it |
+//! |---|---|---|
+//! | `.menu(m)`: the part's own menu ([`IntoPart::menu`]) | opens it, at the pointer | opens it, under that control |
+//! | `.opens(m)`: what this control opens ([`IntoPart::opens`]) | goes on to what is round the part | opens it, under the part |
+//!
+//! **A press asks, and the nearest part that answers opens its menu.** The
+//! control that asks is a [`MenuButton`](super::MenuButton) or a
+//! [`Dropdown`](super::Dropdown), and it does not say which menu it wants. So:
+//!
+//! - *A row with a menu and a ⋮* says `.menu` on the row, and puts a
+//!   `MenuButton::more` in it. The ⋮ opens the row's menu; there is one
+//!   declaration, and the two cannot differ.
+//! - *A button with a menu of its own* (Sort ▾) says `.opens` on the button.
+//! - *A dropdown* has its list with it, and nothing is said. A right press on
+//!   it opens the menu of the row it is in.
+//!
+//! The control's second press closes what it opened, and it has the focus
+//! when the menu has closed. The Menu key and Shift+F10 are a right press at
+//! the control that has the focus.
+//!
+//! ```
+//! use household_widgets::view::{
+//!     Choice, Dropdown, IntoPart, Kind, Label, Menu, MenuButton, MenuItem, Part, View, column,
+//!     row, stages,
+//! };
+//!
+//! #[derive(Clone)]
+//! enum Message {
+//!     Rename(u32),
+//!     Remove(u32),
+//!     Paper(u32, Paper),
+//! }
+//!
+//! #[derive(Clone, PartialEq)]
+//! enum Paper {
+//!     Plain,
+//!     Lined,
+//! }
+//!
+//! struct Sheet {
+//!     key: u32,
+//!     title: String,
+//!     paper: Paper,
+//! }
+//!
+//! fn line<'a>(sheet: &Sheet) -> Part<'a, Message> {
+//!     let key = sheet.key;
+//!     let menu = Menu::new()
+//!         .item(MenuItem::new("Rename", Message::Rename(key)))
+//!         .item(MenuItem::new("Remove", Message::Remove(key)));
+//!     let papers = [
+//!         Choice::new(Paper::Plain, "Plain"),
+//!         Choice::new(Paper::Lined, "Lined"),
+//!     ];
+//!     let paper = Dropdown::new(papers, &sheet.paper, move |paper| Message::Paper(key, paper));
+//!     let more = MenuButton::more(format!("More about {}", sheet.title));
+//!     row(
+//!         Kind::ListRow,
+//!         [
+//!             Label::new(sheet.title.clone()).named("title"),
+//!             paper.called("Paper").named("paper"),
+//!             more.named("more"),
+//!         ],
+//!     )
+//!     .named(format!("sheet-{key}"))
+//!     .menu(menu)
+//! }
+//!
+//! fn sheets<'a>(sheets: &[Sheet]) -> View<'a, Message> {
+//!     let lines = column(Kind::GroupSeparate, sheets.iter().map(line)).named("sheets");
+//!     stages([] as [Part<'_, Message>; 0], lines)
+//! }
+//! ```
+//!
+//! - *A menu is known by its part's name path*, under the view's key, as a
+//!   named scroller's position is. It stays open, on the same thing, while
+//!   the view changes round it, in any stage that has the part at that path.
+//!   So a part with a menu has a name, made from the thing (its key) and not
+//!   from its place: when the third row goes, the menu of `row-3` would pass
+//!   to the row after it. A dropdown needs a name too, as any other part.
+//!   What a named scroller or own root shows is known by that name, if it has
+//!   none of its own; then only one of the two can have a menu.
+//! - *Two views at two places of a window* have two keys, by their places, so
+//!   they may say the same names.
+//! - *Views that replace one another at one place* have one key, that of the
+//!   place: nothing else tells a page from the page that was there before it.
+//!   Where such pages have parts of one name, each says which it is
+//!   ([`View::instance`]). Otherwise a menu that is open as the page changes
+//!   passes to the part of the same name on the new page, and acts on that.
+//! - *Two views that are shown at once* are each given their own instance, if
+//!   they are given any: two of one value whose parts have the same names
+//!   declare their menus under one identity, which the window reports
+//!   ([`WindowUi::menu_mistakes`](crate::window::WindowUi::menu_mistakes)).
+//! - *A menu that is sometimes there is told as the empty menu*
+//!   (`Menu::new()`), and never by leaving the word out: the part is built the
+//!   same either way, so what is inside it keeps its state. An empty menu is
+//!   passed over, by a right press and by a control's, and what is round the
+//!   part is asked.
+//! - *A part's size never depends on its menu*, as on its tip.
+//! - *A window's owner opens it*
+//!   ([`WindowUi::mount`](crate::window::WindowUi::mount)). A view with a menu
+//!   is shown in a window that has one, in the message type the owner was
+//!   told, and not under an `Element::map`.
+//!
+//! [`View::problems`] reports the mistakes a view can make: a part with a menu
+//! and no name to know it by ([`Mistake::MenuWithNoName`]), or with the name of
+//! a holder that has a menu too ([`Mistake::MenuOfItsHoldersName`]); a control
+//! that opens a menu where nothing has one ([`Mistake::OpensNothing`]), and one
+//! that was told what it opens and has that already
+//! ([`Mistake::OpensAlready`]).
 //!
 //! # The words are one value
 //!
@@ -191,25 +315,33 @@
 //! }
 //! ```
 
-use super::{Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
+use super::list::{InList, ScrolledList};
+use super::{Beside, Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
 use crate::layout::faults::Differs;
 use crate::layout::shown::Shown;
 use crate::layout::{self, Child, OwnStage};
+use crate::menu::Menu;
+use crate::window::{AnswersTo, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
 use household_layout::{AllocationError, Dimension, Way};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A part's name ([`IntoPart::named`]). Made from a string written in the
 /// code, which is stored as it is, or from a `String`, for a name that is
 /// worked out (`column-1`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// A name is its text: two of one text are equal, however each was made. It
+/// can be in a message, which an application may send from another thread.
+#[derive(Clone, Debug)]
 pub struct Name(Text);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum Text {
     Written(&'static str),
-    Made(Rc<str>),
+    Made(Arc<str>),
 }
 
 impl Name {
@@ -219,6 +351,20 @@ impl Name {
             Text::Written(name) => name,
             Text::Made(name) => name,
         }
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Name {}
+
+impl Hash for Name {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }
 
@@ -272,6 +418,13 @@ pub struct Words {
     /// Whether it stands in the middle of width left over round it
     /// ([`IntoPart::centred`]).
     pub centred: bool,
+    /// Whether it prefers to be as wide as its cap, whatever is in it: a
+    /// column of a list is ([`ColumnWidth`](super::ColumnWidth)). Any other part prefers
+    /// what is in it, no wider than its cap.
+    pub prefers_its_cap: bool,
+    /// How wide it is whatever is in it, where that was said
+    /// ([`IntoPart::wide`]).
+    pub wide: Option<Measure>,
     /// What the parts in it do that it follows.
     pub inside: Inside,
 }
@@ -452,6 +605,32 @@ impl<'a, Message: 'a> Part<'a, Message> {
         )
     }
 
+    /// This part, a component of several, whose tip is what `tells` makes of
+    /// what the view says of it ([`Leaf::tip`](super::Leaf::tip) for one that
+    /// is no leaf).
+    pub(super) fn telling(
+        mut self,
+        tells: impl Fn(Option<TipText>) -> Option<TipText> + 'a,
+    ) -> Self {
+        self.child = self.child.telling(move |_, _, said| tells(said));
+        self
+    }
+
+    /// This part, beside whose control `words` are read on the screen: the
+    /// control says them no more, by its tip or to assistive technology, where
+    /// they are the reason it cannot be used.
+    pub(crate) fn beside(mut self, words: impl Into<Rc<str>>) -> Self {
+        self.child = self.child.beside(words.into());
+        self
+    }
+
+    /// This part, a component that was given what it cannot be: `mistake`, or
+    /// none ([`View::problems`]).
+    pub(super) fn mistaken(mut self, mistake: Option<Mistake>) -> Self {
+        self.child = self.child.mistaken(mistake);
+        self
+    }
+
     /// A part made as `made` that holds parts, of which `inside` says what
     /// it follows. It was told nothing about its width.
     fn holding(child: Child<'a, Message>, made: Made, inside: Inside) -> Self {
@@ -518,10 +697,23 @@ impl<'a, Message: 'a> Part<'a, Message> {
         } else {
             child
         };
-        // Its cap.
+        // Its cap, and whether that is what it prefers.
         let child = match words.cap {
             None => child,
+            Some(cap) if words.prefers_its_cap => {
+                child.preferred_width(cap.pixels()).cap_width(cap.pixels())
+            }
             Some(cap) => child.cap_width(cap.pixels()),
+        };
+        // The width it was said to have. To the engine it grows, no further
+        // than that: so its box is that wide, and not as wide as what is in it
+        // comes out.
+        let child = match words.wide {
+            None => child,
+            Some(wide) => {
+                let wide = wide.pixels();
+                child.grow(1.0).preferred_width(wide).cap_width(wide)
+            }
         };
         // Where it stands in width that is left over.
         if words.centred {
@@ -529,6 +721,39 @@ impl<'a, Message: 'a> Part<'a, Message> {
         } else {
             child
         }
+    }
+
+    /// This part, preferring the width it is capped at whatever is in it
+    /// ([`Words::prefers_its_cap`]).
+    pub(super) fn prefers_its_cap(self) -> Self {
+        self.said(|words| words.prefers_its_cap = true)
+    }
+
+    /// This part as what declares `menu`, and answers with it what `answers`
+    /// says: its own menu, or what the control in it opens.
+    pub(crate) fn declaring(mut self, menu: Menu<Message>, answers: AnswersTo) -> Self
+    where
+        Message: 'static,
+    {
+        let menu = Rc::new(menu);
+        let rows = menu.clone();
+        let wrong = move |_: &Beside| rows.mistakes();
+        let source = Rc::new(move |id, content| declare(id, menu.clone(), answers, content));
+        self.child = match answers {
+            AnswersTo::EveryPress => self.child.menu(source).mistaking(wrong),
+            AnswersTo::ItsControl => self.child.opens(source).mistaking(wrong),
+            // Its rows are its choices, which the dropdown itself reports
+            AnswersTo::ItsDropdown { .. } => self.child.opens(source),
+        };
+        self
+    }
+
+    /// This part, a container whose kind paints a surface with its parts one
+    /// under another, laying the surface's wash over the part in it called
+    /// `name`, or over none (`surface`, "The highlighted part").
+    pub(crate) fn highlighting(mut self, name: Option<Name>) -> Self {
+        self.child = self.child.highlighting(name);
+        self
     }
 
     /// A stage at `level`, where a stage list is written
@@ -594,15 +819,26 @@ pub(crate) fn item<'a, Message: 'a>(
     part
 }
 
+/// `part` as what it is in a list (`view::list`). An item is one as [`item`]
+/// makes it, named by its key unless it has a name, and is kept by its key and
+/// not by its name.
+pub(super) fn in_list<'a, Message: 'a>(
+    mut part: Part<'a, Message>,
+    is: InList,
+) -> Part<'a, Message> {
+    part.child = part.child.in_list(is);
+    part
+}
+
 /// What a part's tip says now ([`IntoPart::tooltip`]): words, or nothing.
 ///
 /// It is made from a text (`&str`, `String`, `Cow<str>`) or from an
-/// `Option` of one, and `None` is "nothing now". Nothing now is a tip all
-/// the same: the part was told a tip and is rendered as a part with one,
-/// whatever the tip says at the moment, so the tree of widgets has one
-/// shape whether the words are there or not, and what is inside the part
-/// keeps its state as they come and go. A part that was told no tip has
-/// no value of this type at all.
+/// `Option` of one, and `None` is "nothing now", as a text with nothing in it
+/// is. Nothing now is a tip all the same: the part was told a tip and is
+/// rendered as a part with one, whatever the tip says at the moment, so the
+/// tree of widgets has one shape whether the words are there or not, and what
+/// is inside the part keeps its state as they come and go. A part that was told
+/// no tip has no value of this type at all.
 ///
 /// The words are plain text: the card shows them wrapped, in the
 /// interface's style, and nothing in them is read as markup.
@@ -610,27 +846,58 @@ pub(crate) fn item<'a, Message: 'a>(
 pub struct TipText(Option<Rc<str>>);
 
 impl TipText {
+    /// These words, or nothing now where there are none in the text.
+    fn of(words: &str) -> Self {
+        Self((!words.is_empty()).then(|| Rc::from(words)))
+    }
+
+    /// These words, each on a line of its own, without those that are not there:
+    /// nothing now where none is. It is for a component that has something to
+    /// say beside what the view says ([`Leaf::tip`](super::Leaf::tip)).
+    pub fn lines<'w>(words: impl IntoIterator<Item = Option<&'w str>>) -> Self {
+        let there = words.into_iter().flatten().filter(|line| !line.is_empty());
+        let lines: Vec<&str> = there.collect();
+        Self::of(&lines.join("\n"))
+    }
+
+    /// These words without what `beside` says, where they end in it: a reason is
+    /// said last. What is read beside a control is not said once more by its
+    /// tip.
+    pub(crate) fn without(self, beside: &str) -> Self {
+        let Some(words) = self.words() else {
+            return self;
+        };
+        if words == beside {
+            return Self(None);
+        }
+        let before = words.strip_suffix(beside);
+        match before.and_then(|before| before.strip_suffix('\n')) {
+            Some(before) => Self::of(before),
+            None => self,
+        }
+    }
+
     /// The words it says now.
-    pub(crate) fn words(&self) -> Option<&str> {
+    pub fn words(&self) -> Option<&str> {
         self.0.as_deref()
     }
 }
 
 impl From<&str> for TipText {
     fn from(words: &str) -> Self {
-        Self(Some(Rc::from(words)))
+        Self::of(words)
     }
 }
 
 impl From<String> for TipText {
     fn from(words: String) -> Self {
-        Self(Some(Rc::from(words)))
+        Self::of(&words)
     }
 }
 
 impl From<std::borrow::Cow<'_, str>> for TipText {
     fn from(words: std::borrow::Cow<'_, str>) -> Self {
-        Self(Some(Rc::from(words.as_ref())))
+        Self::of(&words)
     }
 }
 
@@ -680,6 +947,87 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     fn tooltip(self, words: impl Into<TipText>) -> Part<'a, Message> {
         let mut part = self.into_part();
         part.child = part.child.tooltip(words.into());
+        part
+    }
+
+    /// This part, whose control is called `words` to assistive technology. It is
+    /// for a control with no words of its own, a [`Switch`](super::Switch), a
+    /// [`Dropdown`](super::Dropdown), a slider or [`Segments`](super::Segments)
+    /// as a whole, which what stands beside it names on the screen
+    /// ([`Leaf::view_beside`](super::Leaf::view_beside)). Every such control in
+    /// the part has this name, but for one that was called something nearer to
+    /// it, on itself or on a part of this one: a name that a control has is never
+    /// taken from it. Nothing is shown of it.
+    ///
+    /// The control of a setting's row is called by the setting's title
+    /// already ([`SettingRow`](crate::settings::SettingRow)).
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, Switch, row};
+    ///
+    /// fn bell<'a>(rings: bool) -> Part<'a, bool> {
+    ///     let words = "Ring the bell at high tide";
+    ///     let switch = Switch::new(rings, |rings| rings).called(words);
+    ///     row(Kind::GroupRelated, [Label::new(words).into(), switch])
+    /// }
+    /// ```
+    fn called(self, words: impl Into<Rc<str>>) -> Part<'a, Message> {
+        let mut part = self.into_part();
+        part.child = part.child.called(words.into());
+        part
+    }
+
+    /// This part with a menu of its own: the menu of the thing it shows. A
+    /// right press on the part opens it at the pointer, the Menu key and
+    /// Shift+F10 at the control in the part that has the focus, and the press
+    /// of a [`MenuButton`](super::MenuButton) in the part under that button.
+    /// The part must have a name. An empty menu is no menu now, and what is
+    /// round the part is asked. See "Menus" in the module's documentation.
+    fn menu(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().declaring(menu, AnswersTo::EveryPress)
+    }
+
+    /// This part with the menu that the control in it opens, below the part,
+    /// and nothing else does: a right press goes on to what is round the
+    /// part. It is said of a [`MenuButton`](super::MenuButton) whose menu is
+    /// not that of the thing it stands in, and never of a
+    /// [`Dropdown`](super::Dropdown), which opens its list
+    /// ([`Mistake::OpensAlready`]). The part must have a name. An
+    /// empty menu is no menu now, and what is round the part is asked. See
+    /// "Menus" in the module's documentation.
+    fn opens(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().declaring(menu, AnswersTo::ItsControl)
+    }
+
+    /// This part, which keeps its room, and while `unseen` is nothing else:
+    /// it is laid out as ever, and is not drawn and not reached by the
+    /// pointer, the keyboard or assistive technology. Its tip and its menu are
+    /// unseen with it, and what is inside it keeps its state. A control that
+    /// had the keyboard's focus as it went keeps the place until the focus
+    /// leaves it, so that Tab goes on from there, and hears no key.
+    ///
+    /// It is for what comes and goes with the state of what is beside it, so
+    /// that nothing there moves. Like a tip that is sometimes there it is told
+    /// always, and never by leaving the word out: the part is built the same
+    /// either way.
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, row};
+    ///
+    /// fn title<'a, Message: 'a>(title: &'a str, is_draft: bool) -> Part<'a, Message> {
+    ///     let draft = Label::new("Draft").unseen(!is_draft);
+    ///     row(Kind::GroupRelated, [Label::new(title).into(), draft])
+    /// }
+    /// ```
+    fn unseen(self, unseen: bool) -> Part<'a, Message> {
+        let mut part = self.into_part();
+        part.child = part.child.unseen(unseen);
         part
     }
 
@@ -738,6 +1086,29 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// refused, and the stage it is in is never shown.
     fn caps_at(self, measure: Measure) -> Part<'a, Message> {
         self.into_part().said(|words| words.cap = Some(measure))
+    }
+
+    /// As wide as `measure`, whatever is in it: never squeezed and never
+    /// widened. It is for a part whose width is the design's to say, such as a
+    /// list of sections beside the sections. Its box is that wide where that of
+    /// a part that grows is as wide as it is given ([`grows`](Self::grows)).
+    ///
+    /// A part that needs more than `measure` is a mistake, as one is that needs
+    /// more than its cap ([`caps_at`](Self::caps_at)).
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, column, measures, scroller};
+    ///
+    /// fn sections<'a, Message: 'a>() -> Part<'a, Message> {
+    ///     let entries = ["Tides", "Harbour"].map(|name| Label::new(name).into());
+    ///     scroller(column(Kind::RowList, entries)).wide(measures::SEARCH)
+    /// }
+    /// ```
+    fn wide(self, measure: Measure) -> Part<'a, Message> {
+        self.into_part().said(|words| {
+            words.width = Some(Width::Fixed);
+            words.wide = Some(measure);
+        })
     }
 
     /// In the middle of the width left over round it, and not at the
@@ -969,6 +1340,20 @@ pub fn frame<'a, Message: 'a>(kind: Kind, part: impl Into<Part<'a, Message>>) ->
     Part::holding(in_inset(kind, part.into_child()), Made::Frame(kind), inside)
 }
 
+/// The container of one part, as [`frame`] is, with a widget of the toolkit's
+/// round it that `decorate` makes: for a component whose box has a paint that
+/// is no kind's (`preview::on_ground`). `decorate` puts `kind`'s inset round
+/// what it is given and nothing else that takes room.
+pub(super) fn decorated<'a, Message: 'a>(
+    kind: Kind,
+    part: Part<'a, Message>,
+    decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let child = layout::framed_child(part.into_child(), kind.inset(), decorate);
+    Part::holding(child, Made::Frame(kind), inside)
+}
+
 /// A part that scrolls along `Axis`: down ([`scroller`], [`High`]) or
 /// across ([`sideways`], [`Wide`]). Along that axis it ranges: it takes the
 /// length it is given, from its floor up, whatever its content needs, and
@@ -982,6 +1367,9 @@ pub struct Scroller<'a, Message, Axis> {
     floor: Option<Extent<Axis>>,
     /// The most it takes along its axis ([`Scroller::up_to`]).
     most: Option<Extent<Axis>>,
+    /// The list it scrolls, where it is a list's
+    /// ([`List::in_one_column`](super::List::in_one_column)).
+    list: Option<ScrolledList<'a, Message>>,
 }
 
 /// `part` in a scroller: it takes the height it is given, from its floor
@@ -1015,6 +1403,7 @@ pub fn scroller<'a, Message: 'a>(
         content: part.into(),
         floor: None,
         most: None,
+        list: None,
     }
 }
 
@@ -1022,7 +1411,8 @@ pub fn scroller<'a, Message: 'a>(
 /// left, from its floor up, and `part` scrolls sideways in it. Its floor is
 /// two ems unless the view says ([`Scroller::ranges_from`]).
 ///
-/// It is as high as `part`. Where `part` takes the height it is given (a
+/// It is as high as `part`, and higher by the room of its bar where it
+/// scrolls: the bar never lies over what is in it. Where `part` takes the height it is given (a
 /// [`scroller`] in it, a strip of columns that each scroll down), the strip
 /// takes it too, as a [`frame`] round `part` would
 /// ([`Words::takes_height`]).
@@ -1036,6 +1426,7 @@ pub fn sideways<'a, Message: 'a>(
         content: part.into(),
         floor: None,
         most: None,
+        list: None,
     }
 }
 
@@ -1080,6 +1471,12 @@ impl<'a, Message: 'a> Scroller<'a, Message, High> {
         self.most = Some(most.into());
         self
     }
+
+    /// This scroller as the scroller of a list.
+    pub(super) fn of_list(mut self, list: ScrolledList<'a, Message>) -> Self {
+        self.list = Some(list);
+        self
+    }
 }
 
 impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
@@ -1095,6 +1492,10 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
             Some(most) => {
                 Child::scroller_between(content, Way::Down, from, move |_, _, _| most.pixels())
             }
+        };
+        let child = match self.list {
+            None => child,
+            Some(list) => child.of_list(list),
         };
         Part::holding(
             child,
@@ -1131,6 +1532,23 @@ impl<'a, Message: 'a> Scroller<'a, Message, Wide> {
     /// This strip with a tip ([`IntoPart::tooltip`]).
     pub fn tooltip(self, words: impl Into<TipText>) -> Part<'a, Message> {
         self.into_part().tooltip(words)
+    }
+
+    /// This strip with a menu of its own ([`IntoPart::menu`]).
+    pub fn menu(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().menu(menu)
+    }
+
+    /// This strip with the menu that the control in it opens
+    /// ([`IntoPart::opens`]).
+    pub fn opens(self, menu: Menu<Message>) -> Part<'a, Message>
+    where
+        Message: 'static,
+    {
+        self.into_part().opens(menu)
     }
 
     /// Never squeezed and never widened: as wide as its content.
@@ -1347,7 +1765,12 @@ pub enum ShownInstead {
 }
 
 /// What is wrong ([`Problem`]).
+///
+/// More are found as the kit learns to look for them, so a `match` on one has an
+/// arm for the rest. A test asks that there is none, or compares with one that it
+/// names.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Mistake {
     /// A scroller that is left at its floor along the way it ranges, the
     /// least length it can have, with part of what it scrolls out of
@@ -1463,6 +1886,132 @@ pub enum Mistake {
         /// How many parts have it.
         parts: usize,
     },
+    /// The part has a menu ([`IntoPart::menu`], [`IntoPart::opens`], a
+    /// [`Dropdown`](super::Dropdown)'s list) and no name, nor is it what a
+    /// named scroller or own root shows. A menu is known by the name path of
+    /// its part, by which it stays with the part while the view changes. So
+    /// this menu is not declared, and never opens. Give the part a name.
+    MenuWithNoName,
+    /// The part is a control that opens a menu
+    /// ([`MenuButton`](super::MenuButton)), and no part round it has one, nor
+    /// was one said on the control, so its press opens nothing. Say
+    /// [`IntoPart::menu`] on the part it stands in, for the menu of that
+    /// thing, or [`IntoPart::opens`] on the control. A menu that is empty now
+    /// is no mistake.
+    OpensNothing,
+    /// The control in the part has what it opens already, and
+    /// [`IntoPart::opens`] was said on it: a [`Dropdown`](super::Dropdown)
+    /// opens its list, and a control that was told a menu once opens that one.
+    /// It keeps what it had, and the menu said last never opens. For a menu of
+    /// the part beside what its control opens, say [`IntoPart::menu`].
+    OpensAlready,
+    /// The part has no name, and is all that a named scroller or own root
+    /// shows, by whose name its menu is known; and that one was given a menu
+    /// with the same word ([`IntoPart::menu`] on both, or
+    /// [`IntoPart::opens`]). To the window the two menus are one, so a press
+    /// on either part can open the other's. Give the part a name of its own,
+    /// or say one of the two menus alone.
+    MenuOfItsHoldersName,
+    /// The part, in a list's column, can be no narrower than `needs`, where
+    /// the column is said to come down to `least`
+    /// ([`ColumnWidth::between`](super::ColumnWidth::between)). The column is then never
+    /// narrower than the part, and hiding the part changes that, and with it
+    /// the stage the view shows. It is found for every stage, whatever the
+    /// room, among the items that are not hidden.
+    WiderThanItsColumn {
+        /// The least width the column is said to have, in logical pixels.
+        least: f32,
+        /// The least width the part can have.
+        needs: f32,
+    },
+    /// Two items of one list were given this part's key, or two of its groups
+    /// this part's id. A key is what an item keeps its state by and what
+    /// [`ListState::reveal`](super::ListState::reveal) finds, so the two items
+    /// have one state between them, and the first is the one that is found. It
+    /// is said once for each key, of the last part shown that has it; and of
+    /// the list's scroller where every item that has it is hidden.
+    KeyGivenTwice,
+    /// The scroller shows a list whose [`ListState`](super::ListState) another
+    /// scroller of the stage shows too. Each of the two moves the one place,
+    /// and their items have one state between them. Give each list a state of
+    /// its own.
+    ListShownTwice,
+    /// The scroller shows a list and is in a list itself, in an item or beside
+    /// the items. The outer list knows nothing of what is in it. Show the two
+    /// beside one another, or one list with more groups.
+    ListInAList,
+    /// The scroller is a list's, and the list is not in it: the page that was
+    /// made round the list's columns
+    /// ([`List::in_a_page`](super::List::in_a_page)) leaves them out.
+    ListNotInItsPage,
+    /// The scroller shows a list whose second column was to begin at the list's
+    /// first group, or at a group that it was not given
+    /// ([`List::in_two_columns`](super::List::in_two_columns)), so there is one
+    /// column. A later group that is given and hidden is no mistake.
+    SecondColumnAtNoGroup,
+    /// The part is a [`Slider`](super::Slider) with more steps than its rail
+    /// prefers to be long, so two values fall on one place of it and some cannot
+    /// be chosen by pointing. Give it a larger step, or the setting a box for a
+    /// number.
+    MoreStepsThanTheRail {
+        /// How many steps it has from end to end.
+        steps: u32,
+        /// How long its rail prefers to be, in logical pixels.
+        rail: f32,
+    },
+    /// The part is a control that assistive technology can say nothing of but
+    /// what kind it is: it shows no words of its own, and nothing says what it is
+    /// for. A setting's row calls the control in it by its title; elsewhere the
+    /// view says it, by the words that stand beside it
+    /// ([`IntoPart::called`]). A button or an entry was given no words, or an icon
+    /// alone an empty name: such a control is called by its own name and by
+    /// nothing else.
+    ControlWithNoName,
+    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
+    /// told that a value is chosen which none of its choices has, so it shows none
+    /// chosen. Where a value may be one that is no longer offered, as one read from
+    /// a file may, give it a choice of its own, or say that none is chosen.
+    ChosenIsNoChoice,
+    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
+    /// with two choices of one value. A person who takes the second sees the first
+    /// chosen.
+    TwoChoicesOfOneValue {
+        /// The place of the first of them among the choices, from 0.
+        first: usize,
+        /// The place of the other.
+        second: usize,
+    },
+    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
+    /// with a choice that has no words. One that shows its icon alone needs them
+    /// too: assistive technology can say nothing else of it.
+    ChoiceWithNoWords {
+        /// The place of it among the choices, from 0.
+        at: usize,
+    },
+    /// The part is a control, one of its choices or a row of its menu, that cannot be
+    /// used and does not say why: `.disabled` was given a text with nothing in it.
+    /// It is disabled all the same. Where nothing is in the way, say `None`
+    /// ([`Reason`](super::Reason)).
+    DisabledWithNoReason,
+    /// The scroller shows a list that has rows ([`Group::rows`](super::Group::rows))
+    /// and was asked for in two columns. There is one, as what is built of the rows is
+    /// chosen down one column. Give the groups their items, or ask for one column.
+    RowsInTwoColumns,
+    /// The scroller shows a list that was given more items
+    /// ([`Group::items`](super::Group::items)) than can be built in every view without
+    /// the person noticing ([`Mistake::MOST_ITEMS`]). Give a group that can become long
+    /// its [`rows`](super::Group::rows).
+    TooManyItems {
+        /// How many it was given, the hidden ones among them.
+        items: usize,
+    },
+}
+
+impl Mistake {
+    /// The most items a list may be given that are no rows. Each is built in every
+    /// view, and an event has 4 ms for its view: a thousand rows like a setting's take
+    /// 29 ms, so 150 take what there is.
+    pub const MOST_ITEMS: usize = 150;
 }
 
 /// What limits of `least` to `most` do to a box that is planned `planned`
@@ -1613,6 +2162,94 @@ impl std::fmt::Display for Problem {
                     self.part
                 )
             }
+            Mistake::MenuWithNoName => write!(
+                formatter,
+                "{part} has a menu, which never opens: a menu is known by the name of its part"
+            ),
+            Mistake::OpensNothing => write!(
+                formatter,
+                "{part} opens a menu, and neither it nor anything round it has one"
+            ),
+            Mistake::OpensAlready => write!(
+                formatter,
+                "{part} was told what it opens, and has that already: it keeps what it had"
+            ),
+            Mistake::MenuOfItsHoldersName => write!(
+                formatter,
+                "{part} has a menu, and so has what holds it, by whose name both are known: a \
+                 part with no name of its own is known by its holder's"
+            ),
+            Mistake::WiderThanItsColumn { least, needs } => write!(
+                formatter,
+                "{part} can be no narrower than {needs}, and its list's column is said to come \
+                 down to {least}"
+            ),
+            Mistake::KeyGivenTwice => {
+                write!(
+                    formatter,
+                    "{part} has a key or an id that its list has twice"
+                )
+            }
+            Mistake::ListShownTwice => write!(
+                formatter,
+                "{} shows a list that another scroller shows too",
+                the("scroller")
+            ),
+            Mistake::ListInAList => {
+                write!(formatter, "{} shows a list in a list", the("scroller"))
+            }
+            Mistake::ListNotInItsPage => write!(
+                formatter,
+                "{} has a list's page without the list's columns",
+                the("scroller")
+            ),
+            Mistake::SecondColumnAtNoGroup => write!(
+                formatter,
+                "{} shows a list whose second column begins at no group after its first",
+                the("scroller")
+            ),
+            Mistake::MoreStepsThanTheRail { steps, rail } => write!(
+                formatter,
+                "{part} is a slider of {steps} steps on a rail that is {rail} long: some of its \
+                 values cannot be pointed at"
+            ),
+            Mistake::ControlWithNoName => write!(
+                formatter,
+                "{part} is a control with no name for assistive technology: say what stands beside \
+                 it with `.called`, or give the icon or the button its name"
+            ),
+            Mistake::ChosenIsNoChoice => write!(
+                formatter,
+                "{part} is told that a value is chosen which is none of its choices: it shows \
+                 none chosen"
+            ),
+            Mistake::TwoChoicesOfOneValue { first, second } => write!(
+                formatter,
+                "{part} has one value in two choices, {first} and {second}, counted from 0: the \
+                 second is never shown chosen"
+            ),
+            Mistake::ChoiceWithNoWords { at } => write!(
+                formatter,
+                "{part} has a choice with no words, {at} counted from 0: assistive technology can \
+                 say nothing of it"
+            ),
+            Mistake::DisabledWithNoReason => write!(
+                formatter,
+                "{part} is disabled, or a choice or a menu's row of it is, by a text with nothing \
+                 in it: say why, or `None` where nothing is in the way"
+            ),
+            Mistake::RowsInTwoColumns => write!(
+                formatter,
+                "{} shows a list with rows, which has one column, in two",
+                the("scroller")
+            ),
+            Mistake::TooManyItems { items } => write!(
+                formatter,
+                "{} shows a list of {items} items that are all built in every view: a list \
+                 has at most {} that are not given as rows",
+                the("scroller"),
+                Mistake::MOST_ITEMS
+            ),
         }
     }
 }
@@ -1657,6 +2294,13 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// **For the stage shown**: the scrollers left at their floor with
     /// content out of sight, at any depth, since what a scroller scrolls
     /// is a part of the stage, in its plan; two parts with one name path;
+    /// the mistakes in what is said of menus (listed at the end of "Menus" in
+    /// the module's documentation); a control that has no name for assistive
+    /// technology ([`Mistake::ControlWithNoName`]), and a choice of several whose values are not
+    /// right ([`Mistake::ChosenIsNoChoice`], [`Mistake::TwoChoicesOfOneValue`]) or
+    /// that lacks its words ([`Mistake::ChoiceWithNoWords`]);
+    /// what cannot be used and does not say why
+    /// ([`Mistake::DisabledWithNoReason`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
@@ -1724,6 +2368,9 @@ impl<'a, Message: 'a> View<'a, Message> {
             .into_iter()
             .filter_map(|(stage, found)| said(stage, found))
             .collect();
+        let columns = self.root.wider_than_their_columns(renderer).into_iter();
+        problems
+            .extend(columns.map(|(stage, (names, mistake))| Problem::about(stage, names, mistake)));
         // The stage shown, by its plan.
         if let Some(stage) = stage_shown {
             problems.extend(
@@ -1775,6 +2422,15 @@ impl<'a, Message: 'a> View<'a, Message> {
             problems.extend(shown.named_faults().into_iter().map(|(names, differs)| {
                 Problem::about(stage, names, Mistake::NotAsPlanned(differs))
             }));
+            // What the stage shown says of menus.
+            let menus = shown.menu_mistakes().into_iter();
+            problems.extend(menus.map(|(names, mistake)| Problem::about(stage, names, mistake)));
+            // What a component of it was given that it cannot be.
+            let own = shown.component_mistakes().into_iter();
+            problems.extend(own.map(|(names, mistake)| Problem::about(stage, names, mistake)));
+            // What it says of lists.
+            let lists = shown.list_mistakes().into_iter();
+            problems.extend(lists.map(|(names, mistake)| Problem::about(stage, names, mistake)));
             // One name path for two parts of the stage shown.
             let mut names: Vec<String> = shown.parts().into_iter().map(|part| part.path).collect();
             names.sort();
@@ -1834,20 +2490,25 @@ impl<'a, Message: 'a> View<'a, Message> {
     ///
     /// So say this word **wherever what stands at a place can change, as
     /// well as where a view moves**. With it the view is known by `which`
-    /// wherever it is built: any value that hashes, that stays the same
-    /// for as long as the view should keep its positions, and that differs
-    /// from the value of every other view in the window that is told one.
+    /// wherever it is built in the window, or, for a view inside a leaf of
+    /// another, wherever it is built in that one: any value that hashes,
+    /// that stays the same for as long as the view should keep its
+    /// positions, and that differs from the value of every other view in the
+    /// window that is told one.
     /// The conversation's id is such a value, and so is the pane's where a
     /// pane always shows one thing.
     ///
-    /// **Two views told equal values are one view to the kept state,
-    /// anywhere in the window**: a value is not read within the view that
-    /// holds this one, so two inner views told one value share a position
-    /// even where they are inside two outer views told different values.
-    /// Scrollers of one name path in the two share a position, of which
-    /// the first built takes it and the other starts at the top. A
-    /// component that says this word on a view of its own must therefore
-    /// be given the value by whoever shows it.
+    /// **Two views told equal values are one view to the kept state**:
+    /// scrollers of one name path in the two share a position, of which the
+    /// first built takes it and the other starts at the top. Inside two
+    /// different views they keep their own positions, but the menus of their
+    /// parts are still known by the same names in the window. A component
+    /// that says this word on a view of its own must therefore be given the
+    /// value by whoever shows it.
+    ///
+    /// **What a view keeps does not leave it.** A view inside a leaf that
+    /// moves into another view starts afresh there, and so does a native
+    /// widget with an id of its own.
     ///
     /// The word says which view a view is. It does not keep the position
     /// of a view that is not built: when a pane shows another conversation

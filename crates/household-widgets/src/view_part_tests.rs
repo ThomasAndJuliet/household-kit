@@ -164,8 +164,8 @@ pub(super) fn part_boxes<'a, M: 'a>(
 }
 
 /// The named boxes of `part`, alone in a room `width` by `height`.
-pub(crate) fn boxes_in(
-    part: &Part<'static, ()>,
+pub(crate) fn boxes_in<M: 'static>(
+    part: &Part<'static, M>,
     width: f32,
     height: f32,
 ) -> Vec<(String, Rectangle)> {
@@ -179,6 +179,37 @@ pub(crate) fn boxes_in(
 
 fn boxes(part: &Part<'static, ()>, width: f32) -> Vec<(String, Rectangle)> {
     boxes_in(part, width, 2000.0)
+}
+
+/// What assistive technology is told of `part`, alone in a room.
+#[cfg(feature = "a11y")]
+pub(crate) fn told<M: Clone + 'static>(
+    part: &Part<'static, M>,
+    room: Size,
+) -> Vec<iced_accessibility::accesskit::Node> {
+    use cosmic::iced::advanced::{Layout, layout, mouse, widget::Tree};
+    let mut view: Element<'static, M> = stages(Vec::<Part<'static, M>>::new(), part.clone()).into();
+    let mut tree = Tree::new(&view);
+    tree.diff(&mut view);
+    let limits = layout::Limits::new(Size::ZERO, room);
+    let _window = crate::window::Context::default().enter();
+    let node = view.as_widget_mut().layout(&mut tree, &renderer(), &limits);
+    let told = (view.as_widget()).a11y_nodes(Layout::new(&node), &tree, mouse::Cursor::Unavailable);
+    (told.root().iter().chain(told.children()))
+        .map(|node| node.node().clone())
+        .collect()
+}
+
+/// What is wrong in `part`, alone in a view: the name of each part that a
+/// mistake is about, with the mistake.
+pub(crate) fn mistakes_in<M: Clone + 'static>(part: Part<'static, M>) -> Vec<(String, Mistake)> {
+    let view = stages(Vec::<Part<'static, M>>::new(), part);
+    let _window = crate::window::Context::default().enter();
+    let found = view.problems(&renderer(), Size::new(900.0, 600.0));
+    found
+        .into_iter()
+        .map(|problem| (problem.part, problem.mistake))
+        .collect()
 }
 
 /// The box called `name`.
@@ -619,6 +650,32 @@ fn a_part_is_no_wider_than_its_cap() {
     assert!(label.height > line, "{label:?}");
 }
 
+// A one-line label that keeps its end is cut at its start: of two paths in too
+// little room, those that end alike are drawn alike, and those that begin alike
+// are not. A label that does not say so is cut the other way.
+#[test]
+fn a_label_that_keeps_its_end_is_cut_at_its_start() {
+    let drawn = |label: Label<'static>| {
+        let view = || {
+            let label = label.clone().shrinks_to(Extent::characters(4));
+            stages(Vec::<Part<'static, ()>>::new(), label).into()
+        };
+        crate::window::fixture::Mounted::new(Size::new(120.0, 30.0)).drawn(&view)
+    };
+    let [first, ends_alike, begins_alike] = [
+        "/charts/of/the/estuary/with/its/islands/and/tides/pine",
+        "/sheets/of/the/estuary/with/its/islands/and/tides/pine",
+        "/charts/of/the/estuary/with/its/islands/and/tides/elms",
+    ]
+    .map(Label::new);
+    let at_start = |label: &Label<'static>| drawn(label.clone().keeps_its_end());
+    let at_end = |label: &Label<'static>| drawn(label.clone().one_line());
+    assert!(at_start(&first) == at_start(&ends_alike));
+    assert!(at_start(&first) != at_start(&begins_alike));
+    assert!(at_end(&first) != at_end(&ends_alike));
+    assert!(at_end(&first) == at_end(&begins_alike));
+}
+
 // A holder gives a one-line label less room than it needs: the label is
 // told by the view to shrink, to seven characters. It keeps its one line
 // (and is cut there, with an ellipsis); a label that wraps takes more.
@@ -847,7 +904,7 @@ fn a_scroller_ranges_from_its_floor() {
 }
 
 // A part scrolls sideways in less width than it needs, down to its floor,
-// and is as high as its content.
+// and is as high as its content and, where it scrolls, its bar.
 #[test]
 fn a_part_scrolls_sideways_from_its_floor() {
     let twelve = Extent::characters(12).pixels();
@@ -862,7 +919,10 @@ fn a_part_scrolls_sideways_from_its_floor() {
     let found = boxes(&strip(), 400.0);
     let shown = named(&found, "strip");
     assert_eq!(shown.width, 400.0);
-    assert!(shown.height >= 30.0, "{shown:?}");
+    let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    assert_eq!(shown.height, 30.0 + bar);
+    let whole = named(&boxes(&strip(), 600.0), "strip");
+    assert_eq!(whole.height, 30.0);
     assert_eq!(named(&boxes(&strip(), twelve), "strip").width, twelve);
     assert!(boxes(&strip(), twelve - 1.0).is_empty());
 }
@@ -2685,6 +2745,8 @@ fn the_words_a_part_was_given_are_one_value() {
             width: Some(Width::Fixed),
             cap: None,
             centred: false,
+            prefers_its_cap: false,
+            wide: None,
             inside: Inside::default(),
         }
     );
@@ -2722,6 +2784,8 @@ fn the_words_a_part_was_given_are_one_value() {
             }),
             cap: Some(measure::LABEL),
             centred: true,
+            prefers_its_cap: false,
+            wide: None,
             inside: Inside::default(),
         }
     );
@@ -3379,5 +3443,97 @@ fn a_part_is_declared_as_its_words_say() {
             );
             assert_eq!(told.centred, said.centred, "{said:?} {told:?}");
         }
+    }
+}
+
+// A name is its text, however it was made, for whatever finds it by equality
+// or by a hash.
+#[test]
+fn a_name_is_its_text() {
+    let written = Name::from("harbour");
+    let made = Name::from("harbour".to_owned());
+    assert_eq!(written, made);
+    assert_ne!(made, Name::from("tides"));
+    let names = std::collections::HashSet::from([written]);
+    assert!(names.contains(&made));
+}
+
+// A part that was told its width has it whatever is in it, a scroller too, and
+// whatever room there is beside it.
+#[test]
+fn a_part_told_how_wide_it_is_has_that_width() {
+    let measure = measures::SEARCH;
+    for inside in [10.0, measure.pixels()] {
+        for room in [300.0, 900.0] {
+            let content = || column(Kind::RowList, [block(inside, 20.0).into()]);
+            let view: Part<'_, ()> = row(
+                Kind::RowList,
+                [
+                    scroller(content()).wide(measure).named("scroller"),
+                    frame(Kind::RowList, content()).wide(measure).named("frame"),
+                    block(20.0, 20.0).grows(),
+                ],
+            );
+            let found = boxes_in(&view, 2.0 * room, 100.0);
+            for name in ["scroller", "frame"] {
+                assert_eq!(named(&found, name).width, measure.pixels(), "{name}");
+            }
+        }
+    }
+}
+
+// A control that shows no words of its own is reported where nothing calls it
+// anything, and an icon alone where its name is empty. A name said on the part,
+// or on one round it, is a name; an empty one is none.
+#[test]
+fn a_control_with_no_name_is_a_mistake() {
+    use super::choice::numbered;
+    let controls = || -> Vec<Part<'static, ()>> {
+        vec![
+            Switch::new(true, |_| ()).into(),
+            Dropdown::new(numbered(["Oak", "Pine"]), &0, |_| ()).into(),
+            Segments::new(numbered(["Oak", "Pine"]), &0, |_| ()).into(),
+            Slider::new(0..=4, 1, 2, |_| ()).into(),
+        ]
+    };
+    let no_name = |part: Part<'static, ()>| {
+        let found = mistakes_in(part);
+        found
+            .iter()
+            .filter(|(_, mistake)| *mistake == Mistake::ControlWithNoName)
+            .count()
+    };
+    for (at, control) in controls().into_iter().enumerate() {
+        let inside = |control| column(Kind::GroupRelated, [control]);
+        assert_eq!(no_name(control.clone()), 1, "{at}");
+        assert_eq!(no_name(control.clone().called(" ")), 1, "{at}");
+        assert_eq!(no_name(control.clone().called("Trees")), 0, "{at}");
+        assert_eq!(no_name(inside(control.clone()).called("Trees")), 0, "{at}");
+        // A name is for the part it was said on, and not for one beside it
+        let beside = Switch::new(true, |_| ()).called("Trees");
+        assert_eq!(
+            no_name(column(Kind::GroupRelated, [beside, control.clone()])),
+            1
+        );
+        let row = crate::settings::SettingRow::new("Trees", control.clone());
+        let section = |row| crate::settings::SettingsSection::new("a", "A").rows([("b", row)]);
+        assert_eq!(no_name(section(row).into()), 0, "{at}");
+        let row = crate::settings::SettingRow::new("", control);
+        assert_eq!(no_name(section(row).into()), 1, "{at}");
+    }
+    let icon = || cosmic::widget::icon::from_name("view-pin-symbolic");
+    for (name, count) in [("", 1), ("Pinned", 0)] {
+        assert_eq!(no_name(IconButton::new(icon(), name, ()).into()), count);
+        assert_eq!(
+            no_name(IconToggle::new(icon(), name, true, |_| ()).into()),
+            count
+        );
+        assert_eq!(
+            no_name(ActionButton::primary(name, ()).icon(icon()).into()),
+            count
+        );
+        assert_eq!(no_name(NavigationEntry::new(name, ()).into()), count);
+        let more = MenuButton::more(name).menu(Menu::new().item(MenuItem::new("Oak", ())));
+        assert_eq!(no_name(more.named("more")), count);
     }
 }

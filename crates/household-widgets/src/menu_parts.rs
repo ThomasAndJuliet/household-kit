@@ -3,10 +3,13 @@
 //! Composable building blocks for menu contents. State, including expansion and
 //! whether an activation closes a popup, belongs to the application.
 
+use crate::button::{Ink, Paint, State};
+use crate::pressable::{Pressable, Said, Standing};
 use crate::spacing::Kind;
-use cosmic::Element;
+use cosmic::iced::advanced::widget::Id;
 use cosmic::iced::widget::{self, tooltip::Position};
-use cosmic::iced::{Alignment, Length};
+use cosmic::iced::{Alignment, Background, Color, Length, Padding};
+use cosmic::{Element, Theme};
 
 /// A row's contour is part of its enclosing composition. The adjoining lower
 /// corners follow the frame's inner contour, rather than adding another radius.
@@ -21,15 +24,19 @@ pub enum RowContour {
 }
 
 impl RowContour {
-    pub fn radius(self, theme: &cosmic::Theme) -> cosmic::iced::border::Radius {
+    /// The radii of the row's corners: top left, top right, bottom right,
+    /// bottom left
+    pub fn corners(self, theme: &Theme) -> [f32; 4] {
         let [tl, tr, br, bl] = theme.cosmic().corner_radii.radius_s;
         match self {
-            Self::Rounded => [tl, tr, br, bl].into(),
-            Self::OpenTitle => [tl, tr, 0.0, 0.0].into(),
-            Self::FrameBottom { inset } => {
-                [tl, tr, (br - inset).max(0.0), (bl - inset).max(0.0)].into()
-            }
+            Self::Rounded => [tl, tr, br, bl],
+            Self::OpenTitle => [tl, tr, 0.0, 0.0],
+            Self::FrameBottom { inset } => [tl, tr, (br - inset).max(0.0), (bl - inset).max(0.0)],
         }
+    }
+
+    pub fn radius(self, theme: &Theme) -> cosmic::iced::border::Radius {
+        self.corners(theme).into()
     }
 
     pub fn target_border(self, theme: &cosmic::Theme) -> cosmic::iced::Border {
@@ -41,101 +48,232 @@ impl RowContour {
     }
 }
 
-/// Shared household row appearance, usable by arbitrary list compositions.
-/// Label typography remains the caller's responsibility; a menu draws its
-/// selected and open labels in the `InterfaceEmphasised` style.
-pub fn row_style(
+/// What a row draws in `state`: a row of a menu ([`ActionRow`]), and any other
+/// list's row that is to look as one. It is `selected` where it is the chosen
+/// one of its options, and `open` where it is the title of a branch that is
+/// open. Its wash and the keyboard's outline share its `contour`.
+///
+/// The style of its words is the caller's: a menu draws its selected and open
+/// labels in the `InterfaceEmphasised` style.
+pub fn row_paint(
     selected: bool,
     open: bool,
     contour: RowContour,
-) -> cosmic::theme::style::iced::Button {
-    cosmic::theme::style::iced::Button::Custom(Box::new(move |theme, status| {
-        use widget::button::{Catalog, Status};
-        let mut style = Catalog::style(theme, &cosmic::theme::style::iced::Button::Text, status);
-        let cosmic = theme.cosmic();
-        style.border.radius = contour.radius(theme);
-        style.border_radius = contour.radius(theme);
-        style.text_color = cosmic.on_bg_color().into();
-        if status == Status::Disabled {
-            style.background = selected.then(|| {
-                let mut wash: cosmic::iced::Color = cosmic.icon_button.hover.into();
-                wash.a *= 0.5;
-                wash.into()
-            });
-            style.text_color.a *= 0.5;
-        } else if open {
-            let (fill, on) = crate::muted_colours(theme);
-            let wash = match status {
-                Status::Hovered => Some(cosmic.icon_button.hover),
-                Status::Pressed => Some(cosmic.icon_button.pressed),
-                _ => None,
-            };
-            style.background = Some(
-                wash.map_or(fill, |wash| {
-                    crate::kept::flat(cosmic::iced::Background::Color(wash.into()), fill)
-                })
-                .into(),
-            );
-            style.text_color = on;
-        } else if selected {
-            style.background = Some(if status == Status::Pressed {
-                cosmic.icon_button.pressed.into()
-            } else {
-                cosmic.icon_button.hover.into()
-            });
-            style.text_color = cosmic.accent_text_color().into();
-        } else {
-            style.background = match status {
-                Status::Hovered => Some(cosmic.icon_button.hover.into()),
-                Status::Pressed => Some(cosmic.icon_button.pressed.into()),
-                _ => None,
-            };
-        }
-        style.icon_color = Some(style.text_color);
-        style
-    }))
+    state: State,
+    theme: &Theme,
+) -> Paint {
+    let cosmic = theme.cosmic();
+    let hover: Color = cosmic.icon_button.hover.into();
+    let pressed: Color = cosmic.icon_button.pressed.into();
+    let on: Color = cosmic.on_bg_color().into();
+    let faded = |colour: Color| Color {
+        a: colour.a * 0.5,
+        ..colour
+    };
+    let washed = match state {
+        State::Rest | State::Disabled => None,
+        State::Hovered => Some(hover),
+        State::Pressed => Some(pressed),
+    };
+    let (background, ink) = if state == State::Disabled {
+        (selected.then(|| faded(hover)), faded(on))
+    } else if open {
+        let (fill, on_fill) = crate::muted_colours(theme);
+        let fill = washed.map_or(fill, |wash| {
+            crate::kept::flat(Background::Color(wash), fill)
+        });
+        (Some(fill), on_fill)
+    } else if selected {
+        // It is washed at rest as another row is under the pointer
+        let wash = washed.unwrap_or(hover);
+        (Some(wash), cosmic.accent_text_color().into())
+    } else {
+        (washed, on)
+    };
+    Paint {
+        background,
+        overlay: None,
+        text: Ink::Colour(ink),
+        icon: Ink::Colour(ink),
+        border: None,
+        corners: contour.corners(theme),
+    }
 }
 
-/// A Tertiary action in a menu's list (the More row): the shared button's
-/// Tertiary paint ([`crate::button`]), its accent text and its wash on hover
-/// and press, as every Tertiary washes (Juliet, 21 Nov 2026, replacing rule
-/// 7's "no hover area"), in the row's contour rather than the button's pill,
-/// as the wash and the row's keyboard outline (rule 6a) share that contour.
-/// The label is drawn underlined and emphasised by the caller
+/// What a Tertiary action in a menu's list draws (the More row): the shared
+/// button's Tertiary paint ([`crate::button`]), its accent text and its wash on
+/// hover and press, as every Tertiary washes (21 Nov 2026), in the row's
+/// contour rather than the button's pill, as the wash and the row's keyboard
+/// outline (rule 6a) share that contour. The label is drawn underlined and
+/// emphasised by the caller
 /// ([`TextStyle::underlined`](crate::text_style::TextStyle::underlined)).
-pub fn tertiary_row_style(contour: RowContour) -> cosmic::theme::style::iced::Button {
-    cosmic::theme::style::iced::Button::Custom(Box::new(move |theme, status| {
-        use crate::button::State;
-        use widget::button::{Catalog, Status};
-        let mut style = Catalog::style(theme, &cosmic::theme::style::iced::Button::Text, status);
-        let paint = crate::button::tertiary_paint(
-            match status {
-                Status::Active => State::Rest,
-                Status::Hovered => State::Hovered,
-                Status::Pressed => State::Pressed,
-                Status::Disabled => State::Disabled,
-            },
-            theme,
-        );
-        style.border.radius = contour.radius(theme);
-        style.border_radius = contour.radius(theme);
-        style.background = paint.background.map(Into::into);
-        if let Some(text) = paint.text {
-            style.text_color = text;
-        }
-        style.icon_color = Some(style.text_color);
-        style
-    }))
+pub fn tertiary_row_paint(contour: RowContour, state: State, theme: &Theme) -> Paint {
+    Paint {
+        corners: contour.corners(theme),
+        ..crate::button::tertiary_paint(state, theme)
+    }
 }
 
-/// Give a row its native target and its family's dark-grey contour. Disabled
-/// rows use the same target wrapper and omit `on_activate`.
-pub fn row_target<'a, M>(
-    id: impl Into<cosmic::iced::advanced::widget::Id>,
-    content: impl Into<Element<'a, M>>,
+/// A row that does something: a menu's, or an application's own in a panel of
+/// the window's chain. It is a button of the kit's (`pressable.rs`) as wide as
+/// its list, with the content the caller gives it, drawn by [`row_paint`].
+///
+/// **The keyboard.** A row is a stop also while it is disabled: a person comes
+/// to it by the arrows, and is told there why it cannot be chosen
+/// ([`reason`](Self::reason), and beside the row whatever card the caller
+/// hangs from it). The row that has the focus acts on its own Enter and
+/// Space. The arrows, Escape and Tab are the panel's, which is told of the row
+/// by its [`id`](Self::id) ([`FocusTarget`](crate::popup::FocusTarget)).
+///
+/// ```
+/// use household_widgets::menu_parts::ActionRow;
+///
+/// #[derive(Clone)]
+/// enum Message {
+///     Choose(usize),
+/// }
+///
+/// fn row<'a>(n: usize, words: &'a str, chosen: bool) -> cosmic::Element<'a, Message> {
+///     ActionRow::new(cosmic::widget::text(words))
+///         .id(cosmic::widget::Id::new(format!("paper-{n}")))
+///         .name(words)
+///         .selected(chosen)
+///         .on_press(Message::Choose(n))
+///         .into()
+/// }
+/// # let _ = row(0, "Plain", true);
+/// ```
+pub struct ActionRow<'a, M> {
+    content: Element<'a, M>,
+    id: Option<Id>,
+    look: RowLook,
     contour: RowContour,
-) -> crate::popup::Focusable<'a, M> {
-    crate::popup::focus_target(id, content).target_border(move |theme| contour.target_border(theme))
+    padding: Padding,
+    on_press: Option<M>,
+    said: Said,
+}
+
+/// Which paint a row has
+#[derive(Clone, Copy)]
+enum RowLook {
+    /// [`row_paint`]
+    Row { selected: bool, open: bool },
+    /// [`tertiary_row_paint`]
+    Tertiary,
+}
+
+impl<'a, M: Clone + 'a> ActionRow<'a, M> {
+    /// A row of `content`, with the menu row's padding round it. It is
+    /// disabled until it is told what a press does
+    pub fn new(content: impl Into<Element<'a, M>>) -> Self {
+        Self {
+            content: content.into(),
+            id: None,
+            look: RowLook::Row {
+                selected: false,
+                open: false,
+            },
+            contour: RowContour::Rounded,
+            padding: Kind::MenuRow.inset(),
+            on_press: None,
+            said: Said::default(),
+        }
+    }
+
+    /// Its identity for the focus, which its panel's
+    /// [`FocusTarget`](crate::popup::FocusTarget) names
+    pub fn id(mut self, id: impl Into<Id>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// What a press does, by the pointer, by a key or through assistive
+    /// technology
+    pub fn on_press(self, message: M) -> Self {
+        self.on_press_maybe(Some(message))
+    }
+
+    /// As [`on_press`](Self::on_press), or disabled where there is nothing to do
+    pub fn on_press_maybe(mut self, message: Option<M>) -> Self {
+        self.on_press = message;
+        self
+    }
+
+    /// It is one of several to choose from, and the chosen one or not
+    pub fn selected(self, selected: bool) -> Self {
+        self.said_to_be(Standing::Chosen(selected))
+            .drawn_as(selected, false)
+    }
+
+    /// It is the title of a branch that is open
+    pub fn open(self) -> Self {
+        self.drawn_as(false, true)
+    }
+
+    fn drawn_as(mut self, selected: bool, open: bool) -> Self {
+        self.look = RowLook::Row { selected, open };
+        self
+    }
+
+    /// It is a Tertiary action among the rows, as the one that shows the rest
+    pub fn tertiary(mut self) -> Self {
+        self.look = RowLook::Tertiary;
+        self
+    }
+
+    /// Its corners, where it is not [`RowContour::Rounded`]
+    pub fn contour(mut self, contour: RowContour) -> Self {
+        self.contour = contour;
+        self
+    }
+
+    pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
+        self.padding = padding.into();
+        self
+    }
+
+    /// Its name to assistive technology. Without one the words in its content
+    /// name it
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.said.name = Some(name.into());
+        self
+    }
+
+    /// Why it cannot be chosen, said to assistive technology while it cannot.
+    /// A person who sees it is told by the card the caller hangs from it
+    pub fn reason(mut self, reason: Option<String>) -> Self {
+        self.said.reason = reason;
+        self
+    }
+
+    /// Whether it is on, to assistive technology, where its look alone does not
+    /// say it (a row with a tick)
+    pub(crate) fn said_to_be(mut self, standing: Standing) -> Self {
+        self.said.standing = standing;
+        self
+    }
+}
+
+impl<'a, M: Clone + 'a> From<ActionRow<'a, M>> for Element<'a, M> {
+    fn from(row: ActionRow<'a, M>) -> Self {
+        let (look, contour) = (row.look, row.contour);
+        let button = Pressable::new(row.content, move |state, theme| match look {
+            RowLook::Row { selected, open } => row_paint(selected, open, contour, state, theme),
+            RowLook::Tertiary => tertiary_row_paint(contour, state, theme),
+        })
+        .padding(row.padding)
+        .width(Length::Fill)
+        .on_press_maybe(row.on_press)
+        .always_a_stop()
+        // An open folder's row has a look of its own ([`RowLook::Row`]), in which
+        // it goes on answering the pointer
+        .shown_as(|own, _| own)
+        .said(row.said);
+        match row.id {
+            Some(id) => button.id(id).into(),
+            None => button.into(),
+        }
+    }
 }
 
 /// The inset of an inline disclosure frame: its thickest border
@@ -243,48 +381,20 @@ pub enum TooltipChoice<'a, M> {
     },
 }
 
-/// Add an explicit tooltip decision to any row, including a custom-styled
-/// button. The popup host forwards its nested overlay.
+/// Add an explicit tooltip decision to any row. The popup host forwards its
+/// nested overlay. The tip is iced's overlay, and is not yet planned against
+/// the popup host's available screen space.
 pub fn with_tooltip<'a, M: 'a>(
-    content: Element<'a, M>,
+    content: impl Into<Element<'a, M>>,
     tooltip: TooltipChoice<'a, M>,
 ) -> Element<'a, M> {
     match tooltip {
-        TooltipChoice::NoTooltip => content,
+        TooltipChoice::NoTooltip => content.into(),
         TooltipChoice::Tooltip {
             content: tip,
             position,
         } => crate::tooltip_with(content, tip, position),
     }
-}
-
-/// A native button row. `None` disables activation while retaining the outer
-/// hover target for the supplied explanation. Callers needing different button
-/// styling can construct their own button and use [`with_tooltip`].
-pub fn action_row<'a, M: Clone + 'a>(
-    content: Element<'a, M>,
-    tooltip: TooltipChoice<'a, M>,
-    on_press: Option<M>,
-) -> Element<'a, M> {
-    action_row_with(content, tooltip, on_press, |button| button)
-}
-
-/// Configure the native button (for example, to assign a focus ID or style).
-/// Tooltip positioning currently uses iced's overlay and is not yet planned
-/// against the popup host's available screen space.
-pub fn action_row_with<'a, M: Clone + 'a>(
-    content: Element<'a, M>,
-    tooltip: TooltipChoice<'a, M>,
-    on_press: Option<M>,
-    configure: impl FnOnce(
-        widget::Button<'a, M, cosmic::Theme, cosmic::Renderer>,
-    ) -> widget::Button<'a, M, cosmic::Theme, cosmic::Renderer>,
-) -> Element<'a, M> {
-    let button = widget::button(content)
-        .width(Length::Fill)
-        .on_press_maybe(on_press)
-        .class(row_style(false, false, RowContour::Rounded));
-    with_tooltip(configure(button).into(), tooltip)
 }
 
 /// Join arbitrary nonempty groups with caller-provided separators. The caller

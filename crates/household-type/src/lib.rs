@@ -1,7 +1,7 @@
 //! How the household's rendered views set prose: the **Paper view** and the
 //! **Text view**, in the terminal's conversations and in Cerea's documents
-//! alike (Juliet, 16 Oct: "paper mode" means the chat's Paper view, and
-//! Cerea's Text view should look like the chat's Text view).
+//! alike (16 Oct): "paper mode" means the chat's Paper view, and Cerea's Text
+//! view is to look like the chat's Text view.
 //!
 //! Every value is plain data: font families by name, sizes as ratios of the
 //! view's text size, spacings in ems of it, rules in pixels. The values are

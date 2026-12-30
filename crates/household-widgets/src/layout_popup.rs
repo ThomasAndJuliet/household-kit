@@ -210,7 +210,9 @@ pub fn commit_attached<'a, Message: 'a>(
 
 /// A selected native widget object survives repeated overlay layout within a
 /// view generation. Native controls can keep redraw status on that object as
-/// well as durable state in Tree. A view diff explicitly invalidates this.
+/// well as durable state in Tree. A new view makes each panel anew, and this
+/// with it; a view that is laid out again keeps it, and a plan is used again
+/// only where the new one equals it.
 pub(crate) struct RetainedGeometry {
     plan: Option<AttachedPlan>,
     /// The faults of the retained widgets, which share this list
@@ -268,9 +270,6 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
     loop {
         let plan =
             choose_attached_inner(stages, renderer, window, attachment, &rejected, obstacles)?;
-        if !rejected.is_empty() {
-            with_named_states(|named| named.extend(tree.take_all_named()));
-        }
         let result = if retained.plan.as_ref().is_some_and(|previous| {
             previous == &plan
                 && previous
@@ -280,6 +279,10 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
         }) {
             plan.layout_committed(renderer, content, tree, &retained.faults)
         } else {
+            // The widgets are made anew. A control with a name keeps its
+            // state wherever in them it now is, as when the runtime builds
+            // a view.
+            with_named_states(|named| named.extend(tree.take_all_named()));
             plan.commit_recording(stages, renderer, content, tree, &retained.faults)
         };
         match result {

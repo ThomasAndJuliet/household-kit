@@ -5,12 +5,13 @@
 //! layout. Navigation itself is shared with other lists; this wrapper only
 //! maps its results to native focus operations.
 use crate::forward::InChild;
-use crate::list_navigation::{Axis, Direction, Entry, Navigation};
+use crate::list_navigation::{Axis, Direction, Navigation};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 
+use crate::popup::Wanted;
 use crate::window::Owner;
 
 pub struct Group {
@@ -51,6 +52,13 @@ struct State {
 }
 #[derive(Default)]
 struct Probe {
+    /// The control that had the focus when this was last asked. A group of
+    /// several controls may be one stop, which shows an operation the one that
+    /// Tab comes to: a strip of tabs. It shows them all to an operation that
+    /// says it looks for one of them ([`Wanted`]). So that control is found while
+    /// it is there, though it has lost the focus, and only one that is gone is
+    /// missing
+    owned: Option<Id>,
     present: Vec<Id>,
     focused: Option<Id>,
     any_focused: bool,
@@ -58,6 +66,11 @@ struct Probe {
 impl Operation for Probe {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(wanted) = state.downcast_mut::<Wanted>() {
+            wanted.0.clone_from(&self.owned);
+        }
     }
     fn focusable(
         &mut self,
@@ -111,7 +124,10 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                 anchors.keyboard_target(id);
             }
         };
-        let mut probe = Probe::default();
+        let mut probe = Probe {
+            owned: tree.state.downcast_ref::<State>().owned.clone(),
+            ..Probe::default()
+        };
         self.content
             .as_widget_mut()
             .operate_in(&mut tree.children, layout, renderer, &mut probe);
@@ -130,11 +146,10 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                 .iter()
                 .filter(|id| probe.present.contains(id))
                 .cloned()
-                .map(|id| Entry::new(id, true))
                 .collect();
             state.groups[index].reconcile(&entries);
             if !entries.is_empty() {
-                group_entries.push(Entry::new(index, true));
+                group_entries.push(index);
             }
             if let Some(focused) = &probe.focused {
                 state.groups[index].set_current(focused);
@@ -170,13 +185,6 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                         layout,
                         renderer,
                         &mut focus,
-                    );
-                    let mut show = crate::popup::show_keyboard_target(id.clone(), true);
-                    self.content.as_widget_mut().operate_in(
-                        &mut tree.children,
-                        layout,
-                        renderer,
-                        &mut show,
                     );
                     target(&id);
                     state.owned = Some(id.clone());
@@ -255,53 +263,23 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                             Direction::Next
                         })
                         .copied()
+                        // At the last group Tab is not a key of the regions': it
+                        // goes on to what comes after them
+                        .filter(|next| *next != index)
                         .and_then(|i| {
                             state.groups[i]
                                 .current()
                                 .cloned()
                                 .or_else(|| state.groups[i].navigate(Direction::First).cloned())
                         }),
-                    Named::ArrowLeft
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Horizontal =>
-                    {
-                        state.groups[index].navigate(Direction::Previous).cloned()
-                    }
-                    Named::ArrowRight
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Horizontal =>
-                    {
-                        state.groups[index].navigate(Direction::Next).cloned()
-                    }
-                    Named::ArrowUp
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Vertical =>
-                    {
-                        state.groups[index].navigate(Direction::Previous).cloned()
-                    }
-                    Named::ArrowDown
-                        if !modifiers.shift() && self.groups[index].axis == Axis::Vertical =>
-                    {
-                        state.groups[index].navigate(Direction::Next).cloned()
-                    }
-                    Named::Home if !modifiers.shift() => {
-                        state.groups[index].navigate(Direction::First).cloned()
-                    }
-                    Named::End if !modifiers.shift() => {
-                        state.groups[index].navigate(Direction::Last).cloned()
-                    }
-                    _ => None,
+                    _ => (self.groups[index].axis)
+                        .direction(event)
+                        .and_then(|direction| state.groups[index].navigate(direction).cloned()),
                 };
             }
         }
         if let Some(id) = destination {
             state.owned = (id != self.editor).then(|| id.clone());
-            if let Some(previous) = probe.focused {
-                let mut hide = crate::popup::show_keyboard_target(previous, false);
-                self.content.as_widget_mut().operate_in(
-                    &mut tree.children,
-                    layout,
-                    renderer,
-                    &mut hide,
-                );
-            }
             let mut focus = operation::focusable::focus::<()>(id.clone());
             self.content.as_widget_mut().operate_in(
                 &mut tree.children,
@@ -309,18 +287,57 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
                 renderer,
                 &mut focus,
             );
-            if id != self.editor {
-                let mut show = crate::popup::show_keyboard_target(id.clone(), true);
-                self.content.as_widget_mut().operate_in(
-                    &mut tree.children,
-                    layout,
-                    renderer,
-                    &mut show,
-                );
-            }
             target(&id);
             shell.capture_event();
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::button::Button;
+    use crate::switch_tests::{Flip, Window, alone, enter, key};
+    use cosmic::iced::keyboard::{Key, key::Named};
+
+    /// Tab goes from one group of the regions to the next, and at the last it is
+    /// passed on, so that a person gets out. Shift+Tab does so at the first
+    #[test]
+    fn tab_goes_among_the_groups_and_on_past_the_last() {
+        let view = || -> Element<'static, Flip> {
+            let button = |name: &'static str| -> Element<'static, Flip> {
+                let button = Button::secondary("Go").id(Id::new(name));
+                button.on_press((name, true)).into()
+            };
+            let content = cosmic::widget::row::with_children(vec![
+                button("oak"),
+                button("elm"),
+                button("moss"),
+            ]);
+            let group = |ids: &[&'static str]| {
+                let ids = ids.iter().map(|id| Id::new(*id));
+                Group::new(Axis::Horizontal, ids.collect())
+            };
+            let groups = vec![group(&["oak", "elm"]), group(&["moss"])];
+            let editor = Id::new("an editor that is not there");
+            regions_owned(content.into(), editor, groups, Owner::WindowIfAny)
+        };
+        let mut window = Window::new(view);
+        window.tab();
+        let tab = |modifiers| key(Key::Named(Named::Tab), modifiers, false);
+        let has_it = |window: &mut Window, name| {
+            let heard = window.send(key(enter(), alone(), false));
+            assert_eq!(heard.messages, [(name, true)]);
+        };
+        has_it(&mut window, "oak");
+        assert!(window.send(tab(alone())).captured);
+        has_it(&mut window, "moss");
+        assert!(!window.send(tab(alone())).captured, "past the last");
+        has_it(&mut window, "moss");
+        let back = keyboard::Modifiers::SHIFT;
+        assert!(window.send(tab(back)).captured);
+        has_it(&mut window, "oak");
+        assert!(!window.send(tab(back)).captured, "before the first");
     }
 }

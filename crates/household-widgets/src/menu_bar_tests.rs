@@ -10,9 +10,9 @@
 use super::*;
 use crate::menu::{Menu, MenuItem};
 use crate::menu_surface::row_key;
-use crate::popup::{FocusProbe, Panel};
+use crate::popup::{FocusProbe, FrozenClock, Panel};
 use crate::test_renderer::renderer;
-use crate::window::{UiEvent, WindowAction, WindowUi};
+use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
@@ -39,10 +39,6 @@ enum Message {
 }
 
 type Ev = UiEvent<Root, Message>;
-
-fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
-    cosmic::widget::icon::from_name(name).handle()
-}
 
 fn item(label: &'static str) -> MenuItem<Ev> {
     MenuItem {
@@ -83,23 +79,15 @@ fn source(root: Root) -> Id {
 /// The app's panels: the open root's menu below its title, with Left and
 /// Right to the bar's neighbours
 fn panels(window: &WindowUi<Root>) -> Vec<Panel<'_, Ev>> {
-    use crate::layout::{Alignment, AnchorCandidate, Side};
     let Some(request) = window.chain() else {
         return Vec::new();
     };
     let root = *request.root();
-    let mut panels = crate::window::menu_surface(menu(root), icon, format!("{root:?}"))
-        .root_candidates(vec![AnchorCandidate::new(
-            Side::Below,
-            Alignment::StartBounded,
-        )])
-        .hover(request.on_hover_path(), request.hover_level())
-        .panels(
-            source(root),
-            request.path().to_vec(),
-            request.on_path(),
-            |m| m,
-        );
+    let place = MenuPlace::Beside {
+        side: crate::layout::Side::Below,
+        width: None,
+    };
+    let mut panels = request.menu_panels(menu(root), format!("{root:?}"), source(root), place);
     if let Some((previous, next)) = MenuBar::lateral(&MENUS, &request) {
         let first = panels.remove(0).lateral(previous, next);
         panels.insert(0, first);
@@ -108,20 +96,13 @@ fn panels(window: &WindowUi<Root>) -> Vec<Panel<'_, Ev>> {
 }
 
 fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
-    let open = window.chain().map(|chain| *chain.root());
     let collapsed = crate::layout::child(|_| {
         crate::window::first_menu(
             Root::All,
             crate::window::trigger(
                 "bar-all",
                 Root::All,
-                crate::popup::focus_target(
-                    "bar-all",
-                    native::button(native::space().width(32).height(32))
-                        .padding(0)
-                        .on_press(Toggle),
-                )
-                .on_activate(Toggle),
+                crate::window::fixture::opener("bar-all", 32.0, 32.0),
             ),
         )
     });
@@ -132,18 +113,11 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
             .map(|root| (format!("{root:?}"), *root))
             .collect(),
     )
-    .open(open)
     .view(collapsed);
     let other = crate::window::trigger(
         "other",
         Root::Other,
-        crate::popup::focus_target(
-            "other",
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Toggle),
-        )
-        .on_activate(Toggle),
+        crate::window::fixture::opener("other", 60.0, 30.0),
     );
     let content: Element<'w, Message> = native::column(vec![
         native::row(vec![bar]).into(),
@@ -151,10 +125,14 @@ fn view<'w>(window: &'w WindowUi<Root>) -> Element<'w, Ev> {
         other,
     ])
     .into();
-    window.mount(content, panels(window)).into()
+    window
+        .mount(content, panels(window), |message| message)
+        .into()
 }
 
 struct App {
+    /// The delay before information shows passes only as the test says
+    _clock: FrozenClock,
     window: WindowUi<Root>,
     size: Size,
     renderer: Renderer,
@@ -168,7 +146,8 @@ impl App {
     fn new(width: f32) -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            _clock: FrozenClock::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             size: Size::new(width, 400.0),
             renderer,
             cache: None,
@@ -326,10 +305,20 @@ fn a_press_on_a_title_opens_its_menu_below_it_and_a_press_on_it_again_closes_it(
     assert_eq!(app.open(), Some(Root::File));
     let surfaces = app.surfaces();
     assert_eq!(surfaces.len(), 1);
-    assert!(
-        surfaces[0].y >= file.y + file.height - 1.0 && (surfaces[0].x - file.x).abs() < 12.0,
-        "the menu hangs below its title, at its start: {surfaces:?} under {file:?}"
-    );
+    // The surface is the card with its shadow round it. The first title is at
+    // the window's edge, and there the card is as far in as the shadow needs;
+    // the next one's card is on one line with it
+    let shadow = crate::popup_surface::shadow_padding();
+    let bottom = file.y + file.height;
+    assert_eq!(surfaces[0].y + shadow.top, bottom, "no gap below the title");
+    assert_eq!((file.x, surfaces[0].x), (0.0, 0.0));
+    // The pointer moving onto another title opens that one's
+    let edit = app.title(1);
+    app.point(edit.center());
+    assert_eq!(app.open(), Some(Root::Edit));
+    assert_eq!(app.surfaces()[0].x + shadow.left, edit.x);
+    app.point(file.center());
+    assert_eq!(app.open(), Some(Root::File));
     app.click_at(file.center());
     assert_eq!(
         app.open(),
@@ -456,6 +445,87 @@ fn left_and_right_move_between_the_bars_menus_and_wrap_at_its_ends() {
     assert_eq!(app.open(), Some(Root::File));
     assert!(app.window.chain().unwrap().path().is_empty());
     assert!(app.app.is_empty(), "nothing was activated");
+}
+
+/// Right held goes to the next menu once, and Left to the one before; Down
+/// held goes on from row to row
+#[test]
+fn a_held_arrow_moves_among_rows_and_not_among_menus() {
+    use keyboard::key::Named;
+    let mut app = App::new(WIDE);
+    let hold = |app: &mut App, key| {
+        for repeat in [false, true, true] {
+            let key = keyboard::Key::Named(key);
+            app.send(&[crate::switch_tests::key(
+                key,
+                keyboard::Modifiers::empty(),
+                repeat,
+            )]);
+            app.frame();
+        }
+    };
+    app.focus(MenuBar::<Root>::title_id(NS, 0));
+    app.named(Named::Enter);
+    hold(&mut app, Named::ArrowRight);
+    assert_eq!(app.open(), Some(Root::Edit));
+    hold(&mut app, Named::ArrowLeft);
+    assert_eq!(app.open(), Some(Root::File));
+    let mut targets = Vec::new();
+    for repeat in [false, true] {
+        app.send(&[crate::switch_tests::key(
+            keyboard::Key::Named(Named::ArrowDown),
+            keyboard::Modifiers::empty(),
+            repeat,
+        )]);
+        app.frame();
+        targets.push(app.focused());
+    }
+    assert!(targets[0].is_some() && targets[0] != targets[1]);
+}
+
+/// A menu, and a submenu, that the pointer opened has no target. Right goes on
+/// to the next menu all the same; and the key that closes the submenu makes
+/// the row it hangs from the target
+#[test]
+fn the_arrows_work_in_a_menu_the_pointer_opened() {
+    use keyboard::key::Named;
+    let mut app = App::new(WIDE);
+    let target = |app: &mut App| app.focused().map(|id| format!("{id:?}"));
+    app.click_at(app.title(0).center());
+    assert_eq!(target(&mut app), None);
+    app.named(Named::ArrowRight);
+    assert_eq!(app.open(), Some(Root::Edit));
+    assert!(target(&mut app).is_some(), "a key opened this one");
+    app.named(Named::Escape);
+
+    app.click_at(app.title(0).center());
+    app.rest(app.row(Root::File, "Recent").center());
+    assert_eq!(app.window.chain().unwrap().path().len(), 1);
+    assert_eq!(target(&mut app), None);
+    app.named(Named::Enter);
+    assert!(app.app.is_empty());
+    app.named(Named::ArrowLeft);
+    assert!(app.window.chain().unwrap().path().is_empty());
+    let recent = crate::menu_surface::row_id("File", &[], row_key("Recent", true, 0));
+    assert_eq!(app.focused(), Some(recent));
+    // Nor has a menu that a key opened, once the pointer opens its submenu
+    app.named(Named::Escape);
+    app.named(Named::Escape);
+    app.focus(MenuBar::<Root>::title_id(NS, 0));
+    app.named(Named::Enter);
+    assert!(target(&mut app).is_some());
+    app.rest(app.row(Root::File, "Recent").center());
+    assert_eq!(app.window.chain().unwrap().path().len(), 1);
+    assert_eq!(target(&mut app), None);
+    app.named(Named::Enter);
+    assert!(app.app.is_empty());
+    app.named(Named::Escape);
+    // A submenu that the pointer closes too leaves no target
+    app.named(Named::Escape);
+    app.click_at(app.title(0).center());
+    app.rest(app.row(Root::File, "Recent").center());
+    app.rest(app.row(Root::File, "New").center());
+    assert_eq!(target(&mut app), None);
 }
 
 #[test]
@@ -641,24 +711,17 @@ impl Widget<(), Theme, Renderer> for Probe {
     }
 }
 
-/// Bug A (Terminal's UI pass): a title's text was drawn in the body-text
-/// colour once its class was made unringed. It is the colour the plain
-/// `MenuRoot` class gives it: the header's (the renderer's icon colour)
+/// A title's words are in the colour the header gives its controls' icons, as
+/// libcosmic's own menu title draws them
 #[test]
-fn a_title_keeps_the_header_colour_of_the_plain_menu_root_class() {
+fn a_titles_words_are_in_the_colour_of_the_headers_icons() {
     use cosmic::iced::Color;
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    let drawn = |class: cosmic::theme::Button, tint: bool| {
+    let drawn = |button: &dyn Fn(Element<'static, ()>) -> Element<'static, ()>| {
         let seen = std::rc::Rc::new(std::cell::Cell::new(None));
-        let probe: Element<'static, ()> = Element::new(Probe(seen.clone()));
-        let probe = if tint { header_coloured(probe) } else { probe };
-        let button: Element<'static, ()> = cosmic::widget::button::custom(probe)
-            .class(class)
-            .on_press(())
-            .into();
         let mut renderer = renderer();
         let mut ui = UserInterface::build(
-            button,
+            button(Element::new(Probe(seen.clone()))),
             Size::new(60.0, 40.0),
             Cache::default(),
             &mut renderer,
@@ -676,27 +739,16 @@ fn a_title_keeps_the_header_colour_of_the_plain_menu_root_class() {
         );
         seen.get()
     };
-    let plain = drawn(cosmic::theme::Button::MenuRoot, false);
-    assert_eq!(
-        plain,
-        Some(Color::from_rgb(0.9, 0.1, 0.2)),
-        "libcosmic's own"
-    );
-    assert_eq!(
-        drawn(
-            crate::button::unringed(cosmic::theme::Button::MenuRoot),
-            true
-        ),
-        plain
-    );
-    // And without the tint the unringed class would lose it
-    assert_ne!(
-        drawn(
-            crate::button::unringed(cosmic::theme::Button::MenuRoot),
-            false
-        ),
-        plain
-    );
+    let title =
+        drawn(&|words| Element::new(Pressable::new(words, title_paint).on_press_maybe(Some(()))));
+    assert_eq!(title, Some(Color::from_rgb(0.9, 0.1, 0.2)));
+    let libcosmics = drawn(&|words| {
+        cosmic::widget::button::custom(words)
+            .class(cosmic::theme::Button::MenuRoot)
+            .on_press(())
+            .into()
+    });
+    assert_eq!(title, libcosmics);
 }
 
 /// The window narrowed past the bar's threshold while a menu and its

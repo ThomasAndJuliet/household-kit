@@ -3,11 +3,15 @@
 //! Live source geometry is collected during native overlay traversal. Pure
 //! staged-engine measurements only invoke layout, so disposable probes never
 //! publish geometry into this registry.
+//!
+//! What a window shows lies in layers, its view and the pop-ups over it, and
+//! each is traversed after the one under it. The registry keeps what each
+//! layer's traversal recorded apart ([`Layer`]).
 
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -15,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::window::Owner;
+use crate::window::{MenuPlace, Owner, SourceRegion};
 
 /// Pointer and keyboard targeting share this discovery delay.
 pub const INFORMATION_DELAY: Duration = Duration::from_millis(500);
@@ -45,7 +49,9 @@ fn redraw_time(at: Instant) -> Instant {
 /// A test thread's information delay counted on a stopped clock, for as
 /// long as this is held. Events that carry no time of their own (moves,
 /// presses, keys) then never let the delay run out, however slow the machine
-/// is; only a redraw dated ahead (`RedrawRequested(now + delay)`) does, as a test says.
+/// is; only the test itself does, with [`FrozenClock::pass`]. (A redraw dated
+/// ahead, `RedrawRequested(now + delay)`, does too, but by what is left of its
+/// lead when it is met: a slow machine uses that up.)
 /// Without it a loaded test thread passes 500 ms between a pointer resting
 /// on a control and the next key, and a card the pointer opened takes that
 /// key (Escape) from what the test is doing.
@@ -53,8 +59,17 @@ fn redraw_time(at: Instant) -> Instant {
 pub struct FrozenClock(Option<Instant>);
 
 impl FrozenClock {
+    /// Stop the clock where it stands: at the present, or where a clock this
+    /// thread holds already has been moved to.
     pub fn new() -> Self {
-        Self(FROZEN.with(|frozen| frozen.replace(Some(Instant::now()))))
+        let now = now();
+        Self(FROZEN.with(|frozen| frozen.replace(Some(now))))
+    }
+
+    /// Let exactly `time` go by on this thread's stopped clock. What waits
+    /// for it is told by the next event, a redraw say.
+    pub fn pass(&self, time: Duration) {
+        FROZEN.with(|frozen| frozen.set(frozen.get().map(|at| at + time)));
     }
 }
 
@@ -75,9 +90,10 @@ pub struct Anchors(Rc<RefCell<Registry>>);
 
 #[derive(Clone)]
 struct Registry {
-    visible: HashMap<SourceKey, Source>,
-    present: HashSet<SourceKey>,
-    information: HashMap<SourceKey, crate::layout::SourceReport>,
+    /// What has been recorded of the layer traversed last
+    last: Layer,
+    /// The same of each layer under it, the window's view first
+    under: Vec<Layer>,
     open: HashSet<SourceKey>,
     surfaces: Vec<Rectangle>,
     hovered: Option<Id>,
@@ -89,16 +105,33 @@ struct Registry {
     opened: bool,
     suppressed: bool,
     active: bool,
+    /// The nearest source, round what is being traversed, that has a menu to
+    /// open for a control
+    round: Option<Answer>,
+}
+
+/// What the traversal of one layer of a window recorded: the window's view,
+/// or what stands over the layer under it. An open chain stands over the last,
+/// which has also what is traversed after that: the chain's own cards.
+#[derive(Clone, Default)]
+struct Layer {
+    /// The sources in it, in view or not
+    present: HashSet<SourceKey>,
+    visible: HashMap<SourceKey, Source>,
+    information: HashMap<SourceKey, crate::layout::SourceReport>,
+    /// The sources that have information to show
     help: HashSet<SourceKey>,
     focus_sources: HashMap<SourceKey, Id>,
+    /// The controls that ask for a menu some source round them has, by the
+    /// identity each keeps ([`Anchors::record_control`])
+    controls: HashMap<SourceKey, Control>,
 }
 
 impl Default for Registry {
     fn default() -> Self {
         Self {
-            visible: HashMap::new(),
-            present: HashSet::new(),
-            information: HashMap::new(),
+            last: Layer::default(),
+            under: Vec::new(),
             open: HashSet::new(),
             surfaces: Vec::new(),
             hovered: None,
@@ -108,9 +141,30 @@ impl Default for Registry {
             opened: false,
             suppressed: false,
             active: true,
-            help: HashSet::new(),
-            focus_sources: HashMap::new(),
+            round: None,
         }
+    }
+}
+
+impl Registry {
+    /// What `find` finds in a layer, the uppermost first
+    fn find<'r, T>(&'r self, find: impl FnMut(&'r Layer) -> Option<T>) -> Option<T> {
+        let layers = std::iter::once(&self.last).chain(self.under.iter().rev());
+        layers.into_iter().find_map(find)
+    }
+    /// The source, if it is in view
+    fn visible(&self, key: &SourceKey) -> Option<&Source> {
+        self.find(|layer| layer.visible.get(key))
+    }
+    fn is_present(&self, key: &SourceKey) -> bool {
+        self.find(|layer| layer.present.get(key)).is_some()
+    }
+    fn has_help(&self, key: &SourceKey) -> bool {
+        self.find(|layer| layer.help.get(key)).is_some()
+    }
+    /// The source whose information the control `key` shows
+    fn focus_source(&self, key: &SourceKey) -> Option<&Id> {
+        self.find(|layer| layer.focus_sources.get(key))
     }
 }
 
@@ -137,11 +191,50 @@ impl SourceKey {
     }
 }
 
+/// A source that has a menu for the controls inside it
+#[derive(Clone)]
+pub(crate) struct Answer {
+    pub(crate) source: Id,
+    /// The source's whole box, in the window
+    pub(crate) bounds: Rectangle,
+    /// Where the menu stands, or None where it stands at the control that
+    /// asked
+    pub(crate) place: Option<MenuPlace>,
+}
+
+/// A control that asks for a menu, and what answers it: the nearest source
+/// round it that has one
+#[derive(Clone)]
+pub(crate) struct Control {
+    /// The identity it asks by
+    pub(crate) id: Id,
+    /// The part of it in view
+    seen: Option<Rectangle>,
+    pub(crate) source: Id,
+    pub(crate) place: MenuPlace,
+    /// What of it can have the focus
+    pub(crate) focus: Option<Id>,
+}
+
+/// The source answers for what is traversed until this is dropped
+/// ([`Anchors::answer`])
+pub(crate) struct Answering {
+    anchors: Anchors,
+    /// What answered before, round the source
+    outer: Option<Answer>,
+}
+impl Drop for Answering {
+    fn drop(&mut self) {
+        self.anchors.0.borrow_mut().round = self.outer.take();
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Source {
     bounds: Rectangle,
     /// The source's whole bounds before clipping, for a region within it
     full: Rectangle,
+    /// A control whose own press opens a root of the app's
     trigger: bool,
     /// A right press on it opens a menu of its own (a context menu)
     context: bool,
@@ -181,6 +274,34 @@ impl ContentProbe {
             Some(union) => union.union(&bounds),
             None => bounds,
         });
+    }
+}
+
+/// Tells the button of a control that opens a menu whether the menu is open,
+/// and finds what of the control can have the focus.
+///
+/// This is the one statement of it: the button goes by it for its look, for
+/// assistive technology and for whether it is a stop
+/// ([`MenuOpen`](crate::pressable::MenuOpen)), and nothing is said by the
+/// application. What makes a control an opener tells it as the window is
+/// traversed, which comes before the frame is drawn.
+pub(crate) struct Told {
+    pub(crate) open: bool,
+    pub(crate) focus: Option<Id>,
+}
+impl Operation for Told {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(menu) = state.downcast_mut::<crate::pressable::MenuOpen>() {
+            menu.0 = Some(self.open);
+        }
+    }
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, _: &mut dyn operation::Focusable) {
+        if self.focus.is_none() {
+            self.focus = id.cloned();
+        }
     }
 }
 
@@ -293,60 +414,67 @@ impl Anchors {
     /// Information loss reported by the currently accepted source layout.
     /// Absence is not a claim that all information is visible.
     pub fn information(&self, id: &Id) -> Option<crate::layout::SourceReport> {
-        self.0.borrow().information.get(&SourceKey::of(id)).cloned()
+        let registry = self.0.borrow();
+        let key = SourceKey::of(id);
+        registry.find(|layer| layer.information.get(&key)).cloned()
     }
     /// The source exists in the native traversal, even when clipped out of view.
     pub(crate) fn present(&self, id: &Id) -> bool {
-        self.0.borrow().present.contains(&SourceKey::of(id))
+        self.0.borrow().is_present(&SourceKey::of(id))
     }
     /// The positive-area intersection of the source and its native clip viewport.
     pub fn visible(&self, id: &Id) -> Option<Rectangle> {
         self.0
             .borrow()
-            .visible
-            .get(&SourceKey::of(id))
+            .visible(&SourceKey::of(id))
             .map(|source| source.bounds)
     }
-    /// `region`, given relative to the source's top-left corner, where it
-    /// is visible: a context menu's pointer or focused control. None when
-    /// that part of the source is clipped out of view.
-    pub fn visible_region(&self, id: &Id, region: Rectangle) -> Option<Rectangle> {
+    /// How wide the source is, whatever part of it is in view: None while
+    /// none is.
+    pub(crate) fn source_width(&self, id: &Id) -> Option<f32> {
         let registry = self.0.borrow();
-        let source = registry.visible.get(&SourceKey::of(id))?;
-        let region = Rectangle {
-            x: source.full.x + region.x,
-            y: source.full.y + region.y,
-            ..region
-        };
-        // A point region has no area of its own: it must lie in view
-        let inside = |r: &Rectangle| {
-            r.x >= source.bounds.x
-                && r.y >= source.bounds.y
-                && r.x <= source.bounds.x + source.bounds.width
-                && r.y <= source.bounds.y + source.bounds.height
-        };
-        if region.width <= 1.0 && region.height <= 1.0 {
-            return inside(&region).then_some(region);
+        let source = registry.visible(&SourceKey::of(id))?;
+        Some(source.full.width)
+    }
+    /// Where `region` of the source is in the window, and of a control the part
+    /// in view. None where the source shows nothing of it: the pointer's point
+    /// is clipped out of view, or the whole control.
+    pub fn visible_region(&self, id: &Id, region: SourceRegion) -> Option<SourceRegion> {
+        let registry = self.0.borrow();
+        let source = registry.visible(&SourceKey::of(id))?;
+        let seen = source.bounds;
+        let corner = Vector::new(source.full.x, source.full.y);
+        match region {
+            SourceRegion::Pointer(at) => {
+                let at = at + corner;
+                let inside = (seen.x..=seen.x + seen.width).contains(&at.x)
+                    && (seen.y..=seen.y + seen.height).contains(&at.y);
+                inside.then_some(SourceRegion::Pointer(at))
+            }
+            SourceRegion::Control(control) => (control + corner)
+                .intersection(&seen)
+                .filter(|part| part.width > 0.0 && part.height > 0.0)
+                .map(SourceRegion::Control),
         }
-        region
-            .intersection(&source.bounds)
-            .filter(|visible| visible.width > 0.0 && visible.height > 0.0)
     }
     /// Where an information card attaches: the visible content the source
     /// draws (its text), clipped to the source's visible region, or that
     /// region itself when the source reports no content. The hover area is
-    /// always the whole source (Juliet, 18 Nov: "tying it to the actual
-    /// text shown would be more intuitive").
+    /// always the whole source. A card at the text itself shows better what it is
+    /// about (18 Nov).
     pub fn information_anchor(&self, id: &Id) -> Option<Rectangle> {
         self.0
             .borrow()
-            .visible
-            .get(&SourceKey::of(id))
+            .visible(&SourceKey::of(id))
             .map(|source| source.content.unwrap_or(source.bounds))
     }
     /// State comes from the actual host chain, rather than per-tooltip booleans.
     pub fn is_open(&self, id: &Id) -> bool {
         self.0.borrow().open.contains(&SourceKey::of(id))
+    }
+    /// Whether any menu is open. Every menu hangs from a source.
+    pub(crate) fn has_open(&self) -> bool {
+        !self.0.borrow().open.is_empty()
     }
     /// Existing committed panel rectangles, in paint order, for hover avoidance.
     pub fn surfaces(&self) -> Vec<Rectangle> {
@@ -359,23 +487,22 @@ impl Anchors {
             .as_ref()
             .filter(|id| {
                 let key = SourceKey::of(id);
-                registry.visible.contains_key(&key) && !registry.open.contains(&key)
+                registry.visible(&key).is_some() && !registry.open.contains(&key)
             })
             .cloned()
     }
     fn target_at(&self, id: &Id, pointer: bool, now: Instant) -> bool {
         let mut registry = self.0.borrow_mut();
         let source = registry
-            .focus_sources
-            .get(&SourceKey::of(id))
+            .focus_source(&SourceKey::of(id))
             .cloned()
             .unwrap_or_else(|| id.clone());
         let key = SourceKey::of(&source);
         if !registry.active
             || registry.open.contains(&key)
-            || (pointer && !registry.visible.contains_key(&key))
-            || (!pointer && !registry.present.contains(&key))
-            || !registry.help.contains(&key)
+            || (pointer && registry.visible(&key).is_none())
+            || (!pointer && !registry.is_present(&key))
+            || !registry.has_help(&key)
         {
             if registry.hovered.as_ref() == Some(&source) {
                 Self::clear_target(&mut registry);
@@ -439,12 +566,12 @@ impl Anchors {
         }
     }
     /// Run after the accepted native traversal, never during a trial query.
-    pub(crate) fn prune_information(&self) {
+    fn prune_information(&self) {
         let mut registry = self.0.borrow_mut();
         let invalid = registry.hovered.as_ref().is_some_and(|id| {
             let key = SourceKey::of(id);
-            !registry.visible.contains_key(&key)
-                || !registry.help.contains(&key)
+            registry.visible(&key).is_none()
+                || !registry.has_help(&key)
                 || registry.open.contains(&key)
         });
         if invalid {
@@ -460,9 +587,10 @@ impl Anchors {
     }
     pub(crate) fn register_information(&self, source: &Id, focus: impl IntoIterator<Item = Id>) {
         let mut registry = self.0.borrow_mut();
-        registry.help.insert(SourceKey::of(source));
+        registry.last.help.insert(SourceKey::of(source));
         for id in focus {
             registry
+                .last
                 .focus_sources
                 .insert(SourceKey::of(&id), source.clone());
         }
@@ -517,7 +645,7 @@ impl Anchors {
             registry.deadline = None;
             registry.opened = registry.hovered.as_ref().is_some_and(|id| {
                 let key = SourceKey::of(id);
-                registry.visible.contains_key(&key) && !registry.open.contains(&key)
+                registry.visible(&key).is_some() && !registry.open.contains(&key)
             });
             return (registry.opened, None);
         }
@@ -544,15 +672,9 @@ impl Anchors {
         let source = {
             let registry = self.0.borrow();
             registry
-                .focus_sources
-                .get(&SourceKey::of(id))
+                .focus_source(&SourceKey::of(id))
                 .cloned()
-                .or_else(|| {
-                    registry
-                        .help
-                        .contains(&SourceKey::of(id))
-                        .then(|| id.clone())
-                })
+                .or_else(|| registry.has_help(&SourceKey::of(id)).then(|| id.clone()))
         };
         let Some(source) = source else {
             return false;
@@ -599,81 +721,195 @@ impl Anchors {
         }
         false
     }
+    /// The window's view is traversed next: nothing recorded before is so any
+    /// longer.
     pub(crate) fn begin(&self, open: impl IntoIterator<Item = Id>) {
         let mut registry = self.0.borrow_mut();
-        registry.visible.clear();
-        registry.present.clear();
-        registry.information.clear();
-        registry.help.clear();
-        registry.focus_sources.clear();
-        registry.open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
+        registry.last = Layer::default();
+        registry.under.clear();
+        registry.round = None;
+        drop(registry);
+        self.set_open(open);
     }
+    /// How many layers of the window have been traversed
+    pub(crate) fn layers(&self) -> usize {
+        self.0.borrow().under.len() + 1
+    }
+    /// The layer with `under` layers under it is traversed next. What it and
+    /// those above it recorded the last time is so no longer: a layer is
+    /// traversed again at each step of an event.
+    pub(crate) fn begin_layer(&self, under: usize) {
+        let mut registry = self.0.borrow_mut();
+        let before = std::mem::take(&mut registry.last);
+        if registry.under.len() < under {
+            registry.under.push(before);
+        } else {
+            registry.under.truncate(under);
+        }
+    }
+    /// The sources whose menus are open, and the control that asked for the
+    /// chain they are in
+    pub(crate) fn set_open(&self, open: impl IntoIterator<Item = Id>) {
+        let open = open.into_iter().map(|id| SourceKey::of(&id)).collect();
+        self.0.borrow_mut().open = open;
+    }
+    /// What is traversed until the guard is dropped lies in a source that
+    /// has a menu, and so is the nearest to answer a control in it.
+    pub(crate) fn answer(&self, answer: Answer) -> Answering {
+        Answering {
+            anchors: self.clone(),
+            outer: self.0.borrow_mut().round.replace(answer),
+        }
+    }
+    /// A control that asks for a menu has been traversed: `id` is its own for
+    /// as long as its widget exists, and `focus` what of it can have the
+    /// focus. Where nothing round it answers there is nothing to record, and
+    /// its press opens nothing.
+    pub(crate) fn record_control(
+        &self,
+        id: &Id,
+        bounds: Rectangle,
+        viewport: &Rectangle,
+        focus: Option<Id>,
+    ) {
+        let mut registry = self.0.borrow_mut();
+        let Some(Answer {
+            source,
+            bounds: round,
+            place,
+        }) = registry.round.clone()
+        else {
+            return;
+        };
+        let at = Rectangle {
+            x: bounds.x - round.x,
+            y: bounds.y - round.y,
+            ..bounds
+        };
+        let control = Control {
+            id: id.clone(),
+            seen: bounds.intersection(viewport),
+            source,
+            place: place.unwrap_or(MenuPlace::At(SourceRegion::Control(at))),
+            focus,
+        };
+        registry.last.controls.insert(SourceKey::of(id), control);
+    }
+    /// The control `id`, if something answers it
+    pub(crate) fn control(&self, id: &Id) -> Option<Control> {
+        let registry = self.0.borrow();
+        let key = SourceKey::of(id);
+        registry.find(|layer| layer.controls.get(&key)).cloned()
+    }
+    /// The control `id` that asked for the menu of `source`, as it is now, or
+    /// None where another source answers it by now. Where it is no longer
+    /// there, a view of another form (a narrower stage) has made the control's
+    /// widget anew: it is then the one control that `source` answers, if there
+    /// is one alone.
+    pub(crate) fn control_of(&self, source: &Id, id: &Id) -> Option<Control> {
+        let source = SourceKey::of(source);
+        let answers = |control: &Control| SourceKey::of(&control.source) == source;
+        if let Some(asked) = self.control(id) {
+            return Some(asked).filter(answers);
+        }
+        let registry = self.0.borrow();
+        // The source is in one layer, and so is what it answers
+        registry.find(|layer| {
+            let mut all = layer.controls.values().filter(|it| answers(it));
+            let only = all.next()?;
+            all.next().is_none().then(|| only.clone())
+        })
+    }
+    /// The cards that are shown, now that the window has been traversed, and
+    /// with that the information that can still be
     pub(crate) fn set_surfaces(&self, surfaces: Vec<Rectangle>) {
         self.0.borrow_mut().surfaces = surfaces;
+        self.prune_information();
     }
     pub(crate) fn focused_trigger(&self, id: &Id) -> bool {
         let registry = self.0.borrow();
-        let source = registry.focus_sources.get(&SourceKey::of(id)).unwrap_or(id);
+        let source = registry.focus_source(&SourceKey::of(id)).unwrap_or(id);
         registry
-            .visible
-            .get(&SourceKey::of(source))
+            .visible(&SourceKey::of(source))
             .is_some_and(|source| source.trigger)
     }
-    /// Whether a press at `point` is on another root's trigger, so that it
-    /// switches roots in one press. A right press (`context`) also counts a
-    /// context menu's source, the open root's own included: right-clicking
-    /// again opens the menu where the pointer is now.
-    pub(crate) fn trigger_at(
-        &self,
-        point: cosmic::iced::Point,
-        excluded: Option<&Id>,
-        context: bool,
-    ) -> bool {
+    /// Whether a press at `point` is on a control that opens another menu
+    /// than that of `open`, the open one's source, so that it switches menus
+    /// in one press. A right press (`context`) also counts a context menu's
+    /// source, the open one included: right-clicking again opens the menu
+    /// where the pointer is now.
+    ///
+    /// The controls that count are those of the layer that the open source is
+    /// in, and of the layers over it, be they a dialog or a tooltip. What lies
+    /// under that layer it covers.
+    pub(crate) fn trigger_at(&self, point: Point, open: Option<&Id>, context: bool) -> bool {
         let registry = self.0.borrow();
+        let open = open.map(SourceKey::of);
+        let covered = |layer: &&Layer| open.as_ref().is_some_and(|it| !layer.present.contains(it));
+        let layers = registry.under.iter().chain([&registry.last]);
+        let layers = layers.skip_while(covered);
         if context
-            && registry
-                .visible
-                .values()
+            && layers
+                .clone()
+                .flat_map(|layer| layer.visible.values())
                 .any(|source| source.context && source.bounds.contains(point))
         {
             return true;
         }
-        let excluded = excluded.map(SourceKey::of);
-        // Closing the already-open root consumes its press. Otherwise its
-        // native pressed state could survive the close rebuild and reopen the
-        // menu on release using the new view's opening callback.
-        if excluded
-            .as_ref()
-            .and_then(|id| registry.visible.get(id))
-            .is_some_and(|source| source.bounds.contains(point))
-        {
-            return false;
-        }
-        registry.visible.iter().any(|(id, source)| {
-            Some(id) != excluded.as_ref() && source.trigger && source.bounds.contains(point)
-        })
+        // What the controls at the point open: a declared menu by a control
+        // inside its source, a root of the app's by the trigger itself
+        let declared = layers
+            .clone()
+            .flat_map(|layer| layer.controls.values())
+            .filter(|control| control.seen.is_some_and(|seen| seen.contains(point)))
+            .map(|control| SourceKey::of(&control.source));
+        let provided = layers
+            .flat_map(|layer| &layer.visible)
+            .filter(|(_, source)| source.trigger && source.bounds.contains(point))
+            .map(|(id, _)| id.clone());
+        let opened: Vec<_> = declared.chain(provided).collect();
+        // Closing the open menu by its own control consumes the press.
+        // Otherwise the control's native pressed state could survive the
+        // close rebuild and reopen the menu on release using the new view's
+        // opening callback.
+        let own = open.as_ref().is_some_and(|open| opened.contains(open));
+        !opened.is_empty() && !own
     }
     #[cfg(test)]
-    fn record(&self, id: Id, bounds: Rectangle, viewport: Rectangle, trigger: bool) {
-        self.record_content(id, bounds, viewport, (trigger, false), None);
+    pub(crate) fn record(&self, id: Id, bounds: Rectangle, viewport: Rectangle, trigger: bool) {
+        self.record_source(&id, bounds, &viewport, trigger, false, None);
     }
-    fn record_content(
+    /// The source `id` of a menu, and whether a right press on it opens the
+    /// menu (`context`). The content of such a source (a whole conversation,
+    /// say) is not walked for what it draws, as that of a source of
+    /// information is.
+    pub(crate) fn record_menu(
         &self,
-        id: Id,
+        id: &Id,
         bounds: Rectangle,
-        viewport: Rectangle,
-        (trigger, context): (bool, bool),
+        viewport: &Rectangle,
+        context: bool,
+    ) {
+        self.record_source(id, bounds, viewport, false, context, None);
+    }
+    fn record_source(
+        &self,
+        id: &Id,
+        bounds: Rectangle,
+        viewport: &Rectangle,
+        trigger: bool,
+        context: bool,
         content: Option<Rectangle>,
     ) {
-        self.0.borrow_mut().present.insert(SourceKey::of(&id));
+        self.0.borrow_mut().last.present.insert(SourceKey::of(id));
         let full_bounds = bounds;
         if let Some(bounds) = bounds
-            .intersection(&viewport)
+            .intersection(viewport)
             .filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0)
         {
             let mut registry = self.0.borrow_mut();
-            let key = SourceKey::of(&id);
-            let earlier = registry.visible.get(&key);
+            let key = SourceKey::of(id);
+            let earlier = registry.last.visible.get(&key);
             let trigger = trigger || earlier.is_some_and(|source| source.trigger);
             let context = context || earlier.is_some_and(|source| source.context);
             let full = full_bounds;
@@ -683,7 +919,7 @@ impl Anchors {
                 .and_then(|content| content.intersection(&bounds))
                 .filter(|content| content.width > 0.0 && content.height > 0.0)
                 .or(earlier.and_then(|source| source.content));
-            registry.visible.insert(
+            registry.last.visible.insert(
                 key,
                 Source {
                     bounds,
@@ -734,6 +970,7 @@ impl Ident {
     pub(crate) fn get(&self) -> Id {
         self.0.borrow().clone()
     }
+    /// The identity the tree keeps
     pub(crate) fn set(&self, id: Id) {
         *self.0.borrow_mut() = id;
     }
@@ -754,30 +991,7 @@ pub(crate) fn source<'a, Message: 'a>(
         content,
         owner,
         trigger,
-        context: false,
-        probe: true,
         information,
-    })
-}
-
-/// A source whose identity `id` its declaring widget sets before each
-/// traversal (a declared menu's), a click `trigger` or a `context` menu's.
-pub(crate) fn declared_source<'a, Message: 'a>(
-    id: Ident,
-    content: Element<'a, Message>,
-    trigger: bool,
-    context: bool,
-) -> Element<'a, Message> {
-    Element::new(SourceWidget {
-        id,
-        retained: None,
-        at: None,
-        content,
-        owner: Owner::Window,
-        trigger,
-        context,
-        probe: false,
-        information: None,
     })
 }
 
@@ -799,8 +1013,6 @@ pub(crate) fn retained_source<'a, Message: 'a>(
         content,
         owner,
         trigger: false,
-        context: false,
-        probe: true,
         information: None,
     })
 }
@@ -819,11 +1031,6 @@ struct SourceWidget<'a, Message> {
     content: Element<'a, Message>,
     owner: Owner,
     trigger: bool,
-    context: bool,
-    /// Look for the content it draws, for information anchored to it; a
-    /// declared menu's source (a whole conversation, say) has none of its
-    /// own, and is not walked for it on every traversal
-    probe: bool,
     information: Option<(crate::layout::SourceId, u64)>,
 }
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Message> {
@@ -852,7 +1059,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
                     content_key,
                 };
             }
-            *self.id.0.borrow_mut() = kept.id.clone();
+            self.id.set(kept.id.clone());
         }
         tree.diff_children(std::slice::from_mut(&mut self.content));
     }
@@ -888,7 +1095,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
         let id = self.id.get();
         // The content drawn inside the source, for information cards; a
         // point source (`at`) is already exact
-        let content = (self.at.is_none() && self.probe).then(|| {
+        let content = self.at.is_none().then(|| {
             let mut probe = ContentProbe::default();
             self.content.as_widget_mut().operate_in(
                 &mut tree.children,
@@ -902,13 +1109,24 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
                 ..content
             })
         });
-        anchors.record_content(
-            id.clone(),
+        anchors.record_source(
+            &id,
             bounds,
-            *viewport,
-            (self.trigger, self.context),
+            viewport,
+            self.trigger,
+            false,
             content.flatten(),
         );
+        // A trigger is the source of the menu it opens
+        if self.trigger {
+            let (open, focus) = (anchors.is_open(&id), None);
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                &mut Told { open, focus },
+            );
+        }
         if let Some((source, revision)) = self.information {
             let mut reports = crate::layout::SourceReports::default();
             self.content.as_widget_mut().operate_in(
@@ -924,12 +1142,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
             let unique = matching.next().is_none();
             let key = SourceKey::of(&id);
             let mut registry = anchors.0.borrow_mut();
-            registry.information.remove(&key);
+            registry.last.information.remove(&key);
             if unique
-                && registry.visible.contains_key(&key)
+                && registry.last.visible.contains_key(&key)
                 && let Some(report) = report
             {
-                registry.information.insert(key, report.report);
+                registry.last.information.insert(key, report.report);
             }
         }
         self.content.as_widget_mut().overlay_in(
@@ -945,7 +1163,6 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for SourceWidget<'a, Mess
 #[cfg(test)]
 mod registry_tests {
     use super::*;
-    use cosmic::iced::{Point, Size};
 
     #[test]
     fn rebuilt_named_ids_resolve_the_same_source_without_aliasing_other_ids() {
@@ -974,6 +1191,47 @@ mod registry_tests {
             None,
             "distinct unique IDs remain distinct"
         );
+    }
+
+    /// A layer traversed again drops what it and those above it recorded, and
+    /// nothing of those under it. A press beside an open menu is for the
+    /// controls of the layer its source is in and of those over it, and not
+    /// for what that layer covers.
+    #[test]
+    fn a_layer_traversed_again_begins_anew_with_all_above_it() {
+        const NAMES: [&str; 3] = ["view", "dialog", "over it"];
+        let anchors = Anchors::default();
+        let window = Rectangle::with_size(Size::new(300.0, 200.0));
+        let place = |of: usize| Point::new(50.0 * of as f32, 0.0);
+        let record = |of: usize| {
+            let bounds = Rectangle::new(place(of), Size::new(40.0, 20.0));
+            anchors.record(Id::new(NAMES[of]), bounds, window, true);
+        };
+        let layer = |under: usize| {
+            anchors.begin_layer(under);
+            record(under);
+        };
+        let shown = || NAMES.map(|name| anchors.present(&Id::new(name)));
+        // Whether a press on each control switches from the menu of `open`
+        let switches = |open: &'static str| {
+            [0, 1, 2].map(|of| {
+                let at = place(of) + Vector::new(10.0, 10.0);
+                anchors.trigger_at(at, Some(&Id::new(open)), false)
+            })
+        };
+        anchors.begin([]);
+        record(0);
+        layer(1);
+        layer(2);
+        assert_eq!((shown(), anchors.layers()), ([true; 3], 3));
+        assert_eq!(switches("view"), [false, true, true]);
+        assert_eq!(switches("dialog"), [false, false, true]);
+        assert_eq!(switches("over it"), [false; 3]);
+        layer(1);
+        assert_eq!((shown(), anchors.layers()), ([true, true, false], 2));
+        assert_eq!(switches("view"), [false, true, false]);
+        anchors.begin([]);
+        assert_eq!((shown(), anchors.layers()), ([false; 3], 1));
     }
 
     #[test]
@@ -1128,9 +1386,18 @@ mod information_state_tests {
             });
             assert!(!changed);
         }
-        // A frame dated past the delay does
-        let ahead = redraw_time(Instant::now() + INFORMATION_DELAY * 2);
-        assert!(anchors.advance(ahead).0);
+        // The test lets time pass, and it passes exactly
+        clock.pass(INFORMATION_DELAY - Duration::from_millis(1));
+        assert!(!anchors.advance(now()).0);
+        clock.pass(Duration::from_millis(1));
+        assert!(anchors.advance(now()).0);
+        // A frame dated ahead counts by its lead
+        assert!(redraw_time(Instant::now() + INFORMATION_DELAY) > now());
+        // A second clock starts where the first stands
+        let moved = now();
+        let second = FrozenClock::new();
+        assert_eq!(now(), moved);
+        drop(second);
         drop(clock);
         assert!(now() >= Instant::now() - Duration::from_secs(1));
     }

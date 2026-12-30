@@ -1,6 +1,4 @@
-//! The household's shared settings, from household-ui's
-//! `reference/household_settings.rs` (commit 514be8f, the 15 Oct follow-up:
-//! seeding and Open makes the shared file). No app depends on this crate yet:
+//! The household's shared settings. No app depends on this crate yet:
 //! Cerea, cosmic-term and CosmicDiscord each keep a copy of their own
 //! (`src/household_settings.rs`), so a fix made in one has to be carried to the
 //! others by hand.
@@ -173,14 +171,13 @@ impl Key {
     }
 }
 
-/// The shared keys (decided by Juliet and Tom, 15 Oct): text sizes and line
-/// spacings (household rule 23a), the code font, light or dark,
-/// spelling language, date and time format, tooltip delay and reduced
-/// motion. Accent colour and the system fonts stay with COSMIC. An app shows
-/// rows only for the keys it has a setting for.
+/// The shared keys (15 Oct): text sizes and line spacings (household rule 23a),
+/// the code font, light or dark, spelling language, date and time format,
+/// tooltip delay and reduced motion. Accent colour and the system fonts stay
+/// with COSMIC. An app shows rows only for the keys it has a setting for.
 ///
 /// There is no `density` key: the household apps have one scale of space
-/// and no density mode (Juliet, 27 Nov 2026). A `density` line that a file
+/// and no density mode (27 Nov 2026). A `density` line that a file
 /// still holds is a key this crate does not know, and is treated as any
 /// such key is: left in the file, kept when the file is written, and read
 /// by no one.
@@ -279,7 +276,7 @@ pub struct HouseholdApp {
     pub name: &'static str,
 }
 
-/// The household apps that can read the shared file, in Juliet's order
+/// The household apps that can read the shared file, in the order they are shown
 pub const APPS: &[HouseholdApp] = &[
     HouseholdApp {
         id: "terminal",
@@ -910,7 +907,7 @@ impl Store {
             return Ok(false);
         }
         // The first app to come fills the shared file with its own values:
-        // they are shared, not this app's own (Juliet, 15 Oct)
+        // they are shared, not this app's own
         if !self.shared.exists && self.shared.problem.is_none() && self.use_shared() {
             let values: BTreeMap<&'static str, Value> = current
                 .iter()
@@ -1475,7 +1472,7 @@ mod tests {
             ("HOME", "/home/j"),
             (
                 "XDG_CONFIG_HOME",
-                "/home/j/.var/app/dev.twright.Cerea/config",
+                "/home/j/.var/app/dev.example.Editor/config",
             ),
         ]);
         assert_eq!(
@@ -1560,13 +1557,13 @@ mod tests {
         let home = Home::new("comments");
         let dir = home.default_dir();
         fs::create_dir_all(&dir).unwrap();
-        let text = "# Juliet's household settings\n\n# Bigger for the laptop\nprose-size = 17  # was 16\n\nsomething-new = \"kept\"\n";
+        let text = "# Robin's household settings\n\n# Bigger for the laptop\nprose-size = 17  # was 16\n\nsomething-new = \"kept\"\n";
         fs::write(dir.join(SHARED_FILE), text).unwrap();
         let mut s = home.store("terminal");
         s.set("prose-size", Value::Int(18)).unwrap();
         s.set("paper-size", Value::Int(22)).unwrap();
         let after = fs::read_to_string(dir.join(SHARED_FILE)).unwrap();
-        assert!(after.starts_with("# Juliet's household settings\n\n# Bigger for the laptop\nprose-size = 18  # was 16\n"), "{after}");
+        assert!(after.starts_with("# Robin's household settings\n\n# Bigger for the laptop\nprose-size = 18  # was 16\n"), "{after}");
         assert!(after.contains("something-new = \"kept\""));
         assert!(after.contains("paper-size = 22"));
         // No temporary files left; the lock file is the only other

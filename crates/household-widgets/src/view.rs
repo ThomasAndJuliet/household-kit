@@ -5,8 +5,8 @@
 //! else: the components, which are values (below); the parts a view is made
 //! of, with the words a view says about them (`view_part.rs`: containers,
 //! scrollers, names, tips and stages); and the kit's own components
-//! ([`Label`], [`Switch`]). A view goes to iced as a [`View`], made by
-//! [`stages`].
+//! ([`Label`], [`Switch`], [`MenuButton`], [`Dropdown`], [`NavigationEntry`],
+//! [`SearchBox`], [`PageHeader`]). A view goes to iced as a [`View`], made by [`stages`].
 //!
 //! # A leaf is a value and one function
 //!
@@ -151,18 +151,60 @@ use cosmic::{Element, Renderer};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+#[path = "view_button.rs"]
+mod button;
+pub use button::{ActionButton, IconButton, IconToggle};
+#[path = "view_choice.rs"]
+pub(crate) mod choice;
+pub use choice::Choice;
+#[path = "view_disclosure.rs"]
+mod disclosure;
+pub use disclosure::{Disclosure, DisclosureWords, chevron};
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,
 // can be named from an app's clippy.toml too.
 #[path = "view_measure.rs"]
 pub mod measure;
+pub use crate::dropdown::Dropdown;
+pub use crate::menu::{Menu, MenuItem};
 pub use household_derive::Value;
 pub use label::Label;
+pub(crate) use label::Text;
+#[path = "view_marks.rs"]
+mod marks;
+pub use marks::SearchWords;
+#[path = "view_menu_button.rs"]
+mod menu_button;
 pub use measure::{Extent, High, LogicalPixels, Measure, Wide, measures};
+pub use menu_button::MenuButton;
+#[path = "view_navigation_entry.rs"]
+mod navigation_entry;
+pub use navigation_entry::NavigationEntry;
 pub use switch::Switch;
+#[path = "view_list.rs"]
+pub(crate) mod list;
+#[path = "view_page_header.rs"]
+mod page_header;
+pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
+#[path = "view_preview.rs"]
+mod preview;
+pub use preview::{Ground, Swatches, on_ground};
+#[path = "view_reason.rs"]
+mod reason;
+pub use reason::Reason;
+
+#[path = "view_search_box.rs"]
+mod search_box;
+pub use search_box::SearchBox;
+#[path = "view_segments.rs"]
+mod segments;
+pub use segments::Segments;
+#[path = "view_slider.rs"]
+mod slider;
+pub use slider::Slider;
 #[path = "view_switch.rs"]
 mod switch;
 pub use crate::layout::Level;
@@ -171,6 +213,9 @@ pub use crate::layout::shown::{NamedPart, Refused, Shown};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
+pub use list::{
+    ColumnWidth, Columns, Group, List, ListAction, ListState, NewList, Reveal, Rows, list,
+};
 pub use part::{
     Arranged, Inside, IntoPart, Made, Mistake, Name, Part, Problem, Scroller, ShownInstead, Stage,
     TipText, View, Words, column, frame, levels, own_root, row, row_top_aligned, scroller,
@@ -188,6 +233,19 @@ pub trait Leaf<'a, Message>: Hash {
     /// and `Level::Preferred` for a leaf with one form.
     fn view(&self, form: Level) -> Element<'a, Message>;
 
+    /// Draw this value in `form`, as [`Leaf::view`] does, where the view said
+    /// what stands `beside` the control in it ([`Beside`]). A control with no
+    /// words of its own gives its widget the name, and one that cannot be used
+    /// the reason, unless that stands there already; the widget tells assistive
+    /// technology.
+    ///
+    /// The default draws it without: a leaf that is no control has nothing to
+    /// name. Nothing is shown of it, and no size may follow from it.
+    fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
+        let _ = beside;
+        self.view(form)
+    }
+
     /// The levels at which this leaf's form changes, in order, starting
     /// with `Level::Preferred`. At a level between two of them it is drawn
     /// in the form of the earlier. The default is one form, drawn at every
@@ -196,10 +254,82 @@ pub trait Leaf<'a, Message>: Hash {
         &[Level::Preferred]
     }
 
+    /// What its tip says while it is drawn in `form` in a box `width` wide,
+    /// where the view `said` something of it
+    /// ([`IntoPart::tooltip`]) or nothing. The default is what
+    /// the view said.
+    ///
+    /// A leaf with words of its own to say puts them together with the view's
+    /// here, each on a line ([`TipText::lines`]): the name of an icon, a reason,
+    /// a text that is cut in this width. So a leaf's tip is said in one place,
+    /// it is the window's, and [`Leaf::view`] draws none. The words that a leaf
+    /// may have now and then are "nothing now" at the other times and not `None`
+    /// ([`TipText`] says why).
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        let _ = (form, width);
+        said
+    }
+
+    /// What is wrong with this value, where the view said what stands `beside`
+    /// the control in it: a control that has no name, a choice that is not among
+    /// the choices. [`View::problems`] reports each, and nothing else asks. The
+    /// default finds nothing.
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        let _ = beside;
+        Vec::new()
+    }
+
+    /// Whether a press on it asks for a menu, so that something round it must
+    /// have one for it to open (`window::menu_control`,
+    /// [`MenuButton`]). [`View::problems`] reads it. The default is no.
+    fn asks_for_a_menu(&self) -> bool {
+        false
+    }
+
     /// How this leaf takes width beside its neighbours, unless the view
     /// says otherwise on the part. The default is fixed.
     fn width(&self) -> Width {
         Width::Fixed
+    }
+}
+
+/// What stands beside a control on the screen, which assistive technology is
+/// told as the control's own: the words that name it
+/// ([`IntoPart::called`]), as the title of a setting's row does; and what else is
+/// said there, the row's description, so that the control does not say it once
+/// more. The default is a control that nothing was said of.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    called: Option<Rc<str>>,
+    says: Option<Rc<str>>,
+}
+
+impl Beside {
+    /// Beside a control that is `called` something, where `says` is read.
+    pub(crate) fn new(called: Option<Rc<str>>, says: Option<Rc<str>>) -> Self {
+        Self { called, says }
+    }
+
+    /// What the view called the control.
+    pub fn name(&self) -> Option<Rc<str>> {
+        self.called.clone()
+    }
+
+    /// `reason`, why the control cannot be used, unless it is read beside the
+    /// control already.
+    pub fn unsaid(&self, reason: Option<&str>) -> Option<String> {
+        reason
+            .filter(|reason| self.says.as_deref() != Some(*reason))
+            .map(str::to_owned)
+    }
+}
+
+/// What is wrong with a control that assistive technology is given `name` for:
+/// that it has none, where there is nothing in it ([`Leaf::mistakes`]).
+pub(crate) fn unnamed(name: Option<&str>) -> Vec<Mistake> {
+    match name {
+        Some(name) if !name.trim().is_empty() => Vec::new(),
+        _ => vec![Mistake::ControlWithNoName],
     }
 }
 
@@ -309,6 +439,20 @@ impl<Message> Hash for On<Message> {
     }
 }
 
+/// Something a leaf holds that its drawing reads and its size does not: what a
+/// component makes its messages with, the words marked in a text. It is no
+/// part of the leaf's value, as a message in [`On`] is none, so a leaf that
+/// differs in nothing else is not asked its size again.
+///
+/// It is for what cannot change a size, and each use has a test that it does
+/// not.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Unmeasured<T>(pub(crate) T);
+
+impl<T> Hash for Unmeasured<T> {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
 /// Two hashes of the same input at once, 128 bits together: what stands
 /// for a leaf's type and value. With 64 bits two different values would
 /// share an answer about once in 10^19 pairs; that is already unlikely, and
@@ -352,10 +496,15 @@ fn value_of<'a, Message, L: Leaf<'a, Message>>(leaf: &L) -> layout::Value {
 /// no kept answer, and once when it is shown.
 pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Message> {
     let kept_under = value_of(&value);
-    let width = value.width();
+    let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
+    let (tells, mistaken) = (value.clone(), value.clone());
+    let draw = move |form, beside: &Beside| value.view_beside(form, beside);
     Part::of_leaf(
-        layout::value_child(move |form| value.view(form), kept_under),
+        layout::value_child(draw, kept_under)
+            .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
+            .asking(asks)
+            .mistaking(move |beside| mistaken.mistakes(beside)),
         width,
     )
 }
@@ -469,8 +618,32 @@ pub fn check<'a, Message: 'a, L: Leaf<'a, Message>>(
 }
 
 #[cfg(test)]
+#[path = "view_button_tests.rs"]
+mod button_tests;
+#[cfg(test)]
 #[path = "view_example_tests.rs"]
-mod example_tests;
+pub(crate) mod example_tests;
+#[cfg(test)]
+#[path = "view_kept_tests.rs"]
+mod kept_tests;
+#[cfg(test)]
+#[path = "view_list_tests.rs"]
+mod list_tests;
+#[cfg(test)]
+#[path = "view_list_windowed_tests.rs"]
+mod list_windowed_tests;
+#[cfg(test)]
+#[path = "view_marks_tests.rs"]
+mod marks_tests;
+#[cfg(test)]
+#[path = "view_menu_tests.rs"]
+mod menu_tests;
+#[cfg(test)]
+#[path = "view_navigation_entry_tests.rs"]
+mod navigation_entry_tests;
+#[cfg(test)]
+#[path = "view_page_header_tests.rs"]
+mod page_header_tests;
 #[cfg(test)]
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;
@@ -481,8 +654,11 @@ mod review_tests;
 #[path = "view_scroller_tests.rs"]
 mod scroller_tests;
 #[cfg(test)]
+#[path = "view_search_box_tests.rs"]
+mod search_box_tests;
+#[cfg(test)]
 #[path = "view_surface_tests.rs"]
-mod surface_tests;
+pub(crate) mod surface_tests;
 #[cfg(test)]
 #[path = "view_switch_tests.rs"]
 mod switch_tests;
@@ -492,3 +668,6 @@ mod tests;
 #[cfg(test)]
 #[path = "view_tip_tests.rs"]
 mod tip_tests;
+#[cfg(test)]
+#[path = "view_unseen_tests.rs"]
+mod unseen_tests;

@@ -32,8 +32,7 @@ pub const MAX_BYTES: usize = 256 * 1024;
 pub const MAX_LINE: usize = 4000;
 
 /// What "Colour as…" offers an unlabelled block: each language's name and
-/// the label it is given, as household-ui's reference has them; Plain is
-/// offered after them
+/// the label it is given; Plain is offered after them
 pub const COLOUR_AS: [(&str, &str); 18] = [
     ("Bash", "bash"),
     ("C", "c"),
@@ -81,7 +80,7 @@ fn syntax(lang: &str) -> Option<&'static SyntaxReference> {
     if lang.is_empty() {
         return None;
     }
-    // The aliases of household-ui's reference highlighter
+    // What people write for each language
     let name = match lang.as_str() {
         "sh" | "shell" | "zsh" | "fish" | "ksh" | "console" | "shell-session" | "shellsession" => {
             "bash"
@@ -157,9 +156,8 @@ pub fn file_language(path: &str) -> Option<&'static str> {
     language(ext)
 }
 
-/// The language a block's first line names, as household-ui's reference
-/// reads it: a `#!` line's interpreter, `<?xml`, `<!DOCTYPE html>`.
-/// Nothing else is guessed from the content
+/// The language a block's first line names: a `#!` line's interpreter, `<?xml`,
+/// `<!DOCTYPE html>`. Nothing else is guessed from the content
 pub fn first_line_language(code: &str) -> Option<&'static str> {
     let first = code.trim_start_matches('\u{feff}').lines().next()?.trim();
     let lower = first.to_lowercase();

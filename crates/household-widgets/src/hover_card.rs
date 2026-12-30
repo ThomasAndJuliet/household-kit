@@ -273,10 +273,10 @@ pub(crate) fn tip_sides(side: Side) -> Vec<AnchorCandidate> {
 /// not fit (`tip_sides`).
 ///
 /// This is the entry for a tip that is words said on a part of a view
-/// (`view::IntoPart::tooltip`, through `layout::Child::held`) and for a
-/// label's whole text while it is cut. The other route is the adapter for
-/// a tip an application or a component of the kit hands over as an element
-/// (`crate::tooltip`: a button's name, its whole label while that is cut).
+/// (`view::IntoPart::tooltip`) and for what a component says of itself
+/// (`view::Leaf::tip`), through `layout::Child::held`. The other route is the
+/// adapter for a tip that is handed over as an element, of a widget that is no
+/// part of a view (`crate::tooltip`).
 /// Both end in the one hover box (`retained_hover_box`). Nothing is kept
 /// here: which source the pointer is on, the delay and the card are the
 /// window's (`popup::Anchors`).
@@ -291,17 +291,11 @@ pub(crate) fn tip_sides(side: Side) -> Vec<AnchorCandidate> {
 /// comes and goes, and a target that says nothing does not take the hover
 /// from whatever else is under the pointer (a tip of its holder's).
 ///
-/// **`when`**, where given, is asked each time the tip would show: it
-/// shows only while that holds, and otherwise leaves the hover alone as a
-/// tip that says nothing does. A text gives the flag its layout sets
-/// while it is cut.
-///
 /// **Outside a window's owner nothing shows**: there is no card to show
 /// it on (`Owner::WindowIfAny`).
 pub(crate) fn tip<'a, Message: 'a>(
     target: Element<'a, Message>,
     words: Option<&str>,
-    when: Option<Rc<dyn Fn() -> bool + 'a>>,
 ) -> Element<'a, Message> {
     use std::hash::{Hash, Hasher};
     let mut key = std::collections::hash_map::DefaultHasher::new();
@@ -313,7 +307,7 @@ pub(crate) fn tip<'a, Message: 'a>(
         text_box(words.to_owned(), request, request).ok()
     });
     let (content, claims): (_, Option<Rc<dyn Fn() -> bool + 'a>>) = match said {
-        Some(content) => (content, when),
+        Some(content) => (content, None),
         None => (
             crate::layout::child(|_| widget::space().width(0).height(0).into())
                 .hidden_when(|_| true),

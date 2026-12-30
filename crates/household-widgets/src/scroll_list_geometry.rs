@@ -1167,13 +1167,7 @@ impl<K: Copy + Eq + Hash> Geometry<K> {
             self.start_at(index)?
         };
         let end = self.end_at(index);
-        let wanted = match jump.reveal {
-            Reveal::Start { margin } => start - margin,
-            Reveal::Nearest if start < view => start,
-            Reveal::Nearest if end > view + page => end - page,
-            Reveal::Nearest => view,
-        };
-        Some(wanted.clamp(0.0, most))
+        Some(jump.reveal.view_start(start, end, view, page, most))
     }
 
     /// Where the view starts, if it is `page` long: with a jump waiting,

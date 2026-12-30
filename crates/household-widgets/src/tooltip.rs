@@ -124,7 +124,7 @@ pub fn tooltip_unless<'a, M: 'a>(
 /// text in a tooltip, and *only* when it is cut. `cut` is the flag the
 /// content sets while it is laid out cut (the button's label does), read each
 /// time the tip would show, so a tip is given only while the text is cut.
-pub fn tooltip_when_cut<'a, M: 'a>(
+pub(crate) fn tooltip_when_cut<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     tip: Tip<'a, M>,
     position: Position,

@@ -27,7 +27,10 @@
 //! Measuring plans nothing.
 //!
 //! **A strip is as high as its content comes out** in the height the strip
-//! is given. A content that takes the height it needs and no more makes
+//! is given, and higher by the room of its bar where it scrolls (`Host::BAR`).
+//! Whether it scrolls follows from its width alone, which is settled first, so
+//! its height follows from its width as a wrapped text's does, and nothing is
+//! planned again for it. A content that takes the height it needs and no more makes
 //! the strip that high in any room. A content that grows in height takes
 //! the height given, and the strip with it. Which height a strip is given
 //! is its holder's rule, by what the strip itself declares, as for every
@@ -187,6 +190,12 @@ impl<'a, H: Host> Scroller<'a, H> {
         grows && self.range.up_to.is_some()
     }
 
+    /// The room of the bar of a strip `width` wide whose content is `content`
+    /// wide (`Host::BAR`): none where all of it shows.
+    fn bar(width: f32, content: f32) -> f32 {
+        if fits(content, width) { 0.0 } else { H::BAR }
+    }
+
     /// The two ends as they are answered at `level` with `across`, the
     /// length the scroller has across its way, whatever they are.
     pub(crate) fn ends_asked(&self, level: Level, context: &H::Context, across: f32) -> Ends {
@@ -217,6 +226,7 @@ impl<'a, H: Host> Scroller<'a, H> {
     /// |---|---|---|
     /// | Across, preferred | its content's preferred width | its content's preferred height |
     /// | Across, least | the width its content cannot go below (`WidthCapacity::least`) | its content's minimum height |
+    /// | Across, both, where a strip as wide as it prefers scrolls | | higher by its bar's room |
     /// | Along, least | `from` | `from` |
     /// | Along, preferred | `from` where it grows that way; otherwise its content's, no less than `from` and no more than `up_to` | the same |
     ///
@@ -240,13 +250,14 @@ impl<'a, H: Host> Scroller<'a, H> {
                 ),
                 minimum: Size::new(self.content.width_capacity(inner).least(), ends.from),
             },
-            Way::Sideways => Measured {
-                preferred: Size::new(
-                    ends.length(grows, inner.preferred.width, f32::INFINITY),
-                    inner.preferred.height,
-                ),
-                minimum: Size::new(ends.from, inner.minimum.height),
-            },
+            Way::Sideways => {
+                let width = ends.length(grows, inner.preferred.width, f32::INFINITY);
+                let bar = Self::bar(width, inner.preferred.width);
+                Measured {
+                    preferred: Size::new(width, inner.preferred.height + bar),
+                    minimum: Size::new(ends.from, inner.minimum.height + bar),
+                }
+            }
         }
     }
 
@@ -264,8 +275,9 @@ impl<'a, H: Host> Scroller<'a, H> {
     /// (`ranged_length`), and its floor of height is `from`.
     ///
     /// **Sideways.** The content is planned across as a root is in
-    /// unbounded width, and its height there is the strip's. The ends are
-    /// asked with that height; a `from` wider than `width` is the strip's
+    /// unbounded width, and its height there is the strip's, with the room of
+    /// the bar under it where the strip is narrower (`Host::BAR`). The ends are
+    /// asked with the content's height; a `from` wider than `width` is the strip's
     /// own failure. A holder allocates the strip's width by its
     /// measurement, whose `from` was asked with no length across, so it
     /// gives the strip no less than that; an end that depends on the
@@ -321,11 +333,10 @@ impl<'a, H: Host> Scroller<'a, H> {
                 if !fits(ends.from, width) {
                     return Err(too_wide(ends.from, width));
                 }
-                let mut plan = Plan::leaf(Size::new(
-                    ends.length(grows, content.size.width, width),
-                    content.size.height,
-                ));
-                plan.minimum_height = content.minimum_height;
+                let length = ends.length(grows, content.size.width, width);
+                let bar = Self::bar(length, content.size.width);
+                let mut plan = Plan::leaf(Size::new(length, content.size.height + bar));
+                plan.minimum_height = content.minimum_height + bar;
                 plan.children.push(Placed {
                     index: 0,
                     position: Point::new(0.0, 0.0),
@@ -353,8 +364,9 @@ impl<'a, H: Host> Scroller<'a, H> {
     /// the scroller's own growth, so growth passed by a frame or forms is
     /// found here.
     ///
-    /// **Sideways.** The content is planned along `height`, and the strip
-    /// is as high as it comes out, with its floor of height. A failure
+    /// **Sideways.** The content is planned along what the bar leaves of
+    /// `height`, and the strip is as high as the two, with its floor of
+    /// height. A failure
     /// there comes up with the content's step, 0, in front.
     pub(crate) fn plan_along(
         &self,
@@ -387,12 +399,13 @@ impl<'a, H: Host> Scroller<'a, H> {
                     position,
                     plan,
                 } = across.children.pop().ok_or_else(Failure::invalid)?;
+                let bar = Self::bar(across.size.width, plan.size.width);
                 let plan = self
                     .content
-                    .plan_along(level, context, height, 0.0, plan)
+                    .plan_along(level, context, (height - bar).max(0.0), 0.0, plan)
                     .map_err(|failure| failure.in_child(0))?;
-                across.size.height = plan.size.height;
-                across.minimum_height = plan.minimum_height;
+                across.size.height = plan.size.height + bar;
+                across.minimum_height = plan.minimum_height + bar;
                 across.children.push(Placed {
                     index,
                     position,

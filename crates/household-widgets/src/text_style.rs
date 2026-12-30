@@ -55,8 +55,8 @@
 //! | 18 | 16/22 | 18/24 | 20/26 | 24/30 |
 //!
 //! **Whose each rule is.** The row at 14, the rule for the line and the two
-//! weights (regular and semibold, and no other) are the design's (Juliet,
-//! 27 November 2026). The design draws the scale at 14 and says that it
+//! weights (regular and semibold, and no other) are the design's
+//! (27 November 2026). The design draws the scale at 14 and says that it
 //! follows one setting; it gives no rule for the other sizes. That each
 //! style keeps its difference from the interface size, that the setting has
 //! these three sizes, and that a monospace text of the interface follows
@@ -79,8 +79,8 @@
 //! which is a little wider or narrower. Left to the default, a text would
 //! be as wide as the build made it, and a width measured here
 //! ([`TextStyle::width_of`]) would differ from the width of a text the
-//! toolkit always shapes in full, as it does a text in several spans (the
-//! underlined label of a button). So the style says it, a text and its
+//! toolkit always shapes in full, as it does a text in several spans (a
+//! menu's underlined "Show more"). So the style says it, a text and its
 //! measurement are shaped alike in every build, and a component that draws
 //! its text itself asks the style.
 //!
@@ -125,13 +125,10 @@
 //! - the widths this module keeps itself ([`TextStyle::width_of`]), the
 //!   width of one character among them, which a length in text units is
 //!   counted in (`view_measure.rs`);
-//! - the state of a segmented control and of a short text box
-//!   (`segmented_control.rs`, `settle`; `short_text_box.rs`, `set_in`),
-//!   which hold paragraphs the toolkit has shaped, and with them the number
-//!   they were shaped under.
-//!
-//! One does not, the paragraphs the toolkit keeps for the tabs (the list
-//! below, "Measurements kept under something else").
+//! - the state of a short text box (`short_text_box.rs`, `set_in`), which
+//!   holds paragraphs the toolkit has shaped, and with them the number they
+//!   were shaped under;
+//! - a line of text that a widget draws itself ([`OneLine`]).
 //!
 //! The toolkit's own default text size is not the interface size. It is
 //! fixed when the renderer is made, and it is what a text that names no
@@ -140,10 +137,9 @@
 //!
 //! # An icon beside a text follows the text
 //!
-//! A plain icon is tied to the size of the text it stands beside (Juliet,
-//! 23 November 2026: "Letter-sized and line-sized seems the correct
-//! relation … The plain icons are still tied to the text size"). There are
-//! two relations, and each is a function of the text's style:
+//! A plain icon is tied to the size of the text it stands beside (23 November
+//! 2026), and has no size of its own. There are two relations, and each is a
+//! function of the text's style:
 //!
 //! - **letter-sized** ([`TextStyle::letter_sized`]), the size and 2, "so
 //!   that the icon's keyline is as tall as the text": an action's icon, a
@@ -194,11 +190,11 @@
 //! - a `text::Text { .. }` value given to a paragraph or to the renderer's
 //!   `fill_text`, whose size, line and font are fields and no method's; the
 //!   kit makes one only in this module, and a component that draws its text
-//!   itself fills its own in from that one (`dropdown.rs`);
+//!   itself has it from here ([`OneLine`]);
 //! - the spans of a rich text;
-//! - the size, line and font that a text input, an editor, a segmented
-//!   button or a dropdown of the toolkit's is given by its own methods (each
-//!   is in this list or is given a style's values where it is built);
+//! - the size, line and font that a text input, an editor or a dropdown of
+//!   the toolkit's is given by its own methods (each is in this list or is
+//!   given a style's values where it is built);
 //! - the words the toolkit sets itself in its other widgets: its text
 //!   buttons, its settings items, an input's helper text.
 //!
@@ -222,8 +218,7 @@
 //!   the tips of its overflow buttons, and the least room of a title,
 //!   measured in the `Interface` style, which a tab's title is in;
 //! - the labels of the section tabs (`tabs.rs`) and the words of their
-//!   narrowest form, when they are laid out afresh, and not while they stay
-//!   on screen (below, "Measurements kept under something else");
+//!   narrowest form;
 //! - the busy spinner, which is sized by the text it stands beside
 //!   (`busy.rs`, `Mark`), and the icons all of these draw beside their
 //!   text (above);
@@ -247,19 +242,15 @@
 //! toolkit's interface font, which that function names; the toolkit's text
 //! input names no font either, and is in the renderer's.
 //!
-//! - the title and description of a `SwitchItem` (`switch.rs`), which is
-//!   the toolkit's settings item in the toolkit's own type, and stays so;
 //! - the text box of many lines, which is the toolkit's editor at its own
 //!   size unless its caller gives one (`text_box.rs`);
 //! - the helper text under a short text box, which the toolkit's input
 //!   sets at 10 on 14 (`short_text_box.rs`, `Field::helper_text`).
 //!
-//! **Weights.** `navigation_style.rs` tells its callers to write the
-//! toolkit's `font::semibold()`, and not a style, for their labels. The
-//! words a content box's source marks strong (`**so**`) are in the scale's
-//! semibold (`content_inline.rs`, `strong`), and code so marked is in the
-//! `Monospace` style's own weight (there, `look`); a bold letter in a
-//! formula is the maths font's own, and no weight of a text.
+//! **Weights.** The words a content box's source marks strong (`**so**`)
+//! are in the scale's semibold (`content_inline.rs`, `strong`), and code so
+//! marked is in the `Monospace` style's own weight (there, `look`); a bold
+//! letter in a formula is the maths font's own, and no weight of a text.
 //!
 //! **Heights that do not follow the line.** A text box's own menu
 //! (`text_menu.rs`) is libcosmic's pop-up, whose rows are libcosmic's
@@ -272,52 +263,28 @@
 //! The tabs (`tabs.rs`) are 44 high, or as high as their caller says, at
 //! every interface size; the tab strip (`tab_strip.rs`) is a control high.
 //!
-//! The search box and the password box are 32 at every size, where a
-//! plain box is a control high (32, 34, 36), and their sides are the
-//! toolkit's 8 with its icon button's own 8 inside, where a plain box's
-//! are the scale's `SPACE_XS`, 12
-//! (`short_text_box.rs`). The toolkit's input takes no height, so a box
-//! with an icon button in it is as high as that button, and the toolkit
-//! sets that button's padding itself. It lasts until the short text box is
-//! the kit's own on iced; nothing is to be changed in the toolkit for it.
+//! The password box is 32 at every size, where a plain box and a search box
+//! are a control high (32, 34, 36), and its sides are the toolkit's 8 with
+//! its icon button's own 8 inside, where a plain box's are the scale's
+//! `SPACE_XS`, 12 (`short_text_box.rs`). The toolkit's input takes no
+//! height, so a box with an icon button in it is as high as that button, and
+//! the toolkit sets that button's padding itself. It lasts until the short
+//! text box is the kit's own on iced; nothing is to be changed in the
+//! toolkit for it.
 //!
 //! **Icons that are the toolkit's.** The icons of the toolkit's own
 //! widgets are the size the toolkit draws them, 16 at every interface
-//! size: the magnifier and the clear button of a search box and the eye of
-//! a password box (`short_text_box.rs`), which the toolkit's input makes
+//! size: the clear button of a search box and the eye of a password box
+//! (`short_text_box.rs`), which the toolkit's input makes
 //! and pads itself. A box's own leading or trailing element
 //! (`Field::leading_icon`, `Field::trailing_icon`) is its caller's.
 //!
-//! **A line that is the toolkit's.** The underline of an underlined text
-//! ([`TextStyle::underlined`]) is drawn by the toolkit's text in spans,
-//! where the toolkit puts it and as thick as it draws it: below the
+//! **A line that is the toolkit's.** The underline of an underlined text that
+//! may wrap ([`TextStyle::underlined`]) is drawn by the toolkit's text in
+//! spans, where the toolkit puts it and as thick as it draws it: below the
 //! baseline by a part of the size that is not a whole pixel, so it may
-//! fall between two rows of pixels. The kit draws no line of its own.
-//!
-//! **Measurements kept under something else:**
-//!
-//! - The toolkit's segmented button, which the segmented control and the
-//!   tabs are drawn by, keeps the paragraphs of its labels in its state,
-//!   under each label and its font and not under its size or its line: a
-//!   label is not shaped again when only the size changes. The segmented
-//!   control works round it (`segmented_control.rs`): when what text is
-//!   set in changes it shows that state the bar twice, first in a font
-//!   the bar is not drawn in and then as it is, so each label's font is
-//!   another both times and each paragraph is shaped again, while the
-//!   rest of the state, the keyboard focus with it, is kept. That lasts
-//!   until the segmented control is the kit's own on iced: nothing is to
-//!   be changed in the toolkit for it, and nothing else is built on it. A
-//!   test of the toolkit's own control
-//!   (`the_toolkit_keeps_a_labels_paragraph_through_a_change_of_size`)
-//!   fails if a move of the libcosmic pin brings a toolkit that shapes the
-//!   labels again, and says that the work-round can go sooner. The tabs
-//!   (`tabs.rs`) have no such work-round and get none. After a change of
-//!   the interface size under tabs that are on screen, their labels stay at
-//!   the old size, and the name a tab shows under the pointer and the
-//!   scroll to the current tab are worked out at the new one, so both can
-//!   be wrong. So an application does not offer a change of the interface
-//!   size while it shows `Tabs`; Specula, whose header has them, is the one
-//!   caller known. That holds until the tabs are the kit's own on iced.
+//! fall between two rows of pixels. The label of a Tertiary button is one line
+//! and draws its own (`button.rs`), in the same place.
 //!
 //! **The test fonts** are put in place where this module is asked for a
 //! font ([`interface_font`], [`monospace_font`]), and also, for itself,
@@ -454,8 +421,9 @@ impl TextStyle {
             .wrapping(WRAPPING)
     }
 
-    /// A text in this style, underlined: the label of a Tertiary action (a
-    /// button of that look, a menu's "Show more"). The toolkit can say an
+    /// A text in this style, underlined, which wraps as any other: a menu's
+    /// "Show more". A text in spans is never cut with an ellipsis, so the label
+    /// of a button is not made here. The toolkit can say an
     /// underline of a span of a text and not of a text, so this is a text
     /// of one span with the style's size, line and font; a text in spans is
     /// always shaped in full, as the style's is. It has no links: `()` is
@@ -671,6 +639,61 @@ pub(crate) fn interface_font() -> Font {
         return font;
     }
     cosmic::font::default()
+}
+
+/// One line of text in a style, for a widget that draws its words itself and
+/// gives them a room of its own reckoning: the closed dropdown, a part of the
+/// segmented control. Words that are wider than their room end in an ellipsis.
+///
+/// The widget keeps it in its tree. It sets the words as it is laid out, when it
+/// knows their room, and draws them from there. They are set once and not at
+/// each frame, and set anew when they, their style, their room or what text is
+/// set in ([`in_force`]) has changed.
+///
+/// It is not [`fill_text`](text::Renderer::fill_text), which takes the words at
+/// each frame and would be the plainer way for one line. The toolkit keeps what that
+/// draws by its words and its room, and has no place in that for the ellipsis:
+/// such words are drawn whole, out of their room.
+#[derive(Default)]
+pub(crate) struct OneLine {
+    line: text::paragraph::Plain<<cosmic::Renderer as text::Renderer>::Paragraph>,
+    /// What text was set in when this was set
+    under: u64,
+}
+
+impl OneLine {
+    /// Sets `words` in `style` in a room so wide. What is wider by less than a
+    /// hundredth of a pixel fits, since a room that was reckoned from the words'
+    /// own width comes out so
+    pub(crate) fn set(&mut self, style: TextStyle, words: &str, room: f32) {
+        let under = in_force();
+        if self.under != under {
+            *self = Self {
+                under,
+                ..Self::default()
+            };
+        }
+        let whole = style.width_of(words) <= room + 0.01;
+        let width = if whole { f32::INFINITY } else { room.max(0.0) };
+        self.line.update(text::Text {
+            bounds: Size::new(width, f32::INFINITY),
+            ellipsize: text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
+            ..style.plain(words)
+        });
+    }
+
+    /// Draws the words with their line's top left at `at`, a line high, and
+    /// nothing of them outside `visible`
+    pub(crate) fn draw(
+        &self,
+        renderer: &mut cosmic::Renderer,
+        at: cosmic::iced::Point,
+        colour: cosmic::iced::Color,
+        visible: cosmic::iced::Rectangle,
+    ) {
+        use text::Renderer as _;
+        renderer.fill_paragraph(self.line.raw(), at, colour, visible);
+    }
 }
 
 /// The monospace font: what the toolkit sets code and figures in. Like the

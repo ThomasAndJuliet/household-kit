@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The user-content tab strip: tabs the user opens, closes and reorders,
-//! as against the fixed sections of [`tabs`](crate::tabs). The rules are
-//! those Juliet agreed on 15 November (SECTION-NAVIGATION.md, "User-content
-//! tabs"):
+//! as against the fixed sections of [`tabs`](crate::tabs). The rules
+//! (15 November):
 //!
 //! - a title has at least seven characters' worth of the UI font's space
 //!   ([`MINIMUM_TITLE_CHARS`]), excluding icon, close control and padding;
@@ -33,22 +32,41 @@
 //! The title is a box the app supplies ([`Tab::title`], a layout
 //! [`Child`]); the strip only gives it room, and the box reports any
 //! truncation. The mouse wheel over an overflowing strip scrolls it
-//! sideways without selecting; Left and Right move the keyboard focus
-//! among the tabs in view, Enter and Space select. Dragging a tab reorders it among the visible tabs; dragging
-//! beyond them is not designed yet and does nothing.
+//! sideways without selecting.
+//!
+//! **The keyboard.** The tabs are one stop: Tab comes to the current tab, or to
+//! the one that has the focus, and goes on past the others. Left, Right, Home and
+//! End move the focus among all the tabs, and Enter or Space goes to the one that
+//! has it. A tab that gets the focus is brought into view. The wheel may take it
+//! out of view again, and it is the one stop as before. A menu only borrows the
+//! focus, so the strip stays where it is as one opens and as it closes. A tab's
+//! close button is no stop: a tab is closed by keyboard from its menu, which is
+//! the application's ([`TabStrip::decorate`]). F6 goes to the content the tabs are
+//! for and back ([`TabStrip::editor`]).
+//!
+//! A tab is a button of the kit's (`pressable.rs`) which acts as the mouse
+//! goes down on it, so a tab is gone to at once and can be dragged from there.
+//! A finger goes to it as it is lifted.
+//! Dragging reorders it among the visible tabs; dragging beyond them is not
+//! designed yet and does nothing. Which tab is held is that tab's own to say.
+//! The strip asks it, and itself knows only where the drag began. What an
+//! application puts round a tab asks it in the same way ([`is_held`]).
 
 use crate::button::Button;
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
+use crate::list_navigation::Axis;
 use crate::menu::{Menu, MenuItem};
+use crate::popup::{self, FocusProbe};
+use crate::pressable::{self, Ink, Paint, Pressable, Said, Standing, State as PressState};
 use crate::spacing::Kind;
 use crate::text_style::TextStyle;
 use crate::tooltip::Tip;
 use crate::window::{Toggle, hover_box, trigger};
 use cosmic::iced::advanced::renderer::Renderer as _;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Border, Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use cosmic::iced::{Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -387,9 +405,16 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
         }
     }
 
-    /// The id of a tab, its information card's anchor and its focus target
+    /// The id of a tab, its information card's anchor and its focus target. The
+    /// tabs are one stop, so an application's operation that gives the focus by
+    /// name finds the current tab, or the one that has it already
     pub fn tab_id(namespace: &str, tab: TabId) -> Id {
         Id::new(format!("{namespace}:tab:{}", tab.0))
+    }
+
+    /// The id of a tab's own close button
+    fn close_id(namespace: &str, tab: TabId) -> Id {
+        Id::new(format!("{namespace}:tab-close:{}", tab.0))
     }
 
     /// The id of an overflow button: its menu's root panel anchors at it
@@ -405,7 +430,8 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
     }
 
     /// Wrap each tab (the app's context menu, detach gesture); the tab's own
-    /// information and selection stay inside it
+    /// information and selection stay inside it. The tab takes the presses on
+    /// it, so a wrapper that begins a gesture from one asks [`is_held`]
     pub fn decorate(
         mut self,
         decorate: impl Fn(TabId, Element<'a, M>) -> Element<'a, M> + 'a,
@@ -463,7 +489,6 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             .find(|tab| Some(tab.id) == selected_id)
             .and_then(|tab| tab.identity);
         let mut ids = Vec::new();
-        let mut selects = Vec::new();
         let mut elements = Vec::new();
         for tab in self.tabs {
             let id = Self::tab_id(&ns, tab.id);
@@ -488,63 +513,37 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                     parts.push(control(tab.id, close));
                     least += width + gap;
                 } else {
-                    let mut button = widget::button::icon(
-                        widget::icon::from_name("window-close-symbolic").handle(),
-                    )
-                    .icon_size(icon_size)
-                    .padding(0)
-                    .on_press(close);
-                    {
-                        // The control is in its tab's content colour, as its
-                        // icon is
-                        let colour = line_colour;
-                        let style = move |theme: &Theme| {
-                            let colour = content_colour(theme, selected, colour);
-                            widget::button::Style {
-                                icon_color: Some(colour),
-                                text_color: Some(colour),
-                                ..widget::button::Style::new()
-                            }
-                        };
-                        button = button.class(cosmic::theme::Button::Custom {
-                            active: Box::new(move |_, theme| style(theme)),
-                            disabled: Box::new(move |theme| style(theme)),
-                            hovered: Box::new(move |_, theme| style(theme)),
-                            pressed: Box::new(move |_, theme| style(theme)),
-                        });
-                    }
-                    parts.push(button.into());
+                    parts.push(close_button(Self::close_id(&ns, tab.id), icon_size, close));
                     least += f32::from(icon_size) + gap;
                 }
                 end = close_end;
             }
             least += end;
             minimums.push(least);
-            let body = widget::container(
-                widget::row::with_children(parts)
-                    .spacing(gap)
-                    .width(Length::Fill)
-                    .height(height)
-                    .align_y(cosmic::iced::Alignment::Center),
-            )
-            .width(Length::Fill)
-            .height(height)
-            .align_y(cosmic::iced::alignment::Vertical::Center)
+            let row = widget::row::with_children(parts)
+                .spacing(gap)
+                .width(Length::Fill)
+                .height(height)
+                .align_y(cosmic::iced::Alignment::Center);
+            let button = Pressable::new(row.into(), move |state, theme| {
+                tab_paint(selected, line_colour, state, theme)
+            })
+            .id(id.clone())
             .padding(Padding {
                 top: 0.0,
                 bottom: 0.0,
                 left: inset,
                 right: end,
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(height))
+            .at_once()
+            .on_press_maybe(Some(tab.on_select))
+            .said(Said {
+                standing: Standing::Current(selected),
+                ..Said::default()
             });
-            let wash = Wash {
-                content: body.into(),
-                selected,
-                line: line_colour,
-                hovered,
-            };
-            let activate = tab.on_select.clone();
-            let focusable =
-                crate::popup::focus_target(id.clone(), Element::new(wash)).on_activate(activate);
+            let lined = Lined::new(button.into(), selected, line_colour).telling(hovered);
             let mut card = vec![engine::child({
                 let action = tab.action.clone();
                 move |_| TextStyle::Interface.text(action.clone()).into()
@@ -552,7 +551,7 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             card.extend(tab.preview);
             let informed = hover_box(
                 id.clone(),
-                focusable,
+                Element::new(lined),
                 engine::column_child(card, Kind::InformationCard.gap()),
                 vec![AnchorCandidate::new(
                     engine::Side::Below,
@@ -564,44 +563,38 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
                 None => informed,
             };
             ids.push(tab.id);
-            selects.push(tab.on_select);
             elements.push(element);
         }
-        let on_button = |side: Overflow, root: R| -> (Element<'a, M>, Element<'a, M>) {
-            let (name, tip) = if side == Overflow::Left {
-                ("go-previous-symbolic", "Tabs hidden on the left")
-            } else {
-                ("go-next-symbolic", "Tabs hidden on the right")
-            };
-            // The shared button's Icon look: a control-high square, as every
-            // control is tall, its name in a tooltip
-            fn button<'b, N: Clone + 'static>(
-                name: &str,
-                tip: &'static str,
-                press: Option<N>,
-            ) -> Element<'b, N> {
-                Button::icon(
-                    widget::icon::icon(widget::icon::from_name(name).handle()),
-                    tip,
-                    Tip::text(tip),
-                )
-                .on_press_maybe(press)
-                .into()
-            }
-            let id = Self::overflow_id(&ns, side);
-            let on = trigger(
-                id.clone(),
-                root,
-                crate::popup::focus_target(id.clone(), button(name, tip, Some(Toggle)))
-                    .on_activate(Toggle),
-            );
-            let off: Element<'a, M> = button(name, tip, None);
-            (on, off)
-        };
-        let (left_on, left_off) = on_button(Overflow::Left, self.roots.0);
-        let (right_on, right_off) = on_button(Overflow::Right, self.roots.1);
         let count = elements.len();
-        elements.extend([left_on, left_off, right_on, right_off]);
+        // The shared button's Icon look: a control-high square, as every
+        // control is tall, its name in a tooltip. Which tabs are hidden is
+        // known only by the strip's layout, so that is where the button learns
+        // whether there is anything to open
+        let overflow = |side: Overflow, root: R| -> Element<'a, M> {
+            let (icon, name) = match side {
+                Overflow::Left => ("go-previous-symbolic", "Tabs hidden on the left"),
+                Overflow::Right => ("go-next-symbolic", "Tabs hidden on the right"),
+            };
+            let id = Self::overflow_id(&ns, side);
+            let shown = self.model.shown.clone();
+            let button = Button::icon(
+                widget::icon::icon(widget::icon::from_name(icon).handle()),
+                name,
+                Tip::text(name),
+            )
+            .id(id.clone())
+            .on_press(Toggle)
+            .offered_while(move || match side {
+                Overflow::Left => shown.get().0 > 0,
+                Overflow::Right => shown.get().1 < count,
+            });
+            trigger(id, root, button)
+        };
+        let (left, right) = self.roots;
+        elements.extend([
+            overflow(Overflow::Left, left),
+            overflow(Overflow::Right, right),
+        ]);
         let focus_ids: Vec<Id> = ids.iter().map(|tab| Self::tab_id(&ns, *tab)).collect();
         let editor = self
             .editor
@@ -610,15 +603,15 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
             children: elements,
             count,
             minimums,
-            ids: ids.clone(),
-            selects,
+            ids,
+            names: focus_ids.clone(),
             selected: selected_id.and_then(|id| self.model.order.iter().position(|o| *o == id)),
             request: self.model.request,
             shown: self.model.shown.clone(),
             on_reorder: self.on_reorder,
         });
-        // Left and Right among the tabs in view, as the shared focus regions
-        // have them
+        // F6 between the tabs and what they are for. The keys among the tabs are
+        // the strip's own, since the tabs are one stop
         crate::window::focus_regions(
             strip,
             editor,
@@ -633,13 +626,14 @@ impl<'a, M: Clone + 'static, R: Clone + 'static> TabStrip<'a, M, R> {
 // --- The strip widget -------------------------------------------------------
 
 struct Strip<'a, M> {
-    /// The tabs, then left-on, left-off, right-on, right-off
+    /// The tabs, then the left and the right overflow button
     children: Vec<Element<'a, M>>,
     count: usize,
     /// The least width each tab is given
     minimums: Vec<f32>,
     ids: Vec<TabId>,
-    selects: Vec<M>,
+    /// Each tab's identity for the focus
+    names: Vec<Id>,
     selected: Option<usize>,
     request: Option<Request>,
     shown: Rc<Cell<(usize, usize)>>,
@@ -655,28 +649,116 @@ struct State {
     lane: (f32, f32),
     /// Tabs' starts and widths along the strip (not scrolled)
     spans: Vec<(f32, f32)>,
-    press: Option<Press>,
+    drag: Option<Drag>,
+    /// The tab that had the focus at the last event, or was given it back by a menu
+    /// since: only to know when another has it, which is brought into view then
+    focused: Option<TabId>,
 }
 
-struct Press {
-    tab: usize,
+/// Whether the mouse went down on the tab in `tree` and is not up again, wherever
+/// it is now. This is for what an application puts round a tab
+/// ([`TabStrip::decorate`]), to begin a gesture from: `tree` is the tree of the
+/// element it was given. It is so from the moment the tab has heard the press, so
+/// it is asked after the tab has been given the event. A press on the tab's close
+/// button is that button's, and a finger holds no tab: it may be scrolling.
+pub fn is_held(tree: &Tree) -> bool {
+    pressable::is_held(tree)
+}
+
+/// An operation on a tab of the strip, for which the tab `stop` alone can have the
+/// focus: no other tab, and nothing inside a tab. All else that it asks about is
+/// there.
+struct OneStop<'o> {
+    operation: &'o mut dyn Operation,
+    stop: &'o Id,
+}
+
+impl Operation for OneStop<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let stop = self.stop;
+        self.operation
+            .traverse(&mut |operation| operate(&mut OneStop { operation, stop }));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.operation.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        (self.operation).scrollable(id, bounds, content, translation, state);
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        if id == Some(self.stop) {
+            self.operation.focusable(id, bounds, state);
+        }
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.operation.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        self.operation.custom(id, bounds, state);
+    }
+}
+
+/// The mouse went down on a tab here, and may drag it
+struct Drag {
     origin: Point,
+    /// It has gone far enough from there for a drag
     dragging: bool,
 }
 
 impl<M> Strip<'_, M> {
-    fn buttons(&self, state: &State) -> (usize, usize) {
-        // Indices of the active left and right buttons among the children
-        let (left, right) = self.hidden_counts(state);
-        let base = self.count;
-        (
-            base + usize::from(left == 0),
-            base + 2 + usize::from(right >= self.count),
-        )
-    }
-
     fn hidden_counts(&self, state: &State) -> (usize, usize) {
         geometry::hidden(&state.spans, state.offset, state.lane.1)
+    }
+
+    /// The tab that the mouse went down on and has not come up from. The tab
+    /// says so itself
+    fn held(&self, tabs: &[Tree]) -> Option<usize> {
+        tabs.iter().take(self.count).position(pressable::is_held)
+    }
+
+    /// Hands `operation` to every tab, in view or not
+    fn operate_on_tabs(
+        &mut self,
+        trees: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let tabs = self.children.iter_mut().zip(trees).zip(layout.children());
+        for ((tab, tree), place) in tabs.take(self.count) {
+            (tab.as_widget_mut()).operate(tree, place, renderer, operation);
+        }
+    }
+
+    /// The tab that has the focus
+    fn focused(
+        &mut self,
+        trees: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+    ) -> Option<usize> {
+        let mut probe = FocusProbe::default();
+        self.operate_on_tabs(trees, layout, renderer, &mut probe);
+        let focused = probe.focused?;
+        self.names.iter().position(|name| *name == focused)
+    }
+
+    /// The tab that is being dragged
+    fn dragged(&self, tree: &Tree) -> Option<usize> {
+        let drag = tree.state.downcast_ref::<State>().drag.as_ref()?;
+        drag.dragging.then(|| self.held(&tree.children)).flatten()
     }
 
     fn overflowing(&self, state: &State) -> bool {
@@ -744,9 +826,9 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             nodes.push(node);
         }
         let total = start;
-        // The four buttons: two are shown, by what is hidden
+        // The overflow buttons: both stand where the tabs overflow
         let mut button_nodes = Vec::new();
-        for index in self.count..self.count + 4 {
+        for index in self.count..self.children.len() {
             button_nodes.push(self.children[index].as_widget_mut().layout(
                 &mut tree.children[index],
                 renderer,
@@ -794,19 +876,14 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         if !crate::layout::is_speculative() {
             self.shown.set((left, right));
         }
-        let (on_left, on_right) = (
-            self.count + usize::from(left == 0),
-            self.count + 2 + usize::from(right >= self.count),
-        );
         let offset = state.offset;
         let mut children = Vec::new();
         for (node, (start, _)) in nodes.into_iter().zip(&spans) {
             children.push(node.move_to(Point::new(lane_start - offset + start, 0.0)));
         }
         for (index, node) in button_nodes.into_iter().enumerate() {
-            let active = self.count + index == on_left || self.count + index == on_right;
-            let node = if overflow && active {
-                let x = if index < 2 {
+            let node = if overflow {
+                let x = if index == 0 {
                     0.0
                 } else {
                     lane_start + lane_width
@@ -829,8 +906,18 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds());
+        // One that gives the focus to a tab by its name is handed them all
+        // ([`popup::Wanted`])
+        let mut wanted = popup::Wanted::default();
+        operation.custom(None, layout.bounds(), &mut wanted);
+        let wanted = wanted.0.is_some_and(|name| self.names.contains(&name));
+        let mut loan = popup::Loan::default();
+        operation.custom(None, layout.bounds(), &mut loan);
+        let focused = self.focused(&mut tree.children, layout, renderer);
+        // The strip may show no tab as current, and is a stop then too
+        let stop = focused.or(self.selected).unwrap_or(0);
+        let names = self.names.clone();
         let state = tree.state.downcast_ref::<State>();
-        // Only the tabs in view, whole or in part, can be reached by key
         let (hidden_left, hidden_right) = self.hidden_counts(state);
         let overflowing = self.overflowing(state);
         let count = self.count;
@@ -842,15 +929,31 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 .zip(layout.children())
                 .enumerate()
             {
-                let hidden =
-                    overflowing && index < count && (index < hidden_left || index >= hidden_right);
-                if layout.bounds().width > 0.0 && !hidden {
-                    child
-                        .as_widget_mut()
-                        .operate(tree, layout, renderer, operation);
+                let child = child.as_widget_mut();
+                let Some(name) = names.get(index).filter(|_| index < count) else {
+                    if layout.bounds().width > 0.0 {
+                        child.operate(tree, layout, renderer, operation);
+                    }
+                    continue;
+                };
+                // A tab out of view is there for the focus alone
+                let hidden = overflowing && (index < hidden_left || index >= hidden_right);
+                if wanted {
+                    child.operate(tree, layout, renderer, operation);
+                } else if index == stop || !hidden {
+                    let stop = names.get(stop).unwrap_or(name);
+                    let mut operation = OneStop { operation, stop };
+                    child.operate(tree, layout, renderer, &mut operation);
                 }
             }
         });
+        // Nobody moved the focus to where a menu gives it back: it is noted, and
+        // nothing is brought into view for it
+        if loan == popup::Loan::GivenBack {
+            let focused = self.focused(&mut tree.children, layout, renderer);
+            let state = tree.state.downcast_mut::<State>();
+            state.focused = focused.and_then(|at| self.ids.get(at)).copied();
+        }
     }
 
     fn update(
@@ -865,6 +968,8 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
+        // Before the tab hears that the pointer has come up
+        let dragged = self.dragged(tree);
         let (lane_start, lane_width) = tree.state.downcast_ref::<State>().lane;
         let lane = Rectangle::new(
             Point::new(bounds.x + lane_start, bounds.y),
@@ -872,7 +977,6 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         );
         let clipped = lane.intersection(viewport).unwrap_or_default();
         let overflowing = self.overflowing(tree.state.downcast_ref::<State>());
-        let (left_on, right_on) = self.buttons(tree.state.downcast_ref::<State>());
         let masked = |cursor: mouse::Cursor, region: Rectangle| match cursor.position() {
             Some(at) if region.contains(at) => cursor,
             _ => mouse::Cursor::Unavailable,
@@ -886,7 +990,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         {
             let (cursor, viewport) = if index < self.count {
                 (masked(cursor, clipped), &clipped)
-            } else if overflowing && (index == left_on || index == right_on) {
+            } else if overflowing {
                 (cursor, viewport)
             } else {
                 continue;
@@ -895,7 +999,42 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
         }
+        // The keys go among all the tabs, once the tab has had its say
+        let mut focused = self.focused(&mut tree.children, layout, renderer);
+        if let Some(at) = focused
+            && let Some(direction) = Axis::Horizontal.direction(event)
+            && !shell.is_event_captured()
+        {
+            let to = direction.step(at, self.count);
+            if let Some(name) = self.names.get(to).cloned() {
+                let mut focus = operation::focusable::focus::<()>(name.clone());
+                self.operate_on_tabs(&mut tree.children, layout, renderer, &mut focus);
+                crate::window::keyboard_target(&name);
+                focused = Some(to);
+            }
+            shell.capture_event();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
+        }
+        let held = self.held(&tree.children);
         let state = tree.state.downcast_mut::<State>();
+        // Another tab has the focus, by one of those keys, by Tab or from the
+        // application: it is brought into view. One that has it back from a menu is
+        // noted already (see `operate`)
+        let now = focused.and_then(|at| self.ids.get(at)).copied();
+        if std::mem::replace(&mut state.focused, now) != now
+            && let Some((start, width)) = focused.and_then(|at| state.spans.get(at)).copied()
+        {
+            let total = state
+                .spans
+                .last()
+                .map_or(0.0, |(start, width)| start + width);
+            let offset = geometry::reveal(state.offset, start, start + width, total, state.lane.1);
+            if (offset - state.offset).abs() > f32::EPSILON {
+                state.offset = offset;
+                shell.invalidate_layout();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+            }
+        }
         if let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
             && overflowing
             && !shell.is_event_captured()
@@ -927,7 +1066,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             ))
         ) {
             // A drag the app lifted out of the strip has ended
-            state.press = None;
+            state.drag = None;
         }
         let over = |state: &State, at: Point| {
             if !clipped.contains(at) {
@@ -939,46 +1078,33 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             })
         };
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if !shell.is_event_captured() =>
-            {
-                if let Some(at) = cursor.position()
-                    && let Some(tab) = over(state, at)
-                {
-                    state.press = Some(Press {
-                        tab,
-                        origin: at,
-                        dragging: false,
-                    });
-                }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                state.drag = held.and(cursor.position()).map(|origin| Drag {
+                    origin,
+                    dragging: false,
+                });
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if let Some(press) = &mut state.press
-                    && !press.dragging
-                    && position.distance(press.origin) >= DRAG_THRESHOLD
+                if held.is_some()
+                    && let Some(drag) = &mut state.drag
                 {
-                    press.dragging = self.on_reorder.is_some();
-                }
-                if state.press.is_some() {
+                    drag.dragging |= self.on_reorder.is_some()
+                        && position.distance(drag.origin) >= DRAG_THRESHOLD;
                     crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(press) = state.press.take() {
+                state.drag = None;
+                if let Some(dragged) = dragged {
+                    // Within the visible tabs only
                     let target = cursor.position().and_then(|at| over(state, at));
-                    if press.dragging {
-                        // Within the visible tabs only
-                        if let (Some(target), Some(reorder)) = (target, &self.on_reorder)
-                            && target != press.tab
-                        {
-                            shell.publish(reorder(self.ids[press.tab], target));
-                        }
-                        shell.capture_event();
-                    } else if target == Some(press.tab) {
-                        // A press on a visible tab: the strip stays where it is
-                        shell.publish(self.selects[press.tab].clone());
-                        shell.capture_event();
+                    if let (Some(target), Some(reorder)) = (target, &self.on_reorder)
+                        && target != dragged
+                        && let Some(tab) = self.ids.get(dragged)
+                    {
+                        shell.publish(reorder(*tab, target));
                     }
+                    shell.capture_event();
                     crate::frames::redraw(shell, crate::frames::Kind::Change);
                 }
             }
@@ -1022,16 +1148,16 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 );
             }
         });
-        if let Some(press) = state.press.as_ref().filter(|press| press.dragging)
+        if let Some(dragged) = self.dragged(tree)
             && let Some(at) = cursor.position()
             && let Some(target) = (0..self.count).find(|&index| {
                 let tab = self.tab_bounds(state, bounds.position(), index);
                 clip.contains(at) && at.x >= tab.x && at.x < tab.x + tab.width
             })
-            && target != press.tab
+            && target != dragged
         {
             let tab = self.tab_bounds(state, bounds.position(), target);
-            let x = if target > press.tab {
+            let x = if target > dragged {
                 tab.x + tab.width
             } else {
                 tab.x
@@ -1042,26 +1168,18 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                         Point::new(x - 1.0, bounds.y),
                         Size::new(2.0, bounds.height),
                     ),
+                    snap: true,
                     ..Default::default()
                 },
                 Color::from(theme.cosmic().accent_color()),
             );
         }
         if self.overflowing(state) {
-            let (left, right) = self.buttons(state);
-            for index in [left, right] {
-                let Some(layout) = layout.children().nth(index) else {
-                    continue;
-                };
-                self.children[index].as_widget().draw(
-                    &tree.children[index],
-                    renderer,
-                    theme,
-                    style,
-                    layout,
-                    cursor,
-                    viewport,
-                );
+            let buttons = self.children.iter().zip(&tree.children);
+            for ((button, tree), layout) in buttons.zip(layout.children()).skip(self.count) {
+                button
+                    .as_widget()
+                    .draw(tree, renderer, theme, style, layout, cursor, viewport);
             }
         }
     }
@@ -1075,19 +1193,16 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        if state.press.as_ref().is_some_and(|press| press.dragging) {
+        if self.dragged(tree).is_some() {
             return mouse::Interaction::Grabbing;
         }
-        let (left, right) = self.buttons(state);
         let overflowing = self.overflowing(state);
         self.children
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
             .enumerate()
-            .filter(|(index, _)| {
-                *index < self.count || (overflowing && (*index == left || *index == right))
-            })
+            .filter(|(index, _)| *index < self.count || overflowing)
             .map(|(_, ((child, tree), layout))| {
                 child
                     .as_widget()
@@ -1106,7 +1221,6 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
         let state = tree.state.downcast_ref::<State>();
-        let (left, right) = self.buttons(state);
         let overflowing = self.overflowing(state);
         let count = self.count;
         let overlays: Vec<_> = self
@@ -1115,9 +1229,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             .zip(&mut tree.children)
             .zip(layout.children())
             .enumerate()
-            .filter(|(index, _)| {
-                *index < count || (overflowing && (*index == left || *index == right))
-            })
+            .filter(|(index, _)| *index < count || overflowing)
             .filter_map(|(_, ((child, state), layout))| {
                 child
                     .as_widget_mut()
@@ -1126,13 +1238,65 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             .collect();
         (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
     }
+
+    /// The tabs in view, and the buttons to the others
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        let state = tree.state.downcast_ref::<State>();
+        let (hidden_left, hidden_right) = self.hidden_counts(state);
+        let overflowing = self.overflowing(state);
+        let shown = |index: usize| match index < self.count {
+            true => !overflowing || (hidden_left..hidden_right).contains(&index),
+            false => overflowing,
+        };
+        iced_accessibility::A11yTree::join(
+            self.children
+                .iter()
+                .zip(&tree.children)
+                .zip(layout.children())
+                .enumerate()
+                .filter(|(index, _)| shown(*index))
+                .map(|(_, ((child, tree), layout))| {
+                    child.as_widget().a11y_nodes(layout, tree, cursor)
+                }),
+        )
+    }
 }
 
 // --- A tab's parts ----------------------------------------------------------
 
-/// What a tab's icon and close control are drawn in: its colour for the
+/// A tab's own close button: the icon alone, in the tab's words' colour and as
+/// large as the tab's own icon, with no fill in any state. The keyboard does not
+/// come to it ([`OneStop`])
+fn close_button<'a, M: Clone + 'a>(id: Id, size: u16, close: M) -> Element<'a, M> {
+    let icon = widget::icon::icon(widget::icon::from_name("window-close-symbolic").handle());
+    let look = |_: PressState, theme: &Theme| Paint {
+        background: None,
+        overlay: None,
+        text: Ink::HolderWords,
+        icon: Ink::HolderWords,
+        border: None,
+        corners: theme.cosmic().radius_s(),
+    };
+    Element::new(
+        Pressable::new(icon.size(size).into(), look)
+            .id(id)
+            .on_press_maybe(Some(close))
+            .said(Said {
+                name: Some("Close".into()),
+                ..Said::default()
+            }),
+    )
+}
+
+/// What a tab's words, icon and close control are drawn in: its colour for the
 /// selected tab, the container's text for the others, as COSMIC's tab bar
-fn content_colour(theme: &Theme, selected: bool, identity: Option<Color>) -> Color {
+pub(crate) fn content_colour(theme: &Theme, selected: bool, identity: Option<Color>) -> Color {
     if selected {
         identity.unwrap_or_else(|| Color::from(theme.cosmic().accent_text_color()))
     } else {
@@ -1140,10 +1304,34 @@ fn content_colour(theme: &Theme, selected: bool, identity: Option<Color>) -> Col
     }
 }
 
-/// A tab's wash and underline around its content. Hover washes replace each
-/// other: only the tab under the pointer has one, and it is the same wash
-/// selected or not. The selected tab has its identity-coloured underline.
-struct Wash<'a, M> {
+/// What a tab draws, as COSMIC's tab bar does: a wash with its top corners
+/// rounded, a fifth of the neutral for the selected tab and a third for the one
+/// under the pointer. The second replaces the first and does not add to it: only
+/// the tab under the pointer has it, and it is the same selected or not
+fn tab_paint(selected: bool, identity: Option<Color>, state: PressState, theme: &Theme) -> Paint {
+    let cosmic = theme.cosmic();
+    let alpha = match state {
+        PressState::Hovered | PressState::Pressed => Some(0.3),
+        PressState::Rest | PressState::Disabled => selected.then_some(0.2),
+    };
+    let ink = Ink::Colour(content_colour(theme, selected, identity));
+    let [left, right, ..] = cosmic.corner_radii.radius_s;
+    Paint {
+        background: alpha.map(|a| Color {
+            a,
+            ..Color::from(cosmic.palette.neutral_5)
+        }),
+        overlay: None,
+        text: ink,
+        icon: ink,
+        border: None,
+        corners: [left, right, 0.0, 0.0],
+    }
+}
+
+/// A tab over its line, which lies under the tab's wash as in COSMIC's tab bar:
+/// a thick one under the selected tab, a thin one under the others
+pub(crate) struct Lined<'a, M> {
     content: Element<'a, M>,
     selected: bool,
     /// The colour of the lines: the selected tab's identity, the strip's
@@ -1152,8 +1340,26 @@ struct Wash<'a, M> {
     hovered: Rc<Cell<bool>>,
 }
 
-impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, overlay, drag_destinations, a11y_nodes);
+impl<'a, M> Lined<'a, M> {
+    pub(crate) fn new(content: Element<'a, M>, selected: bool, line: Option<Color>) -> Self {
+        Self {
+            content,
+            selected,
+            line,
+            hovered: Rc::default(),
+        }
+    }
+
+    /// It keeps in `hovered` whether the pointer is over the tab, for the tab's
+    /// title, which is emphasised then and knows only its own box
+    fn telling(mut self, hovered: Rc<Cell<bool>>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for Lined<'_, M> {
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -1180,27 +1386,6 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
             viewport,
         );
     }
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        let inner = self.content.as_widget().mouse_interaction_in(
-            &tree.children,
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        );
-        if inner == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Pointer
-        } else {
-            inner
-        }
-    }
     fn draw(
         &self,
         tree: &Tree,
@@ -1212,12 +1397,7 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
         viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let over = cursor.is_over(bounds);
-        self.hovered.set(over);
-        // As COSMIC's tab bar draws a tab: its line first, under the wash;
-        // the wash (a fifth of the neutral for the selected tab, a third for
-        // the hovered one, which replaces the selected's rather than adding
-        // to it), top corners rounded; then its content
+        self.hovered.set(cursor.is_over(bounds));
         let thick = if self.selected { UNDERLINE } else { THIN_LINE };
         renderer.fill_quad(
             renderer::Quad {
@@ -1225,47 +1405,17 @@ impl<M> Widget<M, Theme, Renderer> for Wash<'_, M> {
                     Point::new(bounds.x, bounds.y + bounds.height - thick),
                     Size::new(bounds.width, thick),
                 ),
+                snap: true,
                 ..Default::default()
             },
             self.line
                 .unwrap_or_else(|| Color::from(theme.cosmic().accent_text_color())),
         );
-        let cosmic = theme.cosmic();
-        let radius = cosmic.corner_radii.radius_s;
-        let corners = cosmic::iced::border::Radius::from([radius[0], radius[1], 0.0, 0.0]);
-        let neutral = Color::from(cosmic.palette.neutral_5);
-        let alpha = if over {
-            Some(0.3)
-        } else {
-            self.selected.then_some(0.2)
-        };
-        if let Some(alpha) = alpha {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border: Border {
-                        radius: corners,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                Color {
-                    a: alpha,
-                    ..neutral
-                },
-            );
-        }
-        let colour = content_colour(theme, self.selected, self.line);
-        let style = renderer::Style {
-            icon_color: colour,
-            text_color: colour,
-            ..*style
-        };
         self.content.as_widget().draw_in(
             &tree.children,
             renderer,
             theme,
-            &style,
+            style,
             layout,
             cursor,
             viewport,
@@ -1398,6 +1548,26 @@ impl<M> Widget<M, Theme, Renderer> for Emphasis<'_, M> {
         element
             .as_widget()
             .draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    /// The words, once: those of the title that shows
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        let titles = [&self.normal, &self.strong];
+        let mut titles = titles
+            .into_iter()
+            .zip(&tree.children)
+            .zip(layout.children());
+        titles
+            .nth(usize::from(self.emphasised()))
+            .map_or_else(Default::default, |((title, tree), layout)| {
+                title.as_widget().a11y_nodes(layout, tree, cursor)
+            })
     }
 }
 

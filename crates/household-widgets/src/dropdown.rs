@@ -7,12 +7,19 @@
 //! any menu: Enter or Space on the trigger opens it with the selected option the
 //! keyboard's target, Up and Down move, Enter chooses, Escape closes.
 //!
-//! The trigger is a [`menu_button`](crate::window::menu_button); the app's
-//! window adapter builds the list's panels from [`DropdownMenu::rendered`],
-//! as whole rows with the selected value in a grey fill and
-//! emphasised text, no narrower than the trigger ([`DropdownMenu::width`],
-//! given to [`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)),
-//! with the session's disclosures, the keyboard's target the selected option ([`DropdownMenu::selected`]).
+//! [`Dropdown`] is a component of a view: `.into()` makes it a part, its
+//! trigger with its list, and the list is known by the part's name. In a view
+//! that is not yet the kit's it is made an element
+//! ([`Dropdown::element`]), and is given a name there.
+//!
+//! The trigger asks for a menu ([`menu_control`]) and is itself the source
+//! that has it, so it opens its list and nothing round it. The window draws
+//! the list ([`MenuPlace::Choices`](crate::window::MenuPlace)): as
+//! whole rows, with the selected value in a grey fill and emphasised text,
+//! no narrower than the trigger is drawn, the keyboard's target on the selected
+//! option. The list's messages are the dropdown's own, one for each choice's
+//! value, so the view it is in must be in the type the window's mount takes
+//! ([`WindowUi::mount`](crate::window::WindowUi::mount)).
 //!
 //! The trigger ([`Face`]) is a control, so it is [`control_height`] tall
 //! with its label and caret centred in that, as every control is.
@@ -23,9 +30,10 @@
 //! text as a value's own icon is, sits `SPACE_XXXS` from the right edge.
 //! Its text is in the `Interface` style of the type scale ([`TextStyle`])
 //! and follows the interface size, and its icons with it. The face draws
-//! the text itself. It keeps the value's words and nothing of their type:
-//! it asks the style for the text and its width, and the control's height,
-//! each time it is laid out or drawn, and where its caller gives it no
+//! the text itself, as one line that ends in an ellipsis where the trigger is
+//! too narrow for it ([`OneLine`]). It keeps the value's words and nothing of
+//! their type: it asks the style for the text and its width, and the control's
+//! height, each time it is laid out, and where its caller gives it no
 //! width it asks what its widest choice needs then too. So nothing it
 //! measures outlasts a change of the interface size or a font that arrives
 //! (a style keeps its widths under what text is set in). A face that is kept across such a
@@ -38,8 +46,7 @@
 //! the trigger: the chosen option is emphasised in the list, and every row
 //! has the icon's column when any option has an icon. So the list is as
 //! wide as the trigger or as its own rows need, whichever is more, and the
-//! rows say what they need
-//! ([`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)).
+//! rows say what they need (`MenuSurface::dropdown_rows`).
 //! The options a dropdown holds back are behind the menu's own "show the
 //! rest" row, so the list is measured with them shown and hidden, and
 //! revealing them changes its height and never its width, also when the
@@ -47,19 +54,22 @@
 //! in its width from the start, and its rows have that room until it does.
 
 use crate::menu::{Menu, MenuItem, MenuMark};
+use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
-use crate::text_style::TextStyle;
-use crate::window::{Declaration, Declared, Toggle, UiEvent, menu_button};
-use cosmic::Element;
-use cosmic::iced::advanced::widget::Tree;
-use cosmic::iced::advanced::{
-    Clipboard, Layout, Shell, Widget, image, layout, mouse, renderer, svg, text,
+use crate::text_style::{OneLine, TextStyle};
+use crate::view::choice::{Offer, Offers, Wrong};
+use crate::view::{
+    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, Reason, TipText, Unmeasured, Value, leaf,
+    unnamed,
 };
+use crate::window::{AnswersTo, Toggle, declare, menu_control};
+use cosmic::Element;
+use cosmic::iced::advanced::widget::{Tree, tree};
+use cosmic::iced::advanced::{Layout, Widget, image, layout, mouse, renderer, svg};
 use cosmic::iced::widget::pick_list::{Catalog, Status};
-use cosmic::iced::{Event, Length, Rectangle, Size, alignment};
+use cosmic::iced::{Background, Length, Rectangle, Size};
 use cosmic::widget::{self, icon};
 use cosmic::{Renderer, Theme};
-use std::marker::PhantomData;
 use std::rc::Rc;
 
 /// The style of the closed dropdown's text: the design's for a dropdown.
@@ -71,91 +81,23 @@ fn icon_size() -> f32 {
     f32::from(TEXT.letter_sized())
 }
 
-/// What a dropdown declares to its window: the list as a menu, and the
-/// width of its trigger, which the list is no narrower than.
-#[derive(Clone)]
-pub struct DropdownMenu<M> {
-    /// The list: every choice, with those a dropdown holds back
-    /// ([`Dropdown::reveal_after`]) behind the menu's own "show the rest"
-    /// row ([`Row::More`](crate::menu::Row::More)), the last of its rows. Use [`Self::rendered`]
-    /// for the menu a window draws.
-    pub menu: Menu<M>,
-    /// How wide the trigger is: asked when it is wanted ([`Self::width`])
-    width: TriggerWidth,
-    /// The selected option, which the keyboard's target starts on
-    pub selected: Option<usize>,
-}
-
-/// How wide a dropdown's trigger is: the width its application gave it, or
-/// what it needs to show any of its choices whole. The second is a
-/// measurement of text, so it is not a number: it is the choices' words
+/// What a dropdown's trigger needs to show any of its choices whole. That
+/// is a measurement of text, so it is not a number: it is the choices' words
 /// (and which of them has an icon), measured when the width is asked, as
 /// text is set then. A dropdown kept while the interface size changes or a
 /// font arrives is therefore as wide as its choices need afterwards.
-///
-/// Not right yet: a dropdown given a length that is not fixed (one that
-/// fills its row) declares what its choices need, since what the trigger
-/// is given is not known where the list is declared, so its list can be
-/// narrower than its trigger. That goes when the kit builds a dropdown's
-/// list itself, from the trigger's box.
-#[derive(Clone, Debug)]
-enum TriggerWidth {
-    Given(f32),
-    Widest(Rc<[(String, bool)]>),
-}
+#[derive(Clone, Hash)]
+struct Widest(Vec<(String, bool)>);
 
-impl TriggerWidth {
+impl Widest {
     fn now(&self) -> f32 {
-        match self {
-            Self::Given(width) => *width,
-            Self::Widest(choices) => {
-                let leading = leading_width();
-                choice_width(
-                    choices
-                        .iter()
-                        .map(|(label, icon)| (label.as_str(), if *icon { leading } else { 0.0 })),
-                )
-            }
-        }
+        let leading = leading_width();
+        choice_width(
+            self.0
+                .iter()
+                .map(|(label, icon)| (label.as_str(), if *icon { leading } else { 0.0 })),
+        )
     }
-}
-
-impl<M> DropdownMenu<M> {
-    /// The width of the trigger, which the list is no narrower than
-    /// ([`MenuSurface::dropdown_rows`](crate::menu_surface::MenuSurface::dropdown_rows)):
-    /// measured now, where it is the choices' own
-    pub fn width(&self) -> f32 {
-        self.width.now()
-    }
-}
-
-impl<M: Clone> DropdownMenu<M> {
-    /// The list as a window draws it: the same menu, its messages the
-    /// application's. Its "show the rest" row is the menu's own, so the
-    /// surface that draws it is given the session's disclosures as every
-    /// menu with such a row is
-    /// ([`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures)),
-    /// and revealing the rest changes the list's height and never its
-    /// width.
-    pub fn rendered<R: 'static, X>(&self, lift: impl Fn(M) -> X) -> Menu<UiEvent<R, X>> {
-        self.menu
-            .clone()
-            .map(|message| UiEvent::Application(lift(message)))
-    }
-}
-
-/// One option of a dropdown
-#[derive(Clone, Debug, PartialEq)]
-pub struct DropdownOption {
-    pub label: String,
-    /// Why it cannot be chosen; the list shows it as the row's information
-    pub disabled_reason: Option<String>,
-}
-
-/// The width a trigger needs to show any of `labels` whole: the widest, the
-/// caret, and the padding
-pub fn trigger_width(labels: &[DropdownOption]) -> f32 {
-    choice_width(labels.iter().map(|option| (option.label.as_str(), 0.0)))
 }
 
 fn choice_width<'a>(choices: impl Iterator<Item = (&'a str, f32)>) -> f32 {
@@ -181,133 +123,109 @@ pub(crate) fn icon_gap() -> f32 {
     SPACE_XXS
 }
 
-/// The list as a menu: every option a row, the selected one marked, a
-/// disabled one with its reason, and choosing option `i` giving `on(i)`
-pub fn dropdown_menu<M>(
-    options: &[DropdownOption],
-    selected: Option<usize>,
-    on: impl Fn(usize) -> M,
-) -> DropdownMenu<M> {
-    let mut menu = Menu::new();
-    for (i, option) in options.iter().enumerate() {
-        menu = menu.item(choice_item(
-            option.clone(),
-            None,
-            selected == Some(i),
-            on(i),
-        ));
-    }
-    DropdownMenu {
-        menu,
-        width: TriggerWidth::Widest(
-            options
-                .iter()
-                .map(|option| (option.label.clone(), false))
-                .collect(),
-        ),
-        selected,
-    }
-}
-
-fn choice_item<M>(
-    option: DropdownOption,
-    icon: Option<icon::Handle>,
-    selected: bool,
-    message: M,
-) -> MenuItem<M> {
+/// One choice as a row of the list: marked where it is the chosen one, and
+/// with its reason where it cannot be chosen
+fn choice_item<M>(offer: Offer<M>, chosen: bool) -> MenuItem<M> {
     MenuItem {
-        label: option.label,
-        message,
-        icon,
-        shortcut: None,
-        mark: Some(MenuMark::Radio(selected)),
-        disabled_reason: option.disabled_reason,
-        destructive: false,
-        detail: None,
+        icon: offer.icon,
+        mark: Some(MenuMark::Radio(chosen)),
+        ..MenuItem::new(offer.words, offer.message)
     }
+    .disabled(offer.reason)
 }
 
-/// A dropdown being made; turn it into an element with `.into()`. `R` is the
-/// app's root type, and `T` its declaration of a dropdown's list.
-pub struct Dropdown<'a, M, R, T> {
-    choices: Vec<Choice>,
+/// A dropdown: a value of several, shown on a trigger that opens the list of
+/// them.
+///
+/// In a view it is a component like any other, and takes no name of its own:
+/// the part it makes is named by the view, as every part is, and an open list
+/// stays with that name ("Menus", `view`). A right press on it is for what is
+/// round it: a row's own menu.
+///
+/// ```
+/// use household_widgets::view::{Choice, Dropdown, IntoPart, Part};
+///
+/// #[derive(Clone, PartialEq)]
+/// enum Paper {
+///     Plain,
+///     Lined,
+/// }
+///
+/// #[derive(Clone)]
+/// enum Message {
+///     Paper(Paper),
+/// }
+///
+/// fn paper<'a>(chosen: &Paper) -> Part<'a, Message> {
+///     let papers = [Choice::new(Paper::Plain, "Plain"), Choice::new(Paper::Lined, "Lined")];
+///     Dropdown::new(papers, chosen, Message::Paper).called("Paper").named("paper")
+/// }
+/// ```
+pub struct Dropdown<'a, M> {
+    offers: Offers<'a, M>,
     reveal: Option<(usize, String)>,
-    locked: bool,
-    selected: Option<usize>,
-    choose: Box<dyn Fn(usize) -> M + 'a>,
-    width: Option<Length>,
-    name: Option<String>,
-    _kinds: PhantomData<fn() -> (R, T)>,
+    /// Why it does not open now, where it does not
+    reason: Reason,
 }
 
-struct Choice {
-    option: DropdownOption,
-    icon: Option<icon::Handle>,
-}
-
-/// A dropdown of `labels` showing `selected`, choosing option `i` giving `on(i)`
-pub fn dropdown<'a, M, R, T>(
-    labels: impl IntoIterator<Item = impl AsRef<str>>,
-    selected: Option<usize>,
-    on: impl Fn(usize) -> M + 'a,
-) -> Dropdown<'a, M, R, T> {
-    Dropdown {
-        choices: labels
-            .into_iter()
-            .map(|label| Choice {
-                option: DropdownOption {
-                    label: label.as_ref().to_owned(),
-                    disabled_reason: None,
-                },
-                icon: None,
-            })
-            .collect(),
-        reveal: None,
-        locked: false,
-        selected,
-        choose: Box::new(on),
-        width: None,
-        name: None,
-        _kinds: PhantomData,
+impl<'a, M> Dropdown<'a, M> {
+    /// A dropdown of `choices`, showing the one of the value `chosen`, or nothing
+    /// with `None`. `message` makes the message for the value of the one that is
+    /// taken.
+    ///
+    /// A `chosen` that no choice has shows nothing chosen, and is a mistake
+    /// ([`Mistake::ChosenIsNoChoice`]).
+    pub fn new<'c, T: Clone + PartialEq + 'a + 'c>(
+        choices: impl IntoIterator<Item = Choice<T>>,
+        chosen: impl Into<Option<&'c T>>,
+        message: impl Fn(T) -> M,
+    ) -> Self {
+        Self {
+            offers: Offers::new(choices, chosen.into(), message),
+            reveal: None,
+            reason: Reason::default(),
+        }
     }
-}
 
-impl<'a, M, R, T> Dropdown<'a, M, R, T> {
     /// The trigger width needed for the widest choice, including its icon
     /// and gap. This includes choices behind the disclosure and is independent
-    /// of the current selection and any [`Self::width`] override.
+    /// of the current selection and of any width the dropdown is given.
     pub fn preferred_width(&self) -> f32 {
-        TriggerWidth::Widest(
-            self.choices
-                .iter()
-                .map(|choice| (choice.option.label.clone(), choice.icon.is_some()))
+        self.widest().now()
+    }
+
+    /// What the trigger needs to show any of the choices
+    fn widest(&self) -> Widest {
+        Widest(
+            (self.offers.all.iter())
+                .map(|offer| (offer.words.clone(), offer.icon.is_some()))
                 .collect(),
         )
-        .now()
     }
 
-    /// The trigger's width, where not its options'
-    pub fn width(mut self, width: impl Into<Length>) -> Self {
-        self.width = Some(width.into());
-        self
-    }
-
-    /// Option `index` cannot be chosen, for `reason`
-    pub fn disabled(mut self, index: usize, reason: impl Into<String>) -> Self {
-        let reason = reason.into();
-        assert!(!reason.trim().is_empty(), "a disabled option says why");
-        if let Some(choice) = self.choices.get_mut(index) {
-            choice.option.disabled_reason = Some(reason);
+    /// The list that the dropdown declares to its window: every choice,
+    /// those held back ([`Self::reveal_after`]) behind the menu's own "show
+    /// the rest" row ([`Row::More`](crate::menu::Row::More)), the last of its
+    /// rows.
+    pub(crate) fn list(self) -> Menu<M> {
+        let reveal = self
+            .reveal
+            .filter(|(visible_count, _)| *visible_count < self.offers.all.len());
+        let mut visible = Menu::new();
+        let mut hidden = Menu::new();
+        let chosen = self.offers.chosen;
+        for (index, offer) in self.offers.all.into_iter().enumerate() {
+            let item = choice_item(offer, chosen == Some(index));
+            if reveal.as_ref().is_some_and(|(count, _)| index >= *count) {
+                hidden = hidden.item(item);
+            } else {
+                visible = visible.item(item);
+            }
         }
-        self
-    }
-
-    /// Show an icon with this option, including on the trigger when selected.
-    pub fn option_icon(mut self, index: usize, icon: icon::Handle) -> Self {
-        if let Some(choice) = self.choices.get_mut(index) {
-            choice.icon = Some(icon);
+        match reveal {
+            Some((_, label)) => visible.more(label, hidden),
+            None => visible,
         }
-        self
     }
 
     /// Initially hide the choices after `visible_count` under a disclosure
@@ -318,123 +236,252 @@ impl<'a, M, R, T> Dropdown<'a, M, R, T> {
         self
     }
 
-    /// Keep the current choice visible while preventing the list from opening.
-    pub fn locked(mut self, locked: bool) -> Self {
-        self.locked = locked;
-        self
-    }
-
-    /// The dropdown's name, which makes its identity in its window and its
-    /// trigger's, for focus ([`trigger_id`]), where its place in the view
-    /// is not enough
-    pub fn id(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
+    /// It does not open now, for `reason`, which its tip says in a view, after
+    /// what the view says of it: it shows its value, faded. The reason is as an
+    /// [`ActionButton`](crate::view::ActionButton)'s
+    /// ([`ActionButton::disabled`](crate::view::ActionButton::disabled)). One
+    /// choice alone is disabled by [`Choice::disabled`].
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.reason = reason.into();
         self
     }
 }
 
-impl<'a, M, R, T> From<Dropdown<'a, M, R, T>> for Element<'a, M>
-where
-    M: Clone + 'a,
-    R: From<Declared> + Clone + 'static,
-    T: Declaration + From<DropdownMenu<M>>,
-{
-    fn from(dropdown: Dropdown<'a, M, R, T>) -> Self {
-        // The trigger's width: the application's, or what the choices need,
-        // which is measured when the trigger is laid out and when the list
-        // asks, and not here
-        let preferred = match dropdown.width {
-            Some(Length::Fixed(fixed)) => TriggerWidth::Given(fixed),
-            _ => TriggerWidth::Widest(
-                dropdown
-                    .choices
-                    .iter()
-                    .map(|choice| (choice.option.label.clone(), choice.icon.is_some()))
-                    .collect(),
-            ),
-        };
-        let Dropdown {
-            choices,
-            reveal,
-            locked,
-            selected,
-            choose,
-            width,
-            name,
-            ..
-        } = dropdown;
-        let shown = selected.and_then(|i| choices.get(i));
-        let label = shown
-            .map(|choice| choice.option.label.clone())
-            .unwrap_or_default();
-        let leading = shown.and_then(|choice| choice.icon.clone());
-        let width = match width {
-            Some(width) => FaceWidth::Given(width),
-            None => FaceWidth::Choices(preferred.clone()),
-        };
-        if locked {
-            return Element::new(Face::new(label, leading, width, None));
-        }
-        let face = Face::new(label, leading, width, Some(Toggle));
+impl<'a, M: Clone + 'static> Dropdown<'a, M> {
+    /// The dropdown as a native element, for a view that is not yet the
+    /// kit's, as wide as its widest choice needs.
+    ///
+    /// `name` is the identity in the window of the thing the dropdown chooses
+    /// (a setting's name, a form's field), as
+    /// [`context_menu`](crate::window::context_menu) says of a source: the
+    /// open list stays with it. It is the trigger's identity for the focus
+    /// too ([`trigger_id`]).
+    pub fn element(self, name: impl Into<String>) -> Element<'a, M> {
+        let width = FaceWidth::Choices(self.widest());
+        self.element_with(name.into(), width)
+    }
 
-        let reveal = reveal.filter(|(visible_count, _)| *visible_count < choices.len());
-        let mut visible = Menu::new();
-        let mut hidden = Menu::new();
-        for (index, Choice { option, icon }) in choices.into_iter().enumerate() {
-            let item = choice_item(option, icon, selected == Some(index), choose(index));
-            if reveal.as_ref().is_some_and(|(count, _)| index >= *count) {
-                hidden = hidden.item(item);
-            } else {
-                visible = visible.item(item);
-            }
+    /// [`Self::element`] as wide as `width` says, whatever its choices need
+    pub fn element_of_width(
+        self,
+        name: impl Into<String>,
+        width: impl Into<Length>,
+    ) -> Element<'a, M> {
+        self.element_with(name.into(), FaceWidth::Given(width.into()))
+    }
+
+    fn element_with(self, name: String, width: FaceWidth) -> Element<'a, M> {
+        let control = self
+            .shown()
+            .control(trigger_id(&name), width, &Beside::default());
+        let (list, opens) = self.opens();
+        declare(widget::Id::new(name), Rc::new(list), opens, control)
+    }
+
+    /// What its trigger shows
+    fn shown(&self) -> Closed<'a> {
+        let chosen = (self.offers.chosen).and_then(|at| self.offers.all.get(at));
+        Closed {
+            label: chosen.map(|offer| offer.words.clone()).unwrap_or_default(),
+            leading: chosen.and_then(|offer| offer.icon.clone()),
+            widest: self.widest(),
+            opens: !self.reason.disables() && !self.offers.all.is_empty(),
+            reason: self.reason.clone(),
+            wrong: Unmeasured(self.offers.wrong.clone()),
         }
-        let menu = match reveal {
-            Some((_, label)) => visible.more(label, hidden),
-            None => visible,
+    }
+
+    /// The list, and that the dropdown answers its trigger with it. One that
+    /// does not open has the empty list, and is the source of it all the
+    /// same, so that what is inside keeps its state as the dropdown is disabled
+    /// and not.
+    fn opens(self) -> (Menu<M>, AnswersTo) {
+        let answers = AnswersTo::ItsDropdown {
+            selected: self.offers.chosen,
         };
-        let declared = DropdownMenu {
-            menu,
-            width: preferred,
-            selected,
+        let list = if self.reason.disables() {
+            Menu::new()
+        } else {
+            self.list()
         };
-        let source = name.clone().map(widget::Id::new);
-        let button = name.as_deref().map(trigger_id);
-        menu_button::<M, R, T>(source, T::from(declared), trigger(face, button))
+        (list, answers)
     }
 }
 
-/// The focus identity of the trigger of the dropdown named `name`
+impl<'a, M: Clone + 'static> From<Dropdown<'a, M>> for Part<'a, M> {
+    fn from(dropdown: Dropdown<'a, M>) -> Self {
+        let closed = dropdown.shown();
+        let (list, opens) = dropdown.opens();
+        leaf(closed).declaring(list, opens)
+    }
+}
+
+impl<'a, M: Clone + 'static> IntoPart<'a, M> for Dropdown<'a, M> {
+    fn into_part(self) -> Part<'a, M> {
+        self.into()
+    }
+}
+
+/// The closed dropdown as a leaf of a view: what its trigger shows, and what
+/// its width follows. The list is no part of the value: nothing of the
+/// trigger's size reads it.
+#[derive(Value)]
+struct Closed<'v> {
+    label: String,
+    leading: Option<icon::Handle>,
+    widest: Widest,
+    /// A press on it opens the list: it is not disabled, and has a choice
+    opens: bool,
+    /// Why it is disabled, where it is
+    reason: Reason,
+    /// What is wrong with its choices
+    wrong: Unmeasured<Wrong<'v>>,
+}
+
+impl Closed<'_> {
+    /// The trigger, which asks for its list, or for nothing where it does not
+    /// open
+    fn control<'a, M: Clone + 'a>(
+        &self,
+        id: widget::Id,
+        width: FaceWidth,
+        beside: &Beside,
+    ) -> Element<'a, M> {
+        let (label, leading) = (self.label.clone(), self.leading.clone());
+        let said = Said {
+            name: beside.name().map(|name| name.to_string()),
+            standing: Standing::Shows(label.clone()),
+            reason: beside.unsaid(self.reason.words()),
+        };
+        let face = Face::new(label, leading, width, !self.opens);
+        if self.opens {
+            menu_control(trigger(face, id, Some(Toggle), said))
+        } else {
+            Element::new(trigger::<M>(face, id, None, said))
+        }
+    }
+
+    /// The trigger as wide as the box a view gives it
+    fn in_its_box<'a, M: Clone + 'a>(&self, beside: &Beside) -> Element<'a, M> {
+        // The toolkit keeps an unnamed widget's identity while it stands
+        let width = FaceWidth::Box(self.widest.clone());
+        self.control(widget::Id::unique(), width, beside)
+    }
+}
+
+impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
+    fn view(&self, _: Level) -> Element<'a, M> {
+        self.in_its_box(&Beside::default())
+    }
+
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, M> {
+        self.in_its_box(beside)
+    }
+
+    fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        let said = said.as_ref().and_then(TipText::words);
+        Some(TipText::lines([said, self.reason.words()]))
+    }
+
+    fn asks_for_a_menu(&self) -> bool {
+        self.opens
+    }
+
+    fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
+        let mut mistakes = unnamed(beside.name().as_deref());
+        mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.wrong.0.mistakes());
+        mistakes
+    }
+}
+
+/// The focus identity of the trigger of the dropdown that is the element
+/// named `name` ([`Dropdown::element`])
 pub fn trigger_id(name: &str) -> widget::Id {
     widget::Id::new(format!("{name}:dropdown-trigger"))
 }
 
-/// The trigger: the selected value and a caret, publishing a [`Toggle`], a
-/// focus target Enter and Space open from
-fn trigger<'a>(face: Face, id: Option<widget::Id>) -> Element<'a, Toggle> {
-    let id = id.unwrap_or_else(widget::Id::unique);
-    crate::popup::focus_target(id, Element::new(face))
-        .on_activate(Toggle)
-        .into()
+/// The trigger: the selected value and a caret in a button of the kit's
+/// (`pressable.rs`). It opens its list as the pointer goes down on it, and by
+/// Enter and Space. To assistive technology it is a box that opens a list, and
+/// what is `said` of it: the value it shows, what stands beside it for a name
+/// (`view::Leaf::view_beside`), and why it does not open.
+fn trigger<'a, M: Clone + 'a>(
+    face: Face,
+    id: widget::Id,
+    message: Option<M>,
+    said: Said,
+) -> Pressable<'a, M> {
+    // As wide as the face says when it is laid out, or as its box is
+    let width = match face.width() {
+        width @ (Length::Fill | Length::FillPortion(_)) => width,
+        Length::Shrink | Length::Fixed(_) => Length::Shrink,
+    };
+    Pressable::new(Element::new(face), paint)
+        .id(id)
+        .width(width)
+        .at_once()
+        .on_press_maybe(message)
+        // An open list is not a state of the trigger's look: it goes on
+        // answering the pointer
+        .shown_as(|own, _| own)
+        .said(said)
 }
 
-/// The closed dropdown: the theme's pick-list paint, as libcosmic draws its
-/// own dropdown's trigger, around a text of the kit's type scale
-pub struct Face<M = Toggle> {
+/// What the trigger draws round its face: the theme's paint of a pick list, as
+/// libcosmic draws its own dropdown's trigger. A pick list has no look of its own
+/// for a press, so it is then as it is under the pointer
+fn paint(state: State, theme: &Theme) -> Paint {
+    let status = match state {
+        State::Hovered | State::Pressed => Status::Hovered,
+        State::Rest | State::Disabled => Status::Active,
+    };
+    let style = Catalog::style(theme, &(), status);
+    let ink = Ink::Colour(match state {
+        State::Disabled => {
+            let ground = theme.cosmic().background(theme.transparent);
+            ground.component.on_disabled.into()
+        }
+        State::Rest | State::Hovered | State::Pressed => style.text_color,
+    });
+    Paint {
+        background: match style.background {
+            Background::Color(colour) => Some(colour),
+            Background::Gradient(_) => None,
+        },
+        overlay: None,
+        text: ink,
+        icon: ink,
+        border: (style.border.width > 0.0).then_some(Stroke {
+            color: style.border.color,
+            width: style.border.width,
+        }),
+        corners: style.border.radius.into(),
+    }
+}
+
+/// What the closed dropdown shows: the value's icon and words, and the caret at
+/// the end. It draws them in the colour its button gives it, and hears nothing
+struct Face {
     /// The value shown: its words. Their type is the style's, asked when
     /// the face is laid out and drawn
     label: String,
     leading: Option<icon::Handle>,
     width: FaceWidth,
-    on_press: Option<M>,
+    /// It does not open: an icon with colours of its own is drawn faint
+    locked: bool,
 }
 
-/// How wide a face is: one of the two, never both
+/// How wide a face is: one of the three
 enum FaceWidth {
     /// The length it was given
     Given(Length),
     /// What its dropdown's choices need, whatever its value, which is the
     /// default of a dropdown: asked each time the face is laid out
-    Choices(TriggerWidth),
+    Choices(Widest),
+    /// The width of the box a view gives it, which is what its choices need
+    /// unless the view says otherwise of the part
+    Box(Widest),
 }
 
 struct FaceParts {
@@ -443,18 +490,13 @@ struct FaceParts {
     caret: Option<Rectangle>,
 }
 
-impl<M> Face<M> {
-    fn new(
-        label: String,
-        leading: Option<icon::Handle>,
-        width: FaceWidth,
-        on_press: Option<M>,
-    ) -> Self {
+impl Face {
+    fn new(label: String, leading: Option<icon::Handle>, width: FaceWidth, locked: bool) -> Self {
         Self {
             label,
             leading,
             width,
-            on_press,
+            locked,
         }
     }
 
@@ -464,6 +506,7 @@ impl<M> Face<M> {
         match &self.width {
             FaceWidth::Given(width) => *width,
             FaceWidth::Choices(choices) => Length::Fixed(choices.now()),
+            FaceWidth::Box(_) => Length::Fill,
         }
     }
 
@@ -502,28 +545,6 @@ impl<M> Face<M> {
         TEXT.width_of("MM…").ceil()
     }
 
-    /// The text as it is drawn in a box of `label`: the value's words in
-    /// the style, centred on the box's height, and cut with an ellipsis
-    /// where the box is narrower than the text or an icon stands before it
-    fn drawn(&self, label: Size) -> text::Text<String, cosmic::iced::Font> {
-        let (wrapping, ellipsize) = if self.leading.is_some() || label.width < self.label_width() {
-            (
-                text::Wrapping::None,
-                text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
-            )
-        } else {
-            (text::Wrapping::default(), text::Ellipsize::default())
-        };
-        text::Text {
-            bounds: label,
-            align_x: text::Alignment::Left,
-            align_y: alignment::Vertical::Center,
-            wrapping,
-            ellipsize,
-            ..TEXT.plain(self.label.clone())
-        }
-    }
-
     fn parts(&self, bounds: Rectangle) -> FaceParts {
         // Reserve a readable prefix and ellipsis before showing the caret.
         // The prefix is the same for every choice.
@@ -546,7 +567,7 @@ impl<M> Face<M> {
         FaceParts {
             label: Rectangle {
                 x: start + leading_width,
-                y: bounds.center_y(),
+                y: bounds.center_y() - TEXT.line() / 2.0,
                 width: (room - padding * inset_scale).max(0.0),
                 height: TEXT.line().min(bounds.height),
             },
@@ -566,14 +587,22 @@ impl<M> Face<M> {
     }
 }
 
-impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
+impl<M> Widget<M, Theme, Renderer> for Face {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<OneLine>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(OneLine::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width(), Length::Shrink)
     }
 
     fn layout(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
@@ -583,92 +612,32 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             _ => 0.0,
         };
         let (inset, gap) = face_space();
-        let intrinsic = Size::new(
-            text + self.leading_width() + gap + icon_size() + 2.0 * inset,
-            control_height(),
-        );
-        layout::Node::new(limits.resolve(width, Length::Shrink, intrinsic))
-    }
-
-    fn update(
-        &mut self,
-        _tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        _renderer: &Renderer,
-        _clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
-    ) {
-        if let Some(message) = &self.on_press
-            && matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            )
-            && cursor.is_over(layout.bounds())
-        {
-            shell.publish(message.clone());
-            shell.capture_event();
-        }
-    }
-
-    fn mouse_interaction(
-        &self,
-        _tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-        _renderer: &Renderer,
-    ) -> mouse::Interaction {
-        if self.on_press.is_some() && cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Pointer
-        } else {
-            mouse::Interaction::default()
-        }
+        let own = match &self.width {
+            FaceWidth::Box(choices) => choices.now(),
+            _ => text + self.leading_width() + gap + icon_size() + 2.0 * inset,
+        };
+        let intrinsic = Size::new(own, control_height());
+        let size = limits.resolve(width, Length::Shrink, intrinsic);
+        let room = self.parts(Rectangle::with_size(size)).label.width;
+        let words = tree.state.downcast_mut::<OneLine>();
+        words.set(TEXT, &self.label, room);
+        layout::Node::new(size)
     }
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
-        theme: &Theme,
-        _style: &renderer::Style,
+        _theme: &Theme,
+        style: &renderer::Style,
         layout: Layout<'_>,
-        cursor: mouse::Cursor,
+        _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use cosmic::iced::advanced::Renderer as _;
         use cosmic::iced::advanced::image::Renderer as _;
         use cosmic::iced::advanced::svg::Renderer as _;
-        use cosmic::iced::advanced::text::Renderer as _;
         let bounds = layout.bounds();
-        let locked = self.on_press.is_none();
-        let status = if !locked && cursor.is_over(bounds) {
-            Status::Hovered
-        } else {
-            Status::Active
-        };
-        let style = Catalog::style(theme, &(), status);
-        let color = if locked {
-            theme
-                .cosmic()
-                .background(theme.transparent)
-                .component
-                .on_disabled
-                .into()
-        } else {
-            style.text_color
-        };
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds,
-                border: style.border,
-                shadow: cosmic::iced::Shadow::default(),
-                snap: true,
-            },
-            style.background,
-        );
+        let color = style.text_color;
         let FaceParts {
             label,
             leading,
@@ -678,7 +647,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
             renderer.draw_svg(svg::Svg::new(handle).color(color), at, at);
         }
         if let (Some(icon), Some(at)) = (&self.leading, leading) {
-            let opacity: f32 = if locked { 0.5 } else { 1.0 };
+            let opacity: f32 = if self.locked { 0.5 } else { 1.0 };
             match &icon.data {
                 icon::Data::Svg(handle) => {
                     let svg = svg::Svg::new(handle.clone());
@@ -697,7 +666,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Face<M> {
         if label.width <= 0.0 || label.height <= 0.0 {
             return;
         }
-        renderer.fill_text(self.drawn(label.size()), label.position(), color, *viewport);
+        let words = tree.state.downcast_ref::<OneLine>();
+        words.draw(renderer, label.position(), color, *viewport);
     }
 }
 

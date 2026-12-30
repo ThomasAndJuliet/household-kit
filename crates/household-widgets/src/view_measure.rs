@@ -9,7 +9,9 @@
 //! least width of a setting row's label. A view never writes the number. It
 //! writes the name, so that the same thing is the same width in every app,
 //! and so that a number can be changed in one place. The kit's measures are
-//! in [`measures`]; the names are to become the FigCraft variables' names.
+//! in [`measures`], and those of one component alone are in a `measures`
+//! module of its own, beside it (the Settings page's, `settings::page`); the
+//! names are to become the FigCraft variables' names.
 //!
 //! **One door.** A measure is made by [`Measure::named`] and by nothing
 //! else: its fields are private. The kit's own are made in [`measures`]. An
@@ -118,6 +120,21 @@ pub mod measures {
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
     pub const LABEL: Measure = Measure::named("LABEL", 160.0);
+
+    /// The least width of a slider's rail: half of what it prefers, which is a
+    /// label's floor.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const RAIL: Measure = Measure::named("RAIL", LABEL.pixels() / 2.0);
+
+    /// The least width of a search box.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const SEARCH: Measure = Measure::named("SEARCH", 240.0);
 }
 // So that a view reads `measure::LABEL`, as the design writes it.
 pub use measures::*;

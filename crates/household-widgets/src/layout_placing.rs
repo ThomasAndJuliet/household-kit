@@ -89,8 +89,9 @@
 //! exception: where the part whose box it is was made with a surface
 //! (`arranged_child`, `inset_child`; `crate::surface`), it draws it in its
 //! box before the things it holds, and hands the surface's colours for
-//! text and icons to them. The surface's lines are boxes that whoever made
-//! the widget read from the plan (`gaps`).
+//! text and icons to them. The surface's lines, and the box of the part that
+//! is highlighted in it, are boxes that whoever made the widget read from the
+//! plan (`gaps`, `highlighted_part`).
 //!
 //! **The tree of widgets.** A placing widget has one child in the tree
 //! for each thing it holds, in the plan's order, and a tag of its own, so
@@ -127,6 +128,9 @@ struct Painted {
     /// The boxes its lines are drawn in, from the corner of the widget's
     /// own box.
     lines: Vec<Rectangle>,
+    /// The part of it that is highlighted, if one is, its box from the same
+    /// corner.
+    highlighted: Option<crate::surface::Highlighted>,
 }
 
 /// Whose box a placing widget's is. The widget knows nothing of what
@@ -277,21 +281,52 @@ impl<'a, Message> Held<'a, Message> {
         self
     }
 
-    /// This thing as a source of the window's one information card, which
-    /// says `tip` about it (`crate::hover_card::tip`).
+    /// This thing told to assistive technology as the item of this `number` of a
+    /// list's `items` (`told::ToldAsAnItem`). Nothing of how it is laid out changes.
+    #[cfg(feature = "a11y")]
+    pub(super) fn told_as_an_item(
+        mut self,
+        items: Rc<crate::view::list::Items>,
+        number: usize,
+    ) -> Self
+    where
+        Message: 'a,
+    {
+        self.element = Element::new(super::told::ToldAsAnItem::new(self.element, items, number));
+        self
+    }
+
+    /// This thing, unseen or not, for a part that was told which
+    /// (`unseen::Unseen`). Nothing of how it is laid out changes.
+    pub(super) fn that_may_be_unseen(mut self, unseen: bool) -> Self
+    where
+        Message: 'a,
+    {
+        self.element = Element::new(super::unseen::Unseen::new(self.element, unseen));
+        self
+    }
+
+    /// This thing made a source of the window's by `make`: of its one
+    /// information card (`crate::hover_card::tip`), or of a menu
+    /// (`crate::window::declare`).
     ///
     /// **The source is the part's box.** The pointer anywhere on the box
-    /// is on the part, and the card is attached to what the part draws in
-    /// it. A thing whose node is its box is wrapped as it is. A leaf's
-    /// view may be smaller than its box (`fills`), so it is first put at
-    /// the corner of a placing widget of the box's size, as the inside of
-    /// a decoration is, and the source goes round that.
+    /// is on the part, and what is shown is attached to the part. A thing
+    /// whose node is its box is wrapped as it is. A leaf's view may be
+    /// smaller than its box (`fills`), so it is first put at the corner of
+    /// a placing widget of the box's size, as the inside of a decoration
+    /// is, and the source goes round that.
     ///
     /// The source hands its layout on unchanged, so nothing of how the
     /// thing is laid out or what its node may be is another; and it is the
-    /// same widgets whether the tip says words now or nothing, so what is
-    /// inside keeps its place in the tree of widgets.
-    pub(super) fn with_tip(self, tip: &crate::view::TipText, faults: Faults) -> Self
+    /// same widgets whether the tip says words now or nothing, and whether
+    /// the menu has rows, so what is inside keeps its place in the tree of
+    /// widgets.
+    pub(super) fn made_a_source(
+        self,
+        faults: Faults,
+        make: impl FnOnce(Element<'a, Message>) -> Element<'a, Message>,
+    ) -> Self
     where
         Message: 'a,
     {
@@ -300,7 +335,7 @@ impl<'a, Message> Held<'a, Message> {
         } else {
             self.in_its_box(faults)
         };
-        whole.element = crate::hover_card::tip(whole.element, tip.words(), None);
+        whole.element = make(whole.element);
         whole
     }
 
@@ -399,14 +434,20 @@ impl<'a, Message> Placing<'a, Message> {
     }
 
     /// This widget, drawing `surface` in its box before what it holds,
-    /// with a line in each of `lines` where the surface draws lines:
-    /// boxes from the corner of this widget's own box.
+    /// with a line in each of `lines` where the surface draws lines, and
+    /// its wash over the part that is `highlighted`: boxes from the corner of
+    /// this widget's own box.
     pub(super) fn painting(
         mut self,
         surface: crate::surface::Surface,
         lines: Vec<Rectangle>,
+        highlighted: Option<crate::surface::Highlighted>,
     ) -> Self {
-        self.painted = Some(Painted { surface, lines });
+        self.painted = Some(Painted {
+            surface,
+            lines,
+            highlighted,
+        });
         self
     }
 }
@@ -550,12 +591,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         let handed_on = self.painted.as_ref().map(|painted| {
             let paint = painted.surface.paint(theme);
             if bounds.intersection(viewport).is_some() {
-                let lines: Vec<Rectangle> = painted
-                    .lines
-                    .iter()
-                    .map(|line| *line + Vector::new(bounds.x, bounds.y))
-                    .collect();
-                crate::surface::draw(renderer, &paint, bounds, &lines);
+                let corner = Vector::new(bounds.x, bounds.y);
+                let lines: Vec<Rectangle> =
+                    painted.lines.iter().map(|line| *line + corner).collect();
+                let highlighted = (painted.highlighted).map(|part| crate::surface::Highlighted {
+                    bounds: part.bounds + corner,
+                    ..part
+                });
+                crate::surface::draw(renderer, &paint, bounds, highlighted, &lines);
             }
             paint.handed_on(style)
         });

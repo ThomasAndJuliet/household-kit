@@ -81,7 +81,8 @@ fn what_a_scroller_scrolls_is_in_the_plan_of_its_stage() {
     holds(
         "sideways",
         sideways(block(900.0, 30.0)).named("s"),
-        Size::new(400.0, 30.0),
+        // With the room of its bar under the content
+        Size::new(400.0, 30.0 + 10.0),
         (Point::ORIGIN, Size::new(900.0, 30.0)),
     );
     holds(
@@ -221,4 +222,52 @@ fn a_strips_least_width_is_its_floor_whatever_its_cap() {
             ("strip".to_owned(), Mistake::ScrollerAtItsFloor)
         ]
     );
+}
+
+/// A slab of one colour
+#[derive(Value)]
+struct Slab {
+    width: LogicalPixels,
+}
+
+impl<'a, M: 'a> Leaf<'a, M> for Slab {
+    fn view(&self, _: Level) -> Element<'a, M> {
+        let look = |_: &cosmic::Theme| cosmic::widget::container::Style {
+            background: Some(cosmic::iced::Color::from_rgb8(200, 30, 90).into()),
+            ..Default::default()
+        };
+        let room = cosmic::widget::space().width(self.width.get()).height(40);
+        cosmic::widget::container(room)
+            .class(cosmic::theme::Container::custom(look))
+            .into()
+    }
+}
+
+// The bar of a strip is drawn in the room under what the strip holds, and nothing
+// of it over that. A strip that shows all it holds has none.
+#[test]
+fn the_bar_of_a_strip_is_under_what_it_holds() {
+    for (width, scrolls) in [(600.0, true), (150.0, false)] {
+        let view = move || {
+            let slab = Slab {
+                width: LogicalPixels::new(width),
+            };
+            stages(none(), column(Kind::RowList, [sideways(slab).into_part()])).into()
+        };
+        let mut window = crate::window::fixture::Mounted::new(Size::new(200.0, 80.0));
+        window.frame(&view, std::time::Instant::now());
+        window.point(&view, Point::new(20.0, 45.0));
+        let drawn = window.drawn(&view);
+        let pixels: Vec<&[u8]> = drawn.chunks(4).collect();
+        let row = |y: usize| &pixels[y * 200..(y + 1) * 200];
+        let shown = if scrolls { 200 } else { 150 };
+        for y in 0..40 {
+            let slab = &row(y)[..shown];
+            assert!(slab.iter().all(|pixel| pixel[..3] == [200, 30, 90]), "{y}");
+        }
+        let ground = pixels[199 + 79 * 200];
+        let is_drawn = |y: usize| row(y).iter().any(|pixel| *pixel != ground);
+        assert_eq!((40..50).any(is_drawn), scrolls);
+        assert!(!(50..80).any(is_drawn));
+    }
 }

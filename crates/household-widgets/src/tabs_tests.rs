@@ -2,8 +2,7 @@
 
 use super::*;
 use crate::test_renderer::renderer;
-use cosmic::iced::advanced::widget::operation::Focusable;
-use cosmic::iced::{Point, keyboard};
+use cosmic::iced::keyboard;
 
 fn model() -> Model {
     Model::new(
@@ -44,13 +43,18 @@ fn laid_out<'a>(
     (element, tree, node)
 }
 
+/// Where each tab of the bar is, laid out afresh
+fn places(model: &Model, level: Level, renderer: &Renderer) -> Vec<Rectangle> {
+    let bar = strip(model, Overflow::Dropdown, index);
+    let (_, _, node) = laid_out(bar, level, renderer, 2000.0, Tree::empty());
+    node.children().iter().map(layout::Node::bounds).collect()
+}
+
 /// Every tab's label is in the `InterfaceEmphasised` style, current or not
 /// (the library's fixed-section navigation), at every interface size: two
 /// tabs differ in width by what their labels differ by in that style. And
 /// a tab's icon is letter-sized beside it: a tab of an icon alone is 2
-/// wider at each size up. The bars are measured in fresh trees: tabs on
-/// screen through a change of size are another matter (the module's
-/// description).
+/// wider at each size up.
 #[test]
 fn a_bar_laid_out_afresh_has_the_modules_labels_and_icons_at_every_interface_size() {
     use crate::text_style::TextStyle;
@@ -59,8 +63,8 @@ fn a_bar_laid_out_afresh_has_the_modules_labels_and_icons_at_every_interface_siz
     let mut icons = Vec::new();
     for size in crate::view::InterfaceSize::ALL {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
-        let full = model.ranges(false, &renderer);
-        let width = |tab: usize| full[tab].1 - full[tab].0;
+        let full = places(&model, Level::Preferred, &renderer);
+        let width = |tab: usize| full[tab].width;
         let label = |tab: usize| TextStyle::InterfaceEmphasised.width_of(&model.items[tab].label);
         // The first is the current tab, the others are not
         for (a, b) in [(0, 1), (1, 2), (2, 3)] {
@@ -73,8 +77,7 @@ fn a_bar_laid_out_afresh_has_the_modules_labels_and_icons_at_every_interface_siz
                 label(b)
             );
         }
-        let compact = model.ranges(true, &renderer);
-        icons.push(compact[1].1 - compact[1].0);
+        icons.push(places(&model, Level::Strong, &renderer)[1].width);
     }
     assert_eq!(
         [icons[1] - icons[0], icons[2] - icons[1]],
@@ -126,7 +129,8 @@ fn the_icon_drawn_in_the_compact_bar_is_letter_sized() {
         );
         // The second tab's black is its square alone. Read across the
         // middle row of the bar, which the square is centred on
-        let (start, end) = model.ranges(true, &renderer)[1];
+        let other = places(&model, Level::Strong, &renderer)[1];
+        let (start, end) = (other.x, other.x + other.width);
         let row = (node.size().height / 2.0) as usize * page.width as usize;
         let black = (start as usize..end as usize)
             .filter(|x| {
@@ -139,29 +143,28 @@ fn the_icon_drawn_in_the_compact_bar_is_letter_sized() {
     }
 }
 
-/// A model is made once and kept, and its compact bar holds the icons at
-/// a size: kept through a change of the interface size and then laid out in a
-/// fresh tree, the compact bar is as wide as that of a model made at the new
-/// size. The tree is what a bar on screen keeps, and it is not part of this.
+/// Tabs that are on screen while the interface size changes are laid out at the
+/// new size: the bar is as wide in the tree it was in as in a new one
 #[test]
-fn a_kept_model_laid_out_afresh_at_a_new_size_is_as_wide_as_a_new_one() {
+fn tabs_on_screen_follow_a_change_of_the_interface_size() {
     use crate::view::InterfaceSize;
     let renderer = renderer();
-    let compact = |model: &Model| {
-        strip(model, Overflow::Dropdown, index)
-            .query(Level::Strong, &renderer)
-            .preferred
-            .width
-    };
-    let kept = model();
-    let at_fourteen = {
-        let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
-        compact(&kept)
-    };
-    let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
-    let made = compact(&model());
-    assert!(made > at_fourteen);
-    assert_eq!(compact(&kept), made);
+    let model = model();
+    for level in [Level::Preferred, Level::Strong] {
+        let bar = |tree| {
+            let bar = strip(&model, Overflow::Dropdown, index);
+            let (_, tree, node) = laid_out(bar, level, &renderer, 2000.0, tree);
+            (tree, node.size().width)
+        };
+        let (tree, at_fourteen) = {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Fourteen);
+            bar(Tree::empty())
+        };
+        let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
+        let (_, made) = bar(Tree::empty());
+        assert!(made > at_fourteen);
+        assert_eq!(bar(tree).1, made, "{level:?}");
+    }
 }
 
 #[test]
@@ -238,8 +241,8 @@ fn compact_inactive_hover_keeps_its_full_name_in_the_native_tooltip() {
         2000.0,
         Tree::empty(),
     );
-    let range = model.ranges(true, &renderer)[2];
-    let at = Point::new((range.0 + range.1) / 2.0, 8.0);
+    let place = places(&model, Level::Strong, &renderer)[2];
+    let at = Point::new(place.center_x(), 8.0);
     let event = Event::Mouse(mouse::Event::CursorMoved { position: at });
     element.as_widget_mut().update(
         &mut tree,
@@ -251,7 +254,6 @@ fn compact_inactive_hover_keeps_its_full_name_in_the_native_tooltip() {
         &mut Shell::new(&mut Vec::new()),
         &Rectangle::with_size(Size::new(2000.0, 100.0)),
     );
-    assert_eq!(tree.state.downcast_ref::<HoverState>().hovered, Some(2));
     let viewport = Rectangle::with_size(Size::new(2000.0, 100.0));
     let mut overlay = element
         .as_widget_mut()
@@ -269,12 +271,20 @@ fn compact_inactive_hover_keeps_its_full_name_in_the_native_tooltip() {
         1,
         "only the tooltip overlay is open"
     );
-    let bubble = &group.children()[0];
+    // One of the bar's tabs, and that tab's one tip
+    let mut bubble = &group.children()[0];
+    while let [inside] = bubble.children()
+        && bubble.size() == viewport.size()
+    {
+        bubble = inside;
+    }
     // Native tooltip overlays implement layout/draw, but no Operation traversal.
     // Compare the actual overlay geometry with the full-name native bubble.
-    let expected = measure_element::<usize>(
+    let expected = crate::layout::measure_element_in::<usize>(
         || crate::tip_bubble(crate::tooltip::tip_words(model.items[2].label.clone())).into(),
         &renderer,
+        Size::INFINITE,
+        true,
     );
     assert!(
         (bubble.size().width - expected.width).abs() < 0.5,
@@ -364,13 +374,11 @@ fn selecting_the_last_tab_reveals_it_without_equating_viewport_and_content() {
         Tree::empty(),
     );
     model.select(3);
-    assert_eq!(model.full.active(), model.full_ids[3]);
-    let compact = model.compact();
-    assert_eq!(compact.model.active(), compact.ids[3]);
-    assert!(compact.model.text(compact.ids[0]).is_none());
-    assert_eq!(
-        compact.model.text(compact.ids[3]),
-        Some(model.items[3].label.as_str())
+    let compact = places(&model, Level::Strong, &renderer);
+    assert_eq!(compact[0].width, compact[1].width, "icons alone");
+    assert!(
+        compact[3].width > compact[0].width,
+        "the current one is named"
     );
     let (mut element, mut tree, node) = laid_out(
         strip(&model, policy, index),
@@ -383,109 +391,264 @@ fn selecting_the_last_tab_reveals_it_without_equating_viewport_and_content() {
     element
         .as_widget_mut()
         .operate(&mut tree, Layout::new(&node), &renderer, &mut position);
-    let (start, end) = model.selected_range(&renderer);
+    let last = places(&model, Level::Preferred, &renderer)[3];
+    let (start, end) = (last.x, last.x + last.width);
     assert!(position.content > position.viewport);
     assert!(position.offset > 0.0);
     assert!(start + 0.5 >= position.offset);
     assert!(end <= position.offset + position.viewport + 0.5 || end - start > position.viewport);
 }
 
-struct Focus;
-impl Operation for Focus {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn focusable(
-        &mut self,
-        _: Option<&cosmic::iced::advanced::widget::Id>,
-        _: Rectangle,
-        state: &mut dyn Focusable,
-    ) {
-        state.focus();
-    }
+/// The tabs in a window. Each publishes its place's name
+fn window(level: Level) -> crate::switch_tests::Window {
+    let model: &'static Model = Box::leak(Box::new(Model::new(
+        ["Quay", "Mast", "Keel"]
+            .map(|label| Tab {
+                label: label.into(),
+                icon: widget::icon::from_name("computer-symbolic").handle(),
+            })
+            .to_vec(),
+        1,
+    )));
+    crate::switch_tests::Window::new(move || {
+        let named = |index: usize| (["Quay", "Mast", "Keel"][index], true);
+        strip(model, Overflow::Dropdown, named).view(level)
+    })
 }
 
-fn key(key: keyboard::key::Named, released: bool) -> Event {
-    let key = keyboard::Key::Named(key);
-    let physical_key = keyboard::key::Physical::Code(keyboard::key::Code::Enter);
-    if released {
-        Event::Keyboard(keyboard::Event::KeyReleased {
-            key: key.clone(),
-            modified_key: key,
-            physical_key,
-            location: keyboard::Location::Standard,
-            modifiers: keyboard::Modifiers::empty(),
-        })
-    } else {
-        Event::Keyboard(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key,
-            location: keyboard::Location::Standard,
-            modifiers: keyboard::Modifiers::empty(),
-            text: None,
-            repeat: false,
-        })
-    }
-}
-
+/// A tab is gone to as the pointer goes down on it, and the release does
+/// nothing more
 #[test]
-fn native_tab_keyboard_activation_reaches_the_same_index_callback() {
+fn a_tab_is_gone_to_as_the_pointer_goes_down() {
+    for level in [Level::Preferred, Level::Strong] {
+        let mut window = window(level);
+        window.move_to(Point::new(8.0, 20.0));
+        let pressed = window.press();
+        assert_eq!(pressed.messages, [("Quay", true)], "{level:?}");
+        let released = window.send(Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        )));
+        assert!(released.messages.is_empty() && released.captured);
+    }
+}
+
+/// The bar is one stop, at the current tab. The arrows move the focus among the
+/// tabs and stay at the ends; Enter and Space go to the tab that has it
+#[test]
+fn the_bar_is_one_stop_and_the_arrows_move_among_the_tabs() {
+    use crate::switch_tests::{alone, enter, key, space};
+    use keyboard::key::Named;
+    for level in [Level::Preferred, Level::Strong] {
+        let mut window = window(level);
+        assert_eq!(window.focused(), [false]);
+        let arrow = |named| key(keyboard::Key::Named(named), alone(), false);
+        let unfocused = window.send(arrow(Named::ArrowLeft));
+        assert!(
+            !unfocused.captured,
+            "the arrows are the bar's with the focus"
+        );
+        window.tab();
+        assert_eq!(window.focused(), [true]);
+        let mut goes = |named, activation: &keyboard::Key| {
+            assert!(window.send(arrow(named)).captured);
+            assert_eq!(window.focused(), [true]);
+            let heard = window.send(key(activation.clone(), alone(), false));
+            heard.messages
+        };
+        assert_eq!(goes(Named::ArrowRight, &enter()), [("Keel", true)]);
+        assert_eq!(goes(Named::ArrowRight, &space()), [("Keel", true)]);
+        assert_eq!(goes(Named::ArrowLeft, &enter()), [("Mast", true)]);
+        assert_eq!(goes(Named::ArrowLeft, &enter()), [("Quay", true)]);
+        assert_eq!(goes(Named::ArrowLeft, &enter()), [("Quay", true)]);
+    }
+}
+
+/// A menu that closes gives the focus back to the tab that had it, though that is
+/// not the current one
+#[test]
+fn a_menu_gives_the_focus_back_to_the_tab_that_had_it() {
+    use crate::menu::{Menu, MenuItem};
+    use crate::window::fixture::Mounted;
+    use keyboard::key::Named;
+    let model: &'static Model = Box::leak(Box::new(model()));
+    let view = move || -> Element<'static, usize> {
+        let menu = Menu::new().item(MenuItem::new("Water", 9));
+        let bar = strip(model, Overflow::Dropdown, index).view(Level::Strong);
+        let garden = widget::container(bar).width(900.0).height(300.0);
+        crate::window::context_menu("garden", menu, garden)
+    };
+    let mut window = Mounted::new(Size::new(900.0, 300.0));
+    window.tab(&view, false);
+    window.key(&view, Named::ArrowRight);
+    let second = window.focused(&view);
+    window.press(&view, Point::new(300.0, 200.0), mouse::Button::Right);
+    assert_ne!(window.focused(&view), second, "the menu has the keyboard");
+    window.key(&view, Named::Escape);
+    assert!(window.open_menu().is_none());
+    assert_eq!(window.focused(&view), second);
+    assert_eq!(window.key(&view, Named::Enter), [1]);
+}
+
+/// The tab that has the focus is scrolled out of view, and a menu is opened and
+/// closed. The bar stays where it is, whatever closes the menu, and the focus is where
+/// it was
+#[test]
+fn a_menu_does_not_move_a_bar_that_was_scrolled() {
+    use crate::menu::{Menu, MenuItem};
+    use crate::window::fixture::Mounted;
+    use keyboard::key::Named;
+    const ROOM: Size = Size::new(260.0, 300.0);
+    let tab = |label: &str| Tab {
+        label: label.into(),
+        icon: widget::icon::from_name("computer-symbolic").handle(),
+    };
+    let names = ["Quayside", "Mastheads", "Keelsons", "Bowsprits", "Halyards"];
+    let model: &'static Model = Box::leak(Box::new(Model::new(names.map(tab).to_vec(), 0)));
+    let view = move || -> Element<'static, usize> {
+        let menu = Menu::new().item(MenuItem::new("Water", 9));
+        let policy = Overflow::Scroll {
+            minimum_viewport: 100.0,
+        };
+        let bar = strip(model, policy, |index| index).view(Level::Mild);
+        let garden = widget::container(bar).width(ROOM.width).height(ROOM.height);
+        crate::window::context_menu("garden", menu, garden)
+    };
+    for by_key in [true, false] {
+        let mut window = Mounted::new(ROOM);
+        let offset = |window: &mut Mounted| {
+            let mut position = ScrollPosition::default();
+            window.operate(&view, &mut position);
+            position.offset
+        };
+        window.tab(&view, false);
+        window.key(&view, Named::End);
+        let last = window.focused(&view);
+        assert!(
+            offset(&mut window) > 50.0,
+            "the last tab is brought into view"
+        );
+        window.point(&view, Point::new(100.0, 10.0));
+        let delta = mouse::ScrollDelta::Pixels { x: 5000.0, y: 0.0 };
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+        window.send(&view, &[wheel]);
+        assert_eq!(offset(&mut window), 0.0, "it is scrolled away from");
+        window.press(&view, Point::new(100.0, 150.0), mouse::Button::Right);
+        assert!(window.open_menu().is_some());
+        assert_eq!(offset(&mut window), 0.0, "{by_key}: it is open");
+        if by_key {
+            window.key(&view, Named::Escape);
+        } else {
+            window.press(&view, Point::new(5.0, 290.0), mouse::Button::Left);
+        }
+        assert!(window.open_menu().is_none());
+        assert_eq!(window.focused(&view), last, "{by_key}");
+        assert_eq!(offset(&mut window), 0.0, "{by_key}: it is closed");
+    }
+}
+
+/// A bar that scrolls brings the tab that gets the focus into view, and the
+/// current tab when that changes, also while another tab has the focus and is the
+/// bar's one stop
+#[test]
+fn a_scrolling_bar_reveals_the_tab_with_the_focus_and_the_current_one() {
+    use crate::switch_tests::{alone, key};
+    use keyboard::key::Named;
+    let names = ["Quayside", "Mastheads", "Keelsons", "Bowsprits", "Halyards"];
+    let model = |current| -> &'static Model {
+        let tab = |label: &str| Tab {
+            label: label.into(),
+            icon: widget::icon::from_name("computer-symbolic").handle(),
+        };
+        Box::leak(Box::new(Model {
+            ids: (0..5).map(|n| Id::from(format!("section {n}"))).collect(),
+            ..Model::new(names.map(tab).to_vec(), current)
+        }))
+    };
+    let view = move |model: &'static Model| {
+        let policy = Overflow::Scroll {
+            minimum_viewport: 100.0,
+        };
+        strip(model, policy, |index| {
+            (["0", "1", "2", "3", "4"][index], true)
+        })
+        .view(Level::Mild)
+    };
+    let (first, third) = (model(0), model(2));
+    let places = places(first, Level::Preferred, &renderer());
+    let in_view = |window: &mut crate::switch_tests::Window, tab: usize| {
+        let mut position = ScrollPosition::default();
+        window.operate(&mut position);
+        let (start, end) = (places[tab].x, places[tab].x + places[tab].width);
+        position.offset <= start + 0.5 && end <= position.offset + position.viewport + 0.5
+    };
+    let mut window = crate::switch_tests::Window::new(move || view(first));
+    window.tab();
+    for (named, to) in [
+        (Named::ArrowRight, 1),
+        (Named::ArrowRight, 2),
+        (Named::End, 4),
+        (Named::Home, 0),
+        (Named::End, 4),
+    ] {
+        window.send(key(keyboard::Key::Named(named), alone(), false));
+        assert!(in_view(&mut window, to), "{named:?} to {to}");
+    }
+    assert!(!in_view(&mut window, 2));
+    window.show(move || view(third));
+    assert_eq!(window.focused(), [true], "the last tab has the focus still");
+    assert!(in_view(&mut window, 2));
+}
+
+/// Each tab is told to assistive technology by its name, also where the compact
+/// bar shows its icon alone, and whether it is the current one; and a click of
+/// assistive technology goes to it
+#[cfg(feature = "a11y")]
+#[test]
+fn tabs_answer_assistive_technology() {
+    use iced_accessibility::accesskit::{Action, ActionRequest, AriaCurrent, NodeId, TreeId};
     let renderer = renderer();
     let model = model();
-    let (mut element, mut tree, node) = laid_out(
-        strip(&model, Overflow::Dropdown, index),
-        Level::Preferred,
-        &renderer,
-        2000.0,
-        Tree::empty(),
-    );
-    element
-        .as_widget_mut()
-        .operate(&mut tree, Layout::new(&node), &renderer, &mut Focus);
-    let viewport = Rectangle::with_size(Size::new(2000.0, 100.0));
-    let mut messages = Vec::new();
-    for event in [
-        key(keyboard::key::Named::Enter, false),
-        key(keyboard::key::Named::Enter, true),
-    ] {
+    for level in [Level::Preferred, Level::Strong] {
+        let bar = strip(&model, Overflow::Dropdown, index);
+        let (mut element, mut tree, node) = laid_out(bar, level, &renderer, 2000.0, Tree::empty());
+        let away = mouse::Cursor::Unavailable;
+        let nodes = element
+            .as_widget()
+            .a11y_nodes(Layout::new(&node), &tree, away);
+        let nodes: Vec<_> = nodes.root().iter().chain(nodes.children()).collect();
+        let names: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| node.node().label())
+            .collect();
+        assert_eq!(names, model.names, "{level:?}");
+        let current = nodes.iter().map(|node| node.node().aria_current());
+        let current: Vec<_> = current
+            .map(|current| current == Some(AriaCurrent::True))
+            .collect();
+        assert_eq!(current, [true, false, false, false]);
+        let request = ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: NodeId::from(nodes[2].id().clone()),
+            data: None,
+        };
+        let mut messages = Vec::new();
         element.as_widget_mut().update(
             &mut tree,
-            &event,
+            &Event::A11y(model.ids[2].clone(), request),
             Layout::new(&node),
-            mouse::Cursor::Available(Point::new(8.0, 8.0)),
+            away,
             &renderer,
             &mut cosmic::iced::advanced::clipboard::Null,
             &mut Shell::new(&mut messages),
-            &viewport,
+            &Rectangle::with_size(Size::new(2000.0, 100.0)),
         );
+        assert_eq!(messages, [2]);
     }
-    assert_eq!(messages, vec![0]);
-    // The same native segmented control survives a parent changing its level.
-    let (mut element, mut tree, node) = laid_out(
-        strip(&model, Overflow::Dropdown, index),
-        Level::Strong,
-        &renderer,
-        2000.0,
-        tree,
-    );
-    let mut messages = Vec::new();
-    element.as_widget_mut().update(
-        &mut tree,
-        &key(keyboard::key::Named::Enter, true),
-        Layout::new(&node),
-        mouse::Cursor::Unavailable,
-        &renderer,
-        &mut cosmic::iced::advanced::clipboard::Null,
-        &mut Shell::new(&mut messages),
-        &viewport,
-    );
-    assert_eq!(messages, vec![0]);
 }
 
-/// The gap between a tab's icon and text is the tab kind's, `SPACE_XXS`,
-/// in the whole pixels the toolkit's tab bar takes
+/// The space between a tab's icon and its label is the tab kind's
 #[test]
 fn the_icon_text_gap_is_the_tab_kinds() {
-    assert_eq!(icon_text_gap(), 8);
+    assert_eq!(Kind::Tab.gap(), 8.0);
 }

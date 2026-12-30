@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::button::{Ink, Paint, State};
 use crate::menu_parts::*;
 use crate::test_renderer::renderer;
-use cosmic::iced::advanced::{Layout, Shell, layout, mouse, renderer::Headless, widget::Tree};
+use cosmic::iced::advanced::{Layout, Shell, layout, mouse, widget::Tree};
 use cosmic::iced::widget;
 use cosmic::iced::{Event, Point, Rectangle, Size};
 use cosmic::{Element, Renderer};
@@ -80,15 +81,14 @@ fn click(element: &mut Element<'_, u8>, renderer: &Renderer) -> Vec<u8> {
 #[test]
 fn disabled_row_does_not_activate_and_enabled_row_does() {
     let renderer = renderer();
-    let mut disabled = action_row(
-        space(40.0),
+    let mut disabled = with_tooltip(
+        ActionRow::new(space(40.0)),
         TooltipChoice::Tooltip {
             content: crate::Tip::new("space", || space(30.0)),
             position: widget::tooltip::Position::FollowCursor,
         },
-        None,
     );
-    let mut enabled = action_row(space(40.0), TooltipChoice::NoTooltip, Some(7));
+    let mut enabled = ActionRow::new(space(40.0)).on_press(7).into();
     assert!(click(&mut disabled, &renderer).is_empty());
     assert_eq!(click(&mut enabled, &renderer), vec![7]);
 }
@@ -96,7 +96,7 @@ fn disabled_row_does_not_activate_and_enabled_row_does() {
 #[test]
 fn expansion_is_app_owned_and_does_not_change_header_message() {
     let renderer = renderer();
-    let header = || action_row(space(40.0), TooltipChoice::NoTooltip, Some(3));
+    let header = || ActionRow::new(space(40.0)).on_press(3).into();
     let mut closed = expandable(header(), false, vec![space(30.0)]);
     let mut open = expandable(header(), true, vec![space(30.0)]);
     assert_eq!(layout_of(&mut closed, &renderer).children().len(), 1);
@@ -184,205 +184,113 @@ fn label_owns_the_flexible_remainder_and_trailing_stays_at_the_right_edge() {
 
 #[test]
 fn shared_row_states_use_the_same_wash_and_keep_target_and_selection_independent() {
-    use cosmic::iced::widget::button::{Catalog, Status};
     for theme in [cosmic::Theme::light(), cosmic::Theme::dark()] {
-        let normal = row_style(false, false, RowContour::Rounded);
-        let selected = row_style(true, false, RowContour::Rounded);
-        let style = |class: &cosmic::theme::style::iced::Button, state| {
-            Catalog::style(&theme, class, state)
+        let normal = |state| row_paint(false, false, RowContour::Rounded, state, &theme);
+        let selected = |state| row_paint(true, false, RowContour::Rounded, state, &theme);
+        assert_eq!(normal(State::Rest).background, None);
+        assert_eq!(
+            normal(State::Hovered).background,
+            selected(State::Rest).background
+        );
+        assert_eq!(
+            selected(State::Hovered).background,
+            selected(State::Rest).background
+        );
+        let accent = Ink::Colour(theme.cosmic().accent_text_color().into());
+        assert_eq!(selected(State::Rest).text, accent);
+        let open = |state| row_paint(false, true, RowContour::OpenTitle, state, &theme);
+        let rest = open(State::Rest);
+        let (muted, on_muted) = crate::muted_colours(&theme);
+        assert_eq!(rest.background, Some(muted));
+        assert_eq!(rest.text, Ink::Colour(on_muted));
+        assert_ne!(open(State::Hovered).background, rest.background);
+        assert_ne!(open(State::Pressed).background, rest.background);
+        let alpha = |paint: Paint| match paint.text {
+            Ink::Colour(colour) => colour.a,
+            ink => panic!("a row's words have a colour of their own: {ink:?}"),
         };
-        assert_eq!(style(&normal, Status::Active).background, None);
-        assert_eq!(
-            style(&normal, Status::Hovered).background,
-            style(&selected, Status::Active).background
-        );
-        assert_eq!(
-            style(&selected, Status::Hovered).background,
-            style(&selected, Status::Active).background
-        );
-        assert_eq!(
-            style(&selected, Status::Active).text_color,
-            theme.cosmic().accent_text_color().into()
-        );
-        let open = row_style(false, true, RowContour::OpenTitle);
-        let rest = style(&open, Status::Active);
-        assert_eq!(rest.background, Some(crate::muted_colours(&theme).0.into()));
-        assert_eq!(rest.text_color, crate::muted_colours(&theme).1);
-        assert_ne!(style(&open, Status::Hovered).background, rest.background);
-        assert_ne!(style(&open, Status::Pressed).background, rest.background);
-        let disabled = style(&selected, Status::Disabled);
-        assert!(disabled.text_color.a < rest.text_color.a);
-        assert_ne!(
-            disabled.text_color,
-            style(&selected, Status::Active).text_color
-        );
+        let disabled = selected(State::Disabled);
+        assert!(alpha(disabled) < alpha(rest));
+        assert_ne!(disabled.text, selected(State::Rest).text);
         let contour = RowContour::FrameBottom { inset: 2.0 };
         let border = contour.target_border(&theme);
-        let selected = Catalog::style(&theme, &row_style(true, false, contour), Status::Active);
+        let wash = row_paint(true, false, contour, State::Rest, &theme);
         assert_eq!(
-            selected.border.radius, border.radius,
+            cosmic::iced::border::Radius::from(wash.corners),
+            border.radius,
             "wash and target share their contour"
         );
         let [tl, tr, br, bl] = theme.cosmic().corner_radii.radius_s;
         assert_eq!(
-            <[f32; 4]>::from(border.radius),
+            wash.corners,
             [tl, tr, (br - 2.0).max(0.0), (bl - 2.0).max(0.0)]
         );
         assert_eq!(border.width, 1.0);
         assert_eq!(
-            <[f32; 4]>::from(RowContour::FrameBottom { inset: 100.0 }.radius(&theme)),
+            RowContour::FrameBottom { inset: 100.0 }.corners(&theme),
             [tl, tr, 0.0, 0.0]
         );
     }
 }
 
-#[test]
-fn native_selected_row_keeps_its_wash_with_a_keyboard_target_but_mouse_focus_adds_no_border() {
-    use cosmic::iced::advanced::{
-        renderer,
-        widget::{Id, operation},
-    };
-    use cosmic::iced::{Color, Length};
-    let id = Id::new("selected-native-target");
-    let theme = cosmic::Theme::light();
-    let paint = |keyboard_target: bool| {
-        let mut renderer = renderer();
-        let button = widget::button(space(40.0))
-            .width(Length::Fill)
-            .height(40.0)
-            .on_press(1)
-            .class(row_style(
-                true,
-                false,
-                RowContour::FrameBottom { inset: 2.0 },
-            ));
-        let mut row: Element<'_, u8> =
-            row_target(id.clone(), button, RowContour::FrameBottom { inset: 2.0 })
-                .on_activate(1)
-                .into();
-        let mut tree = Tree::new(row.as_widget());
-        let node = row.as_widget_mut().layout(
-            &mut tree,
-            &renderer,
-            &layout::Limits::new(Size::ZERO, Size::new(120.0, 40.0)),
-        );
-        row.as_widget_mut().operate(
-            &mut tree,
-            Layout::new(&node),
-            &renderer,
-            &mut operation::focusable::focus::<()>(id.clone()),
-        );
-        row.as_widget_mut().operate(
-            &mut tree,
-            Layout::new(&node),
-            &renderer,
-            &mut crate::popup::show_keyboard_target(id.clone(), keyboard_target),
-        );
-        row.as_widget_mut().update(
-            &mut tree,
-            &Event::Window(cosmic::iced::window::Event::RedrawRequested(
-                std::time::Instant::now(),
-            )),
-            Layout::new(&node),
-            mouse::Cursor::Unavailable,
-            &renderer,
-            &mut cosmic::iced::advanced::clipboard::Null,
-            &mut Shell::new(&mut Vec::new()),
-            &Rectangle::with_size(Size::new(120.0, 40.0)),
-        );
-        row.as_widget().draw(
-            &tree,
-            &mut renderer,
-            &theme,
-            &renderer::Style::default(),
-            Layout::new(&node),
-            mouse::Cursor::Unavailable,
-            &Rectangle::with_size(Size::new(120.0, 40.0)),
-        );
-        renderer.screenshot(Size::new(120, 40), 1.0, Color::WHITE)
-    };
-    let pointer = paint(false);
-    let keyboard = paint(true);
-    let pixel = |pixels: &[u8], x: usize, y: usize| pixels[(y * 120 + x) * 4..][..4].to_vec();
-    assert_eq!(
-        pixel(&pointer, 60, 30),
-        pixel(&keyboard, 60, 30),
-        "targeting does not replace selection"
-    );
-    assert_ne!(
-        pixel(&pointer, 0, 20),
-        pixel(&keyboard, 0, 20),
-        "only keyboard targeting draws the row border"
-    );
-    assert_eq!(
-        pixel(&keyboard, 0, 20),
-        vec![82, 82, 82, 255],
-        "the border is household Dark, not accent"
-    );
+/// A row in a window of its own
+fn in_a_window(
+    row: impl Fn() -> ActionRow<'static, (&'static str, bool)> + 'static,
+) -> crate::switch_tests::Window {
+    crate::switch_tests::Window::new(move || row().into())
 }
 
+/// The keyboard's outline comes over a row's own look and changes nothing else
+/// of it; and a press with the pointer gives the row no focus, and so no
+/// outline
 #[test]
-fn embedded_native_input_receives_space_before_the_target_activation_adapter() {
-    use cosmic::iced::advanced::widget::{Id, Operation, operation};
-    use cosmic::iced::keyboard;
-    let renderer = renderer();
-    let outer = Id::new("input-row");
-    let inner = Id::new("embedded-input");
-    let input = widget::text_input("", "").id(inner).on_input(|_| 8);
-    let mut row: Element<'_, u8> = row_target(outer, input, RowContour::Rounded)
-        .on_activate(7)
-        .into();
-    let mut tree = Tree::new(row.as_widget());
-    let node = row.as_widget_mut().layout(
-        &mut tree,
-        &renderer,
-        &layout::Limits::new(Size::ZERO, Size::new(240.0, 40.0)),
+fn a_selected_row_keeps_its_wash_under_the_keyboards_outline() {
+    let selected = || {
+        ActionRow::new(cosmic::widget::text("Oak"))
+            .id("oak")
+            .selected(true)
+            .contour(RowContour::FrameBottom { inset: 2.0 })
+            .on_press(("oak", true))
+    };
+    let mut window = in_a_window(selected);
+    let away = Point::new(1000.0, 1000.0);
+    window.move_to(away);
+    let rest = window.draw();
+    window.tab();
+    assert_eq!(window.focused(), [true]);
+    let focused = window.draw();
+    assert!(focused.rgba != rest.rgba, "the outline is drawn");
+    let (rest_pixels, focused_pixels) = (
+        rest.rgba.as_chunks::<4>().0,
+        focused.rgba.as_chunks::<4>().0,
     );
-    struct FocusComposite;
-    impl Operation for FocusComposite {
-        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-            visit(self);
-        }
-        fn focusable(
-            &mut self,
-            _: Option<&Id>,
-            _: Rectangle,
-            state: &mut dyn operation::Focusable,
-        ) {
-            state.focus();
-        }
+    let changed = rest_pixels.iter().zip(focused_pixels);
+    let changed: Vec<_> = changed.filter(|(rest, now)| rest != now).collect();
+    assert!(
+        changed.iter().any(|(_, now)| **now == [82, 82, 82, 255]),
+        "the outline is household Dark, not accent"
+    );
+    // The outline is one pixel wide, and the wash it lies on is as large as
+    // the row
+    assert!(changed.len() * 8 < rest.rgba.len() / 4);
+    window.move_to(Point::new(10.0, 10.0));
+    let pressed = window.press();
+    assert!(pressed.captured, "the pointer is on the row");
+    assert_eq!(window.focused(), [false]);
+}
+
+/// A row that cannot be chosen is a stop, where its reason is told, and Enter,
+/// Space and a press do nothing there
+#[test]
+fn a_disabled_row_is_a_stop_and_does_nothing() {
+    use crate::switch_tests::{alone, enter, key, space};
+    let mut window = in_a_window(|| ActionRow::new(cosmic::widget::text("Oak")).id("oak"));
+    window.tab();
+    assert_eq!(window.focused(), [true]);
+    for named in [enter(), space()] {
+        let heard = window.send(key(named, alone(), false));
+        assert!(heard.messages.is_empty() && heard.captured);
     }
-    row.as_widget_mut().operate(
-        &mut tree,
-        Layout::new(&node),
-        &renderer,
-        &mut FocusComposite,
-    );
-    let event = Event::Keyboard(keyboard::Event::KeyPressed {
-        key: keyboard::Key::Character(" ".into()),
-        modified_key: keyboard::Key::Character(" ".into()),
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Space),
-        location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::empty(),
-        text: Some(" ".into()),
-        repeat: false,
-    });
-    let mut messages = Vec::new();
-    row.as_widget_mut().update(
-        &mut tree,
-        &event,
-        Layout::new(&node),
-        mouse::Cursor::Unavailable,
-        &renderer,
-        &mut cosmic::iced::advanced::clipboard::Null,
-        &mut Shell::new(&mut messages),
-        &Rectangle::with_size(Size::new(240.0, 40.0)),
-    );
-    assert_eq!(
-        messages,
-        [8],
-        "editing space does not activate the surrounding row"
-    );
 }
 
 #[test]

@@ -22,19 +22,22 @@
 //!   what one holder shows, an item is matched by its name (`Placing::diff`
 //!   matches a widget that has a name id by it), and everything in it goes
 //!   with it. What the item is made of has no say: the keeper goes round
-//!   the outermost thing held for it (`Child::held`, step 6). It is kept
+//!   the outermost thing held for it (`Child::held`, step 8). It is kept
 //!   among the parts of one holder and in each stage of the view that has
 //!   it at the same name path. An item that moves to another holder has
-//!   another name path there and starts afresh.
+//!   another name path there and starts afresh, unless it is an item of a
+//!   list (`crate::view::list`): that one is known by its list and its key,
+//!   and keeps its state in whichever column, group and stage it stands.
 //!
-//! The key is made where the part is rendered (`Rendering::key_of`): the
-//! view's key, which says which view this is among the views of its
-//! window (`root::Root`), then `/`, then the part's name path from the
-//! stage's root. So the same part in another stage has the same key, and
-//! the same view shown twice has two. Two parts of one view that are
-//! given the same name path would be given one state between them; a
-//! view's names are told apart by their holders' names, so that is two
-//! siblings of one name, which is a mistake in the view.
+//! The key is made where the part is rendered (`Rendering::key_of`).
+//! For a part in no list it is the view's key, which says which view
+//! this is among the views of its window (`root::Root`), then `/`, then
+//! the part's name path from the stage's root. So the same part in
+//! another stage has the same key, and the same view shown twice has
+//! two. Two parts of one view that are given the same name path would
+//! be given one state between them; a view's names are told apart by
+//! their holders' names, so that is two siblings of one name, which is
+//! a mistake in the view.
 use super::*;
 
 /// A view whose state is kept by a name and not by its place in the tree
@@ -44,10 +47,11 @@ use super::*;
 /// (the module's documentation).
 ///
 /// iced keeps a widget's state by its place. The pinned fork also keeps
-/// the state of a widget whose id is a name: `UserInterface::build` takes
-/// every such widget's state and children out of the kept tree
-/// (`Tree::take_all_named`), and `Tree::diff` gives them to the widget of
-/// that name wherever it is built. iced's own `Scrollable` is not such a
+/// the state of a widget whose id is a name: every such widget's state and
+/// children are taken out of the kept tree (`Tree::take_all_named`), for a
+/// view by its root before it matches what it shows with that tree
+/// (`root::Root`), and `Tree::diff` gives them to the widget of that name
+/// wherever it is built. iced's own `Scrollable` is not such a
 /// widget (its id is a pair of ids, which the fork does not take), so this
 /// wrapper is: its children, which it is given back, are the scrollable's
 /// tree with the offset in it.

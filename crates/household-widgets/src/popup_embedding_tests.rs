@@ -59,7 +59,7 @@ fn fixture(anchors: &Anchors) -> Host<'static, Message> {
     .source("embedded-folder")
     .beside_previous_surface()
     .key(2)
-    .focus_targets(vec![FocusTarget::new("embedded-editor")])
+    .focus_targets(vec![FocusTarget::new("embedded-editor").shows_its_focus()])
     .focus_first();
     host(base)
         .anchors(anchors.clone())

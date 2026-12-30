@@ -5,9 +5,13 @@
 //! and items. Every box is read by name from what a view showed.
 
 use super::*;
+use crate::test_renderer::renderer;
 use crate::view::part_tests::{block, boxes_in, named};
-use crate::view::{Made, Stage, measures, stages};
-use cosmic::iced::{Rectangle, Size};
+use crate::view::surface_tests::{Picture, bytes, drawn, same};
+use crate::view::{Made, Stage, View, Width, stages};
+use crate::window::fixture::Mounted;
+use cosmic::iced::{Point, Rectangle, Size, mouse};
+use std::time::Instant;
 
 /// The two places a row is in: a card, and a panel.
 const PLACES: [Place; 2] = [Place::Card, Place::Panel];
@@ -17,7 +21,7 @@ const PLACES: [Place; 2] = [Place::Card, Place::Panel];
 fn row_in(place: Place, control: f32) -> Part<'static, ()> {
     SettingRow::new("Reading column", block(control, 32.0))
         .description("How wide the text of a conversation is.")
-        .in_place(place)
+        .in_place(place, InItsCard::default())
 }
 
 // How a text that wraps shares width is said once (`Width::wrapping_text`:
@@ -31,9 +35,7 @@ fn a_label_and_a_heading_share_one_statement_of_how_a_wrapping_text_shares() {
     assert_eq!(rule, Width::shrinks_to(measures::LABEL).and_grows());
     assert_eq!(Leaf::<()>::width(&Label::new("Theme")), rule);
     assert_eq!(
-        Leaf::<()>::width(&Heading {
-            text: "Appearance".into()
-        }),
+        Leaf::<()>::width(&Text::new(TextStyle::SectionHeading, "Appearance")),
         rule
     );
     assert_eq!(
@@ -139,7 +141,7 @@ fn row_with_a_preview(place: Place, control: f32) -> Part<'static, ()> {
     SettingRow::new("Thicken text", block(control, 26.0))
         .description("Draw normal text in semibold.")
         .preview(block(180.0, 106.0))
-        .in_place(place)
+        .in_place(place, InItsCard::default())
 }
 
 // A row with a preview has four stages, by the room it is given: the
@@ -219,7 +221,10 @@ fn a_row_with_a_preview_has_four_stages_in_a_card_and_in_a_panel() {
         assert_eq!(control.y, label.y + label.height + gap, "{place:?}");
         assert_eq!((preview.x, preview.width), (inset.left, 179.0), "{place:?}");
         assert_eq!(preview.y, control.y + control.height + gap, "{place:?}");
-        assert_eq!(preview.height, 106.0, "{place:?}");
+        // It has the room of its bar under the preview: it scrolls.
+        let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+        assert_eq!(preview.height, 106.0 + bar, "{place:?}");
+        assert_eq!(control.height, 26.0, "{place:?}");
     }
 }
 
@@ -239,7 +244,7 @@ fn a_preview_that_is_a_text_that_wraps_is_not_squeezed() {
             SettingRow::new("Thicken text", block(52.0, 26.0))
                 .description("Draw normal text in semibold.")
                 .preview(Label::new(SAMPLE))
-                .in_place(place)
+                .in_place(place, InItsCard::default())
         };
         let mut width = 900.0;
         while width >= sides + own {
@@ -358,7 +363,7 @@ fn a_rows_parts_have_one_name_each_in_every_stage() {
 fn a_row_of_one_line_is_a_control_and_its_inset_high() {
     for place in PLACES {
         let one_line: Part<'static, ()> = SettingRow::new("Density", block(52.0, 26.0))
-            .in_place(place)
+            .in_place(place, InItsCard::default())
             .named("row");
         let found = boxes_in(&one_line, 600.0, 2000.0);
         let whole = named(&found, "row");
@@ -368,7 +373,7 @@ fn a_row_of_one_line_is_a_control_and_its_inset_high() {
         assert_eq!((control.y, control.height), (11.0, 26.0), "{place:?}");
         let described: Part<'static, ()> = SettingRow::new("Theme", block(71.0, 26.0))
             .description("Light or dark, or as the system is.")
-            .in_place(place)
+            .in_place(place, InItsCard::default())
             .named("row");
         let found = boxes_in(&described, 600.0, 2000.0);
         assert_eq!(named(&found, "row").height, 58.0, "{place:?}");
@@ -390,7 +395,7 @@ fn section() -> Part<'static, ()> {
             ),
             ("density", SettingRow::new("Density", block(275.0, 26.0))),
         ])
-        .part("about", block(100.0, 60.0).named("inside"))
+        .part("about", ["Version"], block(100.0, 60.0).named("inside"))
         .into()
 }
 
@@ -533,7 +538,11 @@ fn an_items_box_is_the_cards_width_whatever_it_holds() {
         assert_eq!((inside.x, inside.width), (inset.left, 100.0), "in {width}");
     }
     let centred: Part<'static, ()> = SettingsSection::new("s", "S")
-        .part("about", block(100.0, 60.0).named("inside").centred())
+        .part(
+            "about",
+            ["Version"],
+            block(100.0, 60.0).named("inside").centred(),
+        )
         .into();
     let found = boxes_in(&centred, 400.0, 2000.0);
     let item = named(&found, "s/card/about");
@@ -571,5 +580,458 @@ fn a_frame_that_grows_has_the_width_it_is_given() {
         assert_eq!((framed.x, framed.width), (0.0, 400.0), "{kind:?}");
         let inside = named(&found, "holder/frame/inside");
         assert_eq!((inside.x, inside.width), (inset.left, 100.0), "{kind:?}");
+    }
+}
+
+/// The words of a setting that can be reset
+pub(crate) fn reset_words() -> ResetWords {
+    ResetWords {
+        reset: "Reset to default".into(),
+        at_default: "This setting is already at its default".into(),
+        changed: "Changed from its default".into(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sent {
+    Copied,
+    Reset,
+}
+
+/// What a row is told of its menu
+#[derive(Clone, Copy, Debug, Default)]
+struct Told {
+    /// It has an item of the application's
+    item: bool,
+    /// Whether the setting is changed, where it can be reset
+    changed: Option<bool>,
+}
+
+/// A section of one row, `sheets/card/margin`, told `told`
+fn section_told(told: Told) -> View<'static, Sent> {
+    let row = SettingRow::new("Margin", block(100.0, 26.0)).description("Beside each sheet.");
+    let row = match told.item {
+        true => row.menu(Menu::new().item(MenuItem::new("Copy its name", Sent::Copied))),
+        false => row,
+    };
+    let row = match told.changed {
+        Some(changed) => row.changed(changed, Sent::Reset, &reset_words()),
+        None => row,
+    };
+    let section = SettingsSection::new("sheets", "Sheets").rows([("margin", row)]);
+    stages(Vec::<Part<'static, Sent>>::new(), Part::from(section))
+}
+
+const WINDOW: Size = Size::new(500.0, 300.0);
+const LEFT: mouse::Button = mouse::Button::Left;
+const RIGHT: mouse::Button = mouse::Button::Right;
+
+/// That section in a window, and the box of the part of the row at `path`
+fn in_a_window(told: Told, path: &str) -> (Mounted, Rectangle) {
+    let boxes = section_told(told).shown(&renderer(), WINDOW).boxes();
+    let part = named(&boxes, &format!("sheets/card/margin{path}"));
+    let mut window = Mounted::new(WINDOW);
+    window.frame(&move || section_told(told).into(), Instant::now());
+    (window, part)
+}
+
+// A change of a setting moves nothing: at every width a changed row and the
+// same row at its default have the same boxes, the dot's room among them. The
+// title here wraps in the narrow ones. And beside a row that was told nothing
+// of a default the label and the control are where they were, with a
+// description or without.
+#[test]
+fn a_change_of_a_setting_moves_nothing_in_its_row() {
+    for description in ["", "How wide the text of a sheet is, from edge to edge."] {
+        let row = |changed: Option<bool>| -> View<'static, ()> {
+            let title = "The width of the reading column";
+            let row = SettingRow::new(title, block(100.0, 26.0)).description(description);
+            let row = match changed {
+                Some(changed) => row.changed(changed, (), &reset_words()),
+                None => row,
+            };
+            let row = row.in_place(Place::Card, InItsCard::default()).named("row");
+            stages(Vec::<Part<'static, ()>>::new(), row)
+        };
+        for width in (210..700).step_by(7).map(|width| width as f32) {
+            let room = Size::new(width, 2000.0);
+            let at = |changed| row(changed).shown(&renderer(), room).boxes();
+            let (changed, default) = (at(Some(true)), at(Some(false)));
+            assert_eq!(changed, default, "{width}");
+            let label = named(&changed, "row/label");
+            let dot = named(&changed, "row/label/changed");
+            assert_eq!(dot.size(), Size::new(6.0, 6.0), "{width}");
+            assert!(dot.x + dot.width <= label.x + label.width, "{width}");
+            let untold = at(None);
+            let there = |boxes, path| {
+                let part: Rectangle = named(boxes, path);
+                (part.x, part.width)
+            };
+            for path in ["row/label", "row/control"] {
+                assert_eq!(
+                    there(&changed, path),
+                    there(&untold, path),
+                    "{width} {path}"
+                );
+            }
+        }
+    }
+}
+
+// The row has one menu: the application's items, then "Reset to default" as a
+// group after them. It opens from anywhere in the row, and choosing sends.
+#[test]
+fn a_rows_menu_has_the_applications_items_and_then_reset() {
+    let told = Told {
+        item: true,
+        changed: Some(true),
+    };
+    let view = move || section_told(told).into();
+    let (mut window, row) = in_a_window(told, "");
+    let at = Point::new(row.x + 5.0, row.y + 5.0);
+    window.press(&view, at, RIGHT);
+    let box_of = |window: &Mounted, word| window.menu_row(word).expect("the row is there");
+    let copy = box_of(&window, "Copy its name");
+    let reset = box_of(&window, "Reset to default");
+    assert!(reset.y > copy.y + copy.height, "a line is between them");
+    let sent = window.press(&view, reset.center(), LEFT);
+    assert_eq!(sent, [Sent::Reset]);
+    window.press(&view, at, RIGHT);
+    assert_eq!(window.press(&view, copy.center(), LEFT), [Sent::Copied]);
+}
+
+// At its default there is nothing to reset: the item is there, sends nothing
+// and says why, whether the application has items of its own or not.
+#[test]
+fn reset_is_there_and_says_why_where_a_setting_is_at_its_default() {
+    for item in [false, true] {
+        let told = Told {
+            item,
+            changed: Some(false),
+        };
+        let view = move || section_told(told).into();
+        let (mut window, row) = in_a_window(told, "");
+        window.press(&view, Point::new(row.x + 5.0, row.y + 5.0), RIGHT);
+        let reset = window.menu_row("Reset to default").expect("it is there");
+        assert_eq!(window.menu_row("Copy its name").is_some(), item);
+        assert_eq!(window.press(&view, reset.center(), LEFT), []);
+        window.wait(&view);
+        window.frame(&view, Instant::now());
+        let informed = window.informing().expect("it says why");
+        assert!(informed.intersects(&reset), "{informed:?} {reset:?}");
+    }
+}
+
+// A row that was told neither word has no menu, and one whose menu has nothing
+// in it opens nothing.
+#[test]
+fn a_row_told_neither_word_has_no_menu() {
+    for (told, opens) in [
+        (Told::default(), false),
+        (
+            Told {
+                item: true,
+                changed: None,
+            },
+            true,
+        ),
+        (
+            Told {
+                item: false,
+                changed: Some(true),
+            },
+            true,
+        ),
+    ] {
+        let view = move || section_told(told).into();
+        let (mut window, row) = in_a_window(told, "");
+        window.press(&view, row.center(), RIGHT);
+        assert_eq!(window.open_menu().is_some(), opens, "{told:?}");
+        assert_eq!(window.menu_mistakes(), []);
+    }
+}
+
+// The dot is drawn in the accent where the setting is changed, and says so
+// under the pointer. At the default its room is empty and says nothing.
+#[test]
+fn the_dot_is_drawn_and_has_its_tip_while_the_setting_is_changed() {
+    let accent = cosmic::Theme::light().cosmic().accent_color();
+    let accent = [accent.red, accent.green, accent.blue].map(|part| (part * 255.0).round() as u8);
+    for changed in [true, false] {
+        let told = Told {
+            item: false,
+            changed: Some(changed),
+        };
+        let view = move || section_told(told).into();
+        let (mut window, dot) = in_a_window(told, "/label/changed");
+        let pixels = window.drawn(&view);
+        let at = dot.center().y as usize * WINDOW.width as usize + dot.center().x as usize;
+        let pixel = pixels.chunks(4).nth(at).expect("it is in the window");
+        assert_eq!(pixel[..3] == accent, changed, "{pixel:?} {accent:?}");
+        window.point(&view, dot.center());
+        window.wait(&view);
+        window.frame(&view, Instant::now());
+        assert_eq!(window.informing().is_some(), changed);
+    }
+}
+
+/// A section of `items` rows in a card, one row of 48 under another, with
+/// the one named `highlighted` highlighted. The names are made as an
+/// application makes them, and so are not the same strings.
+fn section_of(items: usize, highlighted: Option<&str>) -> Part<'static, ()> {
+    let row = |_| SettingRow::new("Tides", block(52.0, 26.0));
+    SettingsSection::new("sheets", "Sheets")
+        .rows((0..items).map(|at| (format!("row-{at}"), row(at))))
+        .highlighted(highlighted.map(|name| name.to_owned().into()))
+        .into()
+}
+
+// A section told to highlight an item lays the wash over the whole of the
+// item's box, from side to side of the card, with the card's corners where
+// the item reaches them and square ones where it meets another. The lines
+// beside it, the other items and every box are as they were.
+#[test]
+fn a_card_highlights_the_whole_of_one_item_with_its_own_corners() {
+    let _size =
+        crate::text_style::tests::WithInterfaceSize::set(crate::view::InterfaceSize::Fourteen);
+    let theme = cosmic::Theme::light();
+    let size = Size::new(400, 220);
+    let ground = cosmic::iced::Color::from_rgb(0.0, 0.5, 0.0);
+    let ink = cosmic::iced::Color::BLACK;
+    let picture =
+        |part: &Part<'static, ()>| -> Picture { drawn(part, &theme, size, ground, (ink, ink)) };
+    let paint = Kind::SettingsCard
+        .surface()
+        .expect("a card has a surface")
+        .paint(&theme);
+    let washed = bytes(crate::kept::flat(paint.highlight.into(), paint.fill));
+    assert!(!same(washed, bytes(paint.fill)));
+    for (items, which) in [(1, 0), (3, 0), (3, 1), (3, 2)] {
+        let name = format!("row-{which}");
+        let (told, plain) = (section_of(items, Some(&name)), section_of(items, None));
+        let boxes = boxes_in(&told, 400.0, 220.0);
+        assert_eq!(boxes, boxes_in(&plain, 400.0, 220.0));
+        let item = named(&boxes, &format!("sheets/card/{name}"));
+        assert_eq!((item.x, item.width), (0.0, 400.0));
+        let (told, plain) = (picture(&told), picture(&plain));
+        let (first, last) = (which == 0, which + 1 == items);
+        let what = format!("item {which} of {items}");
+        // The four corner pixels: the ground where the card's corner is
+        // round, the wash where the item is square.
+        let (top, bottom) = (item.y as u32, (item.y + item.height) as u32 - 1);
+        for (y, round) in [(top, first), (bottom, last)] {
+            for x in [0, 399] {
+                let expected = if round { bytes(ground) } else { washed };
+                let found = told.at(x, y);
+                assert!(same(found, expected), "{what} {x},{y}: {found:?}");
+            }
+            // And along the edge between them, the wash.
+            for x in [12, 200, 387] {
+                assert!(same(told.at(x, y), washed), "{what} {x},{y}");
+            }
+        }
+        // The sides, half way down.
+        for x in [0, 399] {
+            assert!(same(told.at(x, item.center_y() as u32), washed), "{what}");
+        }
+        // Nothing else is another.
+        for y in (0..top).chain(bottom + 1..220) {
+            for x in 0..400 {
+                assert_eq!(told.at(x, y), plain.at(x, y), "{what} {x},{y}");
+            }
+        }
+    }
+}
+
+// Every section may be told the one name: where no item has it, nothing is
+// highlighted.
+#[test]
+fn a_name_that_no_item_has_highlights_nothing() {
+    let theme = cosmic::Theme::light();
+    let size = Size::new(300, 220);
+    let ink = cosmic::iced::Color::BLACK;
+    let [told, plain] = [Some("willow"), None]
+        .map(|name| drawn(&section_of(3, name), &theme, size, ink, (ink, ink)));
+    for y in 0..220 {
+        for x in 0..300 {
+            assert_eq!(told.at(x, y), plain.at(x, y), "{x},{y}");
+        }
+    }
+}
+
+// The words of a search are marked in a section's heading and in a row's
+// title and description, where the row can be reset too, and nothing moves.
+#[test]
+fn a_search_is_marked_in_the_heading_and_in_the_rows() {
+    let section = |typed: &str, reset: bool| -> Part<'static, ()> {
+        let words = crate::view::SearchWords::typed(typed);
+        let mut row =
+            SettingRow::new("Tides", block(52.0, 26.0)).description("When the tides turn.");
+        row.words = words.clone();
+        let row = match reset {
+            true => row.changed(true, (), &reset_words()),
+            false => row,
+        };
+        SettingsSection::new("tides", "Tides")
+            .marking(&words)
+            .rows([("turn", row)])
+            .into()
+    };
+    for reset in [false, true] {
+        let (plain, told) = (section("", reset), section("tides", reset));
+        // A row that can be reset has a tip, which only a window lays out: the
+        // lines of pixels below say that nothing in it moved.
+        if !reset {
+            assert_eq!(
+                boxes_in(&plain, 400.0, 120.0),
+                boxes_in(&told, 400.0, 120.0)
+            );
+        }
+        let [plain, told] = [plain, told].map(|part| {
+            let view = || -> Element<'static, ()> {
+                stages(Vec::<Part<'static, ()>>::new(), part.clone()).into()
+            };
+            Mounted::new(Size::new(400.0, 120.0)).drawn(&view)
+        });
+        let line = |picture: &[u8], y: usize| picture[y * 1600..(y + 1) * 1600].to_vec();
+        let row_changes = |y: usize| line(&plain, y) != line(&told, y);
+        // The heading's line, the title's and the description's, each marked
+        // from its first row of pixels to its last; and the gaps between not.
+        for (from, to) in [(0, 22), (38, 58), (62, 80)] {
+            assert!((from..to).all(row_changes), "{from} to {to}, {reset}");
+        }
+        for y in [23, 37, 59, 61, 81] {
+            assert!(!row_changes(y), "{y}, {reset}");
+        }
+    }
+}
+
+// A section is made in one way, whether it is a part by itself or a group of a
+// list: the same names, and the same boxes.
+#[test]
+fn a_section_in_a_list_is_the_section_by_itself() {
+    use crate::view::{ColumnWidth, ListState, list, measures};
+    let section = || {
+        SettingsSection::new("appearance", "Appearance")
+            .rows([
+                ("theme", SettingRow::new("Theme", block(71.0, 26.0))),
+                ("density", SettingRow::new("Density", block(275.0, 26.0))),
+            ])
+            .part("about", ["Version"], block(100.0, 60.0).named("inside"))
+    };
+    let alone = boxes_in(&section().into(), 240.0, 2000.0);
+    let state = ListState::new();
+    let listed = list(&state, |_| ())
+        .groups([section().into()])
+        .in_one_column(ColumnWidth::up_to(measures::SEARCH))
+        .into_part();
+    let listed: Vec<_> = boxes_in(&listed, 240.0, 2000.0)
+        .into_iter()
+        .filter_map(|(path, bounds)| {
+            let (_, path) = path.split_once("column-1/")?;
+            Some((path.to_owned(), bounds))
+        })
+        .collect();
+    assert!(alone.len() > 5);
+    assert_eq!(listed, alone);
+}
+
+/// Every control that a row can have, disabled for `reason`.
+fn disabled_controls(reason: &'static str) -> Vec<Part<'static, ()>> {
+    use crate::dropdown::Dropdown;
+    use crate::view::choice::numbered;
+    use crate::view::{ActionButton, IconToggle, Segments, Slider, Switch};
+    let pin = cosmic::widget::icon::from_name("view-pin-symbolic").handle();
+    vec![
+        Switch::new(true, |_| ()).disabled(reason).into(),
+        Dropdown::new(numbered(["Oak", "Pine"]), &0, |_| ())
+            .disabled(reason)
+            .into(),
+        Segments::new(numbered(["Oak", "Pine"]), &0, |_| ())
+            .disabled(reason)
+            .into(),
+        Slider::new(0..=4, 1, 2, |_| ()).disabled(reason).into(),
+        ActionButton::secondary("Choose", ())
+            .disabled(reason)
+            .into(),
+        IconToggle::new(pin, "Settings", true, |_| ())
+            .disabled(reason)
+            .into(),
+    ]
+}
+
+// Why a control cannot be used is said once. Where the row's description is the
+// reason, the control has no tip of it and assistive technology is not told it
+// of the control; where the description is another text, both are.
+#[test]
+fn a_reason_that_the_description_gives_is_said_once() {
+    const REASON: &str = "The screen is mirrored.";
+    const AN_ICON: usize = 5;
+    let room = Size::new(700.0, 90.0);
+    for (at, control) in disabled_controls(REASON).into_iter().enumerate() {
+        for (description, says_it) in [(REASON, false), ("How bright it is.", true)] {
+            let row = SettingRow::new("Glow", control.clone()).description(description);
+            let row: Part<'static, ()> = SettingsSection::new("screen", "Screen")
+                .rows([("glow", row)])
+                .into();
+            #[cfg(feature = "a11y")]
+            {
+                let told = crate::view::part_tests::told(&row, room);
+                let reasons = told.iter().filter(|node| {
+                    [node.description(), node.label(), node.value()].contains(&Some(REASON))
+                });
+                let of_a_control = told
+                    .iter()
+                    .filter(|node| node.description() == Some(REASON));
+                assert_eq!(reasons.count(), 1, "control {at}, {description}");
+                assert_eq!(of_a_control.count(), usize::from(says_it), "control {at}");
+            }
+            let view = || -> Element<'static, ()> {
+                stages(Vec::<Part<'static, ()>>::new(), row.clone()).into()
+            };
+            // A tip is laid out inside a window alone
+            let boxes = {
+                let _window = crate::window::Context::default().enter();
+                boxes_in(&row, room.width, room.height)
+            };
+            let control = (boxes.iter())
+                .find(|(path, _)| path.ends_with("control"))
+                .map(|(_, bounds)| *bounds);
+            let Some(control) = control else {
+                panic!("the row has its control in {boxes:?}");
+            };
+            let mut window = Mounted::new(room);
+            window.frame(&view, Instant::now());
+            window.point(&view, control.center());
+            window.wait(&view);
+            // An icon's tip gives its name, whatever else it says
+            let has_a_tip = at == AN_ICON || says_it;
+            assert_eq!(window.informing().is_some(), has_a_tip, "control {at}");
+        }
+    }
+    // So an icon's is read: it is that of the icon that can be used, but where
+    // the reason is said by nothing else
+    let room = Size::new(700.0, 260.0);
+    let tip = |reason: Option<&'static str>, description| {
+        let pin = cosmic::widget::icon::from_name("view-pin-symbolic");
+        let icon = crate::view::IconToggle::new(pin, "Settings", true, |_| ());
+        let row = SettingRow::new("Glow", icon.disabled(reason)).description(description);
+        let row: Part<'static, ()> = SettingsSection::new("screen", "Screen")
+            .rows([("glow", row)])
+            .into();
+        let boxes = {
+            let _window = crate::window::Context::default().enter();
+            boxes_in(&row, room.width, room.height)
+        };
+        let control = boxes.iter().find(|(path, _)| path.ends_with("control"));
+        let (_, control) = control.expect("the row has its control");
+        let view = || -> Element<'static, ()> {
+            stages(Vec::<Part<'static, ()>>::new(), row.clone()).into()
+        };
+        Mounted::said_of(&view, room, *control)
+    };
+    for (description, says_it) in [(REASON, false), ("How bright it is.", true)] {
+        let says_more = tip(Some(REASON), description) != tip(None, description);
+        assert_eq!(says_more, says_it, "{description}");
     }
 }

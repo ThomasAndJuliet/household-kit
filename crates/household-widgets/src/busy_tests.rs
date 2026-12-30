@@ -289,7 +289,7 @@ impl Harness {
         Self {
             pointer: Point::new(1.0, 1.0),
             published: 0,
-            owner: WindowUi::new(),
+            owner: WindowUi::new(crate::window::fixture::icon),
             scene,
             renderer: renderer(),
             cache: None,
@@ -320,7 +320,7 @@ impl Harness {
         }
         let view = self.scene.view();
         let root: Element<'_, crate::window::UiEvent<(), Message>> =
-            self.owner.mount(view, Vec::new()).into();
+            self.owner.mount(view, Vec::new(), |message| message).into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, Size::new(400.0, 100.0), cache, &mut self.renderer);
         let mut messages = Vec::new();
@@ -344,7 +344,7 @@ impl Harness {
     fn operate(&mut self, operation: &mut dyn cosmic::iced::advanced::widget::Operation) {
         let view = self.scene.view();
         let root: Element<'_, crate::window::UiEvent<(), Message>> =
-            self.owner.mount(view, Vec::new()).into();
+            self.owner.mount(view, Vec::new(), |message| message).into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, Size::new(400.0, 100.0), cache, &mut self.renderer);
         ui.operate(&self.renderer, operation);
@@ -355,7 +355,7 @@ impl Harness {
     fn draw(&mut self) -> Vec<u8> {
         let view = self.scene.view();
         let root: Element<'_, crate::window::UiEvent<(), Message>> =
-            self.owner.mount(view, Vec::new()).into();
+            self.owner.mount(view, Vec::new(), |message| message).into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, Size::new(400.0, 100.0), cache, &mut self.renderer);
         let theme = Theme::light();
@@ -801,11 +801,13 @@ fn a_window_behind_does_not_take_the_keyboard_from_another() {
     for leaves_first in [true, false] {
         let mut one = Scene::probes(1);
         one.field = true;
-        let owner: &'static WindowUi<()> = Box::leak(Box::new(WindowUi::new()));
+        let owner: &'static WindowUi<()> =
+            Box::leak(Box::new(WindowUi::new(crate::window::fixture::icon)));
         owner.set_focused_for_tests(true);
         let mut renderer_one = renderer();
-        let root: Element<'static, crate::window::UiEvent<(), Message>> =
-            owner.mount(one.view(), Vec::new()).into();
+        let root: Element<'static, crate::window::UiEvent<(), Message>> = owner
+            .mount(one.view(), Vec::new(), |message| message)
+            .into();
         let mut first = UserInterface::build(
             root,
             Size::new(400.0, 100.0),
@@ -889,9 +891,8 @@ fn a_window_behind_does_not_take_the_keyboard_from_another() {
     }
 }
 
-/// Carets blink (Juliet, 29 Nov: "Let cursors blink"): an idle focused
-/// field asks for its blink's frames, about two a second, in front or
-/// behind others, and nothing focuses it again
+/// Carets blink (29 Nov): an idle focused field asks for its blink's frames,
+/// about two a second, in front or behind others, and nothing focuses it again
 #[test]
 fn an_idle_focused_field_blinks_as_it_asks() {
     let mut scene = Scene::probes(0);

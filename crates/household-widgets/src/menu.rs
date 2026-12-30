@@ -9,6 +9,7 @@ use cosmic::{Element, theme};
 
 use crate::spacing::{Kind, SPACE_L};
 use crate::text_style::TextStyle;
+use crate::view::{Mistake, Reason};
 
 /// The room a menu row's width estimate ([`Menu::width`]) leaves at each
 /// side of its content, beyond the icon and mark columns. The row itself
@@ -80,8 +81,8 @@ impl RowColours {
 /// no fill behind them, which is not the fill of a destructive button). Its
 /// shortcut is muted: the grey the household's tones name for body text
 /// ([`household_tones::FixedRole::Dark`], the design's `grey/text-body`), the one
-/// interface text not in the darkest tone (Juliet's decision of 9 December
-/// 2026, to match the stock COSMIC menu).
+/// interface text not in the darkest tone (9 December 2026, to match the
+/// stock COSMIC menu).
 ///
 /// A row that cannot be chosen is greyed as a whole by its surface, so
 /// nothing in it has a colour of its own: its shortcut, its icon and its
@@ -154,6 +155,9 @@ pub struct MenuItem<M> {
     pub icon: Option<icon::Handle>,
     pub shortcut: Option<KeyBind>,
     pub mark: Option<MenuMark>,
+    /// Why the row cannot be chosen, where it cannot. Any text greys the row,
+    /// also one with nothing in it ([`Reason`]), and `None` alone does not. It is
+    /// said with [`disabled`](Self::disabled).
     pub disabled_reason: Option<String>,
     pub destructive: bool,
     /// A second line under the label, in the caption style: what the row
@@ -180,6 +184,44 @@ impl<M> MenuItem<M> {
             destructive: false,
             detail: None,
         }
+    }
+    /// A row for something that is on or off, with a check while it is `on`. To
+    /// choose it sends what `message` makes of the value it is to have, so nobody
+    /// writes the opposite of what is, as with a
+    /// [`Switch`](crate::view::Switch).
+    ///
+    /// ```
+    /// use household_widgets::view::{Menu, MenuItem};
+    ///
+    /// #[derive(Clone)]
+    /// enum Message {
+    ///     Grid(bool),
+    ///     Paste,
+    /// }
+    ///
+    /// fn of_the_page(has_grid: bool, nothing_copied: bool) -> Menu<Message> {
+    ///     let nothing = nothing_copied.then_some("Nothing is copied");
+    ///     Menu::new()
+    ///         .item(MenuItem::toggle("Show grid", has_grid, Message::Grid))
+    ///         .item(MenuItem::new("Paste", Message::Paste).disabled(nothing))
+    /// }
+    /// ```
+    pub fn toggle(label: impl Into<String>, on: bool, message: impl Fn(bool) -> M) -> Self {
+        Self {
+            mark: Some(MenuMark::Check(on)),
+            ..Self::new(label, message(!on))
+        }
+    }
+    /// It cannot be chosen now, for `reason`, which it says to a person who comes
+    /// to it: a text, or an `Option` of one, where `None` leaves the row as it
+    /// was ([`Reason`]).
+    pub fn disabled(mut self, reason: impl Into<Reason>) -> Self {
+        self.disabled_reason = reason.into().into();
+        self
+    }
+    /// Why the row cannot be chosen, or that nothing is in the way
+    pub(crate) fn reason(&self) -> Reason {
+        Reason::from(self.disabled_reason.as_deref())
     }
     /// Whether the row is the chosen one of its options: the radio mark
     /// that is on. A row that is chosen and cannot be picked is still
@@ -243,7 +285,7 @@ pub enum Row<M> {
     /// is a second disclosure.
     ///
     /// Built by [`Menu::more`]. For the expansion state to reach the menu, the
-    /// surface needs [`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures);
+    /// surface needs `MenuSurface::disclosures`;
     /// without it the rows are simply shown.
     More(String, Menu<M>),
 }
@@ -270,9 +312,6 @@ impl<M> Menu<M> {
         Self::default()
     }
     pub fn item(mut self, item: MenuItem<M>) -> Self {
-        if let Some(reason) = &item.disabled_reason {
-            assert!(!reason.trim().is_empty(), "a disabled menu item says why");
-        }
         self.rows.push(Row::Item(item));
         self
     }
@@ -316,6 +355,16 @@ impl<M> Menu<M> {
     }
     pub fn rows(&self) -> &[Row<M>] {
         &self.rows
+    }
+    /// What is wrong with its rows, and with those of the menus in it
+    /// ([`Mistake`]): one for each row
+    pub(crate) fn mistakes(&self) -> Vec<Mistake> {
+        let of_a_row = |row: &Row<M>| match row {
+            Row::Item(item) => item.reason().mistake().into_iter().collect(),
+            Row::Folder(_, menu) | Row::More(_, menu) => menu.mistakes(),
+            Row::Divider => Vec::new(),
+        };
+        self.rows.iter().flat_map(of_a_row).collect()
     }
     pub fn map<N>(self, f: impl Fn(M) -> N) -> Menu<N> {
         fn go<M, N>(menu: Menu<M>, f: &impl Fn(M) -> N) -> Menu<N> {
@@ -397,11 +446,12 @@ impl<M> Menu<M> {
     }
     /// An estimate of the width this menu and all its submenus need, made
     /// from the words alone, before anything is laid out: no narrower than
-    /// [`MENU_MIN_WIDTH`]. It is for what must have a width before the
-    /// rows exist: the text box's menu, which is still the toolkit's
-    /// pop-up ([`crate::text_menu`]), and an application that wants several
-    /// menus one width. A window's menu does not use it: its card is as
-    /// wide as its rows are measured to need
+    /// [`MENU_MIN_WIDTH`]. It is the width of a right-click menu and of a
+    /// button's ([`MenuPlace`](crate::window::MenuPlace)), and it
+    /// is for what must have a width before the rows exist: the text box's
+    /// menu, which is still the toolkit's pop-up ([`crate::text_menu()`]), and
+    /// an application that wants several menus one width. The card of any
+    /// other menu is as wide as its rows are measured to need
     /// ([`crate::menu_surface`], `measured`).
     pub fn width(&self) -> u16 {
         width(&self.rows).ceil() as u16
@@ -576,7 +626,7 @@ fn width<M>(rows: &[Row<M>]) -> f32 {
 impl<M: Clone + 'static> Menu<M> {
     /// The menu as libcosmic's own menu rows. Only a text box's menu
     /// ([`crate::text_menu`]) opens as libcosmic's popup; every other menu
-    /// is a window's chain ([`crate::window::menu_surface`]).
+    /// is a window's chain ([`crate::window`]).
     pub(crate) fn trees(self, find_icon: FindIcon) -> Vec<widget::menu::Tree<M>> {
         // libcosmic's tree has no disclosure state: a text box's menu shows
         // every row
@@ -639,6 +689,7 @@ pub(crate) fn item_element<M: Clone + 'static>(
 ) -> Element<'static, M> {
     let chosen = item.is_chosen();
     let tone = item.tone();
+    let reason = item.reason();
     let mark = match item.mark {
         Some(MenuMark::Check(true)) => Some("object-select-symbolic"),
         Some(MenuMark::Radio(true)) => Some("radio-chosen-symbolic"),
@@ -664,17 +715,20 @@ pub(crate) fn item_element<M: Clone + 'static>(
     if chosen {
         button = button.selected(true).class(selected_menu_item());
     }
-    match item.disabled_reason {
+    if !reason.disables() {
+        return button.on_press(item.message).into();
+    }
+    match reason.words() {
         // A row of a text box's menu, libcosmic's popup outside any window
         // owner: the one menu whose greyed rows still say why in the native
         // tooltip
         Some(reason) => crate::native_tooltip(
             button,
-            crate::tooltip::tip_words(reason),
+            crate::tooltip::tip_words(reason.to_owned()),
             widget::tooltip::Position::Bottom,
             false,
         ),
-        None => Element::from(button.on_press(item.message)),
+        None => button.into(),
     }
 }
 
@@ -1209,6 +1263,18 @@ mod tests {
         assert_eq!(menu.rows().len(), 3);
     }
 
+    /// A row that is on or off has a check while it is on and room for one while
+    /// it is off, and sends the value it is to have
+    #[test]
+    fn a_toggle_sends_the_other_value() {
+        for on in [false, true] {
+            let row = MenuItem::toggle("Show grid", on, |on| on);
+            assert_eq!(row.mark, Some(MenuMark::Check(on)));
+            assert_eq!(row.message, !on);
+            assert!(row.disabled_reason.is_none());
+        }
+    }
+
     #[test]
     fn disabled_checked_row_draws_its_mark_and_does_not_activate() {
         use cosmic::iced::advanced::clipboard;
@@ -1341,14 +1407,6 @@ mod tests {
         disabled.disabled_reason = Some("Select text".into());
         let trees = Menu::new().item(item("Open")).item(disabled).trees(icon);
         assert_eq!(trees.len(), 2);
-    }
-
-    #[test]
-    #[should_panic(expected = "says why")]
-    fn disabled_items_require_a_reason() {
-        let mut disabled = item("Copy");
-        disabled.disabled_reason = Some(" ".into());
-        let _ = Menu::new().item(disabled);
     }
 
     #[test]

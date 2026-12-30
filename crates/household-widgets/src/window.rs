@@ -13,21 +13,29 @@
 //! outside any window root is a construction error (a debug assertion; inert
 //! in release).
 //!
-//! The root renders the window's single chain. The app builds its panels for
-//! the open root `R` it is asked for ([`WindowUi::chain`]) and hands them to
-//! `mount`; a trigger anywhere in the window only declares which root it
-//! opens. Deep widgets never publish the window's actions themselves: they
+//! The root renders the window's single chain, which is opened in one of two
+//! ways. A source declares its menu where it is drawn ([`context_menu`],
+//! [`menu_button`], a dropdown), a press asks for it, a right press or that of
+//! a control ([`menu_control`]), and the owner builds the panels from what the
+//! nearest source that answers declares.
+//! Or a [`trigger`], a [`context_root`] or a menu bar opens a root `R` of the
+//! app's own: the app is asked for it ([`WindowUi::chain`]), builds its
+//! panels ([`ChainRequest::menu_panels`]) and hands them to `mount`. Deep
+//! widgets never publish the window's actions themselves: they
 //! queue them on the current window, and the root publishes them as
 //! [`UiEvent::Internal`] for the app to give back to [`WindowUi::apply`].
 
 use crate::forward::InChild;
-use crate::popup::{Anchors, Panel};
-use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use crate::layout::{Alignment, AnchorCandidate, Side};
+use crate::menu::{FindIcon, Menu};
+use crate::menu_surface::MenuSurface;
+use crate::popup::{Anchors, Ident, Panel, Told};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme};
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::rc::Rc;
@@ -42,8 +50,10 @@ pub enum Entry {
     Keyboard,
 }
 
-/// What a [`trigger`]'s content publishes, typically from its button's press,
-/// to open its root's chain, or close it when it is the one open.
+/// What the content of a control that opens a menu publishes, typically from
+/// its button's press: a [`trigger`]'s, which opens the chain of its root, and
+/// a [`menu_control`]'s, which opens the menu of what is round it. Where that
+/// is the chain that is open, it closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Toggle;
 
@@ -52,19 +62,38 @@ pub struct Toggle;
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowAction<R>(Internal<R>);
 
+/// Whose menu is open
+#[derive(Clone, Debug, PartialEq)]
+enum Root<R> {
+    /// One that a source declares: the owner builds it
+    Declared(Opened),
+    /// One of the application's, which it provides
+    Application(R),
+}
+
+impl<R: PartialEq> Root<R> {
+    /// Whether the control that opens `self` closes `open`, its own menu. A
+    /// source has one menu, wherever on it that was asked for.
+    fn closes(&self, open: &Self) -> bool {
+        match (self, open) {
+            (Self::Declared(asked), Self::Declared(open)) => asked.source == open.source,
+            _ => self == open,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Internal<R> {
     Toggle {
-        root: R,
+        root: Root<R>,
         entry: Entry,
-        declared: Option<Declared>,
     },
-    /// Open `root` unless it is the one open: a menu bar's neighbour, by
-    /// the pointer moving onto its title or by Left and Right
+    /// Open `root` unless it is the one open: a right-click menu, or a menu
+    /// bar's neighbour, by the pointer moving onto its title or by Left and
+    /// Right
     Open {
-        root: R,
+        root: Root<R>,
         entry: Entry,
-        declared: Option<Declared>,
     },
     Path {
         session: u64,
@@ -91,8 +120,6 @@ enum Internal<R> {
         session: u64,
         depth: usize,
     },
-    /// A declared menu changed while open: build its panels again
-    Refresh,
 }
 
 /// What a mounted window publishes: its own actions, separate from the app's
@@ -108,13 +135,11 @@ fn is_application<R, M>(event: &UiEvent<R, M>) -> bool {
 }
 
 struct Session<R> {
-    root: R,
+    root: Root<R>,
     session: u64,
     path: Vec<usize>,
     expanded: BTreeSet<usize>,
     entry: Entry,
-    /// The declaration that opened it, for a declared root
-    declared: Option<Declared>,
     /// The level the pointer's resting opened, if the last one is
     hover: Option<usize>,
 }
@@ -127,21 +152,22 @@ pub struct WindowUi<R> {
     context: Context,
     chain: Option<Session<R>>,
     next_session: u64,
+    /// Finds the icons of its menus' marks
+    find_icon: FindIcon,
 }
 
-impl<R> Default for WindowUi<R> {
-    fn default() -> Self {
+impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
+    /// The owner of a window that has just opened. `find_icon` finds one of
+    /// the app's bundled icons by its name: the check, the two radio glyphs
+    /// and the arrow of a branch, which every menu of the window is drawn
+    /// with.
+    pub fn new(find_icon: FindIcon) -> Self {
         Self {
             context: Context::default(),
             chain: None,
             next_session: 1,
+            find_icon,
         }
-    }
-}
-
-impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
-    pub fn new() -> Self {
-        Self::default()
     }
 
     /// How the window's own events say it was hidden or shown, in its
@@ -178,33 +204,20 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     /// session is ignored, so a late action cannot close or steer a newer one.
     pub fn apply(&mut self, action: WindowAction<R>) {
         match action.0 {
-            Internal::Toggle {
-                root,
-                entry,
-                declared,
-            } => {
-                let same = self.chain.as_ref().is_some_and(|chain| {
-                    chain.root == root
-                        || declared.as_ref().is_some_and(|declared| {
-                            chain
-                                .declared
-                                .as_ref()
-                                .is_some_and(|open| open.source == declared.source)
-                        })
-                });
-                if same {
+            Internal::Toggle { root, entry } => {
+                if self
+                    .chain
+                    .as_ref()
+                    .is_some_and(|chain| root.closes(&chain.root))
+                {
                     self.chain = None;
                 } else {
-                    self.open_declared(root, entry, declared);
+                    self.open_root(root, entry);
                 }
             }
-            Internal::Open {
-                root,
-                entry,
-                declared,
-            } => {
+            Internal::Open { root, entry } => {
                 if self.chain.as_ref().is_none_or(|chain| chain.root != root) {
-                    self.open_declared(root, entry, declared);
+                    self.open_root(root, entry);
                 }
             }
             Internal::Path {
@@ -259,8 +272,6 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                     self.chain = None;
                 }
             }
-            // Nothing to change: the app's next view builds the panels anew
-            Internal::Refresh => {}
         }
     }
 
@@ -271,10 +282,10 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
     /// Open `root`'s chain, replacing whatever chain is open: an app's own
     /// shortcut for a menu, for example.
     pub fn open(&mut self, root: R, entry: Entry) {
-        self.open_declared(root, entry, None);
+        self.open_root(Root::Application(root), entry);
     }
 
-    fn open_declared(&mut self, root: R, entry: Entry, declared: Option<Declared>) {
+    fn open_root(&mut self, root: Root<R>, entry: Entry) {
         let session = self.next_session;
         self.next_session += 1;
         self.chain = Some(Session {
@@ -283,7 +294,6 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
             path: Vec::new(),
             expanded: BTreeSet::new(),
             entry,
-            declared,
             hover: None,
         });
     }
@@ -293,18 +303,54 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         self.chain = None;
     }
 
-    /// The open chain, for the app to build its panels.
+    /// The open chain, for the app to build its panels, where its root is
+    /// one of the app's. None when no menu is open, and when the one open is
+    /// a menu that a source declares ([`Self::declared`]): that one is the
+    /// window's to build.
     pub fn chain(&self) -> Option<ChainRequest<'_, R>> {
-        self.chain.as_ref().map(|chain| ChainRequest {
-            root: &chain.root,
-            session: chain.session,
-            path: &chain.path,
-            expanded: &chain.expanded,
-            entry: chain.entry,
-            declared: chain.declared.as_ref(),
-            hover: chain.hover,
-            slot: &self.context.declared,
-        })
+        let chain = self.chain.as_ref()?;
+        match &chain.root {
+            Root::Application(root) => Some(ChainRequest {
+                root,
+                chain,
+                find_icon: self.find_icon,
+            }),
+            Root::Declared(_) => None,
+        }
+    }
+
+    /// The menu open now that a source declares, if one is: for a view that
+    /// draws the source of an open menu differently.
+    pub fn declared(&self) -> Option<Declared<'_>> {
+        let chain = self.chain.as_ref()?;
+        match &chain.root {
+            Root::Declared(opened) => Some(Declared {
+                opened,
+                entry: chain.entry,
+            }),
+            Root::Application(_) => None,
+        }
+    }
+
+    /// What is wrong in the menus that the sources of the present view
+    /// declare, for a test of an app's view: a view without mistakes gives an
+    /// empty list. A source declares its menu when it is laid out, whether or
+    /// not the menu is opened, so the list is there once the view is built,
+    /// before it has any event. What a pop-up of the toolkit's shows (a
+    /// dialog) is laid out with the window's first event: where there is
+    /// one, give the view an event first. Ask while the built interface is
+    /// kept (or its cache is): two sources share an identity only while both
+    /// exist.
+    pub fn menu_mistakes(&self) -> Vec<MenuMistake> {
+        self.context.menu_mistakes()
+    }
+
+    /// For tests: the menu the open source declares now, in the message type
+    /// `V` it is declared in
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn declared_menu_for_tests<V: Clone + 'static>(&self) -> Option<Menu<V>> {
+        let source = self.declared()?.source();
+        Some(self.context.open_menu::<V>(source)?.as_ref().clone())
     }
 
     /// The window's registry, for queries (what is visible, open or hovered).
@@ -315,70 +361,80 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
 
     /// Mount the window's whole view. `provided` are the panels of the open
     /// chain, built for [`WindowUi::chain`] in the window's message type;
-    /// empty when none is open. An open chain given no panels closes as
+    /// empty when that gives none. An open chain with no panels closes as
     /// having no fit.
+    ///
+    /// `lift` says how a message of a menu that is declared in the view
+    /// (`V`) becomes one of the window's: the identity where the view is in
+    /// the window's own message type. It is said beside `content`, and
+    /// `content` is not taken in `V`, since a window's view can hold messages
+    /// of the window's own type that come from no `V`: libcosmic gives an
+    /// application its main view already in `cosmic::Action`, with the
+    /// actions of its own header bar in it. The app's views are all in one type
+    /// `V`, and a menu declared in any other cannot be opened
+    /// ([`MenuMistake::ForeignMessages`]). So a view that declares menus is
+    /// not mapped (`Element::map`): a component is given the constructors of
+    /// its messages instead.
     ///
     /// Every application message a chain row publishes is an activation: the
     /// window closes the chain before the message is routed. Session state,
     /// the open submenus and disclosures, goes through the request's own
     /// messages ([`ChainRequest::on_path`], [`ChainRequest::expand`]).
-    pub fn mount<'a, M: Clone + 'a>(
+    pub fn mount<'a, V: Clone + 'static, M: Clone + 'static>(
         &'a self,
         content: impl Into<Element<'a, M>>,
         provided: Vec<Panel<'a, UiEvent<R, M>>>,
+        lift: impl Fn(V) -> M + 'a,
     ) -> Mount<'a, R, M> {
-        let session = self.chain.as_ref().map(|chain| chain.session);
-        // The declaration a declared root's source refreshes while it is open
-        {
-            let open = self
-                .chain
-                .as_ref()
-                .and_then(|chain| chain.declared.as_ref())
-                .map(|declared| declared.source.clone());
-            self.context.redeclare(|slot| {
-                (open != slot.open).then(|| Slot {
-                    open,
-                    ..Slot::default()
-                })
-            });
-        }
         debug_assert!(
-            session.is_some() || provided.is_empty(),
-            "panels provided for a window with no open chain"
+            provided.is_empty() || self.chain().is_some(),
+            "panels provided for a window with no open chain of the app's"
         );
-        let panels: Vec<_> = match session {
-            Some(session) => provided
-                .into_iter()
-                .map(|panel| panel.in_session(session))
-                .collect(),
-            None => Vec::new(),
-        };
+        self.context.view_begins::<V>();
         let event = |action: Internal<R>| UiEvent::Internal(WindowAction(action));
-        let session = session.unwrap_or(0);
-        let missing = (self.chain.is_some() && panels.is_empty())
-            .then(|| event(Internal::NoFit { session, depth: 0 }));
+        let session = self.chain.as_ref().map_or(0, |chain| chain.session);
         let binding = Binding {
             context: self.context.clone(),
-            publish: Rc::new(
-                |queued: Box<dyn Any>| match queued.downcast::<Internal<R>>() {
-                    Ok(action) => Some(UiEvent::Internal(WindowAction(*action))),
-                    Err(_) => {
-                        debug_assert!(false, "a window action for another root type");
-                        None
+            publish: Rc::new(|queued| {
+                let action = match queued {
+                    Queued::Declared(asked) => asked.into_action(),
+                    Queued::Application(action) => {
+                        let action = action.downcast::<Internal<R>>();
+                        debug_assert!(action.is_ok(), "a window action for another root type");
+                        *action.ok()?
                     }
-                },
-            ),
+                };
+                Some(UiEvent::Internal(WindowAction(action)))
+            }),
             activation: Some((event(Internal::Activated { session }), is_application)),
-            refresh: event(Internal::Refresh),
-            missing_chain: missing,
+            chain_without_panels: self
+                .chain
+                .is_some()
+                .then(|| event(Internal::NoFit { session, depth: 0 })),
             keyboard_open: self
                 .chain
                 .as_ref()
                 .is_some_and(|chain| chain.entry == Entry::Keyboard),
         };
-        let host = crate::popup::host(content.into().map(UiEvent::Application))
+        let mut host = crate::popup::host(content.into().map(UiEvent::Application));
+        if let Some(chain) = &self.chain {
+            let (source, control) = match &chain.root {
+                Root::Application(_) => (provided.first().and_then(Panel::hangs_from), None),
+                Root::Declared(opened) => (Some(&opened.source), opened.control.as_ref()),
+            };
+            host = host.chain_from(source.cloned(), control.cloned(), move || {
+                let panels = match &chain.root {
+                    Root::Application(_) => provided,
+                    Root::Declared(opened) => self.declared_panels(chain, opened, lift),
+                };
+                let panels = panels.into_iter();
+                panels
+                    .map(|panel| panel.in_session(chain.session))
+                    .collect()
+            });
+        }
+        let host = host
             .anchors(self.context.anchors.clone())
-            .chain(panels)
             .on_dismiss(event(Internal::Dismiss { session }))
             .on_close(move |keep| {
                 UiEvent::Internal(WindowAction(if keep == 0 {
@@ -393,109 +449,194 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
             .window(binding);
         Mount { host }
     }
+
+    /// The panels of the menu that is open from a source, made of what the
+    /// source declares now: none where it has no menu to open any more, and
+    /// the menu closes.
+    fn declared_panels<'a, V: Clone + 'static, M: Clone + 'static>(
+        &self,
+        chain: &Session<R>,
+        opened: &Opened,
+        lift: impl Fn(V) -> M,
+    ) -> Vec<Panel<'a, UiEvent<R, M>>> {
+        let Opened {
+            source,
+            place,
+            control,
+        } = opened;
+        // A menu that a control opened stays at the control, wherever that
+        // is in this view
+        let control = control
+            .as_ref()
+            .and_then(|control| self.context.anchors.control_of(source, control));
+        let place = control.map_or(*place, |control| control.place);
+        let Some(menu) = self.context.open_menu::<V>(source) else {
+            return Vec::new();
+        };
+        chain.menu_panels(
+            self.find_icon,
+            menu.as_ref()
+                .clone()
+                .map(|message| UiEvent::Application(lift(message))),
+            format!("declared-{source:?}"),
+            source.clone(),
+            place,
+        )
+    }
+}
+
+/// The part of a source that a menu was asked for at, relative to the source's
+/// top-left corner. A card meets a control edge to edge. The pointer has no
+/// edge, so a card opened at it may stand a little beside it where its shadow
+/// needs the room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SourceRegion {
+    /// The pointer was here
+    Pointer(Point),
+    /// A control with this box: the one that had the focus when a key asked,
+    /// or the one that was pressed
+    Control(Rectangle),
+}
+
+/// Where a menu's root card opens from its source, and with that what its
+/// rows are and how wide it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MenuPlace {
+    /// On this side of the whole source, from its start: a menu bar's menu,
+    /// a control's menu that the app provides. Its exclusive choices are
+    /// shown by their whole row. It is `width` wide where the app gives a
+    /// width (a menu of a family that has one), and as wide as its rows need
+    /// where it does not.
+    Beside { side: Side, width: Option<f32> },
+    /// At this region of the source: the pointer's point, or the focused
+    /// control ([`Invocation::region`]), or the control inside the source whose
+    /// press asked for the menu ([`menu_control`]). A right-click menu. Its
+    /// exclusive choices keep their radio marks, and it is as wide as
+    /// [`Menu::width`] says.
+    At(SourceRegion),
+    /// Below the whole source, or above it where there is no room below: a
+    /// button's menu. Its rows and its width are as those of [`Self::At`].
+    BelowOrAbove,
+    /// A dropdown's list: below its source, the trigger, or above it, and
+    /// no narrower than it. The keyboard's target starts on the `selected`
+    /// row.
+    Choices { selected: Option<usize> },
+}
+
+impl<R: 'static> Session<R> {
+    /// What a row sends to change the open submenus' path; `hover` where the
+    /// pointer's resting on it does
+    fn on_path<X>(&self, hover: bool) -> impl Fn(Vec<usize>) -> UiEvent<R, X> + Clone + 'static {
+        let session = self.session;
+        move |path| {
+            UiEvent::Internal(WindowAction(Internal::Path {
+                session,
+                path,
+                hover,
+            }))
+        }
+    }
+    /// What a disclosure row sends to expand or collapse itself
+    fn on_expand<X>(&self) -> impl Fn(usize, bool) -> UiEvent<R, X> + Clone + 'static {
+        let session = self.session;
+        move |row, open| UiEvent::Internal(WindowAction(Internal::Expand { session, row, open }))
+    }
+}
+
+impl<R: Clone + 'static> Session<R> {
+    /// The cards of `menu`, opened from `source` at `place`, with the
+    /// submenus and disclosures open in this session. A menu that a source
+    /// declares and one that the app provides are both built here.
+    fn menu_panels<'a, X: Clone + 'static>(
+        &self,
+        find_icon: FindIcon,
+        menu: Menu<UiEvent<R, X>>,
+        namespace: String,
+        source: Id,
+        place: MenuPlace,
+    ) -> Vec<Panel<'a, UiEvent<R, X>>> {
+        let own_width = f32::from(menu.width());
+        let surface = MenuSurface::new(menu, find_icon, Owner::Window, namespace)
+            .hover(self.on_path(true), self.hover)
+            .disclosures(self.expanded.clone(), self.on_expand());
+        let surface = match place {
+            MenuPlace::Beside { side, width } => {
+                let beside = vec![AnchorCandidate::new(side, Alignment::StartBounded)];
+                let surface = surface.choice_rows().root_candidates(beside);
+                match width {
+                    Some(width) => surface.preferred_width(width),
+                    None => surface,
+                }
+            }
+            MenuPlace::At(region) => surface.root_region(Some(region)).preferred_width(own_width),
+            MenuPlace::BelowOrAbove => surface.preferred_width(own_width),
+            MenuPlace::Choices { selected } => surface.dropdown_rows().initial_target(selected),
+        };
+        surface.panels(source, self.path.clone(), self.on_path(false), |message| {
+            message
+        })
+    }
 }
 
 /// The open chain, as the app's panel provider sees it.
 pub struct ChainRequest<'w, R> {
     root: &'w R,
-    session: u64,
-    path: &'w [usize],
-    expanded: &'w BTreeSet<usize>,
-    entry: Entry,
-    declared: Option<&'w Declared>,
-    hover: Option<usize>,
-    slot: &'w Rc<RefCell<Slot>>,
+    chain: &'w Session<R>,
+    find_icon: FindIcon,
 }
 
-impl<'w, R: 'static> ChainRequest<'w, R> {
+impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
     pub fn root(&self) -> &'w R {
         self.root
     }
-    /// The open submenus' row keys, as [`MenuSurface`](crate::menu_surface::MenuSurface) uses them.
+    /// The panels of `menu`, for a root whose menu the app makes from its
+    /// own state: the same cards as those of a menu that a source declares.
+    /// `source` is what it opens from ([`trigger`], [`context_root`]), and
+    /// `place` where on it. `namespace` begins the identities of its rows
+    /// ([`row_id`](crate::menu_surface::row_id)). The menu is in the window's
+    /// events ([`Menu::map`]), so that a row can also send one of this
+    /// request's own.
+    pub fn menu_panels<'a, X: Clone + 'static>(
+        &self,
+        menu: Menu<UiEvent<R, X>>,
+        namespace: impl Into<String>,
+        source: impl Into<Id>,
+        place: MenuPlace,
+    ) -> Vec<Panel<'a, UiEvent<R, X>>> {
+        let (namespace, source) = (namespace.into(), source.into());
+        self.chain
+            .menu_panels(self.find_icon, menu, namespace, source, place)
+    }
+    /// The keys of the rows whose submenus are open, from the root's down
+    /// ([`row_key`](crate::menu_surface::row_key)). For a root whose cards
+    /// are not a menu's, and which the app makes itself.
     pub fn path(&self) -> &'w [usize] {
-        self.path
+        &self.chain.path
     }
     /// Whether the session's disclosure `row` is expanded.
     pub fn is_expanded(&self, row: usize) -> bool {
-        self.expanded.contains(&row)
-    }
-    /// The session's expanded disclosures, as expansion keys
-    /// ([`expansion_key`](crate::menu_surface::expansion_key)), for
-    /// [`MenuSurface::disclosures`](crate::menu_surface::MenuSurface::disclosures).
-    pub fn expanded(&self) -> BTreeSet<usize> {
-        self.expanded.clone()
+        self.chain.expanded.contains(&row)
     }
     pub fn entry(&self) -> Entry {
-        self.entry
+        self.chain.entry
     }
-    /// The declaration of a declared root ([`context_menu`], [`menu_button`]):
-    /// its source and where it was asked for.
-    pub fn declared(&self) -> Option<&'w Declared> {
-        self.declared
-    }
-    /// What the open declared root's source declares now, as the app gave
-    /// it: refreshed by the source on every traversal while it is open, so
-    /// never a copy taken when it opened. None when the source is gone, or
-    /// declared another type.
-    pub fn declaration<T: 'static>(&self) -> Option<Rc<T>> {
-        let mut slot = self.slot.borrow_mut();
-        let payload = slot.payload.clone()?.downcast::<T>().ok()?;
-        slot.served = slot.revision;
-        Some(payload)
-    }
-    /// The message a row sends to change the open submenus' path, for
-    /// `MenuSurface::panels`.
+    /// The message a row of such a root sends to change the open path
+    /// ([`Self::path`])
     pub fn on_path<M>(&self) -> impl Fn(Vec<usize>) -> UiEvent<R, M> + Clone + 'static {
-        let session = self.session;
-        move |path| {
-            UiEvent::Internal(WindowAction(Internal::Path {
-                session,
-                path,
-                hover: false,
-            }))
-        }
-    }
-    /// The message the pointer resting on a submenu's row sends to open it
-    /// beside its parent ([`MenuSurface::hover`](crate::menu_surface::MenuSurface::hover)).
-    pub fn on_hover_path<M>(&self) -> impl Fn(Vec<usize>) -> UiEvent<R, M> + Clone + 'static {
-        let session = self.session;
-        move |path| {
-            UiEvent::Internal(WindowAction(Internal::Path {
-                session,
-                path,
-                hover: true,
-            }))
-        }
-    }
-    /// The panel index of the open level the pointer's resting opened, if
-    /// the last level is one.
-    pub fn hover_level(&self) -> Option<usize> {
-        self.hover
+        self.chain.on_path(false)
     }
     /// The message that opens `root`'s chain in place of this one, as a
     /// menu bar's Left and Right open its neighbours ([`Panel::lateral`]).
     pub fn open<M>(&self, root: R, entry: Entry) -> UiEvent<R, M> {
         UiEvent::Internal(WindowAction(Internal::Open {
-            root,
+            root: Root::Application(root),
             entry,
-            declared: None,
         }))
-    }
-    /// The message a menu's disclosure row sends to expand or collapse itself,
-    /// for `MenuSurface::disclosures`: like [`Self::expand`], but owning the
-    /// session, so a surface can hold it.
-    pub fn on_expand<M>(&self) -> impl Fn(usize, bool) -> UiEvent<R, M> + Clone + 'static {
-        let session = self.session;
-        move |row, open| UiEvent::Internal(WindowAction(Internal::Expand { session, row, open }))
     }
     /// The message that expands or collapses the disclosure `row`; it is
     /// session state, gone when the chain closes.
     pub fn expand<M>(&self, row: usize, open: bool) -> UiEvent<R, M> {
-        UiEvent::Internal(WindowAction(Internal::Expand {
-            session: self.session,
-            row,
-            open,
-        }))
+        self.chain.on_expand()(row, open)
     }
 }
 
@@ -528,9 +669,19 @@ impl<'a, R: Clone + 'static, M: Clone + 'a> From<Mount<'a, R, M>> for Element<'a
 
 // --- The current window -----------------------------------------------------
 
-type Queue = Rc<RefCell<Vec<Box<dyn Any>>>>;
+/// What a deep widget asks of its window, whose type of roots it does not
+/// name
+enum Queued {
+    /// To open, or close, the menu that a source declares
+    Declared(Asked),
+    /// An [`Internal`] of the window's root type, made by a widget that was
+    /// given one of the app's roots
+    Application(Box<dyn Any>),
+}
+
+type Queue = Rc<RefCell<Vec<Queued>>>;
 /// How a root turns a queued action into its message
-type Publish<'a, Message> = Rc<dyn Fn(Box<dyn Any>) -> Option<Message> + 'a>;
+type Publish<'a, Message> = Rc<dyn Fn(Queued) -> Option<Message> + 'a>;
 /// What a root publishes before an activation, and which messages are ones
 pub(crate) type Activation<Message> = (Message, fn(&Message) -> bool);
 
@@ -539,10 +690,11 @@ pub(crate) type Activation<Message> = (Message, fn(&Message) -> bool);
 pub(crate) struct Context {
     anchors: Anchors,
     queue: Queue,
-    declared: Rc<RefCell<Slot>>,
+    /// The menus that the sources of the present view declare
+    menus: Rc<RefCell<declared::ViewMenus>>,
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
-    claimed: Rc<std::cell::Cell<bool>>,
+    claimed: Rc<Cell<bool>>,
     /// What F10 opens: the first of the window's menu bar's menus, as the
     /// first menu bar traversed declares it
     first_menu: Rc<RefCell<Option<FirstMenu>>>,
@@ -553,21 +705,6 @@ pub(crate) struct Context {
 /// What F10 queues: the opening of the window's first top menu
 type FirstMenu = Rc<dyn Fn() -> Box<dyn Any>>;
 
-/// The declaration of the open declared root, as its source last gave it
-#[derive(Default)]
-pub(crate) struct Slot {
-    /// The open declared root's source
-    open: Option<Id>,
-    payload: Option<Rc<dyn Any>>,
-    /// The target it had when it opened
-    target: Option<u64>,
-    revision: Option<u64>,
-    /// The revision the app last built panels from
-    served: Option<u64>,
-    /// The source declared something else than the panels show
-    stale: bool,
-}
-
 thread_local! {
     static CURRENT: RefCell<Vec<Context>> = const { RefCell::new(Vec::new()) };
 }
@@ -577,26 +714,15 @@ pub(crate) struct Scope(());
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        // Taken off first and dropped after, as in `Context::redeclare`
+        // Taken off first and dropped after: what it holds may come back here
         let left = CURRENT.with_borrow_mut(Vec::pop);
         drop(left);
     }
 }
 
 impl Context {
-    /// Put what `change` makes of the declaration in its place, if it makes
-    /// anything. `change` only reads the one there, and that is dropped once
-    /// the borrow is over: its payload is an app's value, and what its
-    /// `Drop` does may come back here
-    fn redeclare(&self, change: impl FnOnce(&Slot) -> Option<Slot>) {
-        let mut slot = self.declared.borrow_mut();
-        let before = change(&slot).map(|new| std::mem::replace(&mut *slot, new));
-        drop(slot);
-        drop(before);
-    }
-    /// Whether the open declared menu is `source`'s
-    fn has_open(&self, source: &Id) -> bool {
-        self.declared.borrow().open.as_ref() == Some(source)
+    fn queue(&self, asked: Queued) {
+        self.queue.borrow_mut().push(asked);
     }
     pub(crate) fn enter(&self) -> Scope {
         CURRENT.with(|stack| stack.borrow_mut().push(self.clone()));
@@ -608,23 +734,47 @@ fn current() -> Option<Context> {
     CURRENT.with(|stack| stack.borrow().last().cloned())
 }
 
+/// The current window, for a declaration that must be in one
+fn window() -> Option<Context> {
+    let context = current();
+    debug_assert!(
+        context.is_some(),
+        "a window declaration laid out or traversed outside any window root"
+    );
+    context
+}
+
 /// The current window's frame state, for `crate::frames`
 pub(crate) fn current_frames() -> Option<Rc<crate::frames::Frames>> {
     CURRENT.with(|stack| stack.borrow().last().map(|context| context.frames.clone()))
 }
 
+/// Whether a menu is open that hangs from the source `id` of the current
+/// window, or that the control `id` asked for
+pub(crate) fn is_open(id: &Id) -> bool {
+    current().is_some_and(|context| context.anchors.is_open(id))
+}
+
+/// Whether a menu is open in the current window. It has the focus then, on loan
+/// ([`Loan`](crate::popup::Loan)). What remembers which of its controls has the
+/// focus asks this where it finds that none has: while a menu is open nobody has
+/// gone away from the control it remembers. It is asked at each look and not kept,
+/// so that nothing goes on believing in a menu that has closed.
+pub(crate) fn has_open_menu() -> bool {
+    current().is_some_and(|context| context.anchors.has_open())
+}
+
 /// Open `root` in the current window unless it is the one open
 pub(crate) fn queue_open<R: 'static>(root: R, entry: Entry) {
     queue(Internal::Open {
-        root,
+        root: Root::Application(root),
         entry,
-        declared: None,
     });
 }
 
 fn queue<R: 'static>(action: Internal<R>) {
     match current() {
-        Some(context) => context.queue.borrow_mut().push(Box::new(action)),
+        Some(context) => context.queue(Queued::Application(Box::new(action))),
         None => debug_assert!(false, "a window trigger outside any window root"),
     }
 }
@@ -676,6 +826,13 @@ pub(crate) enum Owner {
     WindowIfAny,
 }
 
+#[cfg(test)]
+impl From<Anchors> for Owner {
+    fn from(anchors: Anchors) -> Self {
+        Self::Anchors(anchors)
+    }
+}
+
 impl Owner {
     /// Resolve during a traversal method, never at construction.
     pub(crate) fn resolve(&self) -> Option<Anchors> {
@@ -683,14 +840,7 @@ impl Owner {
             #[cfg(test)]
             Self::Anchors(anchors) => Some(anchors.clone()),
             Self::WindowIfAny => current().map(|context| context.anchors),
-            Self::Window => {
-                let context = current();
-                debug_assert!(
-                    context.is_some(),
-                    "a window declaration traversed outside any window root"
-                );
-                context.map(|context| context.anchors)
-            }
+            Self::Window => window().map(|context| context.anchors),
         }
     }
 }
@@ -702,10 +852,9 @@ pub(crate) struct Binding<'a, Message> {
     /// Published before the first activation a chain row publishes in one
     /// event, and which messages are activations
     pub(crate) activation: Option<Activation<Message>>,
-    /// Published when the open declared root's declaration changed
-    refresh: Message,
-    /// Published while the window has a chain open but no panels for it
-    pub(crate) missing_chain: Option<Message>,
+    /// Published while there are no panels, where the window has a chain
+    /// open: it closes
+    pub(crate) chain_without_panels: Option<Message>,
     /// The open chain was entered from the keyboard
     pub(crate) keyboard_open: bool,
 }
@@ -722,17 +871,12 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     pub(crate) fn begin_event(&self) {
         self.context.claimed.set(false);
     }
-    /// Publish what deep widgets queued during this event, in order, and
-    /// ask for the panels again if the open declared menu changed.
+    /// Publish what deep widgets queued during this event, in order.
     pub(crate) fn flush(&self, shell: &mut Shell<'_, Message>)
     where
         Message: Clone,
     {
         flush(&self.context, self.publish.as_ref(), shell);
-        let stale = std::mem::take(&mut self.context.declared.borrow_mut().stale);
-        if stale {
-            shell.publish(self.refresh.clone());
-        }
     }
     /// A traversal of the window begins: the menu bars declare F10's menu
     /// anew.
@@ -749,7 +893,7 @@ impl<'a, Message: 'a> Binding<'a, Message> {
             Some(opener) => {
                 // The opener clones the app's root: with nothing borrowed
                 let opening = opener();
-                self.context.queue.borrow_mut().push(opening);
+                self.context.queue(Queued::Application(opening));
                 true
             }
             None => false,
@@ -773,7 +917,7 @@ impl<'a, Message: 'a> Binding<'a, Message> {
 
 fn flush<Message>(
     context: &Context,
-    publish: &dyn Fn(Box<dyn Any>) -> Option<Message>,
+    publish: &dyn Fn(Queued) -> Option<Message>,
     shell: &mut Shell<'_, Message>,
 ) {
     let queued: Vec<_> = context.queue.borrow_mut().drain(..).collect();
@@ -931,25 +1075,26 @@ pub fn reported_anchor<'a, M: 'a>(
 /// A control that opens the window's chain for `root`, or closes it when it
 /// is the open one; opening it replaces any other chain in the window. Its
 /// content publishes [`Toggle`] where it would otherwise publish the
-/// opening message. Give the content's focusable control the same `id`, so
-/// that focus returns to it when the chain closes, and anchor the provided
-/// root panel at it with `Panel::source(id)`.
+/// opening message. Give the content's button the same `id`, so that the focus
+/// finds it when a key has closed the chain, and give `id` as the source of the
+/// root's cards ([`ChainRequest::menu_panels`]).
 pub fn trigger<'a, M: 'a, R: Clone + 'static>(
     id: impl Into<Id>,
     root: R,
     content: impl Into<Element<'a, Toggle>>,
 ) -> Element<'a, M> {
+    let id = id.into();
+    let opens = Rc::new(move |entry| {
+        queue(Internal::Toggle {
+            root: Root::Application(root.clone()),
+            entry,
+        });
+    });
     let opener = Element::new(Opener {
-        on_toggle: Rc::new(move |entry| {
-            queue(Internal::Toggle {
-                root: root.clone(),
-                entry,
-                declared: None,
-            });
-        }),
+        opens: OpenerOf::Root(opens),
         content: content.into(),
     });
-    crate::popup::source(Owner::Window, id.into(), opener, true, None)
+    crate::popup::source(Owner::Window, id, opener, true, None)
 }
 
 /// Information attached to `source`; see [`crate::hover_card::hover`].
@@ -1011,36 +1156,72 @@ pub fn focus_regions<'a, M: Clone + 'a>(
     crate::focus_regions::regions_owned(content.into(), editor, groups, Owner::Window)
 }
 
-/// A menu's panels whose rows are the window's sources; see
-/// [`MenuSurface`](crate::menu_surface::MenuSurface).
-pub fn menu_surface<M: Clone + 'static>(
-    menu: crate::menu::Menu<M>,
-    find_icon: crate::menu::FindIcon,
-    namespace: String,
-) -> crate::menu_surface::MenuSurface<M> {
-    crate::menu_surface::MenuSurface::owned(menu, find_icon, Owner::Window, namespace)
-}
-
 // --- Triggers ---------------------------------------------------------------
 
-fn entry_of(event: &Event) -> Entry {
-    if matches!(event, Event::Keyboard(_)) {
-        Entry::Keyboard
-    } else {
-        Entry::Pointer
+/// How a menu opened by `event` is entered. Who clicks through assistive
+/// technology works by keys
+pub(crate) fn entry_of(event: &Event) -> Entry {
+    match event {
+        Event::Keyboard(_) => Entry::Keyboard,
+        #[cfg(feature = "a11y")]
+        Event::A11y(..) => Entry::Keyboard,
+        _ => Entry::Pointer,
     }
 }
 
-/// What a trigger's toggle does: queue the opening of its root
-type OnToggle = Rc<dyn Fn(Entry)>;
+/// What the [`Toggle`] of an [`Opener`]'s content opens, or closes
+#[derive(Clone)]
+enum OpenerOf {
+    /// A root of the app's, whose opening this queues ([`trigger`])
+    Root(Rc<dyn Fn(Entry)>),
+    /// The menu of the nearest source round the control that has one
+    /// ([`menu_control`]). The control asks for it by the identity that the
+    /// tree keeps for its widget.
+    Nearest(Ident),
+}
 
-pub(super) struct Opener<'a> {
-    pub(super) on_toggle: OnToggle,
-    pub(super) content: Element<'a, Toggle>,
+impl OpenerOf {
+    fn toggle(&self, entry: Entry) {
+        match self {
+            Self::Root(opens) => opens(entry),
+            Self::Nearest(control) => declared::ask(control.get(), entry),
+        }
+    }
+}
+
+/// A control that opens a menu. What its content publishes as a [`Toggle`],
+/// also from over itself, goes no further, and is turned into what it opens.
+///
+/// One that asks for the nearest menu puts itself in the window's registry,
+/// where it meets the source that answers it. That happens as the window is
+/// traversed, which is when both are known with their places in the window,
+/// also inside a scroller. It then tells its button too whether the menu is
+/// open, as a trigger's source does ([`Told`]).
+struct Opener<'a> {
+    opens: OpenerOf,
+    content: Element<'a, Toggle>,
 }
 
 impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
-    forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+    forward_widget!(M, Theme, Renderer; children, size, layout, draw, operate, mouse_interaction, drag_destinations, a11y_nodes);
+    fn tag(&self) -> tree::Tag {
+        match &self.opens {
+            OpenerOf::Root(_) => tree::Tag::stateless(),
+            OpenerOf::Nearest(_) => tree::Tag::of::<Id>(),
+        }
+    }
+    fn state(&self) -> tree::State {
+        match &self.opens {
+            OpenerOf::Root(_) => tree::State::None,
+            OpenerOf::Nearest(control) => tree::State::new(control.get()),
+        }
+    }
+    fn diff(&mut self, tree: &mut Tree) {
+        if let OpenerOf::Nearest(control) = &self.opens {
+            control.set(tree.state.downcast_ref::<Id>().clone());
+        }
+        tree.diff_children(std::slice::from_mut(&mut self.content));
+    }
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -1067,7 +1248,7 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         forward_status(&local, shell);
         drop(local);
         if !toggles.is_empty() {
-            (self.on_toggle)(entry_of(event));
+            self.opens.toggle(entry_of(event));
         }
     }
     fn overlay<'b>(
@@ -1078,6 +1259,27 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if let OpenerOf::Nearest(control) = &self.opens
+            && let Some(context) = window()
+        {
+            let id = control.get();
+            let mut told = Told {
+                open: context.anchors.is_open(&id),
+                focus: None,
+            };
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                &mut told,
+            );
+            context.anchors.record_control(
+                &id,
+                layout.bounds() + translation,
+                viewport,
+                told.focus,
+            );
+        }
         let inner = self.content.as_widget_mut().overlay_in(
             &mut tree.children,
             layout,
@@ -1087,16 +1289,16 @@ impl<'a, M> Widget<M, Theme, Renderer> for Opener<'a> {
         )?;
         Some(overlay::Element::new(Box::new(Intercepted {
             inner,
-            on_toggle: self.on_toggle.clone(),
+            opens: self.opens.clone(),
         })))
     }
 }
 
-/// A trigger content's overlay (its information, say), turning its toggles
-/// into the window's.
+/// What an [`Opener`]'s content shows over itself (its information, say),
+/// whose toggles are the control's too
 struct Intercepted<'b> {
     inner: overlay::Element<'b, Toggle, Theme, Renderer>,
-    on_toggle: OnToggle,
+    opens: OpenerOf,
 }
 
 impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
@@ -1137,7 +1339,7 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
         forward_status(&local, shell);
         drop(local);
         if !toggles.is_empty() {
-            (self.on_toggle)(entry_of(event));
+            self.opens.toggle(entry_of(event));
         }
     }
     fn mouse_interaction(
@@ -1158,7 +1360,7 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
         let nested = self.inner.as_overlay_mut().overlay(layout, renderer)?;
         Some(overlay::Element::new(Box::new(Intercepted {
             inner: nested,
-            on_toggle: self.on_toggle.clone(),
+            opens: self.opens.clone(),
         })))
     }
     fn index(&self) -> f32 {
@@ -1166,10 +1368,30 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for Intercepted<'_> {
     }
 }
 
+/// Everything in `content` that publishes a [`Toggle`] asks for a menu: that
+/// of the nearest source round it which has one to open ([`context_menu`],
+/// [`menu_button`]), whatever lies between them. The press opens it, or
+/// closes it when it is the one open. A source whose menu is empty, or in
+/// another message type than the window takes, is passed over, and where none
+/// is left the press opens nothing.
+///
+/// So a row that has a right-click menu needs no second menu for its ⋮ button:
+/// the button is a `menu_control` in the row, and opens the row's menu at the
+/// button. The control has the focus once a key has closed the menu; closed in
+/// any other way, it goes back to what had it as the menu opened.
+pub fn menu_control<'a, M: 'a>(content: impl Into<Element<'a, Toggle>>) -> Element<'a, M> {
+    Element::new(Opener {
+        opens: OpenerOf::Nearest(Ident::new(Id::unique())),
+        content: content.into(),
+    })
+}
+
 #[path = "window_declared.rs"]
 mod declared;
+pub(crate) use declared::{AnswersTo, declare};
+use declared::{Asked, Opened};
 pub use declared::{
-    Declaration, Declared, Invocation, context_menu, context_root, first_menu, menu_button,
+    Declared, Invocation, MenuMistake, context_menu, context_root, first_menu, menu_button,
 };
 
 #[cfg(test)]
@@ -1181,5 +1403,13 @@ pub(crate) mod fixture;
 mod tests;
 
 #[cfg(test)]
+#[path = "window_layer_tests.rs"]
+mod layer_tests;
+
+#[cfg(test)]
 #[path = "window_declared_tests.rs"]
 mod declared_tests;
+
+#[cfg(test)]
+#[path = "opener_tests.rs"]
+mod opener_tests;

@@ -19,7 +19,7 @@ const LOOKS: [ButtonLook; 6] = [
 
 const LABEL: &str = "New terminal session";
 
-fn split_of(look: ButtonLook, open: bool) -> SplitButton<'static, u8, u8> {
+fn split_of(look: ButtonLook) -> SplitButton<'static, u8, u8> {
     SplitButton::new(
         look,
         LABEL,
@@ -28,11 +28,10 @@ fn split_of(look: ButtonLook, open: bool) -> SplitButton<'static, u8, u8> {
         widget::Id::new("split"),
     )
     .on_press(1)
-    .open(open)
 }
 
-fn split(look: ButtonLook, open: bool) -> Element<'static, u8> {
-    split_of(look, open).into()
+fn split(look: ButtonLook) -> Element<'static, u8> {
+    split_of(look).into()
 }
 
 fn ordinary(look: ButtonLook) -> Element<'static, u8> {
@@ -93,27 +92,73 @@ fn drawn_at(element: Element<'static, u8>, cursor: Option<Point>) -> Vec<[u8; 4]
 }
 
 fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color) -> Vec<[u8; 4]> {
+    // A button knows it is hovered from the move, not from the cursor at draw
+    let moved = |position| (position, mouse::Event::CursorMoved { position });
+    drawn_after(
+        element,
+        &cursor.map(moved).into_iter().collect::<Vec<_>>(),
+        ground,
+    )
+}
+
+/// `element` after `events`, each with the place of the pointer as it comes
+fn drawn_after(
+    element: Element<'static, u8>,
+    events: &[(Point, mouse::Event)],
+    ground: Color,
+) -> Vec<[u8; 4]> {
+    drawn_in_window(element, false, events, ground)
+}
+
+/// `element` while the menu that hangs from its menu part is open
+fn drawn_open(element: Element<'static, u8>) -> Vec<[u8; 4]> {
+    drawn_in_window(element, true, &[], Color::from_rgb(0.5, 0.5, 0.5))
+}
+
+fn drawn_in_window(
+    element: Element<'static, u8>,
+    open: bool,
+    events: &[(Point, mouse::Event)],
+    ground: Color,
+) -> Vec<[u8; 4]> {
     use crate::window::{UiEvent, WindowUi};
     use cosmic::iced::advanced::renderer::Style;
-    use cosmic::iced::mouse;
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
     // In a window, as the menu part needs: its root is the window's
-    let window = WindowUi::<u8>::new();
-    let element: Element<'_, UiEvent<u8, u8>> = window.mount(element, Vec::new()).into();
+    let mut window = WindowUi::<u8>::new(crate::window::fixture::icon);
+    let mut panels = Vec::new();
+    if open {
+        window.open(0, crate::window::Entry::Pointer);
+        let words = crate::layout::child(|_| cosmic::iced::widget::text("Machines").into());
+        let stage = crate::layout::Stage::new(crate::layout::Level::Preferred, words);
+        let below = crate::layout::Attachment::below(Rectangle::default());
+        panels.push(crate::popup::Panel::new(below, vec![stage]).source("split"));
+    }
+    let element: Element<'_, UiEvent<u8, u8>> =
+        window.mount(element, panels, |message| message).into();
+    // Room under the picture for the menu
     let mut ui = UserInterface::build(
         element,
-        Size::new(W as f32, H as f32),
+        Size::new(W as f32, 4.0 * H as f32),
         Cache::default(),
         &mut renderer,
     );
-    let cursor = cursor.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
-    if let mouse::Cursor::Available(position) = cursor {
-        // A button knows it is hovered from the move, not from the cursor at draw
+    let mut cursor = mouse::Cursor::Unavailable;
+    // The window tells the menu part what is open as it is traversed
+    let _ = ui.update(
+        &[cosmic::iced::Event::Window(
+            cosmic::iced::window::Event::RedrawRequested(std::time::Instant::now()),
+        )],
+        cursor,
+        &mut renderer,
+        &mut cosmic::iced::advanced::clipboard::Null,
+        &mut Vec::new(),
+    );
+    for (at, event) in events {
+        cursor = mouse::Cursor::Available(*at);
         let _ = ui.update(
-            &[cosmic::iced::Event::Mouse(mouse::Event::CursorMoved {
-                position,
-            })],
+            &[cosmic::iced::Event::Mouse(*event)],
             cursor,
             &mut renderer,
             &mut cosmic::iced::advanced::clipboard::Null,
@@ -131,6 +176,36 @@ fn drawn_on(element: Element<'static, u8>, cursor: Option<Point>, ground: Color)
         .as_chunks::<4>()
         .0
         .to_vec()
+}
+
+/// A press that began on the action part stands while the pointer is on the menu
+/// part, and the action part is lit there as it is without the press
+#[test]
+fn a_press_held_on_the_action_part_shows_there_alone() {
+    let control = crate::spacing::control_height();
+    let grey = Color::from_rgb(0.5, 0.5, 0.5);
+    for look in LOOKS {
+        let on_menu = Point::new(
+            ordinary_width(&renderer(), look) + control / 2.0,
+            control / 2.0,
+        );
+        let on_action = Point::new(control, control / 2.0);
+        let press = [
+            (
+                on_action,
+                mouse::Event::CursorMoved {
+                    position: on_action,
+                },
+            ),
+            (on_action, mouse::Event::ButtonPressed(mouse::Button::Left)),
+        ];
+        let moved = (on_menu, mouse::Event::CursorMoved { position: on_menu });
+        let lit = drawn_at(split(look), Some(on_menu));
+        let held = drawn_after(split(look), &[press[0], press[1], moved], grey);
+        assert!(held == lit, "{look:?}");
+        let pressed = drawn_after(split(look), &press, grey);
+        assert!(pressed != drawn_at(split(look), Some(on_action)));
+    }
 }
 
 fn drawn(element: Element<'static, u8>) -> Vec<[u8; 4]> {
@@ -171,8 +246,9 @@ fn drawn_focused(element: Element<'static, u8>, part: usize) -> Vec<[u8; 4]> {
     use cosmic::iced::mouse;
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
-    let window = WindowUi::<u8>::new();
-    let element: Element<'_, UiEvent<u8, u8>> = window.mount(element, Vec::new()).into();
+    let window = WindowUi::<u8>::new(crate::window::fixture::icon);
+    let element: Element<'_, UiEvent<u8, u8>> =
+        window.mount(element, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
         element,
         Size::new(W as f32, H as f32),
@@ -228,7 +304,7 @@ fn each_look_is_as_tall_as_its_button_with_the_ordinary_buttons_action_part() {
     let renderer = renderer();
     let control = crate::spacing::control_height();
     for look in LOOKS {
-        let node = layout_of(split(look, false), &renderer);
+        let node = layout_of(split(look), &renderer);
         let alone = layout_of(ordinary(look), &renderer);
         let action = &node.children()[0];
         let menu = &node.children()[1];
@@ -261,11 +337,7 @@ fn a_filling_button_fills_in_its_action_part() {
     let renderer = renderer();
     let control = crate::spacing::control_height();
     for look in LOOKS {
-        let node = layout_in(
-            split_of(look, false).width(Length::Fill).into(),
-            &renderer,
-            400.0,
-        );
+        let node = layout_in(split_of(look).width(Length::Fill).into(), &renderer, 400.0);
         assert_eq!(node.size().width, 400.0, "{look:?}");
         assert_eq!(node.children()[1].size().width, control, "{look:?}");
         assert_eq!(node.children()[0].size().width, 400.0 - control, "{look:?}");
@@ -292,7 +364,7 @@ fn differs_only_at_divider_and_chevron(look: ButtonLook, divider: f32) {
     let control = crate::spacing::control_height();
     let n = ordinary_width(&renderer, look);
     let total = n + control;
-    let pair = drawn(split(look, false));
+    let pair = drawn(split(look));
     let alone = drawn(plain(look, total));
     let (cx, cy) = (n + control / 2.0, control / 2.0);
     for y in 0..H {
@@ -334,7 +406,7 @@ fn secondary_is_the_ordinary_buttons_pixels_but_for_the_divider_and_chevron() {
     differs_only_at_divider_and_chevron(ButtonLook::Secondary, 1.0);
     let renderer = renderer();
     let n = ordinary_width(&renderer, ButtonLook::Secondary);
-    let pair = drawn(split(ButtonLook::Secondary, false));
+    let pair = drawn(split(ButtonLook::Secondary));
     // The divider is the 2 px border colour, the full height, joining the outline
     let border = pixel(&pair, (n / 2.0).floor(), 0.0);
     for y in 0..32 {
@@ -352,7 +424,7 @@ fn primary_is_the_ordinary_buttons_pixels_but_for_the_divider_and_chevron() {
     // the divider: 1 px, on-accent, inset 6 px at the top and bottom
     let renderer = renderer();
     let n = ordinary_width(&renderer, ButtonLook::Primary);
-    let pair = drawn(split(ButtonLook::Primary, false));
+    let pair = drawn(split(ButtonLook::Primary));
     let fill = pixel(&pair, 8.0, 16.0);
     let on = pixel(&pair, n, 16.0);
     assert_ne!(on, fill);
@@ -370,7 +442,7 @@ fn tertiary_is_the_ordinary_buttons_pixels_but_for_a_short_divider_and_chevron()
     differs_only_at_divider_and_chevron(ButtonLook::Tertiary, 1.0);
     let renderer = renderer();
     let n = ordinary_width(&renderer, ButtonLook::Tertiary);
-    let pair = drawn(split(ButtonLook::Tertiary, false));
+    let pair = drawn(split(ButtonLook::Tertiary));
     let ground = pixel(&pair, 2.0, 2.0);
     assert_ne!(pixel(&pair, n, 16.0), ground);
     assert_eq!(pixel(&pair, n, 5.0), ground, "short: inset 6 px");
@@ -392,10 +464,10 @@ fn hover_lights_the_action_part_alone_or_the_whole_button() {
     ] {
         let n = ordinary_width(&renderer, look);
         let total = n + control;
-        let rest = drawn(split(look, false));
+        let rest = drawn(split(look));
         let lit = drawn_at(plain(look, total), Some(Point::new(8.0, 16.0)));
-        let on_action = drawn_at(split(look, false), Some(Point::new(8.0, 16.0)));
-        let on_menu = drawn_at(split(look, false), Some(Point::new(n + 20.0, 16.0)));
+        let on_action = drawn_at(split(look), Some(Point::new(8.0, 16.0)));
+        let on_menu = drawn_at(split(look), Some(Point::new(n + 20.0, 16.0)));
         // Points inside the action part, near each end, and in the menu part
         let left = (6.0, 16.0);
         let by_divider = (n - 4.0, 4.0);
@@ -461,9 +533,9 @@ fn the_whole_button_is_pressed_while_the_menu_is_open() {
         ButtonLook::Tertiary,
     ] {
         let n = ordinary_width(&renderer, look);
-        let rest = drawn(split(look, false));
-        let open = drawn(split(look, true));
-        let hovered = drawn_at(split(look, false), Some(Point::new(n + 20.0, 16.0)));
+        let rest = drawn(split(look));
+        let open = drawn_open(split(look));
+        let hovered = drawn_at(split(look), Some(Point::new(n + 20.0, 16.0)));
         for (x, y) in [
             (6.0, 16.0),
             (n - 4.0, 4.0),
@@ -518,7 +590,7 @@ fn a_disabled_action_part_is_faded_and_the_menu_part_is_not() {
             .content_start(true)
             .into();
         let disabled = drawn(disabled);
-        let enabled = drawn(split_of(look, false).into());
+        let enabled = drawn(split_of(look).into());
         // Everything left of the divider is the disabled button's
         for y in 0..control as u32 {
             for x in 4..(n - 2.0) as u32 {
@@ -563,9 +635,9 @@ fn focus_is_drawn_inside_the_focused_part_only() {
         ButtonLook::Tertiary,
     ] {
         let n = ordinary_width(&renderer, look);
-        let rest = drawn(split(look, false));
+        let rest = drawn(split(look));
         for part in [0usize, 1] {
-            let focused = drawn_focused(split(look, false), part);
+            let focused = drawn_focused(split(look), part);
             let mut changed = Vec::new();
             for y in 0..H {
                 for x in 0..W {
@@ -652,7 +724,7 @@ fn render_the_sheet() {
 mod chain {
     use super::*;
     use crate::layout::{Attachment, Level, Stage, child};
-    use crate::popup::Panel;
+    use crate::popup::{FrozenClock, Panel};
     use crate::window::{UiEvent, WindowUi};
     use cosmic::iced::advanced::widget::operation;
     use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -662,6 +734,8 @@ mod chain {
     type Ev = UiEvent<u8, u8>;
 
     struct App {
+        /// The delay before information shows passes only as the test says
+        _clock: FrozenClock,
         window: WindowUi<u8>,
         renderer: cosmic::Renderer,
         cache: Option<user_interface::Cache>,
@@ -687,14 +761,17 @@ mod chain {
     }
 
     fn view(window: &WindowUi<u8>) -> Element<'_, Ev> {
-        let content: Element<'_, u8> = split(ButtonLook::Secondary, window.chain().is_some());
-        window.mount(content, panels(window)).into()
+        let content: Element<'_, u8> = split(ButtonLook::Secondary);
+        window
+            .mount(content, panels(window), |message| message)
+            .into()
     }
 
     impl App {
         fn new() -> Self {
             let mut app = Self {
-                window: WindowUi::new(),
+                _clock: FrozenClock::new(),
+                window: WindowUi::new(crate::window::fixture::icon),
                 renderer: renderer(),
                 cache: None,
                 cursor: mouse::Cursor::Unavailable,
@@ -750,13 +827,17 @@ mod chain {
             self.frame();
         }
 
-        fn focus(&mut self, id: widget::Id) {
+        fn operate(&mut self, operation: &mut dyn operation::Operation) {
             let root = view(&self.window);
             let cache = self.cache.take().unwrap_or_default();
             let mut ui =
                 UserInterface::build(root, Size::new(400.0, 200.0), cache, &mut self.renderer);
-            ui.operate(&self.renderer, &mut operation::focusable::focus::<()>(id));
+            ui.operate(&self.renderer, operation);
             self.cache = Some(ui.into_cache());
+        }
+
+        fn focus(&mut self, id: widget::Id) {
+            self.operate(&mut operation::focusable::focus::<()>(id));
             self.frame();
         }
 
@@ -783,7 +864,7 @@ mod chain {
 
     fn menu_centre() -> Point {
         let renderer = renderer();
-        let node = layout_of(split(ButtonLook::Secondary, false), &renderer);
+        let node = layout_of(split(ButtonLook::Secondary), &renderer);
         let menu = node.children()[1].bounds();
         Point::new(menu.x + menu.width / 2.0, menu.y + menu.height / 2.0)
     }
@@ -804,6 +885,17 @@ mod chain {
         assert_eq!(app.open(), None);
     }
 
+    /// The keyboard stops once at each part: the action part, then the menu
+    /// part
+    #[test]
+    fn each_part_is_one_stop() {
+        let mut app = App::new();
+        let mut stops = crate::popup::FocusProbe::default();
+        app.operate(&mut stops);
+        assert_eq!(stops.ids.len(), 2, "{:?}", stops.ids);
+        assert_eq!(stops.ids[1], widget::Id::new("split"));
+    }
+
     /// Focused, the menu part opens its root from the keyboard
     #[test]
     fn the_focused_menu_part_opens_its_root_on_enter() {
@@ -821,7 +913,7 @@ fn the_menu_parts_tip_is_its_name_in_the_interface_style() {
     use crate::text_style::TextStyle;
     let renderer = renderer();
     for look in LOOKS {
-        let (_, tip) = super::menu_part(look, "Choose a machine".into()).into_native();
+        let (_, tip, _) = super::menu_part(look, "Choose a machine".into()).assemble();
         let (tip, position) = tip.expect("the menu part has a tooltip");
         assert_eq!(position, Position::Bottom);
         let said =

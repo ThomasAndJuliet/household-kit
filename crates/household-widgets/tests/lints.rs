@@ -36,7 +36,6 @@ const KEYED_ITEMS: &str = "the keyed items of the list's design: a group is a re
 const LIST: &str = "the list's redesign";
 const MENUS: &str = "the menus' rebuild as attached surfaces";
 const PRESENTATION: &str = "a presentation valid by its type, in the layout's interface";
-const SEGMENTED: &str = "the segmented control as the kit's own";
 const TAB_STRIP: &str = "the tab strip's rebuild as the kit's own";
 
 /// Everything excepted: the module or item, the lints it is excepted from,
@@ -121,40 +120,14 @@ const EXCEPTED: &[(&str, &[&str], &str)] = &[
         &["expect_used"],
         PRESENTATION,
     ),
-    ("household_widgets::popup", &["indexing_slicing"], MENUS),
     (
         "household_widgets::scroll_list::geometry",
         &["indexing_slicing"],
         LIST,
     ),
     (
-        "household_widgets::segmented_control::<Control as Widget>",
-        &["indexing_slicing"],
-        SEGMENTED,
-    ),
-    (
         "household_widgets::tab_strip",
         &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::Model::select",
-        &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::Model::selected_range",
-        &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::compact_with_tip",
-        &["indexing_slicing"],
-        TAB_STRIP,
-    ),
-    (
-        "household_widgets::tabs::native_bar",
-        &["expect_used"],
         TAB_STRIP,
     ),
 ];

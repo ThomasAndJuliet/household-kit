@@ -222,7 +222,7 @@ mod tests {
         assert!(draw(r"\frac{1}{", true, 20.0, [0, 0, 0]).is_err());
     }
 
-    /// PR 145's formulas (Terminal), every one of which RaTeX sets
+    /// Formulas as conversations have them, every one of which RaTeX sets
     #[test]
     fn every_formula_in_pr_145s_set_is_set() {
         for formula in crate::maths::tests::FORMULAS {

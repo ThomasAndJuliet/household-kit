@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A text box's history and keys: "This obviously includes the usual
-//! functionality of such a box which includes ctrl + z" (Juliet, 6 Nov).
+//! A text box's history and keys: what people expect of any text box, Ctrl+Z
+//! among it (6 Nov).
 
 use crate::test_renderer::renderer;
 use std::sync::Arc;

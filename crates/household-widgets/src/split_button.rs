@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! A split button: an action and, at its end, a menu opener ("New terminal
-//! session" and its chevron). Juliet's design (22 Nov 2026): "We need to
-//! design a new button variant which contains a side dropdown option. It
-//! needs to be available in primary, secondary and tertiary. It should use
-//! the same height and rounding and general styling as the normal buttons."
-//! Of four prototypes she chose the one that is one pill, "but when you
-//! hover the chevron the full button should be highlighted".
+//! session" and its chevron). There is one of each look that a button has, with
+//! the same height, rounding and paint (22 Nov 2026). The two parts are one
+//! pill, and while the pointer is on the chevron the whole of it is highlighted.
 //!
 //! It is exactly an ordinary [`Button`] of its look, plus the menu part, and
 //! it **draws nothing a [`Button`] of the same look does not**, except the
@@ -37,19 +34,21 @@
 //!   ([`crate::window::trigger`], as the tab overflow buttons are): a
 //!   press, Enter or Space opens or closes the menu, and the app gives the
 //!   root's panel `Panel::source(id)` so it opens below the menu part. While
-//!   the menu is open ([`SplitButton::open`]) the whole button is shown
-//!   pressed ([`Button::shown_as`]); no new fill.
+//!   the menu is open, which the window tells the menu part, the whole button
+//!   is shown pressed; no new fill.
 //! - **Width:** the parent's. By default the button is as wide as the label
 //!   needs and the square; [`SplitButton::width`] with `Length::Fill` makes
 //!   the action part fill, and the menu part stays a square.
 //! - **Looks:** Primary, Secondary, Tertiary, Destructive,
 //!   TertiaryDestructive and Plain. Icon is drawn as Plain.
 //!
-//! The two parts are real [`Button`]s with `joined(true)` (no border of
-//! their own), so every behaviour and paint of a button is theirs. This
-//! widget lays them side by side, draws the one outline and the divider over
-//! them, and lets the action part show its hover while the pointer is on the
-//! menu part by drawing it with the pointer at its own centre.
+//! The two parts are real [`Button`]s with `joined(true)` (no border and no
+//! keyboard's outline of their own), so every behaviour and paint of a button
+//! is theirs. This widget lays them side by side and draws over them the
+//! border and the divider, and over those the outline of the part whose own
+//! state says that it shows one (`pressable::outlined`). It says which state
+//! the action part is shown in ([`Button::shown_as`]) while the menu is open
+//! or the pointer is on the menu part, both of which it finds out as it draws.
 //!
 //! ```
 //! use household_widgets::button::ButtonLook;
@@ -74,14 +73,17 @@
 //! # let _ = button;
 //! ```
 
-use crate::button::{Button, ButtonLook, State, part_corners};
+use crate::button::{Button, ButtonLook, Ink, State, Stroke, part_corners};
+use crate::pressable::{menu_is_open, outlined};
 use crate::tooltip::Tip;
 use crate::window::Toggle;
-use cosmic::iced::advanced::widget::{Operation, Tree, tree};
+use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Background, Border, Color, Event, Length, Point, Rectangle, Size, Vector};
 use cosmic::widget::{self, tooltip::Position};
 use cosmic::{Element, Renderer, Theme, theme};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// An action with a menu part at its end (see the module's documentation)
 pub struct SplitButton<'a, M, R> {
@@ -94,7 +96,6 @@ pub struct SplitButton<'a, M, R> {
     opener_name: String,
     root: R,
     id: widget::Id,
-    open: bool,
 }
 
 impl<'a, M: Clone + 'a, R: Clone + 'static> SplitButton<'a, M, R> {
@@ -123,7 +124,6 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> SplitButton<'a, M, R> {
             opener_name: opener_name.into(),
             root,
             id: id.into(),
-            open: false,
         }
     }
 
@@ -152,24 +152,19 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> SplitButton<'a, M, R> {
         self.width = width.into();
         self
     }
-
-    /// Whether the menu is open now: the whole button is drawn pressed
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
-        self
-    }
 }
 
 impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Element<'a, M> {
     fn from(split: SplitButton<'a, M, R>) -> Self {
         let radius = theme::active().cosmic().corner_radii.radius_xl;
         let look = split.look;
-        let shown = split.open.then_some(State::Pressed);
+        let lit = Rc::new(Cell::new(None));
+        let action_lit = lit.clone();
         let enabled = split.on_press.is_some();
         let mut action = Button::new(look, split.label)
             .width(split.width)
             .joined(true)
-            .shown_as(shown)
+            .shown_as(move |own, _| action_lit.get().unwrap_or(own))
             .corners(part_corners(0, 2, radius))
             .on_press_maybe(split.on_press);
         if let Some(icon) = split.leading {
@@ -179,18 +174,14 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
             action = action.tooltip(tip, Position::Bottom);
         }
         let menu: Element<'a, Toggle> = menu_part(look, split.opener_name)
-            .shown_as(shown)
+            .id(split.id.clone())
             .corners(part_corners(1, 2, radius))
             .into();
-        let menu = crate::window::trigger(
-            split.id.clone(),
-            split.root,
-            crate::popup::focus_target(split.id, menu).on_activate(Toggle),
-        );
+        let menu = crate::window::trigger(split.id, split.root, menu);
         Element::new(Split {
             look,
-            open: split.open,
             enabled,
+            lit,
             parts: [action.into(), menu],
         })
     }
@@ -211,63 +202,23 @@ fn menu_part<'a>(look: ButtonLook, name: String) -> Button<'a, Toggle> {
 /// documentation)
 struct Split<'a, M> {
     look: ButtonLook,
-    open: bool,
     /// Whether the action part can be pressed
     enabled: bool,
+    /// The state that the menu part lights the action part in, while it does:
+    /// set as the button is drawn, and read by the action part then
+    lit: Rc<Cell<Option<State>>>,
     /// The action part, then the menu part
     parts: [Element<'a, M>; 2],
 }
 
-/// Which part has the keyboard's focus, as last found: 0 action, 1 menu
-#[derive(Default)]
-struct Focused(Option<usize>);
-
-/// Whether the widget it visits is focused
-#[derive(Default)]
-struct Probe(bool);
-
-impl Operation for Probe {
-    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-        visit(self);
-    }
-
-    fn focusable(
-        &mut self,
-        _: Option<&widget::Id>,
-        _: Rectangle,
-        focus: &mut dyn cosmic::iced::advanced::widget::operation::Focusable,
-    ) {
-        self.0 |= focus.is_focused();
-    }
-}
-
 impl<M> Split<'_, M> {
-    fn probe(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer) {
-        let mut found = None;
-        for (n, ((part, state), part_layout)) in self
-            .parts
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-            .enumerate()
-        {
-            let mut probe = Probe::default();
-            part.as_widget_mut()
-                .operate(state, part_layout, renderer, &mut probe);
-            if probe.0 {
-                found = Some(n);
-            }
-        }
-        tree.state.downcast_mut::<Focused>().0 = found;
-    }
-
-    /// The state part `n` is drawn in: pressed while the menu is open, else
+    /// The state part `n` is drawn in: pressed while the menu is `open`, else
     /// hovered when the pointer is on it or, for the action part, on the
     /// menu part (the whole button is lit), else at rest
-    fn state_of(&self, n: usize, over: Option<usize>) -> State {
+    fn state_of(&self, n: usize, over: Option<usize>, open: bool) -> State {
         if n == 0 && !self.enabled {
             State::Disabled
-        } else if self.open {
+        } else if open {
             State::Pressed
         } else if over == Some(n) || (n == 0 && over == Some(1)) {
             State::Hovered
@@ -278,14 +229,6 @@ impl<M> Split<'_, M> {
 }
 
 impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Focused>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(Focused::default())
-    }
-
     fn children(&self) -> Vec<Tree> {
         self.parts.iter().map(Tree::new).collect()
     }
@@ -349,7 +292,6 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                     .operate(state, part_layout, renderer, operation);
             }
         });
-        self.probe(tree, layout, renderer);
     }
 
     fn update(
@@ -380,7 +322,6 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                 viewport,
             );
         }
-        self.probe(tree, layout, renderer);
     }
 
     fn mouse_interaction(
@@ -477,70 +418,57 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
         } else {
             None
         };
-        // The pointer on the menu part lights the whole button: the action
-        // part is drawn with the pointer on it
-        let action_cursor = if over == Some(1) {
-            mouse::Cursor::Available(action.center())
+        let open = tree.children.get(1).is_some_and(menu_is_open);
+        self.lit.set(if open {
+            Some(State::Pressed)
         } else {
-            cursor
-        };
-        let mut children = layout.children();
-        for (n, (part, state)) in self.parts.iter().zip(&tree.children).enumerate() {
-            let Some(part_layout) = children.next() else {
-                return;
-            };
-            let at = if n == 0 { action_cursor } else { cursor };
+            (over == Some(1)).then_some(State::Hovered)
+        });
+        for ((part, state), part_layout) in
+            self.parts.iter().zip(&tree.children).zip(layout.children())
+        {
             part.as_widget()
-                .draw(state, renderer, theme, style, part_layout, at, viewport);
+                .draw(state, renderer, theme, style, part_layout, cursor, viewport);
         }
         let bounds = layout.bounds();
         let radius = theme.cosmic().corner_radii.radius_xl;
         let look = self.look;
-        let secondary = crate::button::paint(look, false, None, State::Rest, theme)
-            .border
-            .is_some();
+        let paint = |state| crate::button::paint(look, false, None, state, theme);
         // Secondary's outline, each part's in its own state's colour (a
         // disabled action fades as a button's border does)
-        if secondary {
-            for (n, part) in [action, menu].into_iter().enumerate() {
-                let colour = crate::button::paint(
-                    look,
-                    false,
-                    None,
-                    if n == 0 && !self.enabled {
-                        State::Disabled
-                    } else {
-                        State::Rest
-                    },
-                    theme,
-                )
-                .border
-                .unwrap_or(Color::TRANSPARENT);
-                renderer.with_layer(part, |renderer| {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds,
-                            border: Border {
-                                radius: radius.into(),
-                                width: crate::button::SECONDARY_BORDER,
-                                color: colour,
-                            },
-                            ..renderer::Quad::default()
+        for (n, part) in [action, menu].into_iter().enumerate() {
+            let state = if n == 0 && !self.enabled {
+                State::Disabled
+            } else {
+                State::Rest
+            };
+            let Some(Stroke { color, width }) = paint(state).border else {
+                continue;
+            };
+            renderer.with_layer(part, |renderer| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: Border {
+                            radius: radius.into(),
+                            width,
+                            color,
                         },
-                        Background::Color(Color::TRANSPARENT),
-                    );
-                });
-            }
+                        snap: true,
+                        ..renderer::Quad::default()
+                    },
+                    Background::Color(Color::TRANSPARENT),
+                );
+            });
         }
         // The divider, on whole pixels at the join
-        let rest = crate::button::paint(look, false, None, State::Rest, theme);
+        let rest = paint(State::Rest);
         let (colour, width, inset) = if let Some(border) = rest.border {
-            (border, crate::button::SECONDARY_BORDER, 0.0)
+            (border.color, border.width, 0.0)
         } else {
-            let colour = if let Some(on) = rest.text.filter(|_| look.filled()) {
-                on
-            } else {
-                crate::look::disabled_text(theme)
+            let colour = match rest.text {
+                Ink::Colour(on) if look.filled() => on,
+                _ => crate::look::disabled_text(theme),
             };
             (colour, 1.0, crate::spacing::SPACE_XS / 2.0)
         };
@@ -553,29 +481,20 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                     width,
                     height: bounds.height - 2.0 * inset,
                 },
+                snap: true,
                 ..renderer::Quad::default()
             },
             Background::Color(colour),
         );
-        // The focused part's outline, again, over the outline and divider
-        let Some(n) = tree.state.downcast_ref::<Focused>().0 else {
-            return;
-        };
-        let part = if n == 0 { action } else { menu };
-        let corners = part_corners(n, 2, radius);
-        crate::keyboard_target::draw_outline(
-            renderer,
-            part,
-            corners.into(),
-            crate::button::displayed_fill(
-                look,
-                false,
-                self.state_of(n, over),
-                Some(corners),
-                theme,
-            ),
-            theme,
-        );
+        // The outline of the part with the keyboard's focus, over the border
+        // and the divider
+        for (n, (part, state)) in [action, menu].into_iter().zip(&tree.children).enumerate() {
+            if outlined(state) {
+                let fill = paint(self.state_of(n, over, open)).solid();
+                let corners = part_corners(n, 2, radius).into();
+                crate::keyboard_target::draw_outline(renderer, part, corners, fill, theme);
+            }
+        }
     }
 }
 

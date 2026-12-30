@@ -510,9 +510,9 @@ pub fn recognise(text: &str) -> Recognised {
 pub(crate) mod tests {
     use super::*;
 
-    /// Terminal PR 145's formulas: the `cases` Juliet was sent (the first
-    /// four; the first two have a line that is only `=`), and the other
-    /// environments and commands in use
+    /// Formulas as conversations have them: four with `cases` first (the first
+    /// two have a line that is only `=`), then the other environments and
+    /// commands in use
     pub(crate) const FORMULAS: [&str; 28] = [
         "\\sup_{s\\ne I}\\operatorname{diam}_{\\{s\\}}(\\mathrm{SL}_n(F))\n=\n\\begin{cases}\n\\infty, & \\mu_n(F)\\ne\\{1\\},\\\\\n\\Delta_1(\\mathrm{SL}_n(F)), & \\mu_n(F)=\\{1\\},\n\\end{cases}",
         "\\mathrm{cn}_{\\mathrm{ng}}(\\mathrm{SL}_n(F))\n=\n\\begin{cases}\nn+1, & |F|\\geq4,\\quad \\mu_n(F)\\ne\\{1\\},\\\\[3pt]\nn, & \\substack{|F|\\geq4,\\quad \\mu_n(F)=\\{1\\},\\\\\nn\\geq4\\ \\text{or}\\ (n=3,\\ F\\text{ finite or algebraically closed})},\\\\[3pt]\nn, & F=\\mathbb F_2\n\\end{cases}",

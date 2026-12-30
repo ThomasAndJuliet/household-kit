@@ -28,7 +28,7 @@ use crate::spacing::toggle_height;
 use crate::text_style::TextStyle;
 use crate::text_style::tests::WithInterfaceSize;
 use crate::view::InterfaceSize;
-use crate::{SwitchItem, Toggler, muted_colours, switch, switch_maybe, toggler};
+use crate::{Toggler, muted_colours, switch, toggler};
 
 type Message = bool;
 type Rgb = [u8; 3];
@@ -205,8 +205,8 @@ fn theme_with(dark: bool, [r, g, b]: Rgb) -> Theme {
     Theme::custom(Arc::new(builder.accent(accent).build()))
 }
 
-/// Juliet's reference pairs for orange (`sheets/muted-toggles.png`): the
-/// mode's accent, and its muted accent as she gave it
+/// The reference pairs for orange: the mode's accent, and its muted accent as it
+/// was chosen
 fn themes() -> [(Theme, Rgb, Srgb, bool); 2] {
     [
         (
@@ -246,7 +246,7 @@ fn an_on_switch_is_filled_with_the_muted_accent() {
         );
         assert!(
             distance(fill, rgb8(reference)) <= 2,
-            "dark {dark}: {fill:?} is not Juliet's {:?}",
+            "dark {dark}: {fill:?} is not the reference's {:?}",
             rgb8(reference)
         );
         // What libcosmic draws, which the switch must not be
@@ -358,13 +358,6 @@ fn a_click_publishes_the_new_state() {
         let at = Some(OFF_FILL);
         let shot = draw(|| switch(on, |on| on), theme, at, &click(OFF_FILL));
         assert_eq!(shot.messages, [!on]);
-        let shot = draw(
-            || switch_maybe(on, Some(|on| on)),
-            theme,
-            at,
-            &click(OFF_FILL),
-        );
-        assert_eq!(shot.messages, [!on]);
     }
 }
 
@@ -372,7 +365,7 @@ fn a_click_publishes_the_new_state() {
 fn a_disabled_switch_publishes_nothing() {
     let (theme, ..) = &themes()[0];
     let shot = draw(
-        || switch_maybe(true, None::<fn(bool) -> Message>),
+        || toggler(true).into(),
         theme,
         Some(ON_FILL),
         &click(ON_FILL),
@@ -380,53 +373,8 @@ fn a_disabled_switch_publishes_nothing() {
     assert!(shot.messages.is_empty());
 }
 
-/// `.toggler` and `.switch` on a settings item
-#[test]
-fn a_settings_row_flips_as_libcosmics() {
-    let ours = |on: bool| -> Element<'static, Message> {
-        widget::list_column()
-            .add(settings::item::builder("Autosave").switch(on, |on| on))
-            .into()
-    };
-    let libcosmic = |on: bool| -> Element<'static, Message> {
-        widget::list_column()
-            .add(settings::item::builder("Autosave").toggler(on, |on| on))
-            .into()
-    };
-    let (theme, ..) = &themes()[0];
-    let on_the_row = Point::new(40.0, 20.0);
-    let on_the_control = Point::new(205.0, 20.0);
-    for on in [false, true] {
-        for at in [on_the_row, on_the_control] {
-            let mine = draw(|| ours(on), theme, Some(at), &click(at));
-            let theirs = draw(|| libcosmic(on), theme, Some(at), &click(at));
-            assert_eq!(mine.messages, theirs.messages, "at {at:?}");
-            assert_eq!(mine.messages, [!on], "at {at:?}");
-        }
-    }
-}
-
-#[test]
-fn a_disabled_settings_row_publishes_nothing() {
-    let (theme, ..) = &themes()[0];
-    let shot = draw(
-        || {
-            widget::list_column()
-                .add(
-                    settings::item::builder("Autosave")
-                        .switch_maybe(true, None::<fn(bool) -> Message>),
-                )
-                .into()
-        },
-        theme,
-        Some(Point::new(40.0, 20.0)),
-        &click(Point::new(40.0, 20.0)),
-    );
-    assert!(shot.messages.is_empty());
-}
-
-/// Juliet, 22 Nov 2026: "Let's go for 26px for everything": the switch is
-/// 26 tall and keeps its 2:1 shape, with and without a label
+/// The switch is 26 tall, as every toggle is (22 Nov 2026), and keeps its 2:1
+/// shape, with and without a label
 #[test]
 fn the_switch_is_toggle_height_and_twice_as_wide() {
     let renderer = renderer();
@@ -612,7 +560,7 @@ type Mounted<'a> = UserInterface<'a, crate::window::UiEvent<(), Flip>, Theme, co
 impl Window {
     /// A window in front
     pub(crate) fn new(view: impl Fn() -> Element<'static, Flip> + 'static) -> Self {
-        let owner = crate::window::WindowUi::new();
+        let owner = crate::window::WindowUi::new(crate::window::fixture::icon);
         owner.set_focused_for_tests(true);
         let [(theme, ..), _] = themes();
         let mut window = Self {
@@ -640,8 +588,10 @@ impl Window {
         let cursor = self
             .pointer
             .map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
-        let root: Element<'_, crate::window::UiEvent<(), Flip>> =
-            self.owner.mount((self.view)(), Vec::new()).into();
+        let root: Element<'_, crate::window::UiEvent<(), Flip>> = self
+            .owner
+            .mount((self.view)(), Vec::new(), |message| message)
+            .into();
         let cache = self.cache.take().unwrap_or_default();
         let mut ui = UserInterface::build(root, SIZE, cache, &mut self.renderer);
         let done = act(&mut ui, &mut self.renderer, cursor);
@@ -751,8 +701,13 @@ impl Window {
             }
         }
         let mut stops = Stops::default();
-        self.with(|ui, renderer, _| ui.operate(renderer, &mut stops));
+        self.operate(&mut stops);
         stops.0
+    }
+
+    /// Runs `operation` over the view
+    pub(crate) fn operate(&mut self, operation: &mut dyn Operation) {
+        self.with(|ui, renderer, _| ui.operate(renderer, operation));
     }
 
     pub(crate) fn focused(&mut self) -> Vec<bool> {
@@ -899,12 +854,12 @@ fn a_lost_finger_and_a_pointer_that_leaves_end_the_press() {
     let left = Event::Mouse(mouse::Event::CursorLeft);
     let button_down = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
     let button_up = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-    // Each press is let go by what began it, back on the switch: that would
-    // turn it, had the press not been over
-    for (down, ends, up) in [
-        (down.clone(), lost, up.clone()),
-        (down, left.clone(), up),
-        (button_down, left, button_up),
+    // Each press is let go by what began it, back on the switch: that turns it
+    // where the press is not over, as a finger's is not when the mouse leaves
+    for (down, ends, up, turns) in [
+        (down.clone(), lost, up.clone(), false),
+        (down, left.clone(), up, true),
+        (button_down, left, button_up, false),
     ] {
         let mut window = one(false);
         window.move_to(ON_IT);
@@ -912,7 +867,7 @@ fn a_lost_finger_and_a_pointer_that_leaves_end_the_press() {
         assert!(window.send(ends.clone()).messages.is_empty());
         window.move_to(ON_IT);
         let up = window.send(up);
-        assert!(up.messages.is_empty(), "{down:?}, then {ends:?}");
+        assert_eq!(!up.messages.is_empty(), turns, "{down:?}, then {ends:?}");
     }
 }
 
@@ -1223,10 +1178,10 @@ fn a_disabled_switch_does_nothing() {
     assert!(window.focused().is_empty(), "no stop");
 }
 
-/// Disabled, a switch forgets its focus and its begun press: enabled again
-/// it has neither
+/// Disabled, a switch forgets a press that has begun, and it is over when the
+/// switch is enabled again. The focus it had it keeps
 #[test]
-fn a_switch_disabled_and_enabled_again_has_no_focus_and_no_press() {
+fn a_switch_disabled_and_enabled_again_has_its_focus_and_no_press() {
     let mut window = one(false);
     let on_and_off = |window: &mut Window| {
         window.show(|| named("one", false, false).into());
@@ -1236,7 +1191,7 @@ fn a_switch_disabled_and_enabled_again_has_no_focus_and_no_press() {
     window.tab();
     assert_eq!(window.focused(), [true]);
     on_and_off(&mut window);
-    assert_eq!(window.focused(), [false]);
+    assert_eq!(window.focused(), [true]);
     window.press();
     on_and_off(&mut window);
     assert!(window.release().messages.is_empty());
@@ -1409,10 +1364,12 @@ fn a_value_changed_in_a_hidden_window_does_not_slide_later() {
 /// knob slides
 #[test]
 fn a_click_on_a_settings_rows_title_slides_the_knob() {
-    let row = |on| {
+    let row = |on: bool| {
         move || {
+            let switch = switch(on, |on| ("row", on));
+            let row = settings::item::builder("Autosave").control(switch);
             widget::list_column()
-                .add(settings::item::builder("Autosave").switch(on, |on| ("row", on)))
+                .add(widget::list::button(row).on_press(("row", !on)))
                 .into()
         }
     };

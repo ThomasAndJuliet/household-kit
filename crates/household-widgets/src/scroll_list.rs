@@ -172,6 +172,21 @@ pub enum Reveal {
     Nearest,
 }
 
+impl Reveal {
+    /// Where a view starts once it shows what goes from `start` to `end` in
+    /// the content, if it starts at `view` now, is `page` long, and can start
+    /// at `most` at the furthest
+    pub(crate) fn view_start(self, start: f32, end: f32, view: f32, page: f32, most: f32) -> f32 {
+        let wanted = match self {
+            Self::Start { margin } => start - margin,
+            Self::Nearest if start < view => start,
+            Self::Nearest if end > view + page => end - page,
+            Self::Nearest => view,
+        };
+        wanted.clamp(0.0, most)
+    }
+}
+
 /// The retained state of one list: where its items are, how far it is
 /// scrolled and whether it follows its end.
 ///
@@ -1415,8 +1430,6 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
             self.operate_child(tree, layout, renderer, child, &mut focus);
             if let Some(Some(id)) = focus.focused {
                 crate::window::keyboard_target(&id);
-                let mut show = crate::popup::show_keyboard_target(id, true);
-                self.operate_child(tree, layout, renderer, child, &mut show);
             }
         }
         crate::frames::redraw(shell, crate::frames::Kind::Change);
@@ -1600,12 +1613,12 @@ impl<T> Operation<T> for PageToEnd {
 
 /// The scrollable `id`'s offset, bounds and content, and a new offset to
 /// give it along `axis`, or its end; nothing inside it is visited
-struct Probe {
-    id: Id,
-    axis: Axis,
-    found: Option<(Rectangle, Rectangle, Vector)>,
-    scroll_to: Option<f32>,
-    snap_end: bool,
+pub(crate) struct Probe {
+    pub(crate) id: Id,
+    pub(crate) axis: Axis,
+    pub(crate) found: Option<(Rectangle, Rectangle, Vector)>,
+    pub(crate) scroll_to: Option<f32>,
+    pub(crate) snap_end: bool,
 }
 
 impl Operation for Probe {

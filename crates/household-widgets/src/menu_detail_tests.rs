@@ -446,17 +446,21 @@ fn a_cards_width_is_whole_pixels() {
     for size in crate::view::InterfaceSize::ALL {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
         assert_ne!(crate::menu::LABEL.width_of(LABEL).fract(), 0.0);
+        // The menu's source, wider than its rows and not a whole number
+        let anchors = Anchors::default();
+        let source = Rectangle::with_size(Size::new(640.5, 32.0));
+        anchors.record(Id::new("source"), source, source, true);
         let surface = || {
             MenuSurface::new(
                 Menu::new().item(MenuItem::new(LABEL, ())),
                 icon,
-                Anchors::default(),
+                anchors.clone(),
                 "whole".into(),
             )
         };
         for (kind, surface) in [
             ("a menu", surface()),
-            ("a dropdown's list", surface().dropdown_rows(40.5)),
+            ("a dropdown's list", surface().dropdown_rows()),
         ] {
             let mut stages = surface
                 .panels(Id::new("source"), vec![], |_| (), |_| ())
@@ -585,13 +589,14 @@ fn a_rows_icon_and_mark_are_drawn_in_its_labels_colour_in_a_text_boxs_menu() {
     let plain: cosmic::iced::Color = theme.cosmic().on_bg_color().into();
     let destructive: cosmic::iced::Color = theme.cosmic().destructive_text_color().into();
     let drawn = |enabled: bool| {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         crate::evidence_tests::drawn_built(
             &mut || {
                 window
                     .mount(
                         crate::menu::item_element(stop(enabled), true, square),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },
@@ -648,13 +653,14 @@ fn a_destructive_row_leaves_a_full_colour_icon_its_colours() {
         )
     };
     let in_a_text_boxs_menu = {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         crate::evidence_tests::drawn_built(
             &mut || {
                 window
                     .mount(
                         crate::menu::item_element(remove(), false, square),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },
@@ -716,13 +722,14 @@ fn a_rows_shortcut_is_drawn_muted_in_both_menus() {
         )
     };
     let in_a_text_box = |shortcut: bool| {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         crate::evidence_tests::drawn_built(
             &mut || {
                 window
                     .mount(
                         crate::menu::item_element(row(shortcut), false, square),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },
@@ -801,7 +808,7 @@ fn a_chosen_row_that_cannot_be_chosen_is_drawn_chosen_in_both_menus() {
     // column: those that are not the colour most of the row has
     const PICTURE: Size<u32> = Size::new(300, 40);
     let marked = |chosen: bool| {
-        let window = crate::window::WindowUi::<u8>::new();
+        let window = crate::window::WindowUi::<u8>::new(crate::window::fixture::icon);
         let pixels = crate::evidence_tests::drawn_built(
             &mut || {
                 window
@@ -812,6 +819,7 @@ fn a_chosen_row_that_cannot_be_chosen_is_drawn_chosen_in_both_menus() {
                             square,
                         ),
                         Vec::new(),
+                        |message| message,
                     )
                     .into()
             },

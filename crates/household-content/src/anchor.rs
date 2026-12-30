@@ -149,18 +149,15 @@ mod tests {
             author: AuthorId(who.into()),
             version: VersionId(1),
         };
-        notes.add(ann(4..9, "juliet"));
+        notes.add(ann(4..9, "robin"));
         notes.add(ann(0..2, "agent"));
-        // Typed at the start of Juliet's range: not hers
+        // Typed at the start of Robin's range, and no part of it
         notes.rebase(&edit(4..4, "new "));
         assert_eq!(
             notes.iter().map(|a| a.range.clone()).collect::<Vec<_>>(),
             [0..2, 8..13]
         );
-        assert_eq!(
-            notes.at(9).next().unwrap().author,
-            AuthorId("juliet".into())
-        );
+        assert_eq!(notes.at(9).next().unwrap().author, AuthorId("robin".into()));
         // Deleted whole: gone
         notes.rebase(&edit(0..2, ""));
         notes.rebase(&edit(6..11, ""));

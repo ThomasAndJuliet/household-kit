@@ -83,8 +83,8 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Press<M> {
     }
 }
 
-/// The pages of the combined experiment (`try-combined.md`), written with
-/// leaves that are values.
+/// The pages of an experiment that combined the ways to build a page, written
+/// with leaves that are values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Page {
     /// Rows are compositions in the root's own tree.
@@ -996,11 +996,10 @@ fn the_cost_of_answers_kept_by_value() {
 // Size::ZERO, bounds))`. So the tree is kept and the view and its layout
 // are made again, for every window, on every message.
 //
-// Not measured here: drawing; the other windows, which are built again
-// too; the named widget state that `build` takes out of the tree and puts
-// back; and the second layout a redraw makes when a widget asks for one. The phases
-// are timed apart; the experiment (`try-combined.md`, 5.2) timed the
-// layout alone, with the same kept tree.
+// Not measured here: drawing; the other windows, which are built again too; the
+// named widget state that `build` takes out of the tree and puts back; and the
+// second layout a redraw makes when a widget asks for one. The phases are timed
+// apart; an earlier experiment timed the layout alone, with the same kept tree.
 #[test]
 #[ignore = "a measurement: run it in release mode with --nocapture"]
 fn the_cost_of_an_unchanged_pass_with_a_kept_tree() {

@@ -7,7 +7,7 @@
 //!   hover, selected and pressed states of a held surface.
 //! - [`fill`]: what is drawn on a fill (the fill rule) and the selection
 //!   tint, for solid fills and tints alike (rule 6).
-//! - [`roles`]: Juliet's seven tones named by role, their light and dark
+//! - [`roles`]: the household's seven tones named by role, their light and dark
 //!   values and the two arrangements (rule 25d).
 //! - [`apca`]: the APCA-W3 0.0.98G-4g lightness contrast (rule 25c).
 //! - [`fonts`]: APCA's font lookup table, the least Lc text of a size and

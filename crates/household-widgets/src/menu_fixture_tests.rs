@@ -56,7 +56,8 @@ fn row(
     } else {
         parts::TooltipChoice::NoTooltip
     };
-    parts::action_row_with(content, tip, message, |button| button.padding([7, 8]))
+    let row = parts::ActionRow::new(content).padding([7, 8]);
+    parts::with_tooltip(row.on_press_maybe(message), tip)
 }
 
 fn card(choices: bool, expanded: bool) -> Element<'static, Message> {

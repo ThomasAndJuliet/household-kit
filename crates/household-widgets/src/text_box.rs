@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A text box that does what a text box does. Juliet, 6 Nov 2026, of COSMIC
-//! Terminal's prompt: "You were asked to implement a input text box. This
-//! obviously includes the usual functionality of such a box which includes
-//! ctrl + z."
+//! A text box that does what a text box does: all that people expect of one,
+//! Ctrl+Z among it (6 Nov 2026).
 //!
 //! iced's `text_editor` is the box; this adds what it lacks, without
 //! changing libcosmic:

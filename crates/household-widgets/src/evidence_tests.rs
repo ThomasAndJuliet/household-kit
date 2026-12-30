@@ -14,6 +14,7 @@ use crate::menu_surface::MenuSurface;
 use crate::popup::Anchors;
 use crate::split_button::SplitButton;
 use crate::test_renderer::renderer;
+use crate::view::choice::numbered;
 use crate::window::{UiEvent, WindowUi};
 use cosmic::iced::advanced::renderer::{Headless as _, Style};
 use cosmic::iced::advanced::widget::{Id, operation};
@@ -37,9 +38,12 @@ fn shoot(
     focus: bool,
     events: &[Event],
 ) {
-    let window = WindowUi::<u8>::new();
-    let mut build =
-        || -> Element<'_, UiEvent<u8, u8>> { window.mount(element(), Vec::new()).into() };
+    let window = WindowUi::<u8>::new(crate::window::fixture::icon);
+    let mut build = || -> Element<'_, UiEvent<u8, u8>> {
+        window
+            .mount(element(), Vec::new(), |message| message)
+            .into()
+    };
     shoot_built(dir, name, &mut build, size, cursor, focus, events);
 }
 
@@ -194,15 +198,25 @@ pub(crate) fn opened(
     anchors: &Anchors,
     surface: MenuSurface<u8>,
 ) -> crate::popup::Host<'static, u8> {
+    opened_from(anchors, surface, 1.0)
+}
+
+/// [`opened`], from a trigger `width` wide
+fn opened_from(
+    anchors: &Anchors,
+    surface: MenuSurface<u8>,
+    width: f32,
+) -> crate::popup::Host<'static, u8> {
     let panels = surface
         .root_candidates(vec![AnchorCandidate::new(
             Side::Below,
             Alignment::StartBounded,
         )])
         .panels(Id::new("evidence-menu"), vec![], |_| 0u8, |message| message);
-    let trigger = anchors.trigger("evidence-menu", widget::space().width(1).height(1));
+    let trigger = anchors.trigger("evidence-menu", widget::space().width(width).height(1));
     let base = widget::container(trigger)
-        .padding([4, 12])
+        // Room for the card's shadow above it and beside it
+        .padding([10, 20])
         .width(Length::Fill)
         .height(Length::Fill);
     crate::popup::host(base)
@@ -331,40 +345,10 @@ fn type_switches() -> Element<'static, u8> {
     ])
 }
 
-/// The root of the window a closed dropdown is drawn in: its list is never
-/// opened, so what it declares is never read
-#[derive(Clone, Debug, PartialEq)]
-struct DropdownRoot;
-
-impl From<crate::window::Declared> for DropdownRoot {
-    fn from(_: crate::window::Declared) -> Self {
-        Self
-    }
-}
-
-struct DropdownList;
-
-impl From<crate::dropdown::DropdownMenu<u8>> for DropdownList {
-    fn from(_: crate::dropdown::DropdownMenu<u8>) -> Self {
-        Self
-    }
-}
-
-impl crate::window::Declaration for DropdownList {
-    fn target(&self) -> u64 {
-        0
-    }
-    fn revision(&self) -> u64 {
-        0
-    }
-}
-
 /// Two closed dropdowns, the second with a longer value
 fn type_dropdowns() -> Element<'static, u8> {
     let closed = |labels: [&'static str; 3], name: &'static str| -> Element<'static, u8> {
-        crate::dropdown::dropdown::<u8, DropdownRoot, DropdownList>(labels, Some(1), |_| 1u8)
-            .id(name)
-            .into()
+        crate::dropdown::Dropdown::new(numbered(labels), &1, |_| 1u8).element(name)
     };
     row(vec![
         closed(["Small", "Medium", "Large"], "evidence-sizes"),
@@ -393,6 +377,10 @@ fn type_icons() -> Element<'static, u8> {
         tip: None,
     })
     .collect();
+    let places = [
+        crate::view::Choice::new("files", "Files").icon(icon("folder-symbolic")),
+        crate::view::Choice::new("terminal", "Terminal").icon(icon("utilities-terminal-symbolic")),
+    ];
     row(vec![
         Button::icon(
             widget::icon::icon(icon("edit-copy-symbolic")),
@@ -410,15 +398,7 @@ fn type_icons() -> Element<'static, u8> {
             .on_press(1)
             .into(),
         view(choices, Some(0), None, false),
-        crate::dropdown::dropdown::<u8, DropdownRoot, DropdownList>(
-            ["Files", "Terminal"],
-            Some(0),
-            |_| 1u8,
-        )
-        .option_icon(0, icon("folder-symbolic"))
-        .option_icon(1, icon("utilities-terminal-symbolic"))
-        .id("evidence-icons")
-        .into(),
+        crate::dropdown::Dropdown::new(places, &"files", |_| 1u8).element("evidence-icons"),
     ])
 }
 
@@ -446,24 +426,28 @@ fn render_the_type_of_the_controls() {
         shoot(dir, &name("button"), type_buttons, wide, None, false, &[]);
         shoot(dir, &name("switch"), type_switches, wide, None, false, &[]);
         shoot(dir, &name("segmented"), segmented, wide, None, false, &[]);
-        let window = WindowUi::<DropdownRoot>::new();
+        let window = WindowUi::<()>::new(crate::window::fixture::icon);
         shoot_built(
             dir,
             &name("dropdown"),
-            &mut || -> Element<'_, UiEvent<DropdownRoot, u8>> {
-                window.mount(type_dropdowns(), Vec::new()).into()
+            &mut || -> Element<'_, UiEvent<(), u8>> {
+                window
+                    .mount(type_dropdowns(), Vec::new(), |message| message)
+                    .into()
             },
             wide,
             None,
             false,
             &[],
         );
-        let window = WindowUi::<DropdownRoot>::new();
+        let window = WindowUi::<()>::new(crate::window::fixture::icon);
         shoot_built(
             dir,
             &name("icons"),
-            &mut || -> Element<'_, UiEvent<DropdownRoot, u8>> {
-                window.mount(type_icons(), Vec::new()).into()
+            &mut || -> Element<'_, UiEvent<(), u8>> {
+                window
+                    .mount(type_icons(), Vec::new(), |message| message)
+                    .into()
             },
             Size::new(760, 56),
             None,
@@ -514,21 +498,11 @@ fn type_menu(anchors: &Anchors) -> crate::popup::Host<'static, u8> {
 /// A dropdown's open list, as a window's adapter draws it: the options as
 /// whole rows, the chosen one marked by its row, as wide as the trigger
 fn type_list(anchors: &Anchors) -> crate::popup::Host<'static, u8> {
-    let options: Vec<_> = ["Never", "After five minutes", "After an hour"]
-        .into_iter()
-        .map(|label| crate::dropdown::DropdownOption {
-            label: label.into(),
-            disabled_reason: None,
-        })
-        .collect();
-    let list = crate::dropdown::dropdown_menu(&options, Some(1), |option| option as u8);
-    let width = list.width();
-    opened(
-        anchors,
-        MenuSurface::new(list.menu, icon, anchors.clone(), "type".into())
-            .dropdown_rows(width)
-            .initial_target(list.selected),
-    )
+    let labels = ["Never", "After five minutes", "After an hour"];
+    let choice = crate::dropdown::Dropdown::new(numbered(labels), &1, |i| i as u8);
+    let width = choice.preferred_width();
+    let list = MenuSurface::new(choice.list(), icon, anchors.clone(), "type".into());
+    opened_from(anchors, list.dropdown_rows().initial_target(Some(1)), width)
 }
 
 /// The root of the window a menu bar is drawn in: one for each of its menus
@@ -591,12 +565,14 @@ fn render_the_type_of_the_menus() {
             false,
             &[],
         );
-        let window = WindowUi::<BarRoot>::new();
+        let window = WindowUi::<BarRoot>::new(crate::window::fixture::icon);
         shoot_built(
             dir,
             &name("bar"),
             &mut || -> Element<'_, UiEvent<BarRoot, u8>> {
-                window.mount(type_bar(), Vec::new()).into()
+                window
+                    .mount(type_bar(), Vec::new(), |message| message)
+                    .into()
             },
             // Room for the bar at the largest interface size (a control,
             // 36 high, in the cell's 12 above and below): a bar given

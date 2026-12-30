@@ -201,11 +201,11 @@ fn a_strip_is_drawn_in_its_box_with_its_content_at_its_own_width() {
         [0.0, 0.0, 400.0, 40.0],
         [0.0, 0.0, 60.0, 40.0],
     );
-    // The strip is narrower than its content.
+    // The strip is narrower than its content, and has its bar's room under it.
     check(
         || scroller(sized(500.0, 40.0), Way::Sideways),
         (300.0, 200.0),
-        [0.0, 0.0, 300.0, 40.0],
+        [0.0, 0.0, 300.0, 50.0],
         [0.0, 0.0, 500.0, 40.0],
     );
 }

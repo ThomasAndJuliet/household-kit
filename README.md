@@ -1,6 +1,6 @@
 # household-kit
 
-Shared crates for the household's libcosmic apps (Terminal, Cerea, Lollypop, Discord, ScreenPush, the AI-usage applet). Before this, each app kept a copy of household-ui's reference code. Each concern is now one crate in this workspace, used as a git dependency.
+Shared crates for the household's libcosmic apps (Terminal, Cerea, Lollypop, Discord, ScreenPush, the AI-usage applet). Before this, each app kept a copy of one reference. Each concern is now one crate in this workspace, used as a git dependency.
 
 ## Layout
 
@@ -15,7 +15,7 @@ Apps depend on this repository's git URL for every crate, as in the next section
 | Crate | What it is for |
 |---|---|
 | `household-settings` | The shared settings (rule 33). There is one `shared.toml` and one file per app, looked up app file → shared → default. Writes take a lock, are atomic and keep comments. It also has the folder watch, moving a file, migration with seeding, and Open making a missing shared file. |
-| `household-tones` | The tone maths: OKLab/OKLCH, the 0.94 surface cap, coloured text, the muted accent and what goes on it, and a held surface's hover/selected/pressed. It has Juliet's seven tones and arrangements A/B (rule 25d), APCA-W3 0.0.98G-4g contrast, and APCA's font lookup table (`required_lc`, `passes`). |
+| `household-tones` | The tone maths: OKLab/OKLCH, the 0.94 surface cap, coloured text, the muted accent and what goes on it, and a held surface's hover/selected/pressed. It has the household's seven tones and arrangements A/B (rule 25d), APCA-W3 0.0.98G-4g contrast, and APCA's font lookup table (`required_lc`, `passes`). |
 | `household-highlight` | Code colours by token class (rule 25b): scope → class, and class → colour role. The parser is `household-content`'s `highlight`. |
 | `household-type` | How the rendered views set prose: the **Paper view** and the **Text view**, as the terminal's conversations set them. Fonts, sizes, line spacing, block spacing, indents, measure, code, maths and tables, as plain data, and a sample with where the terminal sets each line, for the apps' drift tests. |
 | `household-wait` | Waiting without freezing (rules 40–43). It covers tiers, deadlines, stalls, cancellation, keyed waits, debounce, coalescing, ordered queues, time slices and timings. |
@@ -56,9 +56,9 @@ Each app keeps a thin layer in its `ui` module that turns crate results into its
 
 ### household-settings
 
-This is household-ui's `reference/household_settings.rs` at 514be8f (the 15 Oct follow-up: seeding and Open makes the shared file), with all its tests. Only its opening comment changed.
+This is the reference that the apps copied, as it was on 15 Oct (it seeds the shared file, and Open makes it), with all its tests. Only its opening comment changed.
 
-**Drift between the copies (checked 16 Oct).** cosmic-term `origin/main` (`src/household_settings.rs`), Cerea `origin/main` and household-ui `main` hold byte-identical files (blob 21c4243). No copy has drifted. Older branches (cosmic-term `shared-settings`, `ui-batch-3`, `fix-tiny-composer`, `perf-conversation-worker`, `shared-settings-watch-test`; Cerea `shared-settings`) hold the two earlier versions, from before the follow-up.
+**Drift between the copies (checked 16 Oct).** cosmic-term's `src/household_settings.rs`, Cerea's and the reference are byte-identical. No copy has drifted. Older branches (cosmic-term `shared-settings`, `ui-batch-3`, `fix-tiny-composer`, `perf-conversation-worker`, `shared-settings-watch-test`; Cerea `shared-settings`) hold the two earlier versions, from before the follow-up.
 
 ### household-tones
 
@@ -68,17 +68,17 @@ This is household-ui's `reference/household_settings.rs` at 514be8f (the 15 Oct 
 - `apca`: `apca(text, bg)`, `apca_rgb8`, and `apca_over` for translucent text. It is tested against apca-w3's own test values: #888 on #fff is Lc 63.056469930209424, and #fff on #888 is −68.54146436644962.
 - `fonts`: `required_lc(size_px, weight)` and `level` read APCA's table sorted by font size. This is `byFontSize` in apca-w3's `data/LUT-GseriesMay28-2022.js`, Public Beta 0.1.7 (G), the table apcacontrast.com and ARC publish. It is interpolated linearly between size rows; a weight between columns takes the lighter one's. The result is monotonic in size, and in weight up to 700 (the table holds 800 and 900 back at small sizes). `font_lookup(lc)` ports `fontLookupAPCA`, the Lc-sorted table, for reference; it asks more at 14 and 15 px, so it is not used to judge. `required_lc_for(…, TextUse)` applies the README's notes for body, sub-fluent and spot text; a spot-only cell (777) asks Lc 30 of spot text. `max_lc` is Lc 90 above 24 px at weight 300 or more. `passes`/`passes_for` judge a style.
 
-**Drift between the tones copies.** household-ui's `tones.rs` has no muted accent. cosmic-term's and Cerea's add the muted accent, identically. cosmic-term's `with_surfaces` is the newer: it also fixes an uncapped light container whose hover is not darker than its base, and it composites with full alpha. Cerea's only redoes the states of a container it capped. The crate follows cosmic-term's. Cerea's `TEXT_DARKEST` (L 0.25 → #222222) and `TEXT_DARK` (L 0.45 → #555555) are rule 25a's tones. Rule 25d replaced them with `Role::Darkest` #222222 and `Role::Dark` #525252, so they are not in the crate; `grey` and `dark_tone` are.
+**Drift between the tones copies.** The reference's `tones.rs` has no muted accent. cosmic-term's and Cerea's add the muted accent, identically. cosmic-term's `with_surfaces` is the newer: it also fixes an uncapped light container whose hover is not darker than its base, and it composites with full alpha. Cerea's only redoes the states of a container it capped. The crate follows cosmic-term's. Cerea's `TEXT_DARKEST` (L 0.25 → #222222) and `TEXT_DARK` (L 0.45 → #555555) are rule 25a's tones. Rule 25d replaced them with `Role::Darkest` #222222 and `Role::Dark` #525252, so they are not in the crate; `grey` and `dark_tone` are.
 
 ### household-highlight
 
-The table is the same in household-ui, Cerea's prose-render and cosmic-term's thread view. The crate takes cosmic-term's one extra scope (`punctuation.definition.comment` → Comment). The language aliases, `#!` clues and file-name rules differ between the copies (cosmic-term's are the richest). Terminal's, with syntect, are `household-content`'s `highlight`.
+The table is the same in the reference, Cerea's prose-render and cosmic-term's thread view. The crate takes cosmic-term's one extra scope (`punctuation.definition.comment` → Comment). The language aliases, `#!` clues and file-name rules differ between the copies (cosmic-term's are the richest). Terminal's, with syntect, are `household-content`'s `highlight`.
 
 ### household-content
 
 The source text is the document; everything else is derived from it and addressed into it by byte range. The boxes that shape and draw content are household-widgets', not here.
 
-- `maths`: Terminal PR 145's recognition (`\(…\)`, `\[…\]`, `$$…$$` and 26 bare environments including `cases`; a display formula's lines are joined so that Markdown never reads them, with a marker absent from the text for each line break). Every rewrite is recorded, so every range maps back to the bytes written, and the quotation marks and indent of a joined line are prefixes. It also says which lines start inside something (a fence, a formula, the lines a formula's opening mark looked through), which the incremental analysis needs.
+- `maths`: Terminal's recognition of formulas (`\(…\)`, `\[…\]`, `$$…$$` and 26 bare environments including `cases`; a display formula's lines are joined so that Markdown never reads them, with a marker absent from the text for each line break). Every rewrite is recorded, so every range maps back to the bytes written, and the quotation marks and indent of a joined line are prefixes. It also says which lines start inside something (a fence, a formula, the lines a formula's opening mark looked through), which the incremental analysis needs.
 - `syntax`, `blocks`, `display`: Cerea's analysis (leaves, containers, inline elements), its re-parse a block at a time with the differential test, and each leaf's shown text with source offsets mapped to shown ones and back. Moved from Cerea, which uses them from here. A display formula on lines of its own is a leaf of its own.
 - `Dialect`: `Document` (Cerea: front matter, a line break in a paragraph a space, `<u>`, `<mark>`, `==…==`) and `Chat` (Terminal: line breaks kept, GitHub's blockquote tags, no front matter).
 - `document`: `Source`, `SourceRange`, `Edit` and `DocumentSnapshot` (parse, edit, append, blocks); an edit that is not in the text and on character boundaries is an `EditError`.
@@ -87,11 +87,11 @@ The source text is the document; everything else is derived from it and addresse
 - `math`: RaTeX (the household's one pin) to SVG with its size and baseline, and `FormulaCache<T>`, the byte-bounded cache holding whatever the app makes of a formula (Terminal keeps an iced handle in it).
 - `highlight`: Terminal's highlighter (aliases, file names, first-line clues, the token cache and limits), classes from `household-highlight`.
 
-The tests include the differential test in both dialects (`CEREA_FUZZ=<n>` runs more scripts), an append test (streaming), and PR 145's formula tests on the analysis.
+The tests include the differential test in both dialects (`CEREA_FUZZ=<n>` runs more scripts), an append test (streaming), and Terminal's formula tests on the analysis.
 
 ### household-wait
 
-This is the `ui_wait` draft's core, without its widgets and without libcosmic's `Task`: `start`/`start_blocking` return an `Events<T>` stream. The kinds follow where the work happens, with the defaults Tom and Juliet agreed on 16 Oct:
+This is the `ui_wait` draft's core, without its widgets and without libcosmic's `Task`: `start`/`start_blocking` return an `Events<T>` stream. The kinds follow where the work happens, with the defaults set on 16 Oct:
 
 | Kind | Deadline |
 |---|---|
@@ -104,7 +104,7 @@ Tiers: `Instant` (≤ 100 ms, nothing shown), `Spinner` from 100 ms, `Bar` from 
 
 ### household-type
 
-Juliet, 16 Oct: "paper mode" means the conversations' Paper view, and Cerea's Text view should look like the conversations' Text view. One crate holds both, as two `Style`s: `household_type::paper()` and `household_type::text()`. It is called `household-type`, not `household-paper`, because it holds the Text view too. The values are cosmic-term's (origin/main f79a869e), from `ThreadStyle::with_paper` (`src/thread/view.rs`) and `build_block`, `gap_before` and `CellSpec::new` (`src/thread/rich.rs`).
+"Paper mode" means the conversations' Paper view, and Cerea's Text view is to look like the conversations' Text view (16 Oct). One crate holds both, as two `Style`s: `household_type::paper()` and `household_type::text()`. It is called `household-type`, not `household-paper`, because it holds the Text view too. The values are cosmic-term's (origin/main f79a869e), from `ThreadStyle::with_paper` (`src/thread/view.rs`) and `build_block`, `gap_before` and `CellSpec::new` (`src/thread/rich.rs`).
 
 | | Paper | Text |
 |---|---|---|
@@ -136,7 +136,7 @@ The size and line spacing are the shared settings (`paper-size`, `paper-line-spa
 - A table's bold head row is in the darkest, as bold is everywhere.
 - List marks are in the one faded tone (`MUTED_ALPHA`).
 - Code (blocks and inline) is in the body's soft tone, as the body is.
-- Rule 25f: the terminal now sets code, display maths and tables on the page with a border instead of a plate (Juliet, 16 Oct: bordered cards); the padding is unchanged, so lines are where they were.
+- Rule 25f: the terminal now sets code, display maths and tables on the page with a border instead of a plate (16 Oct); the padding is unchanged, so lines are where they were.
 
 ## Checks
 
@@ -163,7 +163,7 @@ a read-only token. Neither job needs secrets.
 
 ## No panic paths
 
-Juliet's rule: "this is a user application - we should not be paining at all" (panicking). The code an app runs has no path that panics: a number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on. Tests may panic, since a panic there is a failing test.
+These are applications that people use, so they never panic. The code an app runs has no path that panics: a number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on. Tests may panic, since a panic there is a failing test.
 
 Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the same in each: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `indexing_slicing` and `string_slice`. They cannot be said once for the workspace in `Cargo.toml`: Clippy's settings that leave tests out do not cover `unreachable`, `todo` or `string_slice`, nor a helper function in `tests/`. **A new crate copies the attribute**, and `household-widgets/tests/lints.rs` fails while a crate is without it, or has another list or another condition.
 
@@ -180,8 +180,6 @@ Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the sa
 | Where (`household-widgets`, unless named) | What an app does | Stage |
 |---|---|---|
 | `scroll_list.rs`, `leading` and `items` | adds a leading child after the items, or two runs of items (debug) | the list's redesign |
-| `dropdown.rs`, `disabled`; `menu.rs`, `item` | gives an empty reason for a disabled option or menu item | the menus' rebuild |
-| `panel_layout.rs`, `panel_forms` | collapses at `Level::Preferred` | the panels' rebuild |
 | `tabs.rs`, `Model::new`, `select` and `strip` | gives no tabs, selects one past the last, or gives a least viewport that is negative or not finite | the tab strip's rebuild |
 | `tab_strip.rs`, `close_control`; `new` | gives a width that is not finite and above 0; gives tabs that are not the model's, in its order (debug) | the tab strip's rebuild |
 | `window.rs`, `mount` and `queue` | provides panels with no chain open, puts a trigger outside every window root or under a root of another type (debug) | the menus' rebuild as attached surfaces |
@@ -202,7 +200,7 @@ The kit is GPL-3.0-only (`LICENSE`). Each crate's `Cargo.toml` names its licence
   - A heading above 24 px may not exceed Lc 90, and darkest on light gives 91.0.
   - The body rule (+15 below Lc 75) jumps: a cell of Lc 70 asks 85, one of 75 asks 75. That is in apca-w3's README and ARC's Gold level as written.
   - The table's reference font is Barlow (x-height 0.506); Noto Sans's is 0.536 and Libertinus's 0.429.
-  - Rule 25c's flat levels (75/60/45/30) are gone, as Juliet asked, so these pairs need a decision before the apps' CI uses `passes`.
+  - Rule 25c's flat levels (75/60/45/30) are gone, so these pairs need a decision before the apps' CI uses `passes`.
 - **Rule 25d's own claim.** It says reading text reaches Lc 75 in either arrangement. Dark (#525252) on lightish (#d7d7d7), arrangement B's page, gives Lc 63.8. In dark mode, #d0d0d0 on #272727 gives Lc −74.8.
 - **The code palette.** On lightish the light colours give Lc 56–60. On dark plates Keyword, Function, Number and Tag give Lc 44–56.
 - **Long work.** It has no total deadline and is flagged at 15 s without progress, not stopped. Should a stall also stop it after a while?

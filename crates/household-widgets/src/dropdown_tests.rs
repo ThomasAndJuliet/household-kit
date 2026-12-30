@@ -5,32 +5,36 @@
 //! explains itself. The same list can reveal additional choices in place.
 
 use super::*;
-use crate::layout::Level;
 use crate::menu::Row;
 use crate::menu_surface::{more_key, row_id, row_key};
-use crate::popup::{FocusProbe, Panel};
+use crate::popup::{FocusProbe, FrozenClock, Panel};
 use crate::test_renderer::renderer;
-use crate::window::{Entry, UiEvent, WindowAction, WindowUi};
+use crate::view::choice::numbered;
+use crate::window::{Entry, MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::Renderer;
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::widget as native;
 use cosmic::iced::window as native_window;
-use cosmic::iced::{Event, Point, Rectangle, Size, keyboard, mouse};
-use std::hash::{Hash, Hasher};
+use cosmic::iced::{Event, Point, Rectangle, Size, event, keyboard, mouse};
 use std::time::Instant;
 
-#[derive(Clone, Debug, PartialEq)]
-enum Root {
-    Declared(Declared),
-    Menu,
+/// The width a trigger needs to show any of `labels` whole.
+fn trigger_width(labels: &[&str]) -> f32 {
+    choice_width(labels.iter().map(|label| (*label, 0.0)))
 }
 
-impl From<Declared> for Root {
-    fn from(declared: Declared) -> Self {
-        Self::Declared(declared)
+/// What is said of a trigger that shows `value` and has nothing beside it.
+fn shows(value: &str) -> Said {
+    Said {
+        standing: Standing::Shows(value.to_owned()),
+        ..Said::default()
     }
 }
+
+/// The menu of another area, which the app provides
+#[derive(Clone, Debug, PartialEq)]
+struct Other;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Message {
@@ -38,76 +42,28 @@ enum Message {
     Elsewhere,
 }
 
-type Ev = UiEvent<Root, Message>;
-
-struct Decl(DropdownMenu<Message>);
-
-impl From<DropdownMenu<Message>> for Decl {
-    fn from(menu: DropdownMenu<Message>) -> Self {
-        Self(menu)
-    }
-}
-
-impl crate::window::Declaration for Decl {
-    fn target(&self) -> u64 {
-        let mut hash = std::hash::DefaultHasher::new();
-        format!("{:?}", self.0.menu.rows().len()).hash(&mut hash);
-        hash.finish()
-    }
-    fn revision(&self) -> u64 {
-        let mut hash = std::hash::DefaultHasher::new();
-        self.0.menu.outline().hash(&mut hash);
-        hash.finish()
-    }
-}
+type Ev = UiEvent<Other, Message>;
 
 fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
     cosmic::widget::icon::from_name(name).handle()
 }
 
-const NS: &str = "size-list";
-
-fn panels<'a>(window: &'a WindowUi<Root>) -> Vec<Panel<'a, Ev>> {
+fn panels<'a>(window: &'a WindowUi<Other>) -> Vec<Panel<'a, Ev>> {
     let Some(request) = window.chain() else {
         return Vec::new();
     };
-    match request.root() {
-        Root::Declared(declared) => {
-            let Some(decl) = request.declaration::<Decl>() else {
-                return Vec::new();
-            };
-            crate::window::menu_surface(decl.0.rendered(|message| message), icon, NS.into())
-                .dropdown_rows(decl.0.width())
-                .disclosures(request.expanded(), request.on_expand())
-                .initial_target(decl.0.selected)
-                .panels(
-                    declared.source().clone(),
-                    request.path().to_vec(),
-                    request.on_path(),
-                    |m| m,
-                )
-        }
-        Root::Menu => crate::window::menu_surface(
-            crate::menu::Menu::new().item(crate::menu::MenuItem {
-                label: "Elsewhere".into(),
-                message: UiEvent::Application(Message::Elsewhere),
-                icon: None,
-                shortcut: None,
-                mark: None,
-                disabled_reason: None,
-                destructive: false,
-                detail: None,
-            }),
-            icon,
-            "other".into(),
-        )
-        .panels(
-            Id::new("other"),
-            request.path().to_vec(),
-            request.on_path(),
-            |m| m,
-        ),
-    }
+    request.menu_panels(
+        crate::menu::Menu::new().item(crate::menu::MenuItem::new(
+            "Elsewhere",
+            UiEvent::Application(Message::Elsewhere),
+        )),
+        "other",
+        Id::new("other"),
+        MenuPlace::Beside {
+            side: crate::layout::Side::Below,
+            width: None,
+        },
+    )
 }
 
 #[derive(Default)]
@@ -123,6 +79,13 @@ struct Picker {
     labels: Option<&'static [&'static str]>,
     /// The first option alone has an icon
     first_icon: bool,
+    /// The dropdown fills its row
+    fills: bool,
+    /// The dropdown is in a scroller this wide, which shows part of it
+    scroller: Option<f32>,
+    /// All of it is in a modal pop-up of the toolkit's, as an application's
+    /// dialog is, on a red ground
+    dialog: bool,
 }
 
 impl Picker {
@@ -144,59 +107,70 @@ const LONG: [&str; 3] = [
     "Only when the window is in front",
 ];
 
-fn view<'w>(window: &'w WindowUi<Root>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
-    let menu = crate::window::trigger(
-        "other",
-        Root::Menu,
-        crate::popup::focus_target(
-            "other",
-            native::button(native::space().width(60).height(30))
-                .padding(0)
-                .on_press(Toggle),
-        )
-        .on_activate(Toggle),
-    );
-    let mut sizes = if let Some(labels) = picker.labels {
-        dropdown::<Message, Root, Decl>(labels.iter().copied(), Some(selected), Message::Size)
-            .id("sizes")
+fn view<'w>(window: &'w WindowUi<Other>, selected: usize, picker: &Picker) -> Element<'w, Ev> {
+    let menu = crate::window::fixture::opener("other", 60.0, 30.0);
+    let menu = crate::window::trigger("other", Other, menu);
+    let sizes = if let Some(labels) = picker.labels {
+        labels.to_vec()
     } else if picker.long {
-        dropdown::<Message, Root, Decl>(LONG, Some(selected), Message::Size).id("sizes")
+        LONG.to_vec()
     } else {
-        dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(selected), Message::Size)
-            .id("sizes")
-            .disabled(2, "Not available on this screen")
-    }
-    .locked(picker.locked);
-    if picker.icons {
-        for index in 0..3 {
-            sizes = sizes.option_icon(index, icon("view-list-symbolic"));
+        vec!["Small", "Medium", "Large"]
+    };
+    let choices = numbered(sizes).enumerate().map(|(at, choice)| {
+        let is_disabled = at == 2 && picker.labels.is_none() && !picker.long;
+        let choice = choice.disabled(is_disabled.then_some("Not available on this screen"));
+        if picker.icons || (picker.first_icon && at == 0) {
+            choice.icon(icon("view-list-symbolic"))
+        } else {
+            choice
         }
-    }
-    if picker.first_icon {
-        sizes = sizes.option_icon(0, icon("view-list-symbolic"));
-    }
+    });
+    let mut sizes = Dropdown::new(choices, &selected, Message::Size)
+        .disabled(picker.locked.then_some("The screen is locked"));
     if let Some(visible) = picker.reveal {
         sizes = sizes.reveal_after(visible, "More sizes");
     }
-    if let Some(width) = picker.width {
-        sizes = sizes.width(width);
+    let mut sizes = match picker.width {
+        _ if picker.fills => sizes.element_of_width("sizes", Length::Fill),
+        Some(width) => sizes.element_of_width("sizes", width),
+        None => sizes.element("sizes"),
+    };
+    if let Some(width) = picker.scroller {
+        sizes = native::scrollable(sizes).horizontal().width(width).into();
     }
     let content: Element<'w, Message> = native::column(vec![
         native::row(vec![
             menu,
             native::space().width(picker.gap()).into(),
-            sizes.into(),
+            sizes,
+            native::space().width(20).into(),
         ])
         .align_y(cosmic::iced::Alignment::Center)
         .into(),
         native::space().height(300).into(),
     ])
     .into();
-    window.mount(content, panels(window)).into()
+    let content = if picker.dialog {
+        let red = cosmic::iced::Color::from_rgb(1.0, 0.0, 0.0);
+        let ground = move |_: &Theme| cosmic::iced::widget::container::background(red);
+        let ground = cosmic::theme::Container::custom(ground);
+        cosmic::widget::popover(native::space().width(Length::Fill).height(Length::Fill))
+            .modal(true)
+            .popup(native::container(content).class(ground))
+            .into()
+    } else {
+        content
+    };
+    window
+        .mount(content, panels(window), |message| message)
+        .into()
 }
 
 struct App {
-    window: WindowUi<Root>,
+    /// The delay before information shows passes only as the test says
+    _clock: FrozenClock,
+    window: WindowUi<Other>,
     selected: usize,
     picker: Picker,
     renderer: Renderer,
@@ -205,6 +179,8 @@ struct App {
     app: Vec<Message>,
     /// The window's size
     size: Size,
+    /// Whether anything took the last event sent
+    sent: event::Status,
 }
 
 const SIZE: Size = Size::new(500.0, 500.0);
@@ -213,7 +189,8 @@ impl App {
     fn new() -> Self {
         let renderer = renderer();
         let mut app = Self {
-            window: WindowUi::new(),
+            _clock: FrozenClock::new(),
+            window: WindowUi::new(crate::window::fixture::icon),
             selected: 0,
             picker: Picker::default(),
             renderer,
@@ -221,6 +198,7 @@ impl App {
             cursor: mouse::Cursor::Unavailable,
             app: Vec::new(),
             size: SIZE,
+            sent: event::Status::Ignored,
         };
         app.frame();
         app
@@ -233,20 +211,21 @@ impl App {
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
             for event in events {
-                let _ = ui.update(
+                let (_, statuses) = ui.update(
                     std::slice::from_ref(event),
                     self.cursor,
                     &mut self.renderer,
                     &mut cosmic::iced::advanced::clipboard::Null,
                     &mut published,
                 );
+                self.sent = statuses[0];
             }
             self.cache = Some(ui.into_cache());
         }
         for event in published {
             match event {
                 UiEvent::Internal(action) => {
-                    let action: WindowAction<Root> = action;
+                    let action: WindowAction<Other> = action;
                     self.window.apply(action);
                 }
                 UiEvent::Application(message) => {
@@ -306,6 +285,58 @@ impl App {
         self.key(keyboard::Key::Named(key), keyboard::Modifiers::empty());
     }
 
+    /// Send one key press, and say whether anything in the window took it
+    fn press_key(&mut self, key: keyboard::key::Named) -> event::Status {
+        self.sent = event::Status::Ignored;
+        self.send(&[Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: keyboard::Key::Named(key),
+            key: keyboard::Key::Named(key),
+            modifiers: keyboard::Modifiers::empty(),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            text: None,
+            repeat: false,
+        })]);
+        self.sent
+    }
+
+    /// The colour drawn at `at`
+    fn drawn_at(&mut self, at: Point) -> [u8; 4] {
+        self.drawn_under(mouse::Cursor::Unavailable, at)
+    }
+
+    /// The colour drawn at `at` while the pointer is where `cursor` has it
+    fn drawn_under(&mut self, cursor: mouse::Cursor, at: Point) -> [u8; 4] {
+        use cosmic::iced::advanced::renderer::Headless as _;
+        let root = view(&self.window, self.selected, &self.picker);
+        let cache = self.cache.take().unwrap_or_default();
+        let mut ui = UserInterface::build(root, self.size, cache, &mut self.renderer);
+        let _ = ui.update(
+            &[Event::Window(native_window::Event::RedrawRequested(
+                Instant::now(),
+            ))],
+            cursor,
+            &mut self.renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut Vec::new(),
+        );
+        let style = renderer::Style {
+            icon_color: cosmic::iced::Color::BLACK,
+            text_color: cosmic::iced::Color::BLACK,
+            scale_factor: 1.0,
+        };
+        let theme = Theme::light();
+        ui.draw(&mut self.renderer, &theme, &style, cursor);
+        self.cache = Some(ui.into_cache());
+        let size = Size::new(self.size.width as u32, self.size.height as u32);
+        let ground = cosmic::iced::Color::WHITE;
+        let pixels = self.renderer.screenshot(size, 1.0, ground);
+        let place = at.y as usize * size.width as usize + at.x as usize;
+        pixels.as_chunks::<4>().0[place]
+    }
+
     fn operate(&mut self, operation: &mut dyn Operation) {
         let root = view(&self.window, self.selected, &self.picker);
         let cache = self.cache.take().unwrap_or_default();
@@ -325,8 +356,25 @@ impl App {
         self.frame();
     }
 
-    fn open_root(&self) -> Option<Root> {
-        self.window.chain().map(|chain| chain.root().clone())
+    fn is_other_open(&self) -> bool {
+        self.window.chain().is_some()
+    }
+
+    /// The identity of the open list's row labelled `label`
+    fn option_id(&self, label: &str) -> Id {
+        self.row(row_key(label, false, 0))
+    }
+
+    fn row(&self, key: usize) -> Id {
+        let declared = self.window.declared().expect("the list is open");
+        row_id(&format!("declared-{:?}", declared.source()), &[], key)
+    }
+
+    /// The list the open dropdown declares now
+    fn declared_list(&self) -> crate::menu::Menu<Message> {
+        self.window
+            .declared_menu_for_tests()
+            .expect("the list is open")
     }
 
     fn option(&self, label: &str) -> Rectangle {
@@ -340,11 +388,11 @@ impl App {
     }
 
     fn visible_more(&self) -> Option<Rectangle> {
-        self.visible(&row_id(NS, &[], more_key(None, "More sizes", 0)))
+        self.visible(&self.row(more_key(None, "More sizes", 0)))
     }
 
     fn visible_option(&self, label: &str) -> Option<Rectangle> {
-        self.visible(&row_id(NS, &[], row_key(label, false, 0)))
+        self.visible(&self.option_id(label))
     }
 
     /// The dropdown's trigger, in the row after the other trigger and a gap
@@ -357,24 +405,25 @@ impl App {
         )
     }
 
+    /// The width of the open list: its card, without the shadow round it
+    fn list_width(&self) -> f32 {
+        let shadow = crate::popup_surface::shadow_padding();
+        let surfaces = self.window.anchors().surfaces();
+        let [list] = surfaces.as_slice() else {
+            panic!("the list alone is open: {surfaces:?}");
+        };
+        list.width - shadow.left - shadow.right
+    }
+
     fn is_dropdown_open(&self) -> bool {
-        matches!(self.open_root(), Some(Root::Declared(_)))
+        self.window.declared().is_some()
     }
 }
 
 #[test]
 fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigger() {
-    let options = |labels: &[&str]| {
-        labels
-            .iter()
-            .map(|label| DropdownOption {
-                label: (*label).into(),
-                disabled_reason: None,
-            })
-            .collect::<Vec<_>>()
-    };
-    let narrow = trigger_width(&options(&["On", "Off"]));
-    let wide = trigger_width(&options(&["On", "Off", "Only when the window is in front"]));
+    let narrow = trigger_width(&["On", "Off"]);
+    let wide = trigger_width(&["On", "Off", "Only when the window is in front"]);
     assert!(wide > narrow + 80.0, "{narrow} {wide}");
     let mut app = App::new();
     // A control high: the Interface line and 12, which is 32 at 14
@@ -383,9 +432,9 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
     app.click(app.trigger());
     assert!(app.is_dropdown_open());
     let list = app.window.anchors().surfaces();
-    let width = trigger_width(&options(&["Small", "Medium", "Large"]));
+    let width = trigger_width(&["Small", "Medium", "Large"]);
     assert!(
-        list[0].width >= width - 1.0,
+        app.list_width() >= width,
         "the list is at least as wide as its trigger: {list:?} {width}"
     );
 }
@@ -394,9 +443,10 @@ fn the_trigger_is_as_wide_as_the_widest_option_and_the_list_as_wide_as_the_trigg
 fn a_dropdown_opened_while_a_top_menu_is_open_replaces_it() {
     let mut app = App::new();
     app.click(app.visible(&Id::new("other")).unwrap().center());
-    assert_eq!(app.open_root(), Some(Root::Menu));
+    assert!(app.is_other_open());
     app.click(app.trigger());
-    assert!(app.is_dropdown_open(), "{:?}", app.open_root());
+    assert!(app.is_dropdown_open());
+    assert!(!app.is_other_open());
     assert_eq!(
         app.window.anchors().surfaces().len(),
         1,
@@ -404,7 +454,7 @@ fn a_dropdown_opened_while_a_top_menu_is_open_replaces_it() {
     );
     // And the other way: the top menu replaces the list
     app.click(app.visible(&Id::new("other")).unwrap().center());
-    assert_eq!(app.open_root(), Some(Root::Menu));
+    assert!(app.is_other_open());
     assert_eq!(app.window.anchors().surfaces().len(), 1);
 }
 
@@ -415,21 +465,139 @@ fn choosing_an_option_sets_the_value_once_and_closes_the_list() {
     app.click(app.option("Medium").center());
     assert_eq!(app.app, [Message::Size(1)]);
     assert_eq!(app.selected, 1);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     // Open again: the chosen option is the selected row, whole and marked
     app.click(app.trigger());
-    let outline = app
-        .window
-        .chain()
-        .and_then(|chain| chain.declaration::<Decl>())
-        .expect("the list is open")
-        .0
-        .menu
-        .outline();
+    let outline = app.declared_list().outline();
     assert_eq!(outline[1], "[x] Medium");
     assert!(outline[0].starts_with("[ ] Small"), "{outline:?}");
     app.frame();
     assert_eq!(app.app, [Message::Size(1)], "opening chooses nothing");
+}
+
+/// libcosmic shows an application's dialog in a modal pop-up over the view, in
+/// the window's root. A dropdown in it opens over it, and choosing an option
+/// says so once and leaves the dialog as it was.
+#[test]
+fn a_dropdown_in_a_dialog_opens_over_it_and_chooses_once() {
+    let mut app = App::new();
+    app.picker.dialog = true;
+    app.frame();
+    app.click(app.trigger());
+    assert!(app.is_dropdown_open());
+    let option = app.option("Medium");
+    let red = [255, 0, 0, 255];
+    let corner = Point::new(option.x + 2.0, option.center_y());
+    assert_ne!(app.drawn_at(corner), red, "the list is over the dialog");
+    app.click(option.center());
+    assert_eq!(app.app, [Message::Size(1)]);
+    assert!(!app.is_dropdown_open());
+    assert_eq!(app.drawn_at(corner), red, "the dialog is there still");
+    app.click(app.trigger());
+    assert_eq!(app.declared_list().outline()[1], "[x] Medium");
+    assert_eq!(app.app, [Message::Size(1)], "opening chooses nothing");
+}
+
+/// Escape closes the list and goes no further, so that the application does
+/// not close its dialog; the focus is on the trigger again, and the next
+/// Escape is the application's. A press on the dialog beside the list closes
+/// the list too.
+#[test]
+fn escape_closes_a_dropdown_and_not_the_dialog_it_is_in() {
+    use keyboard::key::Named;
+    let mut app = App::new();
+    app.picker.dialog = true;
+    app.frame();
+    app.focus(trigger_id("sizes"));
+    app.named(Named::Enter);
+    assert!(app.is_dropdown_open());
+    assert_eq!(app.focused(), Some(app.option_id("Small")));
+    assert_eq!(app.press_key(Named::Escape), event::Status::Captured);
+    app.frame();
+    assert!(!app.is_dropdown_open());
+    assert_eq!(app.focused(), Some(trigger_id("sizes")));
+    assert_eq!(app.press_key(Named::Escape), event::Status::Ignored);
+    // Opened by the pointer in place of another control's menu, and closed by
+    // it: nothing has the focus, that control as little as the trigger
+    app.click(app.visible(&Id::new("other")).unwrap().center());
+    assert!(app.is_other_open());
+    app.click(app.trigger());
+    assert!(app.is_dropdown_open());
+    app.click(Point::new(20.0, 300.0));
+    assert!(!app.is_dropdown_open());
+    assert_eq!(app.focused(), None);
+    // Tab leaves the list from its trigger, and is the application's
+    app.focus(trigger_id("sizes"));
+    app.named(Named::Enter);
+    assert!(app.is_dropdown_open());
+    assert_eq!(app.press_key(Named::Tab), event::Status::Ignored);
+    assert_eq!(app.focused(), Some(trigger_id("sizes")));
+    assert!(app.app.is_empty());
+}
+
+/// The list hangs from the trigger with their edges on one line and no gap:
+/// their left edges, or their right edges where the window has no room for
+/// the list and its shadow (8 px) from the left one
+#[test]
+fn the_list_is_on_one_line_with_its_trigger() {
+    let mut app = App::new();
+    app.picker.width = Some(40.0);
+    app.frame();
+    app.click(app.trigger());
+    let shadow = crate::popup_surface::shadow_padding();
+    let trigger = app.visible(&Id::new("sizes")).unwrap();
+    let wide = app.list_width();
+    assert!(wide > trigger.width);
+    let room = trigger.x + wide + shadow.right;
+    for (width, at_its_start) in [(500.0, true), (room, true), (room - 1.0, false)] {
+        app.size.width = width;
+        app.frame();
+        let list = app.window.anchors().surfaces()[0];
+        let bottom = trigger.y + trigger.height;
+        assert_eq!(list.y + shadow.top, bottom, "no gap, {width}");
+        let (left, right) = (list.x + shadow.left, list.x + list.width - shadow.right);
+        if at_its_start {
+            assert_eq!(left, trigger.x, "{width}");
+        } else {
+            assert_eq!(right, trigger.x + trigger.width, "{width}");
+        }
+    }
+}
+
+/// A list as wide as its trigger needs its shadow's 8 px beyond the trigger's
+/// end. With less it is narrower by what is wanting, and on its line still.
+#[test]
+fn a_list_at_the_windows_edge_is_narrower_by_what_its_shadow_wants() {
+    let mut app = App::new();
+    app.picker.width = Some(300.0);
+    app.frame();
+    app.click(app.trigger());
+    let trigger = app.visible(&Id::new("sizes")).unwrap();
+    for (beyond, wanting) in [(8.0, 0.0), (5.0, 3.0), (0.0, 8.0)] {
+        app.size.width = trigger.x + trigger.width + beyond;
+        app.frame();
+        assert_eq!(app.list_width(), trigger.width - wanting, "{beyond}");
+        let shadow = crate::popup_surface::shadow_padding();
+        let list = app.window.anchors().surfaces()[0];
+        assert_eq!(list.x + shadow.left, trigger.x, "{beyond}");
+    }
+}
+
+/// A trigger at the window's left edge: the list's shadow needs 8 px there, so
+/// the list ends with its trigger and is narrower by those 8 px
+#[test]
+fn a_list_at_the_windows_left_edge_ends_with_its_trigger() {
+    use crate::window::fixture::Mounted;
+    let view = || {
+        let sizes = Dropdown::new(numbered(["Small", "Medium"]), &0, Message::Size);
+        sizes.element_of_width("sizes", 300.0)
+    };
+    // The trigger is as wide as the window but for the list's shadow, so that
+    // the list has no more room from its start than from its end
+    let mut window = Mounted::new(Size::new(308.0, 300.0));
+    window.press(&view, Point::new(20.0, 10.0), mouse::Button::Left);
+    let card = window.menu_card().expect("the list is open");
+    assert_eq!((card.x, card.x + card.width), (8.0, 300.0));
 }
 
 #[test]
@@ -441,19 +609,39 @@ fn the_keyboard_opens_navigates_and_chooses() {
     app.focus(trigger_id("sizes"));
     app.named(Named::Enter);
     assert!(app.is_dropdown_open(), "Enter opens the list");
-    assert_eq!(app.window.chain().unwrap().entry(), Entry::Keyboard);
-    let option = |label: &str| Some(row_id(NS, &[], row_key(label, false, 0)));
+    assert_eq!(app.window.declared().unwrap().entry(), Entry::Keyboard);
     assert_eq!(
         app.focused(),
-        option("Medium"),
+        Some(app.option_id("Medium")),
         "the keyboard's target starts on the selected option"
     );
     app.named(Named::ArrowUp);
-    assert_eq!(app.focused(), option("Small"));
+    assert_eq!(app.focused(), Some(app.option_id("Small")));
     assert!(app.app.is_empty(), "moving chooses nothing");
     app.named(Named::Enter);
     assert_eq!(app.app, [Message::Size(0)]);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
+}
+
+/// Enter held on an option chooses it once, and does not open the list again
+#[test]
+fn a_held_key_chooses_an_option_once() {
+    use keyboard::key::Named;
+    let mut app = App::new();
+    app.focus(trigger_id("sizes"));
+    app.named(Named::Enter);
+    app.named(Named::ArrowDown);
+    for repeat in [false, true, true] {
+        let enter = keyboard::Key::Named(Named::Enter);
+        app.send(&[crate::switch_tests::key(
+            enter,
+            keyboard::Modifiers::empty(),
+            repeat,
+        )]);
+        app.frame();
+        assert!(!app.is_dropdown_open(), "{repeat}");
+    }
+    assert_eq!(app.app, [Message::Size(1)]);
 }
 
 #[test]
@@ -463,7 +651,7 @@ fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
     app.click(app.trigger());
     app.named(Named::ArrowDown);
     app.named(Named::ArrowDown);
-    let large = row_id(NS, &[], row_key("Large", false, 0));
+    let large = app.option_id("Large");
     assert_eq!(
         app.focused(),
         Some(large.clone()),
@@ -482,13 +670,13 @@ fn a_disabled_option_explains_itself_and_cannot_be_chosen() {
 }
 
 #[test]
-fn preferred_width_includes_hidden_icons_and_ignores_width_overrides() {
-    let sizes = dropdown::<Message, Root, Decl>(["Small", "Extra large"], Some(0), Message::Size);
-    let text_width = sizes.preferred_width();
-    let decorated = sizes
-        .option_icon(1, icon("view-list-symbolic"))
-        .reveal_after(1, "More sizes")
-        .width(100.0);
+fn preferred_width_includes_hidden_icons() {
+    let small = || Choice::new(0, "Small");
+    let large = || Choice::new(1, "Extra large");
+    let text_width = Dropdown::new([small(), large()], &0, Message::Size).preferred_width();
+    let large = large().icon(icon("view-list-symbolic"));
+    let decorated = Dropdown::new([small(), large], &0, Message::Size);
+    let decorated = decorated.reveal_after(1, "More sizes");
     let icon_width = icon_size() + crate::spacing::SPACE_XXS;
     assert_eq!(decorated.preferred_width(), text_width + icon_width);
 }
@@ -511,8 +699,7 @@ fn the_interface_size_controls_the_preferred_width_and_the_trigger_stays_a_contr
         let _size = WithInterfaceSize::set(size);
         let app = App::new();
         let shown = app.visible(&source).unwrap();
-        let sizes =
-            dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size);
+        let sizes = Dropdown::new(numbered(["Small", "Medium", "Large"]), &0, Message::Size);
         assert_eq!(shown.width, sizes.preferred_width(), "{size:?}");
         let text = TEXT.width_of("Medium");
         // The words, the caret's gap, the caret (letter-sized: the size
@@ -541,7 +728,7 @@ fn the_closed_text_is_in_the_interface_style() {
             "Medium".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
         assert_eq!(face.label_width(), TEXT.width_of("Medium"), "{size:?}");
         let parts = face.parts(Rectangle::with_size(Size::new(200.0, 32.0)));
@@ -556,13 +743,13 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
         "Medium".into(),
         Some(icon("view-list-symbolic")),
         FaceWidth::Given(Length::Fixed(160.0)),
-        Some(Toggle),
+        false,
     );
-    let prefix_width = Face::<Toggle>::prefix_width();
-    let mut tree = Tree::empty();
+    let prefix_width = Face::prefix_width();
+    let mut tree = Tree::new(&face as &dyn Widget<Toggle, Theme, Renderer>);
     let mut layout_at = |width| {
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, 100.0));
-        let node = face.layout(&mut tree, &app.renderer, &limits);
+        let node = Widget::<Toggle, _, _>::layout(&mut face, &mut tree, &app.renderer, &limits);
         (
             Layout::new(&node).bounds(),
             face.parts(Layout::new(&node).bounds()),
@@ -596,12 +783,7 @@ fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
         let prefix_width = TEXT.width_of("MM…").ceil();
         let breakpoint = icon_size() + prefix_width;
         for label in ["Default", "On"] {
-            let face = Face::new(
-                label.into(),
-                None,
-                FaceWidth::Given(Length::Shrink),
-                Some(Toggle),
-            );
+            let face = Face::new(label.into(), None, FaceWidth::Given(Length::Shrink), false);
             let at = |width| face.parts(Rectangle::with_size(Size::new(width, 40.0)));
             assert!(at(breakpoint - 1.0).caret.is_none());
             // The caret is letter-sized beside the face's text: 16, 18, 20
@@ -616,7 +798,7 @@ fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
             "A longer choice".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
         let parts = face.parts(Rectangle::with_size(Size::new(breakpoint, 40.0)));
         assert!(parts.label.width >= prefix_width);
@@ -624,17 +806,12 @@ fn the_caret_waits_for_a_readable_prefix_at_each_interface_size() {
 }
 
 #[test]
-fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
+fn a_text_trigger_opens_as_the_pointer_goes_down_and_takes_the_release() {
     use cosmic::iced::event::Status;
     let mut app = App::new();
-    let face = Face::new(
-        "Small".into(),
-        None,
-        FaceWidth::Given(100.0.into()),
-        Some(Toggle),
-    );
+    let face = Face::new("Small".into(), None, FaceWidth::Given(100.0.into()), false);
     let mut ui = UserInterface::build(
-        trigger(face, None),
+        trigger(face, trigger_id("sizes"), Some(Toggle), shows("Small")),
         SIZE,
         Default::default(),
         &mut app.renderer,
@@ -650,7 +827,7 @@ fn a_text_trigger_captures_the_left_press_and_passes_through_the_release() {
         &mut cosmic::iced::advanced::clipboard::Null,
         &mut messages,
     );
-    assert_eq!(statuses, [Status::Captured, Status::Ignored]);
+    assert_eq!(statuses, [Status::Captured, Status::Captured]);
     assert_eq!(messages, [Toggle]);
 }
 
@@ -667,28 +844,59 @@ fn icon_choices_measure_the_theme_gap_and_keep_the_width_across_selections() {
     assert_eq!(with_icon.height, text.height);
 
     app.click(app.trigger());
-    let request = app.window.chain().unwrap();
-    let list = request.declaration::<Decl>().unwrap();
-    assert_eq!(list.0.width(), with_icon.width);
+    let widest = with_icon.width;
     assert!(
-        list.0
-            .menu
+        app.declared_list()
             .rows()
             .iter()
             .all(|row| { matches!(row, Row::Item(item) if item.icon.is_some()) })
     );
+    assert!(app.list_width() >= widest);
     app.click(app.option("Medium").center());
     assert_eq!(app.app, [Message::Size(1)]);
-    assert_eq!(app.visible(&source).unwrap().width, with_icon.width);
+    assert_eq!(app.visible(&source).unwrap().width, widest);
 
     app.picker.width = Some(128.0);
     app.frame();
     app.click(app.trigger());
-    let request = app.window.chain().unwrap();
-    let list = request.declaration::<Decl>().unwrap();
     assert_eq!(app.visible(&source).unwrap().width, 128.0);
-    assert_eq!(list.0.width(), 128.0);
-    assert_eq!(list.0.selected, Some(1));
+    assert!(app.list_width() >= 128.0);
+}
+
+/// The list is as wide as its trigger is drawn, where its rows need less:
+/// a dropdown that fills its row is as wide as the window gives it, and its
+/// open list follows it when the window is resized
+#[test]
+fn the_list_follows_a_trigger_that_fills_its_row() {
+    let mut app = App::new();
+    app.picker.labels = Some(&["On", "Off"]);
+    app.picker.fills = true;
+    app.frame();
+    app.click(app.trigger());
+    let mut seen = Vec::new();
+    for width in [500.0, 800.0, 400.0] {
+        app.size.width = width;
+        app.frame();
+        assert!(app.is_dropdown_open(), "in a window {width} wide");
+        let trigger = app.visible(&Id::new("sizes")).unwrap().width;
+        assert_eq!(app.list_width(), trigger, "in a window {width} wide");
+        seen.push(trigger);
+    }
+    assert_eq!(seen, [400.0, 700.0, 300.0]);
+}
+
+/// It is the trigger's whole box that the list is as wide as, and not the
+/// part of it in view
+#[test]
+fn the_list_is_as_wide_as_a_trigger_that_is_partly_in_view() {
+    let mut app = App::new();
+    app.picker.labels = Some(&["On", "Off"]);
+    app.picker.width = Some(300.0);
+    app.picker.scroller = Some(120.0);
+    app.frame();
+    app.click(app.trigger());
+    assert_eq!(app.visible(&Id::new("sizes")).unwrap().width, 120.0);
+    assert_eq!(app.list_width(), 300.0);
 }
 
 #[test]
@@ -698,11 +906,10 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.picker.reveal = Some(1);
     app.frame();
     app.click(app.trigger());
-    let root = app.open_root();
+    let open = app.window.declared().map(|open| open.source().clone());
     assert!(app.visible_option("Medium").is_none());
-    let request = app.window.chain().unwrap();
-    let list = request.declaration::<Decl>().unwrap();
-    let [Row::Item(_), Row::More(label, hidden)] = list.0.menu.rows() else {
+    let list = app.declared_list();
+    let [Row::Item(_), Row::More(label, hidden)] = list.rows() else {
         panic!("the declaration includes the choices behind the disclosure");
     };
     assert_eq!(label, "More sizes");
@@ -720,7 +927,10 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     app.frame();
     assert!(app.visible_option("Medium").is_none());
     app.click(disclosure);
-    assert_eq!(app.open_root(), root);
+    assert_eq!(
+        app.window.declared().map(|open| open.source().clone()),
+        open
+    );
     assert_eq!(app.window.anchors().surfaces().len(), 1);
     assert!(app.visible_more().is_none());
     assert!(app.option("Small").y < app.option("Medium").y);
@@ -729,33 +939,32 @@ fn disclosure_replaces_its_row_in_the_same_list_and_resets_on_reopen() {
     assert!(app.app.is_empty());
 
     app.named(Named::Escape);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     app.focus(trigger_id("sizes"));
     app.key(
         keyboard::Key::Character(" ".into()),
         keyboard::Modifiers::empty(),
     );
-    let target = |label: &str| Some(row_id(NS, &[], row_key(label, false, 0)));
-    assert_eq!(app.focused(), target("Small"));
+    assert_eq!(app.focused(), Some(app.option_id("Small")));
     assert!(app.visible_option("Medium").is_none());
     app.named(Named::End);
     assert_eq!(
         app.focused(),
-        Some(row_id(NS, &[], more_key(None, "More sizes", 0)))
+        Some(app.row(more_key(None, "More sizes", 0)))
     );
     app.named(Named::Enter);
     assert_eq!(app.window.anchors().surfaces().len(), 1);
-    assert_eq!(app.focused(), target("Medium"));
+    assert_eq!(app.focused(), Some(app.option_id("Medium")));
     assert!(app.app.is_empty());
     app.named(Named::End);
-    assert_eq!(app.focused(), target("Large"));
+    assert_eq!(app.focused(), Some(app.option_id("Large")));
     app.named(Named::Enter);
     assert!(app.app.is_empty());
     app.named(Named::ArrowUp);
-    assert_eq!(app.focused(), target("Medium"));
+    assert_eq!(app.focused(), Some(app.option_id("Medium")));
     app.named(Named::Enter);
     assert_eq!(app.app, [Message::Size(1)]);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
 }
 
 #[test]
@@ -767,12 +976,12 @@ fn locking_an_open_dropdown_removes_its_menu_and_activation() {
     assert!(app.is_dropdown_open());
     app.picker.locked = true;
     app.frame();
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     app.click(trigger);
     app.focus(trigger_id("sizes"));
     assert_ne!(app.focused(), Some(trigger_id("sizes")));
     app.named(Named::Enter);
-    assert!(app.window.chain().is_none());
+    assert!(!app.is_dropdown_open());
     assert!(app.app.is_empty());
 }
 
@@ -783,22 +992,22 @@ fn locking_an_open_dropdown_removes_its_menu_and_activation() {
 fn pin_trigger_geometry() {
     use cosmic::iced::advanced::layout::Limits;
     use cosmic::iced::advanced::widget::Tree;
-    let option = DropdownOption {
-        label: "Medium".into(),
-        disabled_reason: None,
-    };
     let text = TEXT.width_of("Medium");
-    assert_eq!(trigger_width(&[option]), (text + 4.0 + 16.0 + 16.0).ceil());
+    assert_eq!(
+        trigger_width(&["Medium"]),
+        (text + 4.0 + 16.0 + 16.0).ceil()
+    );
     let renderer = renderer();
     let mut face = Face::new(
         "Medium".into(),
         None,
         FaceWidth::Given(Length::Shrink),
-        Some(Toggle),
+        false,
     );
-    let node = Widget::layout(
+    let mut tree = Tree::new(&face as &dyn Widget<Toggle, Theme, Renderer>);
+    let node = Widget::<Toggle, _, _>::layout(
         &mut face,
-        &mut Tree::empty(),
+        &mut tree,
         &renderer,
         &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
     );
@@ -820,11 +1029,12 @@ fn the_trigger_is_a_control_high_at_every_interface_size() {
             "Medium".into(),
             None,
             FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+            false,
         );
-        let node = Widget::layout(
+        let mut tree = Tree::new(&face as &dyn Widget<Toggle, Theme, Renderer>);
+        let node = Widget::<Toggle, _, _>::layout(
             &mut face,
-            &mut Tree::empty(),
+            &mut tree,
             &renderer,
             &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
         );
@@ -844,7 +1054,7 @@ fn a_face_kept_across_a_change_keeps_no_measurement() {
         "Medium".into(),
         None,
         FaceWidth::Given(Length::Shrink),
-        Some(Toggle),
+        false,
     );
     let before = face.label_width();
     drop(made);
@@ -853,9 +1063,6 @@ fn a_face_kept_across_a_change_keeps_no_measurement() {
     assert_eq!(face.label_width(), TEXT.width_of("Medium"));
     let parts = face.parts(Rectangle::with_size(Size::new(200.0, 36.0)));
     assert_eq!(parts.label.height, TEXT.line());
-    let drawn = face.drawn(parts.label.size());
-    assert_eq!(drawn.size.0, 18.0);
-    assert_eq!(f32::from(drawn.line_height.to_absolute(drawn.size)), 24.0);
 }
 
 // The same of a dropdown's own width. A dropdown that is given no width is
@@ -868,104 +1075,69 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     use crate::view::InterfaceSize;
     use cosmic::iced::advanced::layout::Limits;
     let renderer = renderer();
-    let sizes =
-        || dropdown::<Message, Root, Decl>(["Small", "Medium", "Large"], Some(0), Message::Size);
+    let sizes = || Dropdown::new(numbered(["Small", "Medium", "Large"]), &0, Message::Size);
     let made = WithInterfaceSize::set(InterfaceSize::Fourteen);
     let at_fourteen = sizes().preferred_width();
-    let mut kept: Element<'_, Message> = sizes().into();
-    // The list that a dropdown declares when it is made, kept from 14 as
-    // the dropdown is
-    thread_local! {
-        static DECLARED: std::cell::RefCell<Option<DropdownMenu<Message>>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    struct Keeping;
-    impl From<DropdownMenu<Message>> for Keeping {
-        fn from(menu: DropdownMenu<Message>) -> Self {
-            DECLARED.with(|declared| *declared.borrow_mut() = Some(menu));
-            Self
-        }
-    }
-    impl crate::window::Declaration for Keeping {
-        fn target(&self) -> u64 {
-            0
-        }
-        fn revision(&self) -> u64 {
-            0
-        }
-    }
-    let _made: Element<'_, Message> =
-        dropdown::<Message, Root, Keeping>(["Small", "Medium", "Large"], Some(0), Message::Size)
-            .into();
-    let declared = DECLARED.with(|declared| declared.borrow_mut().take());
-    // And the list made from the options alone, at 14 too: both are asked
-    // their width at 18
-    let list = dropdown_menu(
-        &["Small", "Medium", "Large"].map(|label| DropdownOption {
-            label: label.into(),
-            disabled_reason: None,
-        }),
-        Some(0),
-        Message::Size,
-    );
-    assert_eq!(list.width(), at_fourteen);
+    let mut kept: Element<'_, Message> = sizes().element("sizes");
     drop(made);
     let _later = WithInterfaceSize::set(InterfaceSize::Eighteen);
     let wanted = sizes().preferred_width();
     assert!(wanted > at_fourteen);
     let mut tree = Tree::new(kept.as_widget());
+    // Measured alone, in no window, so that its list is declared to none
+    let _measured = crate::layout::speculate();
     let node = kept.as_widget_mut().layout(
         &mut tree,
         &renderer,
         &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
     );
     assert_eq!(node.size().width, wanted);
-    assert_eq!(list.width(), wanted);
-    assert_eq!(
-        declared.expect("the dropdown declared its list").width(),
-        wanted,
-        "the list the dropdown itself declared"
-    );
 }
 
-// What the face draws, without pixels: the value's words in the Interface
-// style (size, line, font, shaping) at each interface size, centred on its
-// box, whole where it has its room and cut with an ellipsis where it has
-// not or an icon stands before it.
+/// A value that has too little room ends in an ellipsis, and nothing of it is
+/// drawn beyond its room: where a tall letter would stand at the end of the room
+/// there are dots on the baseline
 #[test]
-fn the_face_draws_its_value_in_the_interface_style() {
-    use crate::text_style::tests::WithInterfaceSize;
-    use cosmic::iced::advanced::text::{Alignment, Ellipsize, Wrapping};
-    for size in crate::view::InterfaceSize::ALL {
-        let _size = WithInterfaceSize::set(size);
-        let face = Face::new(
-            "Medium".into(),
-            None,
-            FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
+fn a_value_without_its_room_ends_in_an_ellipsis() {
+    use cosmic::iced::advanced::renderer::Headless as _;
+    use cosmic::iced::{Color, Element};
+    let mut renderer = renderer();
+    let size = Size::new(100, 32);
+    let bounds = Rectangle::with_size(Size::new(100.0, 32.0));
+    let width = || FaceWidth::Given(Length::Fill);
+    let face = || Face::new("HHHHHHHHHHHHHHHHHHHH".into(), None, width(), false);
+    let label = face().parts(bounds).label;
+    assert!(face().label_width() > label.width);
+    let element: Element<'_, (), Theme, Renderer> = Element::new(face());
+    let mut ui = UserInterface::build(element, bounds.size(), Default::default(), &mut renderer);
+    let style = renderer::Style {
+        text_color: Color::WHITE,
+        ..renderer::Style::default()
+    };
+    ui.draw(
+        &mut renderer,
+        &Theme::light(),
+        &style,
+        mouse::Cursor::Unavailable,
+    );
+    let pixels = renderer.screenshot(size, 1.0, Color::BLACK);
+    let inked = |from: Point, to: Point| {
+        let (across, down) = (
+            from.x as usize..to.x as usize,
+            from.y as usize..to.y as usize,
         );
-        let room = Size::new(face.label_width(), TEXT.line());
-        let drawn = face.drawn(room);
-        assert_eq!(drawn.content, "Medium");
-        assert_eq!(drawn.size.0, TEXT.size(), "{size:?}");
-        assert_eq!(drawn.line_height, TEXT.line_height(), "{size:?}");
-        assert_eq!(drawn.font, TEXT.font(), "{size:?}");
-        assert_eq!(drawn.shaping, TEXT.shaping());
-        assert_eq!(drawn.bounds, room);
-        assert_eq!(drawn.align_x, Alignment::Left);
-        assert_eq!(drawn.align_y, alignment::Vertical::Center);
-        assert_eq!(drawn.ellipsize, Ellipsize::default(), "whole in its room");
-        let narrow = face.drawn(Size::new(face.label_width() - 1.0, TEXT.line()));
-        assert_ne!(narrow.ellipsize, Ellipsize::default(), "cut when narrower");
-        assert_eq!(narrow.wrapping, Wrapping::None);
-        let with_icon = Face::new(
-            "Medium".into(),
-            Some(icon("view-list-symbolic")),
-            FaceWidth::Given(Length::Shrink),
-            Some(Toggle),
-        );
-        assert_ne!(with_icon.drawn(room).ellipsize, Ellipsize::default());
-    }
+        down.flat_map(|y| across.clone().map(move |x| (y * 100 + x) * 4))
+            .any(|at| pixels[at] > 0)
+    };
+    // The room's last pixels hold the dots, which are low in the line
+    let (end, middle) = (label.x + label.width, label.y + label.height / 2.0);
+    let dots = end - TEXT.width_of("\u{2026}");
+    assert!(inked(
+        Point::new(label.x, label.y),
+        Point::new(dots, middle)
+    ));
+    assert!(!inked(Point::new(dots, 0.0), Point::new(end, middle)));
+    assert!(inked(Point::new(dots - 4.0, middle), Point::new(end, 32.0)));
 }
 
 /// The words a view has laid out, each with where
@@ -1214,6 +1386,7 @@ fn revealing_a_rest_that_has_to_scroll_changes_no_cards_width() {
         app.picker.reveal = Some(3);
         assert_whole_in_the_list(&mut app, &TWENTY[..3], 0, &case);
         let (first, more) = (app.option(TWENTY[0]), app.more());
+        let collapsed = app.list_width();
         assert_eq!(first.width, more.width, "{case}");
         app.click(more.center());
         assert!(app.visible_more().is_none(), "{case}");
@@ -1229,14 +1402,9 @@ fn revealing_a_rest_that_has_to_scroll_changes_no_cards_width() {
             first.width - crate::scroll::SCROLLBAR_WIDTH,
             "and give the scrollbar its column, {case}"
         );
-        // The card itself: the form that fits and the form that scrolls
-        // prefer one width
-        let mut stages = panels(&app.window).remove(0).stages;
-        let scrolls = stages.remove(1).content;
-        let fits = stages.remove(0).content;
         assert_eq!(
-            fits.query(Level::Preferred, &app.renderer).preferred.width,
-            scrolls.query(Level::Mild, &app.renderer).preferred.width,
+            app.list_width(),
+            collapsed,
             "the card is as wide in both forms, {case}"
         );
     }
@@ -1272,10 +1440,10 @@ fn the_widest_option_fits_a_list_that_scrolls() {
 #[ignore = "a measurement: prints times, asserts nothing"]
 fn the_cost_of_asking_for_the_caret_at_each_draw() {
     use cosmic::iced::advanced::renderer::Headless as _;
-    let _ = Face::<Toggle>::caret();
+    let _ = Face::caret();
     let start = Instant::now();
     for _ in 0..10_000 {
-        std::hint::black_box(Face::<Toggle>::caret());
+        std::hint::black_box(Face::caret());
     }
     let lookup = start.elapsed() / 10_000;
     let mut renderer = renderer();
@@ -1283,12 +1451,18 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
     let mut cache = user_interface::Cache::default();
     let start = Instant::now();
     for _ in 0..1_000 {
-        let face: Element<'_, Toggle> = Element::new(Face::new(
+        let face = Face::new(
             "After five minutes".into(),
             None,
             FaceWidth::Given(Length::Shrink),
+            false,
+        );
+        let face = trigger(
+            face,
+            widget::Id::unique(),
             Some(Toggle),
-        ));
+            shows("After five minutes"),
+        );
         let mut ui = UserInterface::build(face, Size::new(300.0, 60.0), cache, &mut renderer);
         ui.draw(
             &mut renderer,
@@ -1311,5 +1485,90 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
     println!(
         "caret lookup after the first: {lookup:?}; a face built, drawn and rendered: {draw:?}"
     );
-    println!("the caret found: {}", Face::<Toggle>::caret().is_some());
+    println!("the caret found: {}", Face::caret().is_some());
+}
+
+// Assistive technology is told a box that opens a list and the value it shows,
+// and one that is locked is disabled. A click it asks for is a press, once, on
+// the one it asks it of.
+#[cfg(feature = "a11y")]
+#[test]
+fn assistive_technology_is_told_the_value_and_can_open_the_list() {
+    use cosmic::iced::advanced::Shell;
+    use iced_accessibility::accesskit::{Action, ActionRequest, HasPopup, NodeId, Role, TreeId};
+    let node = layout::Node::new(Size::new(120.0, control_height()));
+    for opens in [true, false] {
+        let width = FaceWidth::Given(Length::Fill);
+        let face = Face::new("Lined".to_owned(), None, width, !opens);
+        let own = widget::Id::unique();
+        let mut face = trigger(face, own.clone(), opens.then_some(1_u8), shows("Lined"));
+        let mut tree = Tree::new(&face as &dyn Widget<u8, Theme, Renderer>);
+        let (at, unseen) = (Layout::new(&node), mouse::Cursor::Unavailable);
+        let told = face.a11y_nodes(at, &tree, unseen);
+        let said = told.root()[0].node();
+        assert_eq!(said.role(), Role::ComboBox);
+        assert_eq!(said.value(), Some("Lined"));
+        assert_eq!(said.has_popup(), Some(HasPopup::Listbox));
+        assert_eq!(said.is_disabled(), !opens);
+        assert_eq!(said.supports_action(Action::Click), opens);
+        for (id, is_its_own) in [(own, true), (widget::Id::unique(), false)] {
+            let request = ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: NodeId(0),
+                data: None,
+            };
+            let mut sent = Vec::new();
+            face.update(
+                &mut tree,
+                &Event::A11y(id, request),
+                at,
+                unseen,
+                &crate::test_renderer::renderer(),
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut sent),
+                &Rectangle::INFINITE,
+            );
+            assert_eq!(sent.len(), usize::from(opens && is_its_own));
+        }
+    }
+}
+
+/// The trigger answers the pointer as it does at any other time while its list is
+/// open, and while a press stands on it: a pick list has no look for either
+#[test]
+fn an_open_dropdown_goes_on_answering_the_pointer() {
+    let mut app = App::new();
+    let at = app.trigger();
+    // The border, on which no word or caret stands
+    let edge = Point::new(at.x, at.y - control_height() / 2.0);
+    let (away, over) = (mouse::Cursor::Unavailable, mouse::Cursor::Available(at));
+    let (resting, hovered) = (app.drawn_under(away, edge), app.drawn_under(over, edge));
+    assert_ne!(resting, hovered);
+    app.click(at);
+    assert!(app.is_dropdown_open());
+    assert_eq!(app.drawn_under(away, edge), resting);
+    assert_eq!(app.drawn_under(over, edge), hovered);
+    let theme = Theme::light();
+    assert_eq!(paint(State::Pressed, &theme), paint(State::Hovered, &theme));
+}
+
+/// Two dropdowns that share a row by portions have their shares of it
+#[test]
+fn a_dropdown_given_a_portion_has_its_share() {
+    let face = |portion| {
+        let width = FaceWidth::Given(Length::FillPortion(portion));
+        let face = Face::new("Oak".into(), None, width, false);
+        Element::<()>::new(trigger(face, widget::Id::unique(), Some(()), shows("Oak")))
+    };
+    let mut row = widget::row::with_children(vec![face(1), face(3)]).width(400.0);
+    let mut tree = Tree::new(&row as &dyn Widget<(), Theme, Renderer>);
+    let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, 100.0));
+    let node = row.layout(&mut tree, &renderer(), &limits);
+    let widths: Vec<_> = node
+        .children()
+        .iter()
+        .map(|node| node.size().width)
+        .collect();
+    assert_eq!(widths, [100.0, 300.0]);
 }

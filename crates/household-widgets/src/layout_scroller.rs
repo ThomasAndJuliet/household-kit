@@ -10,9 +10,22 @@
 //! that size is its own: it clips to the box, moves the content by how far
 //! it is scrolled, and passes on the pointer and the operations.
 use super::kept::KeepsState;
+use super::listed::{self, Listed};
 use super::*;
+use crate::view::list::ScrolledList;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use household_layout::Way;
+
+/// How a scroller keeps how far it is scrolled.
+pub(super) struct Keeps<'r, 'a, Message> {
+    /// The key it keeps its state under (`KeepsState`): of a named scroller of
+    /// a view its name path's (`Rendering::key_of`), and of a list's scroller
+    /// the list's. Any other, and every scroller outside a view, has none, and
+    /// keeps its state by its place in the tree of widgets.
+    pub(super) kept_under: Option<String>,
+    /// The list it scrolls, where it is a list's.
+    pub(super) list: Option<&'r ScrolledList<'a, Message>>,
+}
 
 /// What a holder holds for the scroller (`placing::Held`), rendered from
 /// its plan to stand at `position`: a native scrollable that fills the
@@ -32,10 +45,9 @@ use household_layout::Way;
 /// toolkit would hand it on to the content as the content's least size as
 /// well as the scrollable's own.
 ///
-/// `kept_under` is the key a named scroller of a view keeps its reading
-/// position under (`KeepsState`, `Rendering::key_of`); an unnamed one, and
-/// one that is in no view, has none, and keeps its position by its place
-/// in the tree of widgets.
+/// `keeps` says how it keeps its reading position ([`Keeps`]). The scroller of
+/// a list stands where the list's reader is, for which the native scrollable is
+/// in a widget of its own ([`Listed`]).
 pub(super) fn held<'a, Message: 'a>(
     scroller: &household_layout::Scroller<'a, Native<'a, Message>>,
     level: Level,
@@ -43,7 +55,7 @@ pub(super) fn held<'a, Message: 'a>(
     position: cosmic::iced::Point,
     at: &Path,
     rendering: &Rendering<'_, 'a, Message>,
-    kept_under: Option<String>,
+    keeps: Keeps<'_, 'a, Message>,
 ) -> Result<Held<'a, Message>, Path> {
     let Some(Placement {
         geometry: inner,
@@ -65,16 +77,30 @@ pub(super) fn held<'a, Message: 'a>(
         ),
         Way::Sideways => (
             Size::new(across, down.min(plan.size.height)),
-            Direction::Horizontal(Scrollbar::default()),
+            // Its lane is in the plan already (`Host::BAR`), so the bar is
+            // not told to make one.
+            Direction::Horizontal(crate::scroll::bar()),
         ),
     };
     let placing = Placing::of(reaches, inside, [content], rendering.faults());
-    let scrollable: Element<'a, Message> = cosmic::iced::widget::scrollable(placing)
+    let scrollable = cosmic::iced::widget::scrollable(placing)
         .direction(direction)
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into();
-    let element = match kept_under {
+        .height(Length::Fill);
+    let scrollable: Element<'a, Message> = match keeps.list {
+        Some(list) => {
+            let boxes = listed::boxes(
+                scroller.content(),
+                level,
+                inner,
+                *placed,
+                list.items.clone(),
+            );
+            Listed::new(scrollable, list.clone(), boxes).into()
+        }
+        None => scrollable.into(),
+    };
+    let element = match keeps.kept_under {
         Some(key) => Element::new(KeepsState::new(scrollable, key)),
         None => scrollable,
     };

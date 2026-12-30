@@ -40,6 +40,10 @@ fn kinds() -> Vec<Kind> {
         Kind::SettingRow,
         Kind::PanelSettingRow,
         Kind::RowList,
+        Kind::Indented,
+        Kind::SettingUnder,
+        Kind::PanelSettingUnder,
+        Kind::Sample,
     ];
     for kind in &all {
         match kind {
@@ -61,34 +65,38 @@ fn kinds() -> Vec<Kind> {
             | Kind::SettingsCard
             | Kind::SettingRow
             | Kind::PanelSettingRow
-            | Kind::RowList => {}
+            | Kind::RowList
+            | Kind::Indented
+            | Kind::SettingUnder
+            | Kind::PanelSettingUnder
+            | Kind::Sample => {}
         }
     }
     all
 }
 
 /// A colour as the picture has it: four bytes.
-fn bytes(colour: Color) -> [u8; 4] {
+pub(crate) fn bytes(colour: Color) -> [u8; 4] {
     colour.into_rgba8()
 }
 
 /// Whether two pixels are the same colour, to a step of rounding in each
 /// channel.
-fn same(one: [u8; 4], other: [u8; 4]) -> bool {
+pub(crate) fn same(one: [u8; 4], other: [u8; 4]) -> bool {
     one.iter()
         .zip(other)
         .all(|(one, other)| one.abs_diff(other) <= 1)
 }
 
 /// A picture: what [`drawn`] drew, with its width.
-struct Picture {
+pub(crate) struct Picture {
     pixels: Vec<u8>,
     width: u32,
 }
 
 impl Picture {
     /// The pixel whose top left corner is at `x`, `y`.
-    fn at(&self, x: u32, y: u32) -> [u8; 4] {
+    pub(crate) fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let start = ((y * self.width + x) * 4) as usize;
         let mut pixel = [0; 4];
         pixel.copy_from_slice(&self.pixels[start..start + 4]);
@@ -99,7 +107,7 @@ impl Picture {
 /// The picture of `part` as the one stage of a view in a window of `size`
 /// under `theme`, on `ground`, with text and icons in `outside` where
 /// nothing in the view says another colour.
-fn drawn(
+pub(crate) fn drawn(
     part: &Part<'static, ()>,
     theme: &cosmic::Theme,
     size: Size<u32>,
@@ -279,12 +287,16 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
             Color::from_rgb(tone.r, tone.g, tone.b)
         };
         let on: Color = cosmic.background(false).on.into();
+        // The library's `grey/wash/light`
+        let grey: Color = cosmic.palette.neutral_5.into();
+        let wash = Color { a: 0.16, ..grey };
         assert_eq!(
             card.paint(&theme),
             Paint {
                 fill: tone(household_tones::Surface::Card),
                 radius: cosmic.radius_s(),
                 line: Some(cosmic.background(false).divider.into()),
+                highlight: wash,
                 text: on,
                 icon: on,
             },
@@ -296,6 +308,7 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
                 fill: tone(household_tones::Surface::Page),
                 radius: [0.0; 4],
                 line: None,
+                highlight: wash,
                 text: on,
                 icon: on,
             },
@@ -319,13 +332,10 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
 }
 
 // The fill of a household surface under a theme, and what stands on it,
-// is said by one function (`surface::filled`), and everything of the kit
-// that fills a box with a household tone has it from there: a kind's
-// surface and a panel's header, which is the card's tone under every
-// theme and is no kind. Light and dark, opaque and translucent.
+// is said by one function (`surface::filled`), and a kind's surface has it
+// from there. Light and dark, opaque and translucent.
 #[test]
 fn a_household_surfaces_fill_is_said_once() {
-    use cosmic::iced::widget::container::Catalog;
     let (Some(card), Some(page)) = (Kind::SettingsCard.surface(), Kind::Page.surface()) else {
         panic!("a card and a page have a surface");
     };
@@ -374,17 +384,6 @@ fn a_household_surfaces_fill_is_said_once() {
                     (said.fill, said.on, said.on)
                 );
             }
-            // And so has a panel's header.
-            let header = theme.style(&crate::panel_header::style());
-            assert_eq!(
-                (header.background, header.text_color, header.icon_color),
-                (
-                    Some(cosmic::iced::Background::Color(of_a_card.fill)),
-                    Some(of_a_card.on),
-                    Some(of_a_card.on)
-                ),
-                "{what}"
-            );
         }
     }
 }

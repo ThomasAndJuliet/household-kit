@@ -294,8 +294,24 @@ fn came<'a, Message: 'a>(
     listen(&mut content, Some(SCROLLED), &mut tree, renderer);
     let scrolled = listen(&mut content, None, &mut tree, renderer);
 
-    // The pointer, over what is laid out and not only over what is drawn.
+    // The window is drawn before anybody points at it. What a part says of
+    // its own accord it says here (a list, which group is being read), and
+    // what is counted below is what the clicks send.
     let within = Rectangle::with_size(node.size());
+    content.as_widget_mut().update(
+        &mut tree,
+        &Event::Window(cosmic::iced::window::Event::RedrawRequested(
+            std::time::Instant::now(),
+        )),
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        renderer,
+        &mut clipboard::Null,
+        &mut Shell::new(&mut Vec::new()),
+        &within,
+    );
+
+    // The pointer, over what is laid out and not only over what is drawn.
     let mut pointer = Vec::new();
     random_views::clicked();
     for point in tried.points {
@@ -632,7 +648,7 @@ impl Read {
                     };
                     alone.push(Alone {
                         leaf: self.leaves.len(),
-                        view: leaf.content().build(level),
+                        view: leaf.content().build(level, &crate::view::Beside::default()),
                         limits: layout::Limits::with_compression(
                             Size::ZERO,
                             Size::new(plan.size.width, height),
@@ -833,9 +849,10 @@ impl Read {
     /// heights and does not fill the one it is given). Whether it is at
     /// the box's corner and of a size its plan allows is compared apart.
     fn over(&self, plan: &GeometryPlan, views: &BTreeMap<u64, Rectangle>, point: Point) -> Over {
-        // A scrollable that has more than it shows draws a scrollbar ten
-        // wide along its far edge (`Scrollbar::default`).
+        // A scrollable that has more than it shows draws a scrollbar along
+        // its far edge, down ten wide (`Scrollbar::default`).
         const SCROLLBAR: f32 = 10.0;
+        const SIDEWAYS: f32 = crate::scroll::SCROLLBAR_WIDTH;
         for (place, scroller) in self.scrollers.iter().enumerate() {
             let (Some(point), Some(scrolled)) = (
                 self.through(plan, &scroller.inside, point),
@@ -851,8 +868,8 @@ impl Read {
                     ..bounds
                 },
                 Way::Sideways if scrolled.reaches.width > bounds.width => Rectangle {
-                    y: bounds.y + bounds.height - SCROLLBAR,
-                    height: SCROLLBAR,
+                    y: bounds.y + bounds.height - SIDEWAYS,
+                    height: SIDEWAYS,
                     ..bounds
                 },
                 Way::Down | Way::Sideways => continue,
@@ -1723,49 +1740,49 @@ fn a_random_view_is_told_pointed_at_and_scrolled_as_its_plan_says() {
     // Every count is held, so that a class that comes to hold more is
     // seen. What was compared is what `placed_tests` compares with the
     // plan.
-    assert_eq!((views, tally.renderings), (5000, 104_590));
-    assert_eq!((found.parts, found.leaves), (658_059, 383_117));
-    assert_eq!(found.corners, [1_040_842, 334]);
+    assert_eq!((views, tally.renderings), (5000, 104_568));
+    assert_eq!((found.parts, found.leaves), (657_939, 383_059));
+    assert_eq!(found.corners, [1_040_664, 334]);
     // Every size is the plan's, and every corner is, but 334 inside a
     // frame's chrome that are within the tolerance. No chrome of a random
     // view has a fault.
-    assert_eq!(tally.planned, [1_041_176, 1_040_842, 334, 0]);
+    assert_eq!(tally.planned, [1_040_998, 1_040_664, 334, 0]);
     // What is published is told in the plan's order, and every scroller's
     // scrollable is told as its plan says, before and after it is
     // scrolled; a random view has no scrollable that is not a scroller's.
-    assert_eq!(tally.in_order, 658_059);
-    assert_eq!(tally.scrollers, [39_106, 0]);
-    // Of the 19,553 scrollers, 10,539 are named and keep their reading
+    assert_eq!(tally.in_order, 657_939);
+    assert_eq!(tally.scrollers, [39_056, 0]);
+    // Of the 19,528 scrollers, 10,523 are named and keep their reading
     // position under a name; no two widgets of a rendering have one name.
-    assert_eq!(tally.kept, [10_539, 0]);
+    assert_eq!(tally.kept, [10_523, 0]);
     // A random view's leaves are these tests' own, and its chrome and
     // decorations are containers: none says anything else of itself.
     assert_eq!(tally.native, [0; 4]);
     // The pointer, at a grid of four points and at the middle of every
-    // leaf: at 568,518 points the leaf whose view the plan has there
+    // leaf: at 569,291 points the leaf whose view the plan has there
     // answered and took the click, each sending its one message; at
-    // 231,553 nothing answered; 702 are on a scrollbar, and 704 more came
+    // 231,626 nothing answered; 220 are on a scrollbar, and 194 more came
     // after a press on one. No leaf is another's than these tests', and
     // no rendering has a fault.
     assert_eq!(
         (tally.pointed, tally.sent),
-        ([568_518, 231_553, 702, 0, 704, 0], 568_518)
+        ([569_291, 231_626, 220, 0, 194, 0], 569_291)
     );
-    // The wheel, turned over the middle of each of the 19,553 scrollers:
-    // 2,337 turns were over one scroller that was scrolled, and it moved
-    // back, alone; at 16,002 the one scroller under the point was at its
-    // start and nothing moved; and 1,214 were over a scroller inside
-    // another, where one of the two at the most moved. In all 2,463
+    // The wheel, turned over the middle of each of the 19,528 scrollers:
+    // 2,485 turns were over one scroller that was scrolled, and it moved
+    // back, alone; at 15,833 the one scroller under the point was at its
+    // start and nothing moved; and 1,210 were over a scroller inside
+    // another, where one of the two at the most moved. In all 2,622
     // scrollables moved.
     assert_eq!(
         (tally.wheel, tally.wheeled),
-        ([2337, 16_002, 1214, 0], 2463)
+        ([2485, 15_833, 1210, 0], 2622)
     );
-    // Every part's box is the box of a node that was laid out: 606,020
-    // to the last bit; 32,466 leaves whose view is smaller than the box,
+    // Every part's box is the box of a node that was laid out: 605,888
+    // to the last bit; 32,482 leaves whose view is smaller than the box,
     // as their plan allows; and 315 within the tolerance, each a frame, a
     // decorated part or inside one.
-    assert_eq!(tally.boxes, [606_020, 32_466, 315, 0]);
+    assert_eq!(tally.boxes, [605_888, 32_482, 315, 0]);
 }
 
 /// The region a fixture's part publishes, by its number.
@@ -2506,13 +2523,13 @@ fn the_layouts_fixtures_record_the_faults_written_out_and_are_otherwise_as_plann
     // listenings that it can be focused; nothing else says anything of
     // itself.
     assert_eq!(all.native, [2, 0, 0, 0]);
-    // The pointer: at 2,528 points the leaf whose view the plan has
+    // The pointer: at 2,534 points the leaf whose view the plan has
     // there answered and took the click, at 106 nothing did, and one is
-    // on a scrollbar. Six came after that press, and 113 are at or
+    // on a scrollbar; 113 are at or
     // inside a part that has a fault: those are not compared with the
     // plan. The other points of a fixture that has a fault are. The
-    // clicks sent 2,589 messages in all.
-    assert_eq!((all.pointed, all.sent), ([2528, 106, 1, 0, 6, 113], 2589));
+    // clicks sent 2,595 messages in all.
+    assert_eq!((all.pointed, all.sent), ([2534, 106, 1, 0, 0, 113], 2595));
     // The wheel: two turns each over one scroller that was scrolled,
     // which moved back, and one turn in a fixture that has a fault.
     assert_eq!((all.wheel, all.wheeled), ([2, 0, 0, 1], 2));

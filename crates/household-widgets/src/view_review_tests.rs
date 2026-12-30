@@ -522,7 +522,7 @@ fn section_of(
             if *is_row {
                 section.rows([(*name, SettingRow::new("Setting", stateful()))])
             } else {
-                section.part(*name, stateful())
+                section.part(*name, ["part"], stateful())
             }
         },
     );
@@ -771,13 +771,11 @@ fn a_view_built_where_another_stood_takes_its_positions_unless_told_which_it_is(
     assert_eq!(another(Some("x"), Some("y"))[1..], [[500.0], [0.0], [0.0]]);
 }
 
-// A value a view is told is not read within the view that holds it. Two
-// inner views told one value are one view to the kept state even inside
-// two outer views told different values: the first built takes the
-// position and the second starts at the top. With no word the two inner
-// views are at two places and keep two.
+// What a view keeps is the view's, what a view inside it keeps among it. So
+// two inner views told one value are two views where they are inside two
+// outer views, as two with no word are.
 #[test]
-fn two_inner_views_told_one_value_are_one_view_in_two_outer_views_too() {
+fn two_inner_views_told_one_value_are_two_views_in_two_outer_views() {
     let outer = |told: &'static str, inner: Option<u8>| -> Element<'static, ()> {
         let view: Element<'static, ()> = stages(none(), view_in_a_leaf(inner).named("pane"))
             .instance(told)
@@ -789,10 +787,10 @@ fn two_inner_views_told_one_value_are_one_view_in_two_outer_views_too() {
             cosmic::iced::widget::row![outer("left", inner), outer("right", inner)].into()
         }
     };
-    let found = positions(&window(Some(0)), 3, &[10.0, 20.0]);
-    assert_eq!(found[1..], [[10.0, 0.0], [10.0, 0.0]]);
-    let found = positions(&window(None), 3, &[10.0, 20.0]);
-    assert_eq!(found[1..], [[10.0, 20.0], [10.0, 20.0]]);
+    for told in [Some(0), None] {
+        let found = positions(&window(told), 3, &[10.0, 20.0]);
+        assert_eq!(found[1..], [[10.0, 20.0], [10.0, 20.0]], "{told:?}");
+    }
 }
 
 /// A view inside a leaf: a scroller named `cards`, in a box 200 by 100.
@@ -3625,12 +3623,14 @@ fn a_view_laid_out_in_a_tree_that_is_not_its_own_keeps_its_scrollers_by_place() 
     use cosmic::iced::advanced::layout::Limits;
     use cosmic::iced::advanced::widget::Tree;
     /// The names state is kept under in `tree`. The toolkit writes an id
-    /// that is a name as the name, and any other in a word of its own.
+    /// that is a name as the name, and any other in a word of its own. What
+    /// a view shows has its tree in the state of the view's root.
     fn names(tree: &Tree) -> Vec<String> {
         let own = tree.id.as_ref().map(ToString::to_string);
+        let shown = lay::shown_by_a_view(tree);
         own.into_iter()
             .filter(|name| name.contains('/'))
-            .chain(tree.children.iter().flat_map(names))
+            .chain(tree.children.iter().chain(shown).flat_map(names))
             .collect()
     }
     let renderer = renderer();
@@ -3911,9 +3911,8 @@ fn an_item_is_not_given_the_state_of_an_equal_item_that_went_before_it() {
 mod kit_menu {
     use super::*;
     use crate::menu::{Menu, MenuItem};
-    use crate::popup::Panel;
-    use crate::window::{Toggle, UiEvent, WindowUi};
-    use cosmic::iced::widget as native;
+    use crate::popup::{FrozenClock, Panel};
+    use crate::window::{MenuPlace, UiEvent, WindowUi};
     use cosmic::iced::window as native_window;
     use std::time::Instant;
 
@@ -3925,10 +3924,6 @@ mod kit_menu {
 
     /// The name of the button, as a widget and as a part.
     pub(super) const BUTTON: &str = "opens";
-
-    fn icon(name: &'static str) -> cosmic::widget::icon::Handle {
-        cosmic::widget::icon::from_name(name).handle()
-    }
 
     fn panels(window: &WindowUi<Opened>) -> Vec<Panel<'_, Ev>> {
         let Some(request) = window.chain() else {
@@ -3944,11 +3939,11 @@ mod kit_menu {
             destructive: false,
             detail: None,
         });
-        crate::window::menu_surface(menu, icon, "menu".into()).panels(
+        request.menu_panels(
+            menu,
+            "menu",
             widget::Id::new(BUTTON),
-            request.path().to_vec(),
-            request.on_path(),
-            |message| message,
+            MenuPlace::BelowOrAbove,
         )
     }
 
@@ -3958,13 +3953,7 @@ mod kit_menu {
             crate::window::trigger(
                 BUTTON,
                 Opened,
-                crate::popup::focus_target(
-                    BUTTON,
-                    native::button(native::space().width(60).height(30))
-                        .padding(0)
-                        .on_press(Toggle),
-                )
-                .on_activate(Toggle),
+                crate::window::fixture::opener(BUTTON, 60.0, 30.0),
             )
         }))
         .named(BUTTON);
@@ -3984,6 +3973,8 @@ mod kit_menu {
 
     /// The page in a window of `room`, as an application runs it.
     pub(super) struct App {
+        /// The delay before information shows passes only as the test says
+        _clock: FrozenClock,
         pub(super) window: WindowUi<Opened>,
         room: Size,
         renderer: Renderer,
@@ -3994,7 +3985,8 @@ mod kit_menu {
     impl App {
         pub(super) fn new(room: Size) -> Self {
             let mut app = Self {
-                window: WindowUi::new(),
+                _clock: FrozenClock::new(),
+                window: WindowUi::new(crate::window::fixture::icon),
                 room,
                 renderer: renderer(),
                 cache: None,
@@ -4012,7 +4004,9 @@ mod kit_menu {
         ) -> T {
             let root: Element<'_, Ev> = self
                 .window
-                .mount(Element::from(page()), panels(&self.window))
+                .mount(Element::from(page()), panels(&self.window), |message| {
+                    message
+                })
                 .into();
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
