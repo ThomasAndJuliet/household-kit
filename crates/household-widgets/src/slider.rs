@@ -13,18 +13,34 @@
 //!
 //! | What happens | What it does |
 //! |---|---|
-//! | the left button or a finger goes down on it | it takes hold, and goes there |
+//! | the left button goes down on it | it takes hold, and goes there |
+//! | a finger goes down on it | it takes hold, and stays where it is |
+//! | that finger moves, more across than down | it goes there, and the finger is the slider's until it comes up |
+//! | that finger moves, more down than across | it lets go: the finger scrolls the page, and the value is as it was |
+//! | that finger comes up without having moved | it goes to where the finger went down, and lets go |
 //! | what holds it moves, wherever it is | it follows, to an end and no further |
 //! | what holds it comes up | it lets go |
 //! | that finger is lost, the pointer leaves the window, or Escape, while it is held | it lets go, and puts back the value it began with |
 //! | Right or Up, with the focus and no modifier | one step up; Left or Down, one down |
 //! | Page Up and Page Down | a tenth of the way, in whole steps and at least one |
 //! | Home and End | to the ends |
+//! | one of these keys while it is held | nothing |
 //! | any other key, and the wheel | they are not its own, and go on |
 //! | assistive technology asks for more, for less, or for a value | as a step, or to the step nearest the value |
 //!
 //! Each key it uses is taken, also where there is no further to go, and a key
 //! that is held goes on at every repeat.
+//!
+//! **A finger is the page's as well.** In a narrow room a slider is as wide as
+//! its row, so a finger that scrolls the page often goes down on one. Which it
+//! is shows once it is [`DECIDES`] from where it went down. The slider takes
+//! the press, as every button does: a press that nobody takes scrolls from its
+//! first pixel. A move that lets the finger go it leaves to what scrolls, which
+//! goes with the finger from that one on.
+//!
+//! **A value that is none of its steps** is the application's to give: one
+//! between two steps, or past an end (a file of an older version). Its first
+//! step goes to the nearest one that way, which past an end is that end.
 //!
 //! **It does not move itself.** It sends the message for a value, the
 //! application takes it, and the next view gives the slider that value. It sends
@@ -105,10 +121,11 @@ impl Steps {
         along.clamp(0.0, f64::from(self.count))
     }
 
-    /// The value nearest to `value`, which assistive technology alone asks for
+    /// The value nearest to `value`, which assistive technology alone asks for;
+    /// none for what is no number
     #[cfg(any(feature = "a11y", test))]
-    fn nearest(self, value: f64) -> i32 {
-        self.value(self.along(value).round() as u32)
+    fn nearest(self, value: f64) -> Option<i32> {
+        (value.is_finite()).then(|| self.value(self.along(value).round() as u32))
     }
 
     /// Where `value` is between the ends, from 0 to 1
@@ -124,17 +141,27 @@ impl Steps {
         self.value(along.round() as u32)
     }
 
-    /// The value `by` steps up from `value`. One that is between two steps
-    /// goes to the next of them first.
+    /// The value `by` steps up from `value`. One that is between two steps, or
+    /// under the first, goes to the next of them first.
     fn up(self, value: i32, by: u32) -> i32 {
-        let below = self.along(f64::from(value)).floor() as u32;
-        self.value(below.saturating_add(by))
+        let below = self.away(value).div_euclid(i64::from(self.step));
+        self.value_at_step(below.max(-1) + i64::from(by))
     }
 
     /// The value `by` steps down from `value`, likewise
     fn down(self, value: i32, by: u32) -> i32 {
-        let above = self.along(f64::from(value)).ceil() as u32;
-        self.value(above.saturating_sub(by))
+        let above = -(-self.away(value)).div_euclid(i64::from(self.step));
+        self.value_at_step(above.min(i64::from(self.count) + 1) - i64::from(by))
+    }
+
+    /// How far `value` is from the first, which it may be under
+    fn away(self, value: i32) -> i64 {
+        i64::from(value) - i64::from(self.first)
+    }
+
+    /// The value `at` steps from the first, or the end it is past
+    fn value_at_step(self, at: i64) -> i32 {
+        self.value(u32::try_from(at.max(0)).unwrap_or(self.count))
     }
 
     /// A tenth of the way, in steps
@@ -155,6 +182,12 @@ impl Steps {
         })
     }
 }
+
+/// How far a finger goes before it is the slider's or the page's. It is the
+/// distance at which the toolkit's scrollable takes a finger whose press was
+/// taken by what it is on (`DRAG_DEADBAND_DISTANCE`, which it does not give
+/// out), so that both decide at one move.
+const DECIDES: f32 = 10.0;
 
 /// What makes the message for a value.
 pub(crate) type OnValue<'a, Message> = Rc<dyn Fn(i32) -> Message + 'a>;
@@ -190,6 +223,9 @@ struct State {
 struct Held {
     by: Pointer,
     began: i32,
+    /// Where a finger went down, until its first move says whether it is the
+    /// slider's or the page's (the module's documentation)
+    undecided: Option<Point>,
 }
 
 impl<'a, Message> Slider<'a, Message> {
@@ -260,9 +296,7 @@ impl<'a, Message> Slider<'a, Message> {
         match (request.action, &request.data) {
             (Action::Increment, _) => Some(self.steps.up(self.value, 1)),
             (Action::Decrement, _) => Some(self.steps.down(self.value, 1)),
-            (Action::SetValue, Some(ActionData::NumericValue(value))) => {
-                Some(self.steps.nearest(*value))
-            }
+            (Action::SetValue, Some(ActionData::NumericValue(value))) => self.steps.nearest(*value),
             _ => None,
         }
     }
@@ -365,34 +399,56 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         if let Some(pointer) = Pointer::down(event) {
             state.focus.unfocus();
             if self.is_enabled() && state.held.is_none_or(|held| held.by == pointer) {
-                state.held = (over && free).then_some(Held {
-                    by: pointer,
-                    began: self.value,
-                });
-                if state.held.is_some() {
-                    if let Some(at) = cursor.position() {
+                state.held = None;
+                if over
+                    && free
+                    && let Some(at) = cursor.position()
+                {
+                    let is_finger = matches!(pointer, Pointer::Finger(_));
+                    state.held = Some(Held {
+                        by: pointer,
+                        began: self.value,
+                        undecided: is_finger.then_some(at),
+                    });
+                    if !is_finger {
                         self.ask(self.value_at(at, bounds), shell);
                     }
                     shell.capture_event();
                 }
             }
-        } else if let Some(held) = state.held {
-            let gives_up = free && key_of(event) == Some(Named::Escape);
+        } else if let Some(held) = &mut state.held {
+            let key = key_of(event).filter(|_| free);
+            let gives_up = key == Some(Named::Escape);
             if Pointer::up(event) == Some(held.by) {
+                if let Some(at) = held.undecided {
+                    self.ask(self.value_at(at, bounds), shell);
+                }
                 state.held = None;
                 shell.capture_event();
             } else if gives_up || held.by.is_lost(event) {
-                state.held = None;
                 self.ask(held.began, shell);
+                state.held = None;
                 if gives_up {
                     shell.capture_event();
                 }
             } else if held.by.moves(event) {
                 // Outside what scrolls it the pointer is said to be over
                 // something else; it is followed there too
-                if let Some(at) = cursor.land().position() {
-                    self.ask(self.value_at(at, bounds), shell);
+                let at = cursor.land().position();
+                match (held.undecided, at) {
+                    (Some(from), Some(at)) if from.distance(at) < DECIDES => {}
+                    (Some(from), Some(at)) if (at.x - from.x).abs() <= (at.y - from.y).abs() => {
+                        state.held = None;
+                    }
+                    (_, at) => {
+                        held.undecided = None;
+                        if let Some(at) = at {
+                            self.ask(self.value_at(at, bounds), shell);
+                        }
+                        shell.capture_event();
+                    }
                 }
+            } else if key.is_some_and(|key| self.steps.by_key(key, self.value).is_some()) {
                 shell.capture_event();
             }
         } else if self.is_enabled() && free {
@@ -521,7 +577,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         node.set_min_numeric_value(f64::from(self.steps.first));
         node.set_max_numeric_value(f64::from(self.steps.last()));
         node.set_numeric_value_step(f64::from(self.steps.step));
-        node.set_numeric_value(f64::from(self.value));
+        // The number is within the ends it is told with; the words say what the
+        // value is
+        let value = self.value.clamp(self.steps.first, self.steps.last());
+        node.set_numeric_value(f64::from(value));
         node.set_value(self.said.clone());
         if self.is_enabled() {
             for action in [Action::Increment, Action::Decrement, Action::SetValue] {

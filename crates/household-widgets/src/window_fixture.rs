@@ -20,11 +20,11 @@
 
 use super::*;
 use crate::popup::{FrozenClock, INFORMATION_DELAY};
-use cosmic::iced::Point;
 use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::window as native_window;
+use cosmic::iced::{Point, touch};
 use std::time::Instant;
 
 /// The icons of a menu's marks, which an application gives its window's
@@ -179,6 +179,21 @@ impl Mounted {
             view,
             &[Event::Window(native_window::Event::RedrawRequested(at))],
         )
+    }
+
+    /// What a finger does, with the pointer where the finger is, as the runtime
+    /// has it.
+    pub(crate) fn finger<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        does: touch::Event,
+    ) -> Vec<M> {
+        let (touch::Event::FingerPressed { position, .. }
+        | touch::Event::FingerMoved { position, .. }
+        | touch::Event::FingerLifted { position, .. }
+        | touch::Event::FingerLost { position, .. }) = does;
+        self.cursor = mouse::Cursor::Available(position);
+        self.send(view, &[Event::Touch(does)])
     }
 
     /// Move the pointer to `at`.

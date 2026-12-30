@@ -18,8 +18,18 @@ struct App {
     steps: Steps,
     value: Rc<Cell<i32>>,
     enabled: Rc<Cell<bool>>,
+    /// Whether it is in a page that is higher than the window and scrolls
+    in_a_page: bool,
     sent: RefCell<Vec<i32>>,
     window: Mounted,
+}
+
+#[derive(Clone, Copy)]
+enum Finger {
+    Down,
+    Moves,
+    Up,
+    Lost,
 }
 
 const AT: Point = Point::new(40.0, 40.0);
@@ -28,10 +38,19 @@ const WAY: f32 = 200.0;
 
 impl App {
     fn new(range: RangeInclusive<i32>, step: u32, value: i32) -> Self {
+        Self::shown(range, step, value, false)
+    }
+
+    fn in_a_page(range: RangeInclusive<i32>, step: u32, value: i32) -> Self {
+        Self::shown(range, step, value, true)
+    }
+
+    fn shown(range: RangeInclusive<i32>, step: u32, value: i32, in_a_page: bool) -> Self {
         let mut app = Self {
             steps: Steps::new(range, step),
             value: Rc::new(Cell::new(value)),
             enabled: Rc::new(Cell::new(true)),
+            in_a_page,
             sent: RefCell::default(),
             window: Mounted::new(Size::new(400.0, 200.0)),
         };
@@ -45,6 +64,7 @@ impl App {
         act: impl FnOnce(&mut Mounted, &dyn Fn() -> Element<'static, i32>) -> Vec<i32>,
     ) -> Vec<i32> {
         let (steps, value, enabled) = (self.steps, self.value.clone(), self.enabled.clone());
+        let in_a_page = self.in_a_page;
         let view = move || {
             let on_value: OnValue<'static, i32> = Rc::new(|value| value);
             let value = value.get();
@@ -54,9 +74,14 @@ impl App {
                 value.to_string(),
                 enabled.get().then_some(on_value),
             );
-            widget::container(widget::container(slider).width(Length::Fixed(WIDE)))
-                .padding(AT.x)
-                .into()
+            let shown = widget::container(widget::container(slider).width(Length::Fixed(WIDE)))
+                .padding(AT.x);
+            if in_a_page {
+                let more = widget::space().height(1000.0);
+                widget::scrollable(widget::column::with_capacity(2).push(shown).push(more)).into()
+            } else {
+                shown.into()
+            }
         };
         let sent = act(&mut self.window, &view);
         if let Some(last) = sent.last() {
@@ -84,6 +109,32 @@ impl App {
         self.send(Event::Mouse(mouse::Event::ButtonReleased(
             mouse::Button::Left,
         )))
+    }
+
+    /// What a finger does at `at`, in the window
+    fn finger(&mut self, does: Finger, at: Point) -> Vec<i32> {
+        self.finger_of(1, does, at)
+    }
+
+    fn finger_of(&mut self, finger: u64, does: Finger, position: Point) -> Vec<i32> {
+        let id = touch::Finger(finger);
+        let event = match does {
+            Finger::Down => touch::Event::FingerPressed { id, position },
+            Finger::Moves => touch::Event::FingerMoved { id, position },
+            Finger::Up => touch::Event::FingerLifted { id, position },
+            Finger::Lost => touch::Event::FingerLost { id, position },
+        };
+        self.with(|window, view| window.finger(view, event))
+    }
+
+    /// How far the page is scrolled down
+    fn scrolled(&mut self) -> f32 {
+        let mut probe = Scrolled(0.0);
+        self.with(|window, view| {
+            window.operate(view, &mut probe);
+            Vec::new()
+        });
+        probe.0
     }
 
     fn key(&mut self, key: Named) -> Vec<i32> {
@@ -116,6 +167,11 @@ fn at(share: f32) -> Point {
     Point::new(AT.x + 13.0 + WAY * share, AT.y + control_height() / 2.0)
 }
 
+/// `at`, and so far across and down from there
+fn from(at: Point, across: f32, down: f32) -> Point {
+    at + cosmic::iced::Vector::new(across, down)
+}
+
 const NOTHING: [i32; 0] = [];
 
 // Every value is a whole number of steps from the first and no further than the
@@ -136,7 +192,8 @@ fn every_value_is_one_of_the_steps() {
                 assert!(all.contains(&value), "{from} by {by}: {value}");
             }
         }
-        assert!(all.contains(&steps.nearest(f64::from(from))));
+        let nearest = steps.nearest(f64::from(from));
+        assert!(nearest.is_some_and(|value| all.contains(&value)));
     }
     for (steps, all) in [
         (Steps::new(3..=3, 1), vec![3]),
@@ -165,6 +222,31 @@ fn a_value_between_two_steps_goes_to_the_next_one() {
         assert_eq!((steps.up(value, 1), steps.down(value, 1)), (10, 5));
     }
     assert_eq!((steps.up(5, 1), steps.down(5, 1)), (10, 0));
+}
+
+// A value past an end goes to that end first, and from there on: none is passed
+// over. The same in a window, where Escape gives back the value it had.
+#[test]
+fn a_value_past_an_end_goes_to_that_end_first() {
+    let steps = Steps::new(0..=100, 10);
+    assert_eq!((steps.down(150, 1), steps.down(150, 3)), (100, 80));
+    assert_eq!((steps.up(-50, 1), steps.up(-50, 3)), (0, 20));
+    assert_eq!((steps.up(150, 1), steps.down(-50, 1)), (100, 0));
+    let whole = Steps::new(i32::MIN + 1..=i32::MAX, 1);
+    assert_eq!(whole.up(i32::MIN, 1), i32::MIN + 1);
+
+    let mut app = App::new(0..=100, 10, 150);
+    app.focus();
+    assert_eq!(app.key(Named::ArrowLeft), [100]);
+    assert_eq!(app.key(Named::ArrowLeft), [90]);
+    let mut app = App::new(0..=100, 10, 15);
+    app.focus();
+    assert_eq!(app.key(Named::ArrowRight), [20]);
+    let mut app = App::new(0..=100, 10, 150);
+    app.point(at(0.5));
+    assert_eq!(app.down(), [50]);
+    assert_eq!(app.point(at(0.7)), [70]);
+    assert_eq!(app.key(Named::Escape), [150]);
 }
 
 // Every key, at both ends and in the middle. A key that has no further to go
@@ -308,8 +390,8 @@ fn a_press_that_is_not_on_it_does_nothing() {
 }
 
 // The first value is given back where what holds it is lost: the pointer leaves
-// the window, a finger turns out to scroll the page, or Escape is pressed. What
-// it does after that is nothing to the slider.
+// the window, or Escape is pressed. What it does after that is nothing to the
+// slider.
 #[test]
 fn a_press_that_is_lost_gives_the_first_value_back() {
     let mut app = App::new(0..=10, 1, 5);
@@ -324,26 +406,121 @@ fn a_press_that_is_lost_gives_the_first_value_back() {
     assert_eq!(app.value.get(), 3);
     assert_eq!(app.send(Event::Mouse(mouse::Event::CursorLeft)), [5]);
     app.up();
+}
 
-    let id = touch::Finger(1);
-    let finger = |at| Event::Touch(touch::Event::FingerPressed { id, position: at });
-    app.with(|window, view| window.point(view, at(0.8)));
-    assert_eq!(app.send(finger(at(0.8))), [8]);
-    let other = touch::Event::FingerLost {
-        id: touch::Finger(2),
-        position: at(0.8),
-    };
-    assert_eq!(app.send(Event::Touch(other)), NOTHING);
-    let lost = touch::Event::FingerLost {
-        id,
-        position: at(0.8),
-    };
-    assert_eq!(app.send(Event::Touch(lost)), [5]);
+// A finger that goes down on it and then more down than across scrolls the page,
+// and the setting is as it was: nothing is sent, at the press, on the way or at
+// the end, wherever the finger goes after.
+#[test]
+fn a_finger_that_scrolls_the_page_changes_nothing() {
+    let mut app = App::in_a_page(0..=10, 1, 5);
+    let first = at(0.8);
+    let way = [
+        (Finger::Down, first, 0.0),
+        (Finger::Moves, from(first, 1.0, -4.0), 0.0),
+        (Finger::Moves, from(first, 6.0, -20.0), 20.0),
+        (Finger::Moves, from(first, -60.0, -40.0), 40.0),
+        (Finger::Up, from(first, -60.0, -40.0), 40.0),
+    ];
+    for (does, at, scrolled) in way {
+        assert_eq!(app.finger(does, at), NOTHING, "{at:?}");
+        assert_eq!(app.scrolled(), scrolled, "{at:?}");
+    }
+    // The next one is as any
+    let there = from(at(0.2), 0.0, -40.0);
+    assert_eq!(app.finger(Finger::Down, there), NOTHING);
+    assert_eq!(app.finger(Finger::Up, there), [2]);
+}
 
-    // The mouse that leaves the window ends a finger's hold too, as it ends a
-    // finger's press of any control
-    assert_eq!(app.send(finger(at(0.8))), [8]);
-    assert_eq!(app.send(Event::Mouse(mouse::Event::CursorLeft)), [5]);
+// One that goes more across than down has the thumb from there on, also where it
+// goes down after, and the page stays.
+#[test]
+fn a_finger_that_goes_across_moves_the_thumb_and_not_the_page() {
+    let mut app = App::in_a_page(0..=10, 1, 5);
+    assert_eq!(app.finger(Finger::Down, at(0.2)), NOTHING);
+    assert_eq!(app.finger(Finger::Moves, from(at(0.2), 5.0, 3.0)), NOTHING);
+    assert_eq!(app.finger(Finger::Moves, from(at(0.4), 0.0, 9.0)), [4]);
+    assert_eq!(app.finger(Finger::Moves, from(at(0.4), 0.0, 90.0)), NOTHING);
+    assert_eq!(app.finger(Finger::Moves, from(at(0.9), 0.0, 90.0)), [9]);
+    assert_eq!(app.finger(Finger::Up, from(at(0.9), 0.0, 90.0)), NOTHING);
+    assert_eq!(app.scrolled(), 0.0);
+    assert_eq!(app.value.get(), 9);
+}
+
+// One that comes up without having moved sets the value where it went down.
+#[test]
+fn a_finger_that_only_touches_it_sets_the_value_there() {
+    for in_a_page in [false, true] {
+        let mut app = App::shown(0..=10, 1, 5, in_a_page);
+        assert_eq!(app.finger(Finger::Down, at(0.7)), NOTHING);
+        assert_eq!(app.finger(Finger::Moves, from(at(0.7), 2.0, 2.0)), NOTHING);
+        assert_eq!(app.finger(Finger::Up, from(at(0.7), 2.0, 2.0)), [7]);
+    }
+}
+
+// A finger that is lost gives the first value back, and one that is lost before
+// it was the slider's, or given up by Escape, has changed nothing. Another
+// finger is nothing to it.
+#[test]
+fn a_finger_that_is_lost_gives_the_first_value_back() {
+    let mut app = App::in_a_page(0..=10, 1, 5);
+    app.finger(Finger::Down, at(0.2));
+    assert_eq!(app.finger(Finger::Moves, at(0.8)), [8]);
+    assert_eq!(app.finger_of(2, Finger::Lost, at(0.8)), NOTHING);
+    assert_eq!(app.finger(Finger::Lost, at(0.8)), [5]);
+    app.finger(Finger::Down, at(0.2));
+    assert_eq!(app.finger(Finger::Lost, at(0.2)), NOTHING);
+    app.finger(Finger::Down, at(0.2));
+    assert_eq!(app.key(Named::Escape), NOTHING);
+    assert_eq!(app.finger(Finger::Up, at(0.2)), NOTHING);
+    assert_eq!(app.value.get(), 5);
+}
+
+// While it is held each of its keys is taken and does nothing, so that what is
+// round it does not move under the pointer; and a key that is not its own goes
+// on.
+#[test]
+fn a_key_of_its_own_is_taken_while_it_is_held() {
+    let on_value: OnValue<'static, i32> = Rc::new(|value| value);
+    let mut slider = Slider::new(Steps::new(0..=10, 1), 5, String::new(), Some(on_value));
+    let mut tree = Tree::new(&slider as &dyn Widget<i32, Theme, Renderer>);
+    let node = layout::Node::new(Size::new(WIDE, 32.0));
+    let mut hears = |event: Event| {
+        let mut sent = Vec::new();
+        let mut shell = Shell::new(&mut sent);
+        slider.update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(113.0, 16.0)),
+            &crate::test_renderer::renderer(),
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut shell,
+            &Rectangle::INFINITE,
+        );
+        let taken = shell.is_event_captured();
+        (sent, taken)
+    };
+    let key = |key| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: keyboard::Key::Named(key),
+            key: keyboard::Key::Named(key),
+            modifiers: keyboard::Modifiers::default(),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            text: None,
+            repeat: false,
+        })
+    };
+    assert_eq!(hears(key(Named::PageDown)), (vec![], false), "no focus");
+    let down = mouse::Event::ButtonPressed(mouse::Button::Left);
+    assert_eq!(hears(Event::Mouse(down)), (vec![], true));
+    for own in [Named::PageDown, Named::End, Named::ArrowRight] {
+        assert_eq!(hears(key(own)), (vec![], true), "{own:?}");
+    }
+    assert_eq!(hears(key(Named::Tab)), (vec![], false));
 }
 
 // Several events can come before the application's next view. The slider goes on
@@ -431,6 +608,55 @@ fn the_rail_reaches_from_edge_to_edge() {
     }
 }
 
+// The rail is in the accent up to the thumb and in the rail's own colour after
+// it, both of the theme's style for a slider; and all of it is at half its
+// strength where the slider is disabled.
+#[test]
+fn the_rail_is_in_the_accent_up_to_the_thumb_and_faint_when_disabled() {
+    use crate::view::surface_tests::{bytes, same};
+    let theme = Theme::light();
+    let look = Catalog::style(&theme, &<Theme as Catalog>::default(), Status::Active);
+    let ground: cosmic::iced::Color = theme.cosmic().bg_color().into();
+    for (enabled, strength) in [(true, 1.0), (false, 0.5)] {
+        let mut app = App::new(0..=10, 1, 5);
+        app.enabled.set(enabled);
+        let mut drawn = Vec::new();
+        app.with(|window, view| {
+            drawn = window.drawn(view);
+            Vec::new()
+        });
+        let along = (AT.y + control_height() / 2.0) as usize * 400;
+        let line: Vec<_> = drawn.chunks(4).skip(along).take(400).collect();
+        let of = |colour: Background| {
+            let colour = crate::kept::flat(colour.scale_alpha(strength), ground);
+            bytes(colour)
+        };
+        let [before, after, thumb] = [
+            look.rail.backgrounds.0,
+            look.rail.backgrounds.1,
+            look.handle.background,
+        ]
+        .map(of);
+        assert!(!same(before, after));
+        let middle = at(0.5).x as usize;
+        let edge = AT.x as usize;
+        for (from, to, colour) in [
+            (edge + 3, middle - 14, before),
+            (middle + 14, edge + WIDE as usize - 3, after),
+        ] {
+            for (x, pixel) in line.iter().enumerate().take(to).skip(from) {
+                let found = [0, 1, 2, 3].map(|part| pixel[part]);
+                assert!(same(found, colour), "{x}: {found:?} {colour:?} {enabled}");
+            }
+        }
+        if enabled {
+            let at_the_thumb = line[middle];
+            let found = [0, 1, 2, 3].map(|part| at_the_thumb[part]);
+            assert!(same(found, thumb), "{found:?} {thumb:?}");
+        }
+    }
+}
+
 #[cfg(feature = "a11y")]
 mod accessibility {
     use super::*;
@@ -507,6 +733,9 @@ mod accessibility {
         assert_eq!(asks(true, Action::SetValue, set_to(28.0)), [30]);
         assert_eq!(asks(true, Action::SetValue, set_to(-4.0)), [10]);
         assert_eq!(asks(true, Action::SetValue, set_to(20.4)), NOTHING);
+        for none in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(asks(true, Action::SetValue, set_to(none)), NOTHING);
+        }
         assert_eq!(asks(true, Action::Click, None), NOTHING);
         assert_eq!(asks(false, Action::Increment, None), NOTHING);
     }
