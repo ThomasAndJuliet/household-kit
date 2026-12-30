@@ -720,7 +720,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// What it does is being done now: the busy mark stands in the place of its
+    /// What it does is being done now: the busy mark stands in the room of its
     /// leading element, or of its label where it has none, and the button is as
     /// large as it was. Assistive technology is told that it is busy. Whether it can
     /// be pressed meanwhile is the caller's to say
@@ -893,8 +893,16 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         let look = self.look;
         let busy = || Element::from(crate::busy::spinner(label_style(look)));
         let mark_for_label = self.under_way && self.leading.is_none();
-        if self.under_way && !mark_for_label {
-            self.leading = Some(busy());
+        if self.under_way {
+            // In the room of all that stood there, a count beside the icon too
+            self.leading = self.leading.take().map(|leading| {
+                Element::new(Widest {
+                    labels: vec![busy(), leading],
+                    has_a_cut: false,
+                    reserve: 0.0,
+                    is_cut: Rc::default(),
+                })
+            });
         }
         if self.is_compact()
             && let Some(leading) = self.leading.take()
@@ -926,9 +934,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             if mark_for_label {
                 labels.insert(0, busy());
             }
+            let has_a_cut = shown.is_some();
+            labels.extend(shown);
             parts.push(Element::new(Widest {
                 labels,
-                cut: shown,
+                has_a_cut,
                 reserve,
                 is_cut,
             }));
@@ -1188,43 +1198,42 @@ impl<M> Widget<M, Theme, Renderer> for Whole<'_, M> {
 /// the first is drawn, hears events (a busy mark turns by them) and is seen by
 /// operations; the others are measured.
 ///
-/// Given less room than the largest wants, and a `cut` form (the label
-/// filling its room, ending in an ellipsis), it takes all the room and draws
+/// Given less room than the largest wants, and a cut form, the last of `labels`
+/// where it `has_a_cut` (the label filling its room, ending in an ellipsis), which
+/// is not measured with them, it takes all the room and draws
 /// that form instead, saying so in `is_cut`; a button's natural width stays
 /// the full label's, and only a parent giving less cuts it. `reserve` is room
 /// the row keeps after it (a trailing icon)
 struct Widest<'a, M> {
     labels: Vec<Element<'a, M>>,
-    cut: Option<Element<'a, M>>,
+    has_a_cut: bool,
     reserve: f32,
     is_cut: Rc<Cell<bool>>,
 }
 
 impl<M> Widest<'_, M> {
-    /// The tree of the cut form, after the labels'
-    fn cut_tree<'t>(&self, tree: &'t Tree) -> Option<&'t Tree> {
-        tree.children.get(self.labels.len())
+    /// How many of the labels are measured: all but the cut form
+    fn measured(&self) -> usize {
+        self.labels.len() - usize::from(self.has_a_cut)
+    }
+
+    /// The place among the labels of the one that is shown
+    fn shown(&self) -> usize {
+        if self.is_cut.get() {
+            self.measured()
+        } else {
+            0
+        }
     }
 }
 
 impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
     fn children(&self) -> Vec<Tree> {
-        self.labels
-            .iter()
-            .chain(self.cut.iter())
-            .map(|label| Tree::new(label))
-            .collect()
+        self.labels.iter().map(Tree::new).collect()
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        // This leaves a tree for each label and none after them, so the cut
-        // form's, which sits there, is made anew
         tree.diff_children(self.labels.as_mut_slice());
-        if let Some(cut) = self.cut.as_mut() {
-            let mut cut_tree = Tree::new(&*cut);
-            cut_tree.diff(cut);
-            tree.children.push(cut_tree);
-        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -1237,11 +1246,12 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let n = self.labels.len();
+        let n = self.measured();
         let open = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, limits.max().height));
         let mut nodes = self
             .labels
             .iter_mut()
+            .take(n)
             .zip(tree.children.iter_mut())
             .map(|(label, tree)| label.as_widget_mut().layout(tree, renderer, &open));
         let Some(shown) = nodes.next() else {
@@ -1255,8 +1265,9 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         });
         let size = Size::new(size.width.ceil(), size.height);
         let room = limits.max().width - self.reserve;
+        // Past the measured ones there is the cut form or nothing
         if let (Some(cut), true) = (
-            self.cut.as_mut(),
+            self.labels.get_mut(n),
             size.width > room + 0.01 && room.is_finite(),
         ) && let Some(cut_tree) = tree.children.get_mut(n)
         {
@@ -1291,11 +1302,8 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         let Some(layout) = layout.children().next() else {
             return;
         };
-        let shown = match (self.is_cut.get(), self.cut.as_ref(), self.cut_tree(tree)) {
-            (true, Some(cut), Some(state)) => Some((cut, state)),
-            _ => self.labels.first().zip(tree.children.first()),
-        };
-        if let Some((label, state)) = shown {
+        let shown = self.shown();
+        if let Some((label, state)) = self.labels.get(shown).zip(tree.children.get(shown)) {
             label
                 .as_widget()
                 .draw(state, renderer, theme, style, layout, cursor, viewport);
@@ -1313,14 +1321,12 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        let labels = self.labels.len();
-        let (shown, at) = match (self.is_cut.get(), self.cut.as_mut()) {
-            (true, Some(cut)) => (Some(cut), labels),
-            _ => (self.labels.first_mut(), 0),
-        };
-        if let (Some(shown), Some(state), Some(layout)) =
-            (shown, tree.children.get_mut(at), layout.children().next())
-        {
+        let shown = self.shown();
+        if let (Some(shown), Some(state), Some(layout)) = (
+            self.labels.get_mut(shown),
+            tree.children.get_mut(shown),
+            layout.children().next(),
+        ) {
             let shown = shown.as_widget_mut();
             shown.update(
                 state, event, layout, cursor, renderer, clipboard, shell, viewport,

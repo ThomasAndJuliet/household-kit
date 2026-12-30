@@ -11,9 +11,10 @@ use crate::test_renderer::renderer;
 use crate::text_style::tests::WithInterfaceSize;
 use crate::window::fixture::Mounted;
 use cosmic::iced::keyboard::key::Named;
-use cosmic::iced::{Rectangle, Size, mouse};
+use cosmic::iced::{Event, Rectangle, Size, mouse};
 use cosmic::widget::icon;
-use std::time::Instant;
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
 
 const ROOM: Size = Size::new(400.0, 200.0);
 
@@ -62,9 +63,20 @@ fn a_button_has_one_size_in_every_state() {
             let disabled = copy().disabled("Nothing is selected");
             assert_eq!(size_of(disabled.clone()), expected, "{look:?}");
             let with_an_icon = || copy().icon(Icon::silent(pin()));
+            let counts = || {
+                let three = NonZeroU32::new(3).expect("a count");
+                copy().icon(Icon::silent(pin()).mark(Mark::count(three, "3 running")))
+            };
+            // Known by its name, so that its mark is beside it
+            let finished = || {
+                let pin = icon::from_name("view-pin-symbolic");
+                copy().icon(Icon::silent(pin).mark(Mark::finished("finished")))
+            };
             for (ready, under_way) in [
                 (copy(), copy().under_way(true)),
                 (with_an_icon(), with_an_icon().under_way(true)),
+                (counts(), counts().under_way(true)),
+                (finished(), finished().under_way(true)),
             ] {
                 assert_eq!(size_of(under_way.clone()), size_of(ready), "{look:?}");
                 assert_eq!(check::<u8, _>(&under_way, &renderer()), []);
@@ -153,6 +165,30 @@ fn what_is_under_way_is_not_asked_for_again() {
     let left = mouse::Button::Left;
     assert_eq!(window.press(&ready, delete.center(), left), [1]);
     assert!(window.press(&busy, delete.center(), left).is_empty());
+}
+
+// The view is built again and again while something is under way. The busy mark goes
+// on turning, in a button that is cut short too.
+#[test]
+fn a_busy_mark_turns_on_as_the_view_is_built_again() {
+    for wide in [300.0, 100.0] {
+        let view = || {
+            let button = crate::button::Button::secondary("Copy the whole sheet");
+            button.under_way(true).into()
+        };
+        let mut window = Mounted::new(Size::new(wide, 40.0));
+        // A mark stands still in a window that is not in front
+        let in_front = Event::Window(cosmic::iced::window::Event::Focused);
+        let _: Vec<u8> = window.send(&view, &[in_front]);
+        let start = Instant::now();
+        let mut poses = Vec::new();
+        for step in 0..6 {
+            window.frame(&view, start + Duration::from_millis(200 * step));
+            poses.push(window.drawn(&view));
+        }
+        poses.dedup();
+        assert!(poses.len() > 3, "{} poses, {wide} wide", poses.len());
+    }
 }
 
 // What a view says of a button is the button's tip, whether it is said before

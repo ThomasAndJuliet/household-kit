@@ -140,8 +140,9 @@ impl<Message> ActionButton<Message> {
     }
 
     /// What it does is being done now, or is not. While it is, the busy mark
-    /// stands in the place of the icon, or of the label where there is no icon, and
-    /// a press does nothing, so nothing is asked for twice. The button keeps its
+    /// stands in the place of the icon and of a count beside it, or of the label where
+    /// there is no icon, and a press does nothing, so nothing is asked for twice. What
+    /// the icon marks is told all the while. The button keeps its
     /// size, and the keyboard's focus where it has it; its tip says the label while
     /// the mark is in its place.
     ///
