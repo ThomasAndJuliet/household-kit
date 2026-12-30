@@ -338,9 +338,9 @@ impl<Message> Reset<Message> {
     fn item(self, for_all: Option<String>) -> MenuItem<Message> {
         MenuItem {
             icon: Some(icon::from_name("edit-undo-symbolic").handle()),
-            disabled_reason: (!self.changed).then_some(self.words.at_default),
             ..MenuItem::new(for_all.unwrap_or(self.words.reset), self.message)
         }
+        .disabled((!self.changed).then_some(self.words.at_default))
     }
 }
 

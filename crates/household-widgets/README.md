@@ -157,7 +157,9 @@ has the rest.
 
 `menu::Menu<M>` holds resolved menu rows, with app messages, icon handles,
 shortcuts, marks, disabled reasons and an optional `detail` line under a row's
-label (`MenuItem::new(label, message).detail(text)`). `Menu::more(label, rest)`
+label (`MenuItem::new(label, message).detail(text)`). A row that cannot be
+chosen says why with `.disabled(reason)`, as a control does, and one that is on
+or off is `MenuItem::toggle("Show grid", on, Message::Grid)`. `Menu::more(label, rest)`
 adds a "show the rest" row, drawn as a Tertiary action, that reveals `rest` in
 its place without closing or widening the menu (the surface needs
 `MenuSurface::disclosures`). The app supplies the function that finds its

@@ -156,7 +156,8 @@ pub struct MenuItem<M> {
     pub shortcut: Option<KeyBind>,
     pub mark: Option<MenuMark>,
     /// Why the row cannot be chosen, where it cannot. Any text greys the row,
-    /// also one with nothing in it ([`Reason`]), and `None` alone does not.
+    /// also one with nothing in it ([`Reason`]), and `None` alone does not. It is
+    /// said with [`disabled`](Self::disabled).
     pub disabled_reason: Option<String>,
     pub destructive: bool,
     /// A second line under the label, in the caption style: what the row
@@ -182,6 +183,33 @@ impl<M> MenuItem<M> {
             disabled_reason: None,
             destructive: false,
             detail: None,
+        }
+    }
+    /// A row for something that is on or off, with a check while it is `on`. To
+    /// choose it sends what `message` makes of the value it is to have, so nobody
+    /// writes the opposite of what is, as with a
+    /// [`Switch`](crate::view::Switch).
+    ///
+    /// ```
+    /// use household_widgets::view::{Menu, MenuItem};
+    ///
+    /// #[derive(Clone)]
+    /// enum Message {
+    ///     Grid(bool),
+    ///     Paste,
+    /// }
+    ///
+    /// fn of_the_page(has_grid: bool, nothing_copied: bool) -> Menu<Message> {
+    ///     let nothing = nothing_copied.then_some("Nothing is copied");
+    ///     Menu::new()
+    ///         .item(MenuItem::toggle("Show grid", has_grid, Message::Grid))
+    ///         .item(MenuItem::new("Paste", Message::Paste).disabled(nothing))
+    /// }
+    /// ```
+    pub fn toggle(label: impl Into<String>, on: bool, message: impl Fn(bool) -> M) -> Self {
+        Self {
+            mark: Some(MenuMark::Check(on)),
+            ..Self::new(label, message(!on))
         }
     }
     /// It cannot be chosen now, for `reason`, which it says to a person who comes
@@ -1233,6 +1261,18 @@ mod tests {
             matches!(&mapped.rows()[0], Row::Item(item) if item.message == 4 && item.mark == Some(MenuMark::Radio(true)))
         );
         assert_eq!(menu.rows().len(), 3);
+    }
+
+    /// A row that is on or off has a check while it is on and room for one while
+    /// it is off, and sends the value it is to have
+    #[test]
+    fn a_toggle_sends_the_other_value() {
+        for on in [false, true] {
+            let row = MenuItem::toggle("Show grid", on, |on| on);
+            assert_eq!(row.mark, Some(MenuMark::Check(on)));
+            assert_eq!(row.message, !on);
+            assert!(row.disabled_reason.is_none());
+        }
     }
 
     #[test]
