@@ -599,6 +599,13 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// The part.
     fn into_part(self) -> Part<'a, Message>;
 
+    /// This part as the control of a form's field ([`Field`](super::Field)), with the field's
+    /// line. The field asks it, and no view does. The line stands under any part; a component
+    /// that has one itself, a [`TextEntry`](super::TextEntry), says it there, as its own.
+    fn in_a_field(self, line: super::FieldLine) -> Part<'a, Message> {
+        super::field::with_a_line(self.into_part(), line)
+    }
+
     /// This part with a name. Names nest as paths.
     fn named(self, name: impl Into<Name>) -> Part<'a, Message> {
         let mut part = self.into_part();

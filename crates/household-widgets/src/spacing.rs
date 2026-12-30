@@ -283,6 +283,10 @@ pub enum Kind {
     /// The ground that a sample of content stands on, in a colour of the
     /// content's own ([`on_ground`](crate::view::on_ground))
     Sample,
+    /// A field of a form ([`view::Field`](crate::view::Field)): its label beside its control,
+    /// `SPACE_S` apart, and no inset. It is at least a control high, so that a label and a
+    /// lower control, a switch, are on one line
+    Field,
     /// What belongs to the thing over it and is set in under it: one indent,
     /// `SPACE_M`, at its start and no other inset. The settings that a setting
     /// discloses
@@ -319,6 +323,7 @@ impl Kind {
             | Self::GroupSeparate
             | Self::SettingsSection
             | Self::SettingsCard
+            | Self::Field
             | Self::RowList => Padding::ZERO,
             Self::Tab => Padding::from([0.0, SPACE_S]),
             Self::SettingRow => Padding::from([SPACE_XXS, SPACE_M]),
@@ -353,6 +358,7 @@ impl Kind {
             | Self::SettingRow
             | Self::PanelSettingRow => SPACE_XXS,
             Self::Popup => 0.0,
+            Self::Field => SPACE_S,
             Self::SettingsCard => LINE_WIDTH,
         }
     }
@@ -414,6 +420,7 @@ impl Kind {
             | Self::PanelSettingRow
             | Self::RowList
             | Self::Sample
+            | Self::Field
             | Self::Indented
             | Self::SettingUnder
             | Self::PanelSettingUnder => None,
@@ -426,7 +433,7 @@ impl Kind {
     /// header is one height with a way back and without. And a row of one
     /// line with a switch in it, which is a toggle high and not a control, is
     /// as high as a row with a dropdown, and the rows of a card of
-    /// one-line settings are one height. It is read when a view is built,
+    /// one-line settings are one height. A form's field is the same. It is read when a view is built,
     /// as [`control_height`] is. None for every other kind, which is as
     /// high as its parts and its inset.
     ///
@@ -440,6 +447,7 @@ impl Kind {
                 let inset = self.inset();
                 Some(inset.top + control_height() + inset.bottom)
             }
+            Self::Field => Some(control_height()),
             Self::Page
             | Self::Card
             | Self::InputCard

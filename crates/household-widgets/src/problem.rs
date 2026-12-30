@@ -313,8 +313,8 @@ pub enum Mistake {
     /// drawing is told nothing of it. An icon beside words that say the same is
     /// [`silent`](crate::view::Icon::silent); a mark always says what it marks.
     IconWithNoWords,
-    /// The part is a text entry with a [`Status`](crate::view::Status) whose words have
-    /// nothing in them: its colour says that something is so, and nobody what.
+    /// The part is a text entry with a [`Status`](crate::view::Status), or a field of a form
+    /// with a problem, whose words have nothing in them: its colour says that something is so, and nobody what.
     StatusWithNoWords,
     /// The scroller shows a list that has rows ([`Group::rows`](crate::view::Group::rows))
     /// and was asked for in two columns. There is one, as what is built of the rows is

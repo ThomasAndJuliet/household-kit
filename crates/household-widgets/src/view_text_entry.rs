@@ -4,8 +4,8 @@
 //! menu, and with the line under it. [`SearchBox`](super::SearchBox) is the same box.
 
 use super::{
-    Beside, Icon, IconButton, IntoPart, Leaf, Meaning, Mistake, Part, Reason, TextStyle, TipText,
-    Unmeasured, Value, Width, column, leaf, measures, unnamed,
+    Beside, FieldLine, Icon, IconButton, IntoPart, Leaf, Meaning, Mistake, Part, Reason, TextStyle,
+    TipText, Unmeasured, Value, Width, column, leaf, measures, unnamed,
 };
 use crate::Undoable;
 use crate::forward::untold;
@@ -136,7 +136,7 @@ impl Status {
         Self { meaning, words }
     }
 
-    fn mistake(&self) -> Option<Mistake> {
+    pub(super) fn mistake(&self) -> Option<Mistake> {
         (self.words.trim().is_empty()).then_some(Mistake::StatusWithNoWords)
     }
 }
@@ -266,16 +266,7 @@ impl<'a, Message, Held> TextEntry<'a, Message, Held> {
         let meaning = (self.status.as_ref()).map(|status| status.meaning);
         let meaning = meaning.filter(|_| is_enabled);
         self.entry.meaning = Unmeasured(meaning);
-        let under = match self.status {
-            Some(status) => Some(Under {
-                words: status.words,
-                meaning,
-            }),
-            None => self.helper.map(|words| Under {
-                words,
-                meaning: None,
-            }),
-        };
+        let under = Under::of(self.helper, self.status).map(|under| Under { meaning, ..under });
         self.entry.under = Unmeasured(under.as_ref().map(|under| under.words.clone()));
         (self.entry, under)
     }
@@ -311,22 +302,60 @@ impl<'a, Message: Clone + 'static, Held> IntoPart<'a, Message> for TextEntry<'a,
     fn into_part(self) -> Part<'a, Message> {
         self.into()
     }
+
+    /// The field's words are in the place of the entry's own
+    fn in_a_field(self, line: FieldLine) -> Part<'a, Message> {
+        let entry = Self {
+            helper: line.helper.or(self.helper),
+            status: line.problem.map(Status::failure).or(self.status),
+            ..self
+        };
+        entry.into()
+    }
 }
 
-/// The line under the box. The box tells it to assistive technology as its own
+/// The line under a box or another control: how it stands with it, or else what helps
 #[derive(Value)]
-struct Under {
+pub(super) struct Under {
     words: String,
     meaning: Option<Meaning>,
+    /// Assistive technology reads it where it stands, and not as the control's own
+    is_read: bool,
+}
+
+impl Under {
+    pub(super) fn of(helper: Option<String>, status: Option<Status>) -> Option<Self> {
+        let (words, meaning) = match status {
+            Some(status) => (status.words, Some(status.meaning)),
+            None => (helper?, None),
+        };
+        Some(Self {
+            words,
+            meaning,
+            is_read: false,
+        })
+    }
+
+    /// This line under a control that does not say it
+    pub(super) fn read(self) -> Self {
+        Self {
+            is_read: true,
+            ..self
+        }
+    }
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Under {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let words = TextStyle::Caption.text(self.words.clone());
-        untold(match self.meaning {
+        let words = match self.meaning {
             Some(meaning) => words.class(toned(meaning)),
             None => words,
-        })
+        };
+        match self.is_read {
+            true => words.into(),
+            false => untold(words),
+        }
     }
 
     fn width(&self) -> Width {

@@ -217,8 +217,11 @@ pub use segments::Segments;
 #[path = "view_slider.rs"]
 mod slider;
 pub use slider::Slider;
+#[path = "view_field.rs"]
+mod field;
 #[path = "view_switch.rs"]
 mod switch;
+pub use field::{Field, FieldLine, fields};
 #[path = "view_text_entry.rs"]
 mod text_entry;
 pub use text_entry::{Plain, Secret, Status, TextEntry};

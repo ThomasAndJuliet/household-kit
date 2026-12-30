@@ -72,6 +72,11 @@ fn view(thicken: bool) -> Element<'static, Message> {
 - `settings` has the Settings components. A `SettingRow` puts its title, its
   description, its control and a preview beside or under one another by the
   room it has. A `SettingsSection` is a heading over a card of rows.
+- `fields` is a form: each `Field` a label, its control and one line under it,
+  `Field::new("Harbour", entry).helper("Its name on the chart").problem(self.problem())`.
+  A problem takes the helper's place, and `.up_to(measure)` says how long the control is.
+  All the labels stand beside their controls, or
+  all above them where one has not the room.
 - `Dialog` stands over the window's view until the person has answered it:
   `Dialog::asks` for a question, `Dialog::tells` for something to read. The
   window is told at each view which is open,
@@ -93,8 +98,8 @@ fn view(thicken: bool) -> Element<'static, Message> {
 
 `layout` is the module underneath: parts as closures over iced elements, with
 their measurements. The kit's own components are made with it, and so are the
-callers that take a `layout::Child` (`form`, `popup`) and
-applications written before `view`. A new view is written with `view`.
+callers that take a `layout::Child` (`popup`) and applications written before
+`view`. A new view is written with `view`.
 
 ### Menus
 
@@ -283,7 +288,6 @@ all.
 | `Level` | a row of a kind, levelled by its plan |
 | `tooltip_with` and the other tooltip functions | `.tooltip(..)` |
 | `window::context_menu`, `menu_button`, `menu_control`; `menu_parts` | `.menu(..)`, `.opens(..)`, `MenuButton` |
-| `form` | none yet |
 | `navigation_style::NavigationButton` | `view::NavigationEntry` |
 
 ### The switch
@@ -340,70 +344,6 @@ lines: a label's line is the `Interface` style's and a description's the
 `Caption` style's, read during layout, so a changed interface size takes
 effect. It is for a native row given to it directly; a part of a layout is
 levelled by its plan (`Child::map_view`, below).
-
-### Responsive labelled forms
-
-`form::fields(fields, label_width)` keeps a common label column while the
-controls fit beside it. At a narrower width it places labels above their
-controls. It tries preferred controls first, then allows the stacked form to
-use the controls' mild alternatives. Pass a prepared `layout::Child` to
-`Field::new`, and attach help or validation beneath it with `.supporting()`.
-Editable controls keep their value and native widget ID in the caller.
-
-Wrap `segmented_control::view` in `layout::child` to use it as
-a field. The wrapper can give it a narrower width floor at the mild level
-if a label cut with an ellipsis is appropriate at that width. Set the
-floor for the form's choices and expected labels.
-
-```rust,ignore
-use cosmic::iced::Length;
-use cosmic::widget;
-use household_widgets::{form, layout, segmented_control};
-
-let machines = layout::child(move |_| {
-    segmented_control::view(
-        vec![
-            segmented_control::Choice {
-                label: local_label.clone(),
-                icon: None,
-                message: Some(Message::PickMachine(Local)),
-                tip: None,
-            },
-            segmented_control::Choice {
-                label: remote_label.clone(),
-                icon: None,
-                message: remote_action.clone(),
-                tip: remote_tip.clone(),
-            },
-        ],
-        Some(selected_index),
-        None,
-        false,
-    )
-})
-.minimum_width(|level, preferred| match level {
-    layout::Level::Preferred => preferred.width,
-    _ => preferred.width.min(180.0),
-});
-
-let path = layout::child(move |_| {
-    widget::text_input(path_placeholder.clone(), path_value.clone())
-        .id(path_id.clone())
-        .on_input(Message::EditPath)
-        .width(Length::Fill)
-        .into()
-})
-.minimum_width(|_, _| 150.0)
-.preferred_width(320.0);
-
-let fields = form::fields(
-    vec![
-        form::Field::new(machine_field_label, machines),
-        form::Field::new(path_field_label, path),
-    ],
-    112.0,
-);
-```
 
 ### Menus in a view of native elements
 

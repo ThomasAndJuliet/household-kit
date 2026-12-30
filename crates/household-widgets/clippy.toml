@@ -103,7 +103,6 @@ disallowed-fields = [
 #     { path = "household_widgets::scroll_list::scroll_list", reason = "view::list" },
 #     { path = "household_widgets::outlined_list::outlined_list", reason = "view::list" },
 #     { path = "household_widgets::tabs::strip", reason = "there is no word for it in view yet: write one leaf that holds it, excepted there" },
-#     { path = "household_widgets::form::fields", reason = "there is no word for it in view yet: write one leaf that holds it, excepted there" },
 #     { path = "household_widgets::layout::child", reason = "a component is a view::Leaf" },
 #     { path = "household_widgets::layout::row", reason = "view::row" },
 #     { path = "household_widgets::layout::row_child", reason = "view::row" },

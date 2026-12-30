@@ -145,6 +145,16 @@ pub mod measures {
     )]
     pub const ENTRY: Measure = Measure::named("ENTRY", LABEL.pixels());
 
+    /// The width of a label beside its control in a form ([`fields`](crate::view::fields)),
+    /// the same for every field. With an entry's least width and the gap between them it is
+    /// what a dialog has inside its edge, so that a dialog's fields have their labels beside
+    /// them. A longer label is on two lines.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const FIELD_LABEL: Measure = Measure::named("FIELD_LABEL", 112.0);
+
     /// The least width of a search box.
     #[expect(
         clippy::disallowed_methods,

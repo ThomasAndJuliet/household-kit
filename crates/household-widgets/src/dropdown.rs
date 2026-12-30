@@ -111,7 +111,7 @@ fn choice_width<'a>(choices: impl Iterator<Item = (&'a str, f32)>) -> f32 {
 /// The face's side room and the gap its caret sits in: `SPACE_XXS` and
 /// `SPACE_XXXS` (the Field kind's steps). A control's vertical room is not a
 /// padding: the face is [`control_height`] tall and centres its content
-fn face_space() -> (f32, f32) {
+pub(crate) fn face_space() -> (f32, f32) {
     (SPACE_XXS, SPACE_XXXS)
 }
 

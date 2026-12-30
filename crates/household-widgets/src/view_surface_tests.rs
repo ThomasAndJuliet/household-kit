@@ -43,6 +43,7 @@ fn kinds() -> Vec<Kind> {
         Kind::SettingRow,
         Kind::PanelSettingRow,
         Kind::RowList,
+        Kind::Field,
         Kind::Indented,
         Kind::SettingUnder,
         Kind::PanelSettingUnder,
@@ -72,6 +73,7 @@ fn kinds() -> Vec<Kind> {
             | Kind::SettingRow
             | Kind::PanelSettingRow
             | Kind::RowList
+            | Kind::Field
             | Kind::Indented
             | Kind::SettingUnder
             | Kind::PanelSettingUnder

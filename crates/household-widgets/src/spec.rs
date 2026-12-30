@@ -880,6 +880,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::SettingRow => "SettingRow",
         Kind::PanelSettingRow => "PanelSettingRow",
         Kind::RowList => "RowList",
+        Kind::Field => "Field",
         Kind::Indented => "Indented",
         Kind::SettingUnder => "SettingUnder",
         Kind::PanelSettingUnder => "PanelSettingUnder",
