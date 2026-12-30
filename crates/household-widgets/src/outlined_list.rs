@@ -8,6 +8,7 @@ use cosmic::{Element, theme, widget};
 
 use crate::look::{Look, State};
 use crate::spacing::SPACE_XXXS;
+use household_tones::Meaning;
 
 /// A list with the normal field outline or, when invalid, an error outline and tint.
 pub fn outlined_list<'a, Message: 'a>(
@@ -25,7 +26,10 @@ pub fn outlined_list<'a, Message: 'a>(
         .class(theme::Container::custom(move |theme| {
             let mut border = Look::normal().border(theme, State::Rest);
             let background = invalid.then(|| {
-                let error: Color = theme.cosmic().destructive_text_color().into();
+                let error: Color = {
+                    let page = crate::look::page(theme);
+                    crate::meaning::tones(Meaning::Failure, page, theme).contour
+                };
                 border.color = error;
                 Background::Color(Color { a: 0.08, ..error })
             });

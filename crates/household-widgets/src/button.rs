@@ -49,7 +49,7 @@
 //! | Secondary | 2 px accent border drawn inside, accent semibold label | `SPACE_S` |
 //! | Tertiary | accent semibold underlined label, a wash on hover and press | `SPACE_S` |
 //! | Destructive | Primary's, in the theme's destructive colours | `SPACE_S` |
-//! | TertiaryDestructive | Tertiary's, in the destructive text colour | `SPACE_S` |
+//! | TertiaryDestructive | Tertiary's, in a failure's tone (`meaning.rs`) | `SPACE_S` |
 //! | Icon | libcosmic's icon button; the muted accent while selected (on) | none: always the square |
 //! | Plain | the Icon look's paint, a regular body-text-colour label (not accent, not underlined) | `SPACE_S` |
 //!
@@ -128,7 +128,7 @@ use cosmic::iced::{Alignment, Background, Color, Event, Length, Padding, Rectang
 use cosmic::widget;
 use cosmic::widget::tooltip::Position;
 use cosmic::{Element, Renderer, Theme, theme};
-use household_tones::Srgb;
+use household_tones::{Meaning, Srgb};
 
 use crate::forward::InChild;
 pub use crate::pressable::{Ink, Paint, State, Stroke};
@@ -178,7 +178,7 @@ pub enum ButtonLook {
     /// destructive colours
     Destructive,
     /// A rare destructive action kept out of the way: Tertiary in the
-    /// theme's destructive text colour
+    /// tone of a failure
     TertiaryDestructive,
     /// An icon alone (rule 4), its name in its tooltip
     Icon,
@@ -327,7 +327,7 @@ pub fn paint(
         State::Rest | State::Disabled => None,
     };
     let colour: Color = if look == ButtonLook::TertiaryDestructive {
-        cosmic.destructive_text_color().into()
+        crate::meaning::tones(Meaning::Failure, page, theme).text
     } else {
         cosmic.accent_text_color().into()
     };

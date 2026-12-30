@@ -60,6 +60,7 @@ use cosmic::iced::{Color, Rectangle, Size};
 pub use household_content::inline::{InlineContent, InlineRun};
 
 use crate::text_style::TextStyle;
+use household_tones::Meaning;
 
 #[path = "content_formula.rs"]
 mod formula_box;
@@ -224,7 +225,8 @@ pub(crate) fn draw_formula(
 
 /// The error tone a formula's source is shown in when it can't be set
 pub(crate) fn error_color() -> Color {
-    Color::from(cosmic::theme::active().cosmic().destructive_text_color())
+    let theme = cosmic::theme::active();
+    crate::meaning::tones(Meaning::Failure, crate::look::page(&theme), &theme).text
 }
 
 /// Shaped text kept across rebuilds of the same view, so that a title is

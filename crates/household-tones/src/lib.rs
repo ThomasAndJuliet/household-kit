@@ -9,6 +9,8 @@
 //!   tint, for solid fills and tints alike (rule 6).
 //! - [`roles`]: the household's seven tones named by role, their light and dark
 //!   values and the two arrangements (rule 25d).
+//! - [`meaning`]: what success, a warning and a failure are drawn in, on
+//!   any ground.
 //! - [`apca`]: the APCA-W3 0.0.98G-4g lightness contrast (rule 25c).
 //! - [`fonts`]: APCA's font lookup table, the least Lc text of a size and
 //!   weight needs, and [`passes`] to judge a text style by it.
@@ -38,6 +40,7 @@ pub mod borders;
 pub mod color;
 pub mod fill;
 pub mod fonts;
+pub mod meaning;
 pub mod roles;
 pub mod tones;
 
@@ -46,5 +49,6 @@ pub use borders::*;
 pub use color::{Oklab, Oklch, Srgb, Srgba};
 pub use fill::*;
 pub use fonts::{Level, TextUse, level, max_lc, passes, passes_for, required_lc, required_lc_for};
+pub use meaning::{InTheme, Meaning, ThemeColours, Tones};
 pub use roles::{Arrangement, FixedRole, Mode, Role, Surface};
 pub use tones::*;

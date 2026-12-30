@@ -179,7 +179,7 @@ fn rgba(c: Color) -> household_tones::Srgba {
     household_tones::Srgba::new(c.r, c.g, c.b, c.a)
 }
 
-fn srgb(c: Color) -> Srgb {
+pub(crate) fn srgb(c: Color) -> Srgb {
     Srgb::new(c.r, c.g, c.b)
 }
 
@@ -187,7 +187,7 @@ fn colour(c: household_tones::Srgba) -> Color {
     Color::from_rgba(c.r, c.g, c.b, c.a)
 }
 
-fn opaque(c: Srgb) -> Color {
+pub(crate) fn opaque(c: Srgb) -> Color {
     Color::from_rgb(c.r, c.g, c.b)
 }
 
