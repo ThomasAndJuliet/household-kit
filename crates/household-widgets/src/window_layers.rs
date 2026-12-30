@@ -42,9 +42,13 @@ use crate::popup::{
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
 use cosmic::iced::advanced::renderer::Renderer as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
-use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard, touch};
+use cosmic::iced::advanced::{
+    Clipboard, Layout, Shell, Widget, input_method, layout, mouse, overlay, renderer,
+};
+use cosmic::iced::clipboard::dnd::{DndEvent, OfferEvent, SourceEvent};
+use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard, touch, window};
 use cosmic::{Element, Renderer, Theme};
+use std::collections::VecDeque;
 
 // --- The first rule: a place to return to --------------------------------------
 
@@ -278,45 +282,116 @@ impl Places {
 
 // --- The second rule: a key that is held ---------------------------------------
 
+/// Who hears an event, for the keys that are the window's ([`Keys`])
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// Whoever hears events of its kind
+    #[default]
+    ByAll,
+    /// What is under the uppermost layer: a key is released that went down when that
+    /// was not open yet
+    Under,
+    /// No one: a key of the window's is held
+    ByNoOne,
+}
+
 /// The keys that are down, and which of them are the window's: the second rule of the
-/// module
+/// module.
+///
+/// A key is known by where it is on the keyboard, as what it gives can change while it is
+/// held: "A" is "a" once Shift is released.
+///
+/// **An event is noted once.** The toolkit gives a whole batch of events to what is over
+/// the window, and then all of them that nobody took there to the root. So what is
+/// uppermost notes each as it comes, and leaves the answer for those under it, which are
+/// given the same event next ([`Self::over`]), and for the root, which is given it later
+/// ([`Self::root`]).
 #[derive(Default)]
-pub(crate) struct Keys(Vec<(keyboard::Key, bool)>);
+pub(crate) struct Keys {
+    down: Vec<(keyboard::key::Physical, bool)>,
+    /// The answer for the event that is going through what is over the window
+    now: Heard,
+    /// The answers for those that went through it and are to come to the root
+    passed: VecDeque<Heard>,
+}
 
 impl Keys {
+    /// A new view: nothing is on its way any more
+    fn begin(&mut self) {
+        self.passed.clear();
+    }
     /// A layer has opened or closed: each key that is down is the window's
     fn take(&mut self) {
-        for (_, is_the_windows) in &mut self.0 {
+        for (_, is_the_windows) in &mut self.down {
             *is_the_windows = true;
         }
     }
-    /// Whether no one is to hear `event`: it is a repeat of a key of the window's. The
-    /// root and each of its overlays asks this first of all. That a key is released is
-    /// heard by whoever heard it go down
+    /// Who is to hear `event`, which comes to an overlay of the window's. The uppermost
+    /// is given it first
     #[must_use]
-    pub(crate) fn hears(&mut self, event: &Event) -> bool {
-        match event {
-            Event::Keyboard(keyboard::Event::KeyPressed { key, repeat, .. }) => {
-                let Some((_, is_the_windows)) = self.0.iter_mut().find(|(down, _)| down == key)
-                else {
-                    self.0.push((key.clone(), false));
-                    return false;
-                };
-                *is_the_windows &= *repeat;
-                *is_the_windows
-            }
-            Event::Keyboard(keyboard::Event::KeyReleased { key, .. }) => {
-                self.0.retain(|(down, _)| down != key);
-                false
-            }
-            // It is not told of what is released from now on
-            Event::Window(cosmic::iced::window::Event::Unfocused) => {
-                self.0.clear();
-                false
-            }
-            _ => false,
+    pub(crate) fn over(&mut self, event: &Event, is_uppermost: bool) -> Heard {
+        if is_uppermost {
+            self.now = self.note(event);
+        }
+        self.now
+    }
+    /// No overlay took `event`, and the root is given it next
+    pub(crate) fn pass(&mut self, event: &Event) {
+        if is_noted(event) {
+            self.passed.push_back(self.now);
         }
     }
+    /// Who is to hear `event`, which comes to the root
+    #[must_use]
+    fn root(&mut self, event: &Event) -> Heard {
+        let passed = is_noted(event).then(|| self.passed.pop_front());
+        passed.flatten().unwrap_or_else(|| self.note(event))
+    }
+    fn note(&mut self, event: &Event) -> Heard {
+        match event {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                physical_key: key,
+                repeat,
+                ..
+            }) => {
+                let known = self.down.iter_mut().find(|(down, _)| down == key);
+                let Some((_, is_the_windows)) = known else {
+                    self.down.push((*key, false));
+                    return Heard::ByAll;
+                };
+                *is_the_windows &= *repeat;
+                match *is_the_windows {
+                    true => Heard::ByNoOne,
+                    false => Heard::ByAll,
+                }
+            }
+            Event::Keyboard(keyboard::Event::KeyReleased {
+                physical_key: key, ..
+            }) => {
+                let at = self.down.iter().position(|(down, _)| down == key);
+                match at.map(|at| self.down.swap_remove(at)) {
+                    Some((_, true)) => Heard::Under,
+                    _ => Heard::ByAll,
+                }
+            }
+            // It is not told of what is released from now on
+            Event::Window(window::Event::Unfocused) => {
+                self.down.clear();
+                Heard::ByAll
+            }
+            _ => Heard::ByAll,
+        }
+    }
+}
+
+/// Whether `event` changes what is known of the keys
+fn is_noted(event: &Event) -> bool {
+    use keyboard::Event::{KeyPressed, KeyReleased};
+    matches!(
+        event,
+        Event::Keyboard(KeyPressed { .. } | KeyReleased { .. })
+            | Event::Window(window::Event::Unfocused)
+    )
 }
 
 // --- The layers that are children of the root ----------------------------------
@@ -391,12 +466,26 @@ impl<Message> Laid<'_, '_, Message> {
 }
 
 /// What a layer that is covered hears of `event`: the frames and all that is about the
-/// window itself; which modifiers are held, so that none is held for it for ever; and
-/// that a press is over. It has no pointer to be over anything with, so a press that
-/// began in it ends and does nothing (`crate::press`)
-fn heard_when_covered(event: &Event) -> Option<Event> {
+/// window itself, but no file that is brought over it; which modifiers are held, so that
+/// none is held for it for ever; and the end of what began in it. That is a press, which
+/// does nothing, as it has no pointer to be over anything with (`crate::press`); a key
+/// that went down before it was covered (`Heard::Under`); a drag, and what was dropped on
+/// it, which comes after the drop; and a word half written
+fn heard_when_covered(event: &Event, heard: Heard) -> Option<Event> {
     match event {
+        Event::Window(window::Event::FileHovered(_) | window::Event::FileDropped(_)) => None,
+        Event::Keyboard(keyboard::Event::KeyReleased { .. }) => {
+            (heard == Heard::Under).then(|| event.clone())
+        }
         Event::Window(_)
+        | Event::InputMethod(input_method::Event::Closed)
+        | Event::Dnd(
+            DndEvent::Source(SourceEvent::Finished | SourceEvent::Cancelled)
+            | DndEvent::Offer(
+                _,
+                OfferEvent::Leave | OfferEvent::LeaveDestination | OfferEvent::Data { .. },
+            ),
+        )
         | Event::PlatformSpecific(_)
         | Event::Keyboard(keyboard::Event::ModifiersChanged(_))
         | Event::Mouse(mouse::Event::ButtonReleased(_) | mouse::Event::CursorLeft)
@@ -457,6 +546,20 @@ fn move_focus<Message>(
     drop(overs);
     for layer in layers {
         layer.operate(renderer, &mut focus);
+    }
+}
+
+/// Tells what is gone through next whether it has lent the focus: a layer that is
+/// covered has, and the uppermost where it `has_menus` over it. It is each layer's to be
+/// told and not the window's, as a dialog has the focus itself
+fn lending<'w, Message: 'w>(
+    window: Option<&'w crate::window::Binding<'_, Message>>,
+    has_menus: bool,
+) -> impl Fn(bool) + 'w {
+    move |is_covered| {
+        if let Some(window) = window {
+            window.lend(is_covered || has_menus);
+        }
     }
 }
 
@@ -595,6 +698,10 @@ impl<'a, Message: 'a> Host<'a, Message> {
     fn enter(&self) -> Option<crate::window::Scope> {
         self.window.as_ref().map(crate::window::Binding::enter)
     }
+    /// A menu is open over all the layers
+    fn has_menus(&self) -> bool {
+        self.open.is_some() || !self.open_sources.is_empty()
+    }
     /// The root's own handling of an event, inside its window's frame
     /// policy (`Widget::update`)
     #[allow(clippy::too_many_arguments)]
@@ -602,6 +709,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         &mut self,
         tree: &mut Tree,
         event: &Event,
+        heard: Heard,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
@@ -615,6 +723,8 @@ impl<'a, Message: 'a> Host<'a, Message> {
             state, children, ..
         } = tree;
         let state = state.downcast_mut::<State>();
+        let lend = lending(self.window.as_ref(), self.has_menus());
+        lend(false);
         let mut layers = laid(&mut self.layers, children, layout);
         if let Some(window) = &self.window {
             window.begin_event();
@@ -627,7 +737,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         {
             shell.publish(missing.clone());
         }
-        if matches!(event, Event::Window(cosmic::iced::window::Event::Unfocused)) {
+        if matches!(event, Event::Window(window::Event::Unfocused)) {
             self.anchors.deactivate();
             state.chain.keyboard_entry = None;
             if self.open.is_some()
@@ -635,7 +745,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
             {
                 shell.publish(message.clone());
             }
-        } else if matches!(event, Event::Window(cosmic::iced::window::Event::Focused)) {
+        } else if matches!(event, Event::Window(window::Event::Focused)) {
             self.anchors.activate();
         }
         // Tab leaves a menu through the same native group route as the
@@ -673,13 +783,19 @@ impl<'a, Message: 'a> Host<'a, Message> {
         if keys && self.anchors.dismiss_keyboard_card(event, shell) {
             return;
         }
-        top.content.as_widget_mut().update(
-            top.tree, event, top.layout, cursor, renderer, clipboard, shell, viewport,
-        );
+        // Under the menus this layer is not the uppermost
+        if heard != Heard::Under || self.open.is_some() {
+            top.content.as_widget_mut().update(
+                top.tree, event, top.layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
         if !covered.is_empty() && is_for_a_place(event) {
             shell.capture_event();
         }
-        if let Some(event) = heard_when_covered(event) {
+        if !covered.is_empty()
+            && let Some(event) = heard_when_covered(event, heard)
+        {
+            lend(true);
             for layer in covered {
                 layer.content.as_widget_mut().update(
                     layer.tree,
@@ -692,6 +808,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
                     viewport,
                 );
             }
+            lend(false);
         }
         let after = probe(top);
         if keys && is_navigation_event(event) && before != after {
@@ -777,8 +894,12 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let layers = self.layers.iter().filter_map(|layer| layer.takes.clone());
         let act = state.chain.act.take();
         let has_changed = state.places.meet(layers.chain(menus).collect(), act);
-        if has_changed && let Some(window) = &self.window {
-            window.keys().take();
+        if let Some(window) = &self.window {
+            let mut keys = window.keys();
+            keys.begin();
+            if has_changed {
+                keys.take();
+            }
         }
         if !self.open.is_some() {
             state.hold(0);
@@ -883,9 +1004,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         viewport: &Rectangle,
     ) {
         let _window = self.enter();
-        if let Some(window) = &self.window
-            && window.keys().hears(event)
-        {
+        let heard = self.window.as_ref().map(|window| window.keys().root(event));
+        let heard = heard.unwrap_or_default();
+        if heard == Heard::ByNoOne {
             shell.capture_event();
             return;
         }
@@ -899,7 +1020,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         }
         let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
         self.update_window(
-            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+            tree, event, heard, layout, cursor, renderer, clipboard, shell, viewport,
         );
         if let (Some(frames), Some(begun)) = (frames, begun) {
             frames.end(begun, shell);
@@ -935,6 +1056,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             state, children, ..
         } = tree;
         let state = state.downcast_mut::<State>();
+        let has_menus = self.has_menus();
         let mut layers = laid(&mut self.layers, children, layout);
         let anchors = self.anchors.clone();
         // The open menus' sources, and the control that asked for the chain
@@ -959,7 +1081,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         }
         if let Some(window) = &self.window {
             window.begin();
-            window.lend(!state.places.open.is_empty() || !self.open_sources.is_empty());
+            window.lend(has_menus);
         }
         anchors.begin(opened);
         // A host given a tree that was not made for it has no layer to show anything

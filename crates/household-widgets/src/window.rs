@@ -30,6 +30,7 @@ use crate::layout::{Alignment, AnchorCandidate, Side};
 use crate::menu::{FindIcon, Menu};
 use crate::menu_surface::MenuSurface;
 use crate::popup::{Anchors, Ident, Panel, Told};
+use crate::window_layers::Heard;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector};
@@ -707,7 +708,7 @@ pub(crate) struct Context {
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
-    /// A layer of the window has the focus on loan ([`focus_is_lent`])
+    /// What is being gone through has lent the focus ([`focus_is_lent`])
     lent: Rc<Cell<bool>>,
     /// The keys that are down in the window
     keys: Rc<RefCell<crate::window_layers::Keys>>,
@@ -771,8 +772,9 @@ pub(crate) fn is_open(id: &Id) -> bool {
     current().is_some_and(|context| context.anchors.is_open(id))
 }
 
-/// Whether a menu or a dialog is open in the current window. It has the focus then, on
-/// loan ([`FocusEffect`](crate::focus::FocusEffect)). What remembers which of its controls
+/// Whether a menu or a dialog is open over what asks, in the current window. It has the
+/// focus then, on loan ([`FocusEffect`](crate::focus::FocusEffect)). What is in the dialog
+/// itself has lent it to no one but a menu of the dialog's. What remembers which of its controls
 /// has the focus asks this where it finds that none has: while the focus is lent nobody
 /// has gone away from the control it remembers. It is asked at each look and not kept,
 /// so that nothing goes on believing in a menu that has closed.
@@ -895,8 +897,7 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     pub(crate) fn keys(&self) -> std::cell::RefMut<'_, crate::window_layers::Keys> {
         self.context.keys.borrow_mut()
     }
-    /// The window has been traversed, and a layer of it has the focus on loan, or none
-    /// has ([`focus_is_lent`])
+    /// What is gone through next has lent the focus, or has not ([`focus_is_lent`])
     pub(crate) fn lend(&self, lent: bool) {
         self.context.lent.set(lent);
     }
@@ -942,6 +943,8 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     {
         overlay::Element::new(Box::new(Scoped {
             inner: overlay,
+            is_lowest: true,
+            is_covered: false,
             context: self.context.clone(),
             publish: self.publish.clone(),
         }))
@@ -978,6 +981,11 @@ pub(crate) fn forward_status<A, B>(from: &Shell<'_, A>, to: &mut Shell<'_, B>) {
 
 struct Scoped<'b, 'a, Message> {
     inner: overlay::Element<'b, Message, Theme, Renderer>,
+    /// The next to be given what this one does not take is the root
+    is_lowest: bool,
+    /// Something is over this one, as it said when it was last asked: the toolkit asks
+    /// before it hands on anything
+    is_covered: bool,
     context: Context,
     publish: Publish<'a, Message>,
 }
@@ -1016,9 +1024,19 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         shell: &mut Shell<'_, Message>,
     ) {
         let _scope = self.context.enter();
-        if self.context.keys.borrow_mut().hears(event) {
-            shell.capture_event();
-            return;
+        let mut keys = self.context.keys.borrow_mut();
+        let heard = keys.over(event, !self.is_covered);
+        if heard == Heard::Under && self.is_lowest {
+            keys.pass(event);
+        }
+        drop(keys);
+        match heard {
+            Heard::ByAll => {}
+            Heard::Under => return,
+            Heard::ByNoOne => {
+                shell.capture_event();
+                return;
+            }
         }
         // The window's frame policy, for its popups' frames as for its own
         let begun = self.context.frames.begin(event, shell);
@@ -1054,6 +1072,9 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         }
         self.context.frames.end(begun, shell);
         flush(&self.context, self.publish.as_ref(), shell);
+        if self.is_lowest && !shell.is_event_captured() {
+            self.context.keys.borrow_mut().pass(event);
+        }
     }
     fn mouse_interaction(
         &self,
@@ -1072,9 +1093,13 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         renderer: &Renderer,
     ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
         let _scope = self.context.enter();
-        let nested = self.inner.as_overlay_mut().overlay(layout, renderer)?;
+        let nested = self.inner.as_overlay_mut().overlay(layout, renderer);
+        self.is_covered = nested.is_some();
+        let nested = nested?;
         Some(overlay::Element::new(Box::new(Scoped {
             inner: nested,
+            is_lowest: false,
+            is_covered: false,
             context: self.context.clone(),
             publish: self.publish.clone(),
         })))

@@ -72,9 +72,10 @@ pub(crate) fn key_down(key: cosmic::iced::keyboard::key::Named) -> Event {
         modified_key: keyboard::Key::Named(key),
         key: keyboard::Key::Named(key),
         modifiers: keyboard::Modifiers::default(),
-        physical_key: keyboard::key::Physical::Unidentified(
-            keyboard::key::NativeCode::Unidentified,
-        ),
+        // Each key has a place of its own on the keyboard
+        physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Xkb(
+            key as u32,
+        )),
         location: keyboard::Location::Standard,
         text: None,
         repeat: false,
@@ -201,6 +202,19 @@ impl Mounted {
                     published,
                 );
             }
+        })
+        .1
+    }
+
+    /// Deliver `events` as one batch, as a window does that was busy while they came.
+    pub(crate) fn send_at_once<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        events: &[Event],
+    ) -> Vec<M> {
+        self.mounted(view, |ui, renderer, cursor, published| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let _ = ui.update(events, cursor, renderer, clipboard, published);
         })
         .1
     }

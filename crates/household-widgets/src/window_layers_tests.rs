@@ -43,9 +43,14 @@ struct Scene {
     dialog: Option<&'static str>,
 }
 
-/// Says of each Escape that comes to it, or to what is in it, that it did
+/// What the page and the dialog have heard, each by its name
+type Log = Rc<RefCell<Vec<(&'static str, Event)>>>;
+
+/// Says of each Escape that comes to it, or to what is in it, that it did, and notes
+/// every event
 struct Hears {
     name: &'static str,
+    log: Log,
     content: Element<'static, Message>,
 }
 
@@ -63,6 +68,7 @@ impl Widget<Message, Theme, Renderer> for Hears {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        self.log.borrow_mut().push((self.name, event.clone()));
         let (content, children) = (self.content.as_widget_mut(), &mut tree.children);
         content.update_in(
             children, event, layout, cursor, renderer, clipboard, shell, viewport,
@@ -73,11 +79,38 @@ impl Widget<Message, Theme, Renderer> for Hears {
     }
 }
 
+/// `key` is released
+fn key_up(key: Named) -> Event {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        modified_key,
+        physical_key,
+        location,
+        modifiers,
+        ..
+    }) = key_down(key)
+    else {
+        unreachable!("it is a key that goes down");
+    };
+    Event::Keyboard(keyboard::Event::KeyReleased {
+        key,
+        modified_key,
+        physical_key,
+        location,
+        modifiers,
+    })
+}
+
 /// A column that fills the window, and hears Escape as `name`
-fn page(name: &'static str, content: Vec<Element<'static, Message>>) -> Element<'static, Message> {
+fn page(
+    name: &'static str,
+    log: &Log,
+    content: Vec<Element<'static, Message>>,
+) -> Element<'static, Message> {
+    let log = log.clone();
     let content = native::column(content).width(Length::Fill);
     let content = content.height(Length::Fill).into();
-    Element::new(Hears { name, content })
+    Element::new(Hears { name, log, content })
 }
 
 /// The control `name`, which opens a menu of one row
@@ -100,6 +133,7 @@ const BESIDE: Point = Point::new(480.0, 380.0);
 struct App {
     window: Mounted,
     scene: Rc<RefCell<Scene>>,
+    log: Log,
 }
 
 impl App {
@@ -109,6 +143,8 @@ impl App {
             dialog: None,
         }));
         let shown = scene.clone();
+        let log = Log::default();
+        let notes = log.clone();
         let window = Mounted::new(ROOM).covered_by(move || {
             let name = shown.borrow().dialog?;
             // A text box answers at each Enter that comes to it, held or not
@@ -126,25 +162,25 @@ impl App {
                 menu("choice", Chose),
                 button("last", Answered(name)),
             ];
-            let content = page("dialog", content);
+            let content = page("dialog", &notes, content);
             Some(Layer::dialog(
                 Id::new(name),
                 content,
                 Some(Id::new("answer")),
             ))
         });
-        let mut app = Self { window, scene };
+        let mut app = Self { window, scene, log };
         app.frame();
         app
     }
     fn view(&self) -> impl Fn() -> Element<'static, Message> + use<> {
-        let scene = self.scene.clone();
+        let (scene, log) = (self.scene.clone(), self.log.clone());
         move || {
             let mut content = vec![menu("more", Ask)];
             if scene.borrow().has_button {
                 content.insert(0, button("button", Pressed));
             }
-            page("page", content)
+            page("page", &log, content)
         }
     }
     /// The application does what it is sent
@@ -178,25 +214,7 @@ impl App {
         self.send(event)
     }
     fn up(&mut self, key: Named) {
-        let Event::Keyboard(keyboard::Event::KeyPressed {
-            key,
-            modified_key,
-            physical_key,
-            location,
-            modifiers,
-            ..
-        }) = key_down(key)
-        else {
-            unreachable!("it is a key that goes down");
-        };
-        let event = Event::Keyboard(keyboard::Event::KeyReleased {
-            key,
-            modified_key,
-            physical_key,
-            location,
-            modifiers,
-        });
-        assert_eq!(self.send(event), []);
+        assert_eq!(self.send(key_up(key)), []);
     }
     fn key(&mut self, key: Named) -> Vec<Message> {
         let sent = self.down(key, false);
@@ -220,6 +238,14 @@ impl App {
     }
     fn has_focus(&mut self, name: &'static str) -> bool {
         self.focused() == Some(Id::new(name))
+    }
+    /// Whose of the page and the dialog hears `event`
+    fn hears(&mut self, event: Event) -> Vec<&'static str> {
+        self.log.borrow_mut().clear();
+        self.window.send(&self.view(), std::slice::from_ref(&event));
+        let log = self.log.borrow();
+        let heard = log.iter().filter(|(_, heard)| *heard == event);
+        heard.map(|(name, _)| *name).collect()
     }
     fn is_menu_open(&self) -> bool {
         self.window.open_menu().is_some()
@@ -429,4 +455,203 @@ fn what_a_dialog_covers_is_not_pressed() {
     assert_eq!(sent, [Answered("delete")], "the dialog's, not the page's");
     app.ask(None);
     assert_eq!(app.window.press(&view, BUTTON, left), [Pressed]);
+}
+
+/// Who hears that a key is released: whoever could hear it go down, and never what has
+/// opened or come back since
+#[test]
+fn a_key_is_released_for_those_that_were_there_as_it_went_down() {
+    let mut app = App::new();
+    assert_eq!(app.hears(key_down(Named::F5)), ["page"]);
+    assert_eq!(app.hears(key_up(Named::F5)), ["page"]);
+    // The dialog opens while it is down
+    app.down(Named::F5, false);
+    app.ask(Some("delete"));
+    assert_eq!(app.hears(key_up(Named::F5)), ["page"]);
+    assert_eq!(app.hears(key_down(Named::F5)), ["dialog"]);
+    assert_eq!(app.hears(key_up(Named::F5)), ["dialog"]);
+    // The dialog closes by it
+    assert_eq!(app.down(Named::Enter, false), [Answered("delete")]);
+    let nobody: [&str; 0] = [];
+    assert_eq!(app.hears(key_up(Named::Enter)), nobody);
+    // A menu of the page opens by it
+    app.focus("more");
+    app.down(Named::Enter, false);
+    assert!(app.is_menu_open());
+    assert_eq!(app.hears(key_up(Named::Enter)), ["page"]);
+    app.down(Named::Escape, false);
+    assert!(!app.is_menu_open());
+    assert_eq!(app.hears(key_up(Named::Escape)), nobody);
+}
+
+/// Escape is released and goes down again before the window has got to either: the menu
+/// closes, and the page hears nothing of it while it is held
+#[test]
+fn a_key_pressed_twice_at_once_is_still_the_windows_while_it_is_held() {
+    let mut app = App::new();
+    let view = app.view();
+    app.down(Named::Escape, false);
+    let more = Point::new(20.0, CONTROL.height + 20.0);
+    app.window.press(&view, more, mouse::Button::Left);
+    assert!(app.is_menu_open());
+    let both = [key_up(Named::Escape), key_down(Named::Escape)];
+    assert_eq!(app.window.send_at_once(&view, &both), []);
+    app.frame();
+    assert!(!app.is_menu_open());
+    for _ in 0..3 {
+        assert_eq!(app.down(Named::Escape, true), []);
+    }
+    app.up(Named::Escape);
+    assert_eq!(app.down(Named::Escape, false), [Escape("page")]);
+}
+
+/// Shift is released while a letter is held, which is another letter from then on and
+/// the same key
+#[test]
+fn a_held_key_is_the_windows_whatever_it_gives() {
+    let letter = |letter: &str, repeats: bool| {
+        let mut event = key_down(Named::F5);
+        if let Event::Keyboard(keyboard::Event::KeyPressed { key, repeat, .. }) = &mut event {
+            *key = keyboard::Key::Character(letter.into());
+            *repeat = repeats;
+        }
+        event
+    };
+    let mut app = App::new();
+    assert_eq!(app.hears(letter("A", false)), ["page"]);
+    app.ask(Some("delete"));
+    let nobody: [&str; 0] = [];
+    assert_eq!(app.hears(letter("A", true)), nobody);
+    assert_eq!(app.hears(letter("a", true)), nobody);
+    assert_eq!(app.hears(letter("a", false)), ["dialog"]);
+}
+
+/// The page began a drag, was dropped something on, or had a word half written as the
+/// dialog opened. It hears how that ends, and of no new one
+#[test]
+fn what_a_dialog_covers_hears_the_end_of_what_began_in_it() {
+    let source = |event| Event::Dnd(DndEvent::Source(event));
+    let offer = |event| Event::Dnd(DndEvent::Offer(Some(7), event));
+    let file = || vec![std::path::PathBuf::from("harbour.txt")];
+    let data = OfferEvent::Data {
+        data: vec![1],
+        mime_type: "text/plain".into(),
+    };
+    let ends = [
+        source(SourceEvent::Finished),
+        source(SourceEvent::Cancelled),
+        offer(OfferEvent::Leave),
+        offer(OfferEvent::LeaveDestination),
+        offer(data),
+        Event::InputMethod(input_method::Event::Closed),
+        Event::Window(native_window::Event::FilesHoveredLeft),
+    ];
+    let begins = [
+        offer(OfferEvent::Motion { x: 9.0, y: 9.0 }),
+        offer(OfferEvent::Drop),
+        Event::InputMethod(input_method::Event::Opened),
+        Event::Window(native_window::Event::FileHovered(file())),
+        Event::Window(native_window::Event::FileDropped(file())),
+    ];
+    let mut app = App::new();
+    app.ask(Some("delete"));
+    for event in ends {
+        let heard = app.hears(event.clone());
+        assert_eq!(heard, ["dialog", "page"], "{event:?}");
+    }
+    for event in begins {
+        assert_eq!(app.hears(event.clone()), ["dialog"], "{event:?}");
+    }
+}
+
+/// How far the scroller that is gone through last is moved
+struct Moved(f32);
+
+crate::focus::leaves_the_focus!(Moved);
+impl crate::focus::LeavesTheFocus for Moved {
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        _: Rectangle,
+        _: Rectangle,
+        moved: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        self.0 = moved.y;
+    }
+}
+
+/// A list is in a dialog, and a person goes from the button in its first row on to the
+/// one after the list, scrolls the list away and goes back. It is shown again: the
+/// dialog has the focus itself, and the list has not lent it to anyone
+#[test]
+fn a_list_in_a_dialog_shows_the_control_that_is_gone_back_to() {
+    use crate::view::{ColumnWidth, column, list, measures, stages};
+    use crate::view::{Group, IntoPart, Label, Leaf, Level, ListState, Part, Value};
+    #[derive(Value)]
+    struct Button;
+    impl<'a> Leaf<'a, Message> for Button {
+        fn view(&self, _: Level) -> Element<'a, Message> {
+            button("row", Chose)
+        }
+    }
+    #[derive(Value)]
+    struct After;
+    impl<'a> Leaf<'a, Message> for After {
+        fn view(&self, _: Level) -> Element<'a, Message> {
+            button("after", Chose)
+        }
+    }
+    let state: &'static ListState = Box::leak(Box::default());
+    let view = || page("page", &Log::default(), Vec::new());
+    let mut window = Mounted::new(ROOM).covered_by(move || {
+        let list =
+            list(state, |_| Pressed).groups([Group::new(crate::view::Kind::RowList, "elms")
+                .items(
+                    0..40,
+                    |at: &usize| at.to_string(),
+                    |at| match at {
+                        0 => Button.into_part(),
+                        _ => Label::new("elm").into_part(),
+                    },
+                )]);
+        let list = list.in_one_column(ColumnWidth::between(measures::LABEL, measures::SEARCH));
+        let content = column(
+            crate::view::Kind::GroupRelated,
+            [list.grows(), After.into_part()],
+        );
+        let content = stages(Vec::<Part<'static, Message>>::new(), content);
+        let begins_at = Some(Id::new("after"));
+        Some(Layer::dialog(Id::new("elms"), content.into(), begins_at))
+    });
+    let moved = |window: &mut Mounted| {
+        window.frame(&view, Instant::now());
+        let mut moved = Moved(f32::NAN);
+        window.operate(&view, &mut moved);
+        moved.0
+    };
+    let focused = |window: &mut Mounted| {
+        let mut probe = FocusProbe::default();
+        window.operate(&view, &mut probe);
+        probe.focused
+    };
+    assert_eq!(moved(&mut window), 0.0);
+    assert_eq!(focused(&mut window), Some(Id::new("after")));
+    window.tab(&view, true);
+    assert_eq!(moved(&mut window), 0.0);
+    assert_eq!(focused(&mut window), Some(Id::new("row")));
+    window.tab(&view, false);
+    assert_eq!(moved(&mut window), 0.0);
+    assert_eq!(focused(&mut window), Some(Id::new("after")));
+    window.point(&view, BUTTON);
+    let delta = mouse::ScrollDelta::Pixels { x: 0.0, y: -200.0 };
+    window.send(
+        &view,
+        &[Event::Mouse(mouse::Event::WheelScrolled { delta })],
+    );
+    assert_eq!(moved(&mut window), 200.0);
+    window.tab(&view, true);
+    let after = moved(&mut window);
+    assert_eq!(focused(&mut window), Some(Id::new("row")));
+    assert_eq!(after, 0.0, "it is in view");
 }
