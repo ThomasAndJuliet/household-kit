@@ -166,7 +166,10 @@ fn the_part_decides_as_the_nested_widget_with_its_measured_floor() {
     let Structure::OwnRoot(list) = part.structure() else {
         panic!("not an own root");
     };
-    assert!(list.never_chosen(Level::Preferred, &renderer).is_empty());
+    assert!(
+        list.never_chosen(Level::Preferred, &renderer, household_layout::Sides::NONE)
+            .is_empty()
+    );
 
     let control_width = control().query(Level::Preferred, &renderer).preferred.width;
     let started = std::time::Instant::now();

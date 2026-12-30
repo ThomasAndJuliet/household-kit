@@ -260,6 +260,8 @@
 //!   it is about ([`Failure`], `Child::query_at_blaming`) and the part at a
 //!   path (`Child::part_at`). How a row, a column and a wrap are measured
 //!   and planned is in a private module (`arrange`).
+//! - [`overhang`]: [`Sides`], how far a part is seen within its box, and
+//!   how far its box hangs over the room beside it.
 //! - [`walk`]: a plan read with the parts that made it (`Child::walk`,
 //!   [`Visit`]).
 //! - [`frame`]: [`Frame`], a [`Padding`] round one part, measured and
@@ -317,6 +319,7 @@ pub mod host;
 pub mod hover;
 pub mod level;
 mod measure;
+mod overhang;
 pub mod part;
 pub mod plan;
 pub mod scroller;
@@ -337,6 +340,7 @@ pub use frame::{Frame, Padding};
 pub use host::{Host, Offer};
 pub use hover::{HoverChoice, choose_hover, place_hover};
 pub use level::{Arrangement, Level};
+pub use overhang::{Edge, Sides};
 pub use part::{
     Boundary, Child, Composition, Fixed, Forms, Leaf, LeafHeight, MinimumQuery, OwnRoot, OwnStage,
     Sharing, Structure, is_amount,

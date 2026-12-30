@@ -19,6 +19,7 @@
 //! says because nothing else was worked out, and the frame's box is a box
 //! the kit can paint in from side to side (`crate::surface`).
 use super::*;
+use household_layout::Edge;
 use cosmic::iced::Padding;
 
 /// What goes round a frame's content when it is rendered (the module's
@@ -61,6 +62,7 @@ pub fn framed_child<'a, Message: 'a>(
         content.part,
         core_padding(padding),
         Chrome::Native(decorate),
+        Edge::Seen,
     ))
 }
 
@@ -95,11 +97,17 @@ pub(crate) fn inset_child<'a, Message: 'a>(
     least_height: Option<f32>,
     surface: Option<crate::surface::Surface>,
 ) -> Child<'a, Message> {
+    let edge = if surface.is_some() {
+        Edge::Seen
+    } else {
+        Edge::NotSeen
+    };
     Child::from_part(Part::frame_at_least(
         content.part,
         core_padding(padding.into()),
         least_height.unwrap_or(0.0),
         Chrome::None,
+        edge,
     ))
     .painted(surface)
 }

@@ -20,7 +20,7 @@ mod common;
 
 use common::{Part, Shape, all_round, fixed, part};
 use household_layout::{
-    AllocationError, Child, Level, Measured, OwnStage, Problem, Ranges, Size, Way,
+    AllocationError, Child, Edge, Level, Measured, OwnStage, Problem, Ranges, Size, Way,
 };
 
 /// The least width and the preferred width `part` measures.
@@ -147,7 +147,7 @@ fn what_a_part_made_of_parts_needs_stands() {
         ("column", || column(50.0), 50.0),
         (
             "frame",
-            || Child::frame(column(50.0), all_round(10.0), ()),
+            || Child::frame(column(50.0), all_round(10.0), (), Edge::NotSeen),
             70.0,
         ),
         (
@@ -445,7 +445,7 @@ fn the_rule_over_random_parts() {
                 0 => leaf,
                 1 => Child::column(vec![leaf], 0.0),
                 2 => Child::row(vec![leaf, fixed(30.0, 10.0)], 5.0),
-                3 => Child::frame(leaf, all_round(7.0), ()),
+                3 => Child::frame(leaf, all_round(7.0), (), Edge::NotSeen),
                 4 => Child::forms((Level::Preferred, leaf), Vec::new()),
                 5 => Child::own_root(Vec::new(), OwnStage::given(leaf)),
                 6 => Child::scroller(leaf, Way::Down, Ranges::from(|_, _, _| 30.0)),

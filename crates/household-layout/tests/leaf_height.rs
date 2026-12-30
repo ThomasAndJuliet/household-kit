@@ -7,8 +7,8 @@
 //! what was asked as well as what was measured.
 
 use household_layout::{
-    AllocationError, Child, Host, Level, Measured, Offer, OwnStage, Padding, Problem, Ranges, Size,
-    Way, validate_measurement,
+    AllocationError, Child, Edge, Host, Level, Measured, Offer, OwnStage, Padding, Problem, Ranges,
+    Size, Way, validate_measurement,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -635,15 +635,19 @@ fn a_leaf_that_is_no_size_has_no_plan_whatever_its_weight_and_whatever_holds_it(
             ),
             ("a column", Child::column(vec![small(), stiff()], 0.0), true),
             ("a wrap", Child::wrap(vec![small(), stiff()], 0.0), true),
-            ("a frame", Child::frame(stiff(), padding, ()), true),
+            (
+                "a frame",
+                Child::frame(stiff(), padding, (), Edge::NotSeen),
+                true,
+            ),
             (
                 "a frame that grows",
-                Child::frame(stiff(), padding, ()).grow(1.0),
+                Child::frame(stiff(), padding, (), Edge::NotSeen).grow(1.0),
                 true,
             ),
             (
                 "a frame round the leaf growing",
-                Child::frame(stiff().grow(1.0), padding, ()),
+                Child::frame(stiff().grow(1.0), padding, (), Edge::NotSeen),
                 true,
             ),
             ("a scroller", scroller(Way::Down), true),
@@ -1334,7 +1338,10 @@ fn a_leaf_that_answers_wider_than_its_cap_is_reported_wherever_it_is() {
     }
     // In what holds one part: a frame, a scroller either way, the column
     // that fixes a length and the one that fills the width.
-    assert_eq!(found(Child::frame(stiff(), padding, ())), told(&[0]));
+    assert_eq!(
+        found(Child::frame(stiff(), padding, (), Edge::NotSeen)),
+        told(&[0])
+    );
     for way in [Way::Down, Way::Sideways] {
         let scroller = Child::scroller(stiff(), way, Ranges::from(|_, _, _| 10.0));
         assert_eq!(found(scroller), told(&[0]));
@@ -1478,7 +1485,7 @@ fn a_frame_asks_nothing_of_content_that_has_the_width_whatever_it_measures() {
             let plan = match framed {
                 None => content.plan_width(Level::Preferred, &(), 300.0, 200.0),
                 Some(grows) => {
-                    let frame = Child::frame(content, padding, ());
+                    let frame = Child::frame(content, padding, (), Edge::NotSeen);
                     let frame = if grows { frame.grow(1.0) } else { frame };
                     frame.plan_width(Level::Preferred, &(), 324.0, 200.0)
                 }

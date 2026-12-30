@@ -32,7 +32,7 @@
 use crate::allocation::fits;
 use crate::part::{Child, LeafHeight, Structure, is_amount};
 use crate::plan::{Failure, Placed, Plan};
-use crate::{AllocationError, Host, Level, Point, Size};
+use crate::{AllocationError, Host, Level, Point, Sides, Size};
 
 /// One node of a plan, as a walk visits it (`Child::walk`): the part that
 /// made it, and where the node is.
@@ -254,7 +254,14 @@ impl<'a, H: Host> Child<'a, H> {
     /// measurement has no least width.
     pub fn problems_in_any_room(&self, level: Level, context: &H::Context) -> Vec<Problem> {
         let mut found = Vec::new();
-        self.list_problems(level, context, 0.0, &mut Vec::new(), &mut found);
+        self.list_problems(
+            level,
+            context,
+            Sides::NONE,
+            0.0,
+            &mut Vec::new(),
+            &mut found,
+        );
         found
     }
 
@@ -291,11 +298,14 @@ impl<'a, H: Host> Child<'a, H> {
     /// tree at `level`, each with its path: the steps a plan's placements
     /// would take ([`Placed::index`]). `inherited_growth` is the growth in
     /// height the forms or the frame round this part pass it, as planning
-    /// passes it (`Child::grow_height_in_effect`).
+    /// passes it (`Child::grow_height_in_effect`), and `room` the room beside
+    /// this part, as planning hands it down (`Child::room_inside`): each is
+    /// measured as it is planned.
     fn list_problems(
         &self,
         level: Level,
         context: &H::Context,
+        room: Sides,
         inherited_growth: f32,
         path: &mut Vec<usize>,
         found: &mut Vec<Problem>,
@@ -311,7 +321,12 @@ impl<'a, H: Host> Child<'a, H> {
             // whose view measuring asked is asked at its cap, and where it
             // answers wider than the cap, that width is the least it
             // showed it can be.
-            let measured = self.query(level, context);
+            let room = match &self.structure {
+                // Its cap is its box's
+                Structure::Leaf(_) => Sides::NONE,
+                _ => room,
+            };
+            let measured = self.measured_in(level, context, room);
             let least = if is_amount(measured.minimum.width) {
                 Some(measured.minimum.width).filter(|least| !fits(*least, self.sharing.cap))
             } else {
@@ -326,17 +341,23 @@ impl<'a, H: Host> Child<'a, H> {
             }
         }
         let grow_height = self.grow_height_in_effect(inherited_growth);
+        let beside = |step| self.room_inside(level, step, room);
         match &self.structure {
             Structure::Leaf(_) => {}
             Structure::Forms(forms) => {
-                forms
-                    .select(level)
-                    .list_problems(level, context, grow_height, path, found);
+                forms.select(level).list_problems(
+                    level,
+                    context,
+                    beside(0),
+                    grow_height,
+                    path,
+                    found,
+                );
             }
             Structure::Composition(composition) => {
                 for (index, child) in composition.children.iter().enumerate() {
                     path.push(index);
-                    child.list_problems(level, context, 0.0, path, found);
+                    child.list_problems(level, context, beside(index), 0.0, path, found);
                     path.pop();
                 }
             }
@@ -344,7 +365,7 @@ impl<'a, H: Host> Child<'a, H> {
                 path.push(0);
                 frame
                     .content
-                    .list_problems(level, context, grow_height, path, found);
+                    .list_problems(level, context, beside(0), grow_height, path, found);
                 path.pop();
             }
             Structure::Scroller(scroller) => {
@@ -367,18 +388,18 @@ impl<'a, H: Host> Child<'a, H> {
                 path.push(0);
                 scroller
                     .content
-                    .list_problems(level, context, 0.0, path, found);
+                    .list_problems(level, context, beside(0), 0.0, path, found);
                 path.pop();
             }
             Structure::OwnRoot(own) => {
                 let hidden = own.partly_hidden(level);
                 if hidden.is_empty() {
-                    found.extend(own.never_chosen(level, context).into_iter().map(|stage| {
-                        Problem::NeverChosen {
+                    found.extend(own.never_chosen(level, context, beside(0)).into_iter().map(
+                        |stage| Problem::NeverChosen {
                             list: path.clone(),
                             stage,
-                        }
-                    }));
+                        },
+                    ));
                 } else {
                     found.extend(hidden.into_iter().map(|stage| Problem::PartlyHidden {
                         list: path.clone(),
@@ -387,9 +408,14 @@ impl<'a, H: Host> Child<'a, H> {
                 }
                 for (index, stage) in own.stages().enumerate() {
                     path.push(index);
-                    stage
-                        .part()
-                        .list_problems(stage.level(level), context, 0.0, path, found);
+                    stage.part().list_problems(
+                        stage.level(level),
+                        context,
+                        beside(index),
+                        0.0,
+                        path,
+                        found,
+                    );
                     path.pop();
                 }
             }

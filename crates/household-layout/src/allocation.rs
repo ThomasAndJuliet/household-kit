@@ -38,6 +38,7 @@
 //! step of the room, which is within the tolerance in rooms under 32,768;
 //! beyond that a frame in exactly the room it needs can be refused.
 
+use crate::overhang::{Reach, gap};
 use crate::{Size, finite_size};
 
 /// The tolerance within which a size fits its room: a size at most this much
@@ -106,8 +107,13 @@ impl Run {
 
     /// Where the next length starts: after a gap, unless it is the first.
     pub(crate) fn begin(&mut self) -> f32 {
+        self.begin_after(self.spacing)
+    }
+
+    /// Where the next length starts: after `gap`, unless it is the first.
+    fn begin_after(&mut self, gap: f32) -> f32 {
         if self.any {
-            self.total += self.spacing;
+            self.total += gap;
         }
         self.any = true;
         self.total
@@ -126,8 +132,59 @@ impl Run {
         start
     }
 
+    /// The next length, after `gap` unless it is the first: where it starts.
+    pub(crate) fn push_after(&mut self, gap: f32, length: f32) -> f32 {
+        let start = self.begin_after(gap);
+        self.end(length);
+        start
+    }
+
     pub(crate) fn total(&self) -> f32 {
         self.total
+    }
+}
+
+/// The gaps between lengths set one after another: one for all, or, for a row
+/// in which some part's box reaches past what is seen of it, one before each
+/// (`crate::overhang`).
+#[derive(Clone, Copy)]
+pub(crate) struct Gaps<'g> {
+    spacing: f32,
+    /// How far the part of each length reaches past it, in their order. Empty
+    /// where every gap is `spacing`.
+    reaches: &'g [Reach],
+}
+
+impl From<f32> for Gaps<'_> {
+    fn from(spacing: f32) -> Self {
+        Self {
+            spacing,
+            reaches: &[],
+        }
+    }
+}
+
+impl<'g> Gaps<'g> {
+    pub(crate) fn new(spacing: f32, reaches: &'g [Reach]) -> Self {
+        Self { spacing, reaches }
+    }
+
+    /// The gap before the length numbered `index`.
+    pub(crate) fn before(self, index: usize) -> f32 {
+        let before = index.checked_sub(1).and_then(|at| self.reaches.get(at));
+        match before.zip(self.reaches.get(index)) {
+            Some((before, after)) => gap(self.spacing, before.end, after.start),
+            None => self.spacing,
+        }
+    }
+
+    /// The gaps among `count` lengths, together.
+    fn among(self, count: usize) -> f32 {
+        if self.reaches.is_empty() {
+            self.spacing * count.saturating_sub(1) as f32
+        } else {
+            (1..count).map(|index| self.before(index)).sum()
+        }
     }
 }
 
@@ -275,7 +332,7 @@ pub fn allocate_width(
     share(available, 0.0, capacities, &[], &[])
 }
 
-/// Share `room` among parts set one after another with `spacing` between
+/// Share `room` among parts set one after another with `gaps` between
 /// them: one length per capacity, in their order. This is the engine's one
 /// sharing of a length: a row's widths, a column's heights, the heights of
 /// a wrap's rows, and one part's width alone.
@@ -315,13 +372,14 @@ pub fn allocate_width(
 ///   room 320: 100 each
 ///   room 350, the last growing: 100, 100, 130
 /// ```
-pub(crate) fn share(
+pub(crate) fn share<'g>(
     room: f32,
-    spacing: f32,
+    gaps: impl Into<Gaps<'g>>,
     capacities: &[WidthCapacity],
     grows: &[f32],
     caps: &[f32],
 ) -> Result<Vec<f32>, AllocationError> {
+    let gaps = gaps.into();
     if room.is_infinite() {
         if capacities
             .iter()
@@ -347,10 +405,10 @@ pub(crate) fn share(
     {
         return Err(AllocationError::InvalidInput);
     }
-    let (mut need, mut preferred) = (Run::new(spacing), Run::new(spacing));
-    for capacity in capacities {
-        need.push(capacity.least());
-        preferred.push(capacity.preferred);
+    let (mut need, mut preferred) = (Run::new(gaps.spacing), Run::new(gaps.spacing));
+    for (index, capacity) in capacities.iter().enumerate() {
+        need.push_after(gaps.before(index), capacity.least());
+        preferred.push_after(gaps.before(index), capacity.preferred);
     }
     if !fits(need.total(), room) {
         return Err(AllocationError::NoFit {
@@ -360,7 +418,7 @@ pub(crate) fn share(
     }
     // What the gaps leave of the room: the amount there is to share. It
     // decides how much each part gets, never whether the parts fit.
-    let among = (room - spacing * capacities.len().saturating_sub(1) as f32).max(0.0);
+    let among = (room - gaps.among(capacities.len())).max(0.0);
     let mut lengths = if preferred.total() <= room {
         capacities
             .iter()

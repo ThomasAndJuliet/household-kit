@@ -6,8 +6,8 @@
 use crate::allocation::fits;
 use crate::part::{Child, Leaf, LeafHeight, OwnRoot, Structure};
 use crate::{
-    AllocationError, FIT_EPSILON, Host, Level, Measured, Offer, Point, Size, allocate_one_capped,
-    finite_size, valid_available, validate_measurement,
+    AllocationError, FIT_EPSILON, Host, Level, Measured, Offer, Point, Sides, Size,
+    allocate_one_capped, finite_size, valid_available, validate_measurement,
 };
 
 /// Where a part and everything in it goes, at one level and in one room.
@@ -25,6 +25,7 @@ pub struct Plan {
     pub(crate) rows: Vec<Vec<usize>>,
     pub(crate) minimum_height: f32,
     pub(crate) leaf_sizes: Option<LeafSizes>,
+    pub(crate) over: Sides,
 }
 
 /// The sizes a leaf's native view may take when it is shown in a plan
@@ -92,6 +93,7 @@ impl Plan {
             rows: Vec::new(),
             minimum_height: size.height,
             leaf_sizes: None,
+            over: Sides::NONE,
         }
     }
 
@@ -102,9 +104,22 @@ impl Plan {
         }
     }
 
-    /// The part's size: the room it takes.
+    /// The size of the part's box: the room it takes, and with it what hangs
+    /// over the room beside it ([`Plan::over`]).
     pub fn size(&self) -> Size {
         self.size
+    }
+
+    /// How much of the part's box hangs over the room beside the part, at each
+    /// side (`Child::seen_within`).
+    pub fn over(&self) -> Sides {
+        self.over
+    }
+
+    /// The width the part takes of its holder's: its box's, less what hangs
+    /// over.
+    pub(crate) fn taken(&self) -> f32 {
+        self.size.width - self.over.x()
     }
 
     /// Whether the part is hidden at the level: it takes no room, and
@@ -164,7 +179,9 @@ impl Placed {
         self.index
     }
 
-    /// Where the part goes: its top left corner, from its parent's.
+    /// Where the part goes: the top left corner of its box ([`Plan::size`]), from
+    /// that of its parent's. What is seen of the part begins further in by what
+    /// hangs over ([`Plan::over`]).
     pub fn position(&self) -> Point {
         self.position
     }
@@ -440,9 +457,15 @@ impl Alone {
     pub(crate) fn at_the_start(plan: Plan) -> Self {
         Self {
             before: 0.0,
-            span: plan.size.width,
+            span: plan.taken(),
             plan,
         }
+    }
+
+    /// Where the part's box starts, in a holder whose width starts at `from`:
+    /// before where the part stands by what hangs over.
+    pub(crate) fn box_from(&self, from: f32) -> f32 {
+        from + self.before - self.plan.over.start
     }
 }
 
@@ -452,12 +475,16 @@ impl<'a, H: Host> OwnRoot<'a, H> {
     /// the width, each planned across as a root is, or, where the stage's
     /// part is centred, alone in the width, which puts it in the middle
     /// (`Child::root_across_alone`). The room's height takes no part in
-    /// the choice ([`OwnRoot`]).
+    /// the choice ([`OwnRoot`]). The list hangs over by `over`, the most of
+    /// any stage, and the stage shown by what it reaches itself, in the same
+    /// `room` beside the list.
     pub(crate) fn plan_across(
         &self,
         level: Level,
         context: &H::Context,
         width: f32,
+        over: Sides,
+        room: Sides,
     ) -> Result<Plan, Failure> {
         // A stage does not hide (`OwnRoot`): with one hidden while another
         // shows, no stage is tried, so none is chosen to show nothing.
@@ -469,33 +496,32 @@ impl<'a, H: Host> OwnRoot<'a, H> {
         let mut failure = Failure::invalid();
         for (index, stage) in self.stages().enumerate() {
             let (level, part) = (stage.level(level), stage.part());
-            let Alone {
-                before,
-                plan: stage_plan,
-                ..
-            } = match part.root_across_alone(level, context, width) {
+            let planned = match part.root_across_alone(level, context, width, room) {
                 Ok(planned) => planned,
                 Err(lacked) => {
                     failure = lacked.in_child(index);
                     continue;
                 }
             };
+            let from = planned.box_from(over.start);
+            let stage_plan = planned.plan;
             // The part takes the width it was allocated, as a leaf's plan
             // does, and the chosen stage's height. That height, which the
             // stage needs before anything in it grows, is the part's floor
             // (`OwnRoot`, "its height cannot be squeezed").
             let size = Size::new(
-                if width.is_finite() {
-                    width
-                } else {
-                    stage_plan.size.width
-                },
+                over.x()
+                    + if width.is_finite() {
+                        width
+                    } else {
+                        stage_plan.taken()
+                    },
                 stage_plan.size.height,
             );
             let mut plan = Plan::leaf(size);
             plan.children.push(Placed {
                 index,
-                position: Point::new(before, 0.0),
+                position: Point::new(from, 0.0),
                 plan: stage_plan,
             });
             return Ok(plan);
@@ -590,7 +616,7 @@ impl<'a, H: Host> Child<'a, H> {
         if !valid_available(available) {
             return Err(Failure::invalid());
         }
-        let across = self.root_across(level, context, available.width)?;
+        let across = self.root_across(level, context, available.width, Sides::NONE)?;
         self.plan_along(level, context, available.height, 0.0, across)
     }
 
@@ -599,12 +625,14 @@ impl<'a, H: Host> Child<'a, H> {
     /// allocated its width in the room as a column allocates a child's, and
     /// it is planned across in that width. Each check is about the part
     /// asked, so each fails with an empty path. The second step is
-    /// `plan_along` in the room's height.
+    /// `plan_along` in the room's height. `room` is the room beside the part,
+    /// where it is the one part of a holder that has any.
     pub(crate) fn root_across(
         &self,
         level: Level,
         context: &H::Context,
         width: f32,
+        room: Sides,
     ) -> Result<Plan, Failure> {
         if !valid_available(Size::new(width, f32::INFINITY)) {
             return Err(Failure::invalid());
@@ -612,13 +640,13 @@ impl<'a, H: Host> Child<'a, H> {
         if self.is_hidden(level) {
             return Ok(Plan::hidden());
         }
-        let measured = self.query(level, context);
+        let measured = self.measured_in(level, context, room);
         valid_measurement(measured)?;
         let allocated = allocate_one_capped(
             width,
             self.width_capacity(measured),
             self.sharing.grow,
-            self.sharing.cap,
+            self.cap_in(level, context, measured.preferred.width, room),
         )
         .map_err(Failure::of_width)?;
         // A part with something to set out or to place in the room takes
@@ -629,13 +657,13 @@ impl<'a, H: Host> Child<'a, H> {
         } else {
             allocated
         };
-        self.plan_across(level, context, width)
+        self.plan_across(level, context, width, room)
     }
 
     /// This part's plan across a `width` that is its alone, as a column's
     /// width is each child's, with where it stands in that width
     /// ([`Alone`]). `measured` is its measurement, which the holder has
-    /// checked.
+    /// checked, with the same `room` beside it.
     ///
     /// The part takes of the width what its capacity, its growth and its
     /// cap give it (`allocate_one_capped`) and is planned across in that.
@@ -656,21 +684,22 @@ impl<'a, H: Host> Child<'a, H> {
         context: &H::Context,
         measured: Measured,
         width: f32,
+        room: Sides,
     ) -> Result<Alone, Failure> {
         let allocated = allocate_one_capped(
             width,
             self.width_capacity(measured),
             self.sharing.grow,
-            self.sharing.cap,
+            self.cap_in(level, context, measured.preferred.width, room),
         )
         .map_err(Failure::of_width)?;
-        let plan = self.plan_across(level, context, allocated)?;
+        let plan = self.plan_across(level, context, allocated, room)?;
         let before = if self.sharing.centred && width.is_finite() {
-            ((width - plan.size.width) / 2.0).max(0.0)
+            ((width - plan.taken()) / 2.0).max(0.0)
         } else {
             0.0
         };
-        let span = if before > 0.0 { width } else { plan.size.width };
+        let span = if before > 0.0 { width } else { plan.taken() };
         Ok(Alone { before, span, plan })
     }
 
@@ -698,14 +727,15 @@ impl<'a, H: Host> Child<'a, H> {
         level: Level,
         context: &H::Context,
         width: f32,
+        room: Sides,
     ) -> Result<Alone, Failure> {
         if self.is_hidden(level) {
             return Ok(Alone::at_the_start(Plan::hidden()));
         }
         if self.sharing.centred {
-            self.measured_across_alone(level, context, width)
+            self.measured_across_alone(level, context, width, room)
         } else {
-            self.root_across(level, context, width)
+            self.root_across(level, context, width, room)
                 .map(Alone::at_the_start)
         }
     }
@@ -743,6 +773,7 @@ impl<'a, H: Host> Child<'a, H> {
         level: Level,
         context: &H::Context,
         width: f32,
+        room: Sides,
     ) -> Result<Alone, Failure> {
         let has_the_width_whatever_it_measures = !self.sharing.centred
             && width.is_finite()
@@ -750,10 +781,10 @@ impl<'a, H: Host> Child<'a, H> {
             && !self.is_hidden(level)
             && self.takes_the_whole_width(level);
         if has_the_width_whatever_it_measures {
-            self.plan_across(level, context, width)
+            self.plan_across(level, context, width, room)
                 .map(Alone::at_the_start)
         } else {
-            self.root_across_alone(level, context, width)
+            self.root_across_alone(level, context, width, room)
         }
     }
 
@@ -771,10 +802,11 @@ impl<'a, H: Host> Child<'a, H> {
         level: Level,
         context: &H::Context,
         width: f32,
+        room: Sides,
     ) -> Result<Alone, Failure> {
-        let measured = self.query(level, context);
+        let measured = self.measured_in(level, context, room);
         valid_measurement(measured)?;
-        self.across_alone(level, context, measured, width)
+        self.across_alone(level, context, measured, width, room)
     }
 
     /// Plan this child in `width` × `height` by the two steps alone
@@ -794,7 +826,7 @@ impl<'a, H: Host> Child<'a, H> {
         if !valid_available(Size::new(width, height)) {
             return Err(AllocationError::InvalidInput);
         }
-        self.plan_across(level, context, width)
+        self.plan_across(level, context, width, Sides::NONE)
             .and_then(|across| self.plan_along(level, context, height, 0.0, across))
             .map_err(Failure::into_error)
     }
@@ -917,11 +949,17 @@ impl<'a, H: Host> Child<'a, H> {
     /// **No growth in height** is passed to this step
     /// (`grow_height_in_effect` is the second step's): with no height
     /// given there is none to grow into.
+    ///
+    /// **What hangs over** (`crate::overhang`). `width` is what the part takes
+    /// of its holder's. Where it hangs over the `room` beside it, its box, and
+    /// so its plan's size, is wider by that, and the plan says by how much
+    /// (`Plan::over`).
     pub(crate) fn plan_across(
         &self,
         level: Level,
         context: &H::Context,
         width: f32,
+        room: Sides,
     ) -> Result<Plan, Failure> {
         if self.is_hidden(level) {
             return Ok(Plan::hidden());
@@ -930,7 +968,11 @@ impl<'a, H: Host> Child<'a, H> {
             // An invalid child has no plan (`invalid_unless`).
             return Err(Failure::invalid());
         }
-        let fixed = self.sharing.fixed.sizes(|| self.query(level, context));
+        let room = self.room_it_uses(level, room);
+        let fixed = self
+            .sharing
+            .fixed
+            .sizes(|| self.measured_in(level, context, room));
         let width = match fixed.width {
             Some(requested) => {
                 if !fits(requested, width) {
@@ -940,7 +982,9 @@ impl<'a, H: Host> Child<'a, H> {
             }
             None => width,
         };
-        let mut plan = self.structure_across(level, context, width)?;
+        let over = self.over(level, context, width, room);
+        let mut plan = self.structure_across(level, context, width, over, room)?;
+        plan.over = over;
         // For forms, `plan` is the node their form made, and nothing below
         // changes it. A forms child never has a fixed dimension or a reserved
         // width: `fixed_dimensions` and `fill_width` put the child they are
@@ -948,7 +992,7 @@ impl<'a, H: Host> Child<'a, H> {
         // binds the finished plan (household-widgets' `bind_geometry`) can
         // give the form's report the node it would have been given here.
         if fixed.width.is_some() || self.sharing.reserve_width {
-            plan.size.width = width;
+            plan.size.width = width + over.x();
         }
         if let Some(requested) = fixed.height {
             // The part with a fixed height is the column `fixed_dimensions`
@@ -999,7 +1043,9 @@ impl<'a, H: Host> Child<'a, H> {
             return Ok(across);
         }
         let grow_height = self.grow_height_in_effect(inherited_growth);
+        let over = across.over;
         let mut plan = self.structure_along(level, context, height, grow_height, across)?;
+        plan.over = over;
         // A part that grows in height is as high as the height it is
         // given. The two structures that pass their growth on
         // (`grow_height_in_effect`) have no height of their own to raise.
@@ -1029,24 +1075,28 @@ impl<'a, H: Host> Child<'a, H> {
     }
 
     /// What this child's structure plans across, in `width`
-    /// (`plan_across`).
+    /// (`plan_across`), where it hangs over by `over` in the `room` beside it.
     fn structure_across(
         &self,
         level: Level,
         context: &H::Context,
         width: f32,
+        over: Sides,
+        room: Sides,
     ) -> Result<Plan, Failure> {
         match &self.structure {
-            Structure::Forms(forms) => forms.select(level).plan_across(level, context, width),
-            Structure::Composition(composition) => composition.plan_across(level, context, width),
+            Structure::Forms(forms) => forms.select(level).plan_across(level, context, width, room),
+            Structure::Composition(composition) => {
+                composition.plan_across(level, context, width, over, room)
+            }
             Structure::Frame(frame) => {
-                frame.plan_across(level, context, self.sharing.grow > 0.0, width)
+                frame.plan_across(level, context, self.sharing.grow > 0.0, width, over, room)
             }
-            Structure::OwnRoot(own) => own.plan_across(level, context, width),
+            Structure::OwnRoot(own) => own.plan_across(level, context, width, over, room),
             Structure::Scroller(scroller) => {
-                scroller.plan_across(level, context, self.sharing, width)
+                scroller.plan_across(level, context, self.sharing, width, over, room)
             }
-            Structure::Leaf(leaf) => self.leaf_across(leaf, level, context, width),
+            Structure::Leaf(leaf) => self.leaf_across(leaf, level, context, width + over.x()),
         }
     }
 

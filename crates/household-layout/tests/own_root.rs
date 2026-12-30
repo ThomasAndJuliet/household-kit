@@ -17,8 +17,8 @@ mod common;
 
 use common::{Boxes, Part, fixed, named, part};
 use household_layout::{
-    AllocationError, Child, Host, Level, Offer, OwnStage, Problem, Size, Stage, Structure,
-    choose_stage, choose_stage_blaming,
+    AllocationError, Child, Edge, Host, Level, Offer, OwnStage, Problem, Sides, Size, Stage,
+    Structure, choose_stage, choose_stage_blaming,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -312,7 +312,10 @@ fn a_well_formed_list_has_no_stage_that_can_never_be_chosen() {
     let row = setting_row();
     let own = list_of(&row);
     // Least widths 288, 200 and 120: each below the ones before it.
-    assert!(own.never_chosen(Level::Preferred, &()).is_empty());
+    assert!(
+        own.never_chosen(Level::Preferred, &(), Sides::NONE)
+            .is_empty()
+    );
 }
 
 /// Stages 300, 100 and 200 wide (10, 20 and 30 high): the last can never be
@@ -332,7 +335,7 @@ fn ill_formed() -> (Part, Vec<Part>) {
 fn an_ill_formed_list_is_reported_and_declares_its_last_stages_floor() {
     let (list, parts) = ill_formed();
     let own = list_of(&list);
-    assert_eq!(own.never_chosen(Level::Preferred, &()), [2]);
+    assert_eq!(own.never_chosen(Level::Preferred, &(), Sides::NONE), [2]);
     // Measured, its floor is the last stage's 200, not the least, 100.
     assert_eq!(list.query(Level::Preferred, &()).minimum.width, 200.0);
 
@@ -529,7 +532,10 @@ fn a_last_stage_wider_than_the_first_is_never_reached_and_the_list_is_valid() {
     let measured = list.query(Level::Preferred, &());
     assert_eq!(measured.preferred.width, 100.0);
     assert_eq!(measured.minimum.width, 100.0);
-    assert_eq!(list_of(&list).never_chosen(Level::Preferred, &()), [1]);
+    assert_eq!(
+        list_of(&list).never_chosen(Level::Preferred, &(), Sides::NONE),
+        [1]
+    );
     // Wherever anything fits, the first stage does.
     for width in [100.0, 150.0, 300.0] {
         let plan = list
@@ -580,7 +586,7 @@ fn stages_measured_at_different_levels_never_measure_a_floor_above_the_preferred
         assert_eq!(measured.preferred.width, first, "{level:?}");
         assert_eq!(measured.minimum.width, least, "{level:?}");
         assert_eq!(
-            list_of(&list).never_chosen(level, &()),
+            list_of(&list).never_chosen(level, &(), Sides::NONE),
             unreachable,
             "{level:?}"
         );
@@ -838,7 +844,12 @@ fn a_list_that_grows_in_height_gives_its_stage_the_room_and_the_scroller_takes_i
 fn a_frame_that_grows_passes_its_growth_to_the_list_in_it() {
     // A frame with 5 of padding all round, growing in a column 300 high:
     // the list has 290, and the scroller 290 - 28 = 262.
-    let frame = Child::frame(header_over_a_scroller(), common::all_round(5.0), ());
+    let frame = Child::frame(
+        header_over_a_scroller(),
+        common::all_round(5.0),
+        (),
+        Edge::NotSeen,
+    );
     let column: Part = Child::column(vec![frame.grow_height(1.0)], GAP);
     let plan = column
         .query_at(Level::Preferred, &(), Size::new(100.0, 300.0))
@@ -947,7 +958,7 @@ fn problems_finds_every_list_and_scroller_wherever_it_is() {
         Child::column(
             vec![
                 setting_row(),
-                Child::frame(ill_formed().0, common::all_round(2.0), ()),
+                Child::frame(ill_formed().0, common::all_round(2.0), (), Edge::NotSeen),
                 Child::own_root(
                     vec![OwnStage::given(fixed(400.0, 10.0))],
                     OwnStage::given(Child::column(vec![fixed(10.0, 10.0), ill_formed().0], GAP)),

@@ -9,7 +9,7 @@
 mod common;
 
 use common::{Part, fixed, named, part, viewport};
-use household_layout::{Child, Level, OwnStage, Padding, Plan, Point, Size, Structure};
+use household_layout::{Child, Edge, Level, OwnStage, Padding, Plan, Point, Size, Structure};
 
 /// What a walk saw of one node.
 #[derive(Debug, PartialEq)]
@@ -146,6 +146,7 @@ fn a_walk_visits_every_node_with_the_part_that_made_it() {
                             left: 5.0,
                         },
                         (),
+                        Edge::NotSeen,
                     )
                     .grow_height(3.0),
                 ),

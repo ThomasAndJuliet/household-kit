@@ -12,8 +12,8 @@
 //! how often the content was planned.
 
 use household_layout::{
-    AllocationError, AtFloor, Boundary, Child, Host, Level, Measured, Offer, OwnStage, Padding,
-    Plan, Point, Problem, Ranges, Size, Structure, Way, validate_measurement,
+    AllocationError, AtFloor, Boundary, Child, Edge, Host, Level, Measured, Offer, OwnStage,
+    Padding, Plan, Point, Problem, Ranges, Size, Structure, Way, validate_measurement,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -438,7 +438,7 @@ fn a_range_that_is_none_is_invalid_measured_and_planned() {
             // itself that fails.
             let frame = named(
                 "frame",
-                Child::frame(part, Padding::default(), ())
+                Child::frame(part, Padding::default(), (), Edge::NotSeen)
                     .with_measurement(|_, _| sizes((200.0, 200.0), (200.0, 200.0))),
             );
             assert_eq!(
@@ -555,7 +555,13 @@ fn a_scroller_down_that_grows_in_height_takes_the_room_from_its_floor() {
     );
     // A frame that grows passes its growth to the scroller in it, which
     // declares none: it prefers its content's height and takes the room.
-    let frame = Child::frame(down(fixed(200.0, 150.0)), Padding::default(), ()).grow_height(1.0);
+    let frame = Child::frame(
+        down(fixed(200.0, 150.0)),
+        Padding::default(),
+        (),
+        Edge::NotSeen,
+    )
+    .grow_height(1.0);
     assert_eq!(measured(&frame).preferred.height, 150.0);
     let plan = planned(&frame, 400.0, 300.0);
     assert_eq!(
@@ -578,7 +584,13 @@ fn a_scroller_down_takes_the_width_it_is_given_where_it_grows_or_its_content_is_
     // content of a frame that grows is, it is as wide as its content. The
     // frame grows, and has the width it was given, as a scroller that
     // grows has.
-    let frame = Child::frame(down(fixed(200.0, 500.0)), Padding::default(), ()).grow(1.0);
+    let frame = Child::frame(
+        down(fixed(200.0, 500.0)),
+        Padding::default(),
+        (),
+        Edge::NotSeen,
+    )
+    .grow(1.0);
     let plan = planned(&frame, 400.0, 300.0);
     assert_eq!(plan.size().width, 400.0);
     assert_eq!(
@@ -603,7 +615,12 @@ fn a_scroller_down_takes_the_width_it_is_given_where_it_grows_or_its_content_is_
     // the width at a root: a frame round a centred part. The scroller is
     // as wide as the room, the frame in it too, and the part stands in
     // the middle of the frame.
-    let framed = Child::frame(fixed(100.0, 20.0).centre_width(), Padding::default(), ());
+    let framed = Child::frame(
+        fixed(100.0, 20.0).centre_width(),
+        Padding::default(),
+        (),
+        Edge::NotSeen,
+    );
     let plan = planned(&down(framed), 900.0, 300.0);
     assert_eq!(
         shape(&plan),
@@ -619,7 +636,7 @@ fn a_scroller_down_takes_the_width_it_is_given_where_it_grows_or_its_content_is_
     );
     // A frame round a part that is not centred takes its own width, and
     // the scroller with it.
-    let plain = Child::frame(fixed(100.0, 20.0), Padding::default(), ());
+    let plain = Child::frame(fixed(100.0, 20.0), Padding::default(), (), Edge::NotSeen);
     assert_eq!(
         shape(&planned(&down(plain), 900.0, 300.0)),
         ((100.0, 100.0), 100.0, [0.0, 0.0, 100.0, 20.0])
@@ -832,7 +849,7 @@ fn a_strip_that_does_not_grow_is_no_wider_than_it_prefers_whatever_it_is_given()
     // ends in a room higher than it needs: it is as wide as its content,
     // no more than its upper end, and the frame is as wide as it came out.
     let framed = |part: Part| {
-        let frame = Child::frame(part, Padding::default(), ()).grow(1.0);
+        let frame = Child::frame(part, Padding::default(), (), Edge::NotSeen).grow(1.0);
         shape(planned(&frame, 800.0, 200.0).children()[0].plan()).0
     };
     assert_eq!(framed(strip(fixed(500.0, 40.0))), (500.0, 40.0));
@@ -976,6 +993,7 @@ fn a_range_that_is_none_is_reported_by_measuring_with_its_ends() {
                 between(fixed(200.0, 200.0), Way::Sideways, 80.0, 60.0),
                 Padding::default(),
                 (),
+                Edge::NotSeen,
             ),
             // A range, and so not reported; what it holds is looked at.
             between(
@@ -1034,7 +1052,7 @@ fn a_scroller_that_grows_along_its_way_and_has_an_upper_end_is_reported() {
             ranged(Way::Sideways).grow_height(1.0),
             // Growth in height passed by the frame or the forms round a
             // scroller down is growth it has, as planning has it.
-            Child::frame(ranged(Way::Down), padding, ()).grow_height(1.0),
+            Child::frame(ranged(Way::Down), padding, (), Edge::NotSeen).grow_height(1.0),
             Child::forms((Level::Preferred, ranged(Way::Down)), Vec::new()).grow_height(1.0),
             // A column passes none.
             Child::column(vec![ranged(Way::Down)], 0.0).grow_height(1.0),
@@ -1057,7 +1075,13 @@ fn a_scroller_that_grows_along_its_way_and_has_an_upper_end_is_reported() {
     // and is invalid input where it would be given the growth.
     let frame = named(
         "frame",
-        Child::frame(named("scroller", ranged(Way::Down)), padding, ()).grow_height(1.0),
+        Child::frame(
+            named("scroller", ranged(Way::Down)),
+            padding,
+            (),
+            Edge::NotSeen,
+        )
+        .grow_height(1.0),
     );
     assert!(
         frame
@@ -1403,7 +1427,7 @@ fn under_holders(numbers: &mut Numbers, depth: usize) -> (Part, Vec<Made>, bool)
                     bottom: gap,
                     left: 8.0,
                 };
-                Child::frame(part, padding, ())
+                Child::frame(part, padding, (), Edge::NotSeen)
             }
             _ if made.len() < NAMES.len() => a_scroller(numbers, &mut made, part, None, None),
             _ => part,
