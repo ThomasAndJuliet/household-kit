@@ -75,7 +75,7 @@ use cosmic::iced::{Border, Color, Event, Length, Padding, Point, Rectangle, Size
 use cosmic::widget::icon::Icon;
 use cosmic::{Element, Renderer, Theme, widget};
 
-use crate::button::part_corners;
+use crate::button::{fade, part_corners};
 use crate::frames::{self, Kind};
 use crate::hover_card;
 use crate::list_navigation::{Axis, Navigation};
@@ -154,8 +154,15 @@ impl Labels {
     }
 }
 
-/// How part `n` of `count` looks in `state`. A part that cannot be had looks as
-/// it does at rest: the bar washes it pale
+/// What the parts stand on
+fn ground(theme: &Theme) -> Color {
+    theme.current_container().component.base.into()
+}
+
+/// How part `n` of `count` looks in `state`. A part that cannot be had is pale:
+/// the bar lays a wash of its ground over it, and since a layer draws its boxes
+/// under its words, the wash does not reach the label and the icon. They are
+/// mixed toward the ground here, as much as the wash would
 fn paint(n: usize, count: usize, chosen: bool, state: State, theme: &Theme) -> Paint {
     let cosmic = theme.cosmic();
     let wash = match state {
@@ -168,6 +175,10 @@ fn paint(n: usize, count: usize, chosen: bool, state: State, theme: &Theme) -> P
         (Some(fill), on)
     } else {
         (None, theme.current_container().component.on.into())
+    };
+    let on = match state {
+        State::Disabled => fade(on, ground(theme)),
+        State::Rest | State::Hovered | State::Pressed => on,
     };
     Paint {
         background: fill,
@@ -554,7 +565,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
             renderer.fill_quad(quad, colour);
         };
         renderer.with_layer(clip, |renderer| {
-            let ground: Color = theme.current_container().component.base.into();
+            let ground = ground(theme);
             filled(renderer, bounds.shrink(OUTLINE), radius, ground);
             let parts = self.parts.iter().zip(&tree.children);
             for ((part, state), place) in parts.zip(layout.children()) {

@@ -173,6 +173,27 @@ fn natural_width_follows_the_interface_size() {
     assert!(widths.is_sorted_by(|a, b| a < b), "{widths:?}");
 }
 
+/// The label and the icon of a part that cannot be had are pale, chosen or not:
+/// the wash the bar lays on it is under them
+#[test]
+fn a_part_that_cannot_be_had_has_a_pale_label() {
+    use crate::pressable::Ink::Colour;
+    for theme in [Theme::light(), Theme::dark()] {
+        let ground: Color = theme.current_container().component.base.into();
+        for chosen in [false, true] {
+            let of = |state| paint(1, 3, chosen, state, &theme);
+            let Colour(rest) = of(State::Rest).text else {
+                panic!("a part's label has a colour of its own");
+            };
+            let pale = Colour(crate::button::fade(rest, ground));
+            assert_ne!(pale, Colour(rest));
+            let disabled = of(State::Disabled);
+            assert_eq!((disabled.text, disabled.icon), (pale, pale), "{chosen}");
+            assert_eq!(disabled.background, of(State::Rest).background);
+        }
+    }
+}
+
 /// A window kept between builds, as the event loop keeps it, and drawn
 struct Kept {
     renderer: Renderer,
