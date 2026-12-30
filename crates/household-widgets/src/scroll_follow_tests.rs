@@ -5,13 +5,19 @@
 //! nothing is drawn.
 
 use super::*;
-use crate::layout::Level;
+use crate::focus::{LeavesTheFocus, leaves_the_focus};
+use crate::focus_regions::Group;
+use crate::layout::{Level, child};
+use crate::list_navigation::Axis;
 use crate::menu::{Menu, MenuItem};
 use crate::view::{Kind, Leaf, Part, Value, column, row, scroller, sideways, stages};
 use crate::window::fixture::{Mounted, blank};
+use crate::{segmented_control, tab_strip};
 use cosmic::iced::Point;
 use cosmic::iced::advanced::widget::{Id, operation};
 use cosmic::iced::keyboard::key::Named;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Instant;
 
 const ROOM: Size = Size::new(260.0, 200.0);
@@ -87,20 +93,16 @@ struct Seen {
     view: Rectangle,
 }
 
-impl Operation for Seen {
+leaves_the_focus!(Seen);
+impl LeavesTheFocus for Seen {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let before = self.at.take();
         operate(self);
         self.inside = self.at;
         self.at = self.at.or(before);
     }
-    fn focusable(
-        &mut self,
-        _: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        if state.is_focused() {
+    fn focusable(&mut self, _: Option<&Id>, bounds: Rectangle, has_focus: bool) {
+        if has_focus {
             self.at = Some(bounds);
         }
     }
@@ -316,4 +318,114 @@ fn a_control_in_a_scroller_in_a_scroller_is_seen() {
     let (after, _) = moved(&mut app);
     assert_eq!(after[..3], rows[..3], "no other row moved");
     assert_eq!(after[3], 0.0);
+}
+
+/// A tab strip with more tabs than it shows, which scrolls by itself, beside
+/// something wide in a page that scrolls across
+fn a_strip_in_a_page() -> Element<'static, ()> {
+    #[derive(Clone, Copy, PartialEq, Value)]
+    struct Strip;
+    impl<'a> Leaf<'a, ()> for Strip {
+        fn view(&self, _: Level) -> Element<'a, ()> {
+            let ids: Vec<_> = (0..12).map(tab_strip::TabId).collect();
+            let model = tab_strip::TabStripModel::new(ids.clone(), ids.first().copied());
+            let tabs = ids.into_iter().map(|id| tab_strip::Tab {
+                id,
+                title: Rc::new(|_| child(|_| widget::text("A long oak").into())),
+                icon: None,
+                identity: None,
+                action: String::new(),
+                preview: None,
+                on_select: (),
+                on_close: None,
+            });
+            let strip = tab_strip::TabStrip::new("woods", &model, tabs.collect(), (), ());
+            widget::container(strip.view()).width(240).into()
+        }
+    }
+    let wide = std::iter::repeat_n(BUTTON.into(), COUNT);
+    let parts = std::iter::once(Strip.into()).chain(wide);
+    shown(sideways(row(Kind::GroupRelated, parts)))
+}
+
+/// End and Home go to a tab that is out of sight in the strip. The strip moves its
+/// tabs, and the page, in which all of the strip is seen, stays
+#[test]
+fn a_page_stays_while_a_strip_in_it_moves_its_tabs() {
+    let mut app = App::new(a_strip_in_a_page);
+    app.tab(false);
+    let first = app.seen().at.expect("the first tab has the focus");
+    for (key, is_first) in [(Named::End, false), (Named::Home, true)] {
+        app.window.key(&app.view, key);
+        app.frame();
+        app.frame();
+        let seen = app.seen();
+        let at = seen.at.expect("a tab has the focus");
+        assert!(at.x >= 0.0 && at.x + at.width <= 240.0, "{key:?}: {seen:?}");
+        assert_eq!(at == first, is_first, "{key:?}: {seen:?}");
+        assert!(
+            seen.moved.iter().all(|by| *by == Vector::ZERO),
+            "{key:?}: {seen:?}"
+        );
+    }
+}
+
+/// A person goes to a choice, or to a button of a group, and scrolls away. What had
+/// the focus goes, and its neighbour has it. Nobody went there, so the page stays,
+/// however often it is drawn. The window's regions ask who has the focus at each event
+#[test]
+fn a_page_stays_when_what_had_the_focus_goes() {
+    let choices = |count: usize| {
+        let choice = |at: usize| segmented_control::Choice {
+            label: at.to_string(),
+            icon: None,
+            message: Some(()),
+            tip: None,
+        };
+        segmented_control::view(
+            (0..count).map(choice).collect(),
+            Some(count - 1),
+            None,
+            false,
+        )
+    };
+    let buttons = |count: usize| {
+        let names = ["oak", "elm"].into_iter().take(count);
+        let buttons = names.map(|name| blank(Id::new(name), 70.0, 30.0, Some(())));
+        widget::row::with_children(buttons).into()
+    };
+    let groups: [(&str, fn(usize) -> Element<'static, ()>); 2] =
+        [("choices", choices), ("buttons", buttons)];
+    for (which, group) in groups {
+        let count = Rc::new(Cell::new(2));
+        let shown = count.clone();
+        let view = move || {
+            let below = (0..COUNT).map(|_| BUTTON.view(Level::Preferred));
+            let parts = std::iter::once(group(shown.get())).chain(below);
+            let page = widget::scrollable(widget::column::with_children(parts))
+                .width(ROOM.width)
+                .height(ROOM.height);
+            let names = vec![Id::new("oak"), Id::new("elm")];
+            let editor = Id::new("an editor that is not there");
+            let groups = vec![Group::new(Axis::Horizontal, names)];
+            crate::window::focus_regions(Follows::new(page.into()), editor, groups)
+        };
+        let mut app = App::new(view);
+        app.tab(false);
+        if which == "buttons" {
+            app.window.key(&app.view, Named::ArrowRight);
+        }
+        let had = app.seen().at.expect("the last of the group has it");
+        assert!(had.x > 10.0, "{which}: {had:?}");
+        app.wheel(200.0);
+        let away = app.seen().moved;
+        count.set(1);
+        for _ in 0..3 {
+            app.frame();
+        }
+        let seen = app.seen();
+        let at = seen.at.expect("the neighbour has it");
+        assert!(at.x < had.x && seen.is_cut, "{which}: {seen:?}");
+        assert_eq!(seen.moved, away, "{which}");
+    }
 }

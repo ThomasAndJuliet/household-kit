@@ -4,7 +4,7 @@
 //! from the plan; the widget of its scroller, which keeps the reader's place;
 //! and what the check of a view finds wrong in it.
 use super::*;
-use crate::focus::{Follow, Look, ScrollProbe, ScrollTo};
+use crate::focus::{Follow, LeavesTheFocus, Look, ScrollProbe, ScrollTo, leaves_the_focus};
 use crate::list_state::{Boxes, Controls, Items, ScrolledList, Stop};
 use crate::problem::Mistake;
 use crate::said::Name;
@@ -220,44 +220,43 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         }
     }
 
-    /// The controls in the list as they stand in `layout`, the one numbered
-    /// `give` given the focus first and every other without it.
+    /// The controls in the list as they stand in `layout`.
     fn controls(
         &mut self,
         children: &mut [Tree],
         layout: Layout<'_>,
         renderer: &Renderer,
-        give: Option<usize>,
-    ) -> FindControls {
+    ) -> Controls {
         use crate::forward::InChild;
         let mut find = FindControls {
             list: self.id.clone(),
             found: Controls::default(),
-            give,
-            given: None,
             inside: Vec::new(),
         };
         let content = self.content.as_widget_mut();
         content.operate_in(children, layout, renderer, &mut find);
-        find
+        find.found
     }
 
     /// Note which control has the focus, bring it into view where the keyboard or
     /// the application moved it there, and go on with Tab. The window is drawn
     /// after whatever moved the focus, so it is mostly done then. The answer is
-    /// whether the list needs a view, with items built that are left out.
+    /// whether the list needs a view, with items built that are left out. There were so
+    /// many [`moves`](crate::focus::moves) before what is in the list had `event`.
     fn mind_the_focus(
         &mut self,
         last: &mut LastLayout,
         children: &mut [Tree],
         event: &Event,
+        moves: u64,
         layout: Layout<'_>,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
     ) -> bool {
+        use crate::forward::InChild;
         let leaves_out = self.list.leaves_out();
         let pressed = tab(event).filter(|_| leaves_out && !shell.is_event_captured());
-        let mut look = last.follow.heard(event);
+        let mut look = last.follow.heard(event, moves, shell);
         let is_drawn = matches!(
             event,
             Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
@@ -265,16 +264,21 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         let is_seeking = self.list.reader.borrow().is_seeking().is_some();
         let is_wanted = leaves_out && last.due || is_drawn && is_seeking;
         if look == Look::No && is_wanted {
-            look = last.follow.now();
+            if shell.is_layout_invalid() {
+                // The boxes are not true. The next layout is looked at in its place.
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+            } else {
+                look = last.follow.now();
+            }
         }
-        if look == Look::No {
+        // Tab that was pressed is the list's to take now or never.
+        if look == Look::No && pressed.is_none() {
             return false;
         }
-        let controls = self.controls(children, layout, renderer, None).found;
+        let controls = self.controls(children, layout, renderer);
         let reader = self.list.reader.clone();
-        let has_moved = reader
-            .borrow_mut()
-            .focus_moved(&controls, crate::window::has_open_menu());
+        let has_menu = crate::window::has_open_menu();
+        let has_moved = look != Look::No && reader.borrow_mut().focus_moved(&controls, has_menu);
         let top = last.scrolled.top;
         let shows = has_moved && look == Look::Show;
         let is_short = shows && self.show_focus(&controls, top, shell);
@@ -308,16 +312,21 @@ impl<'a, Message: 'a> Listed<'a, Message> {
                 is_short
             }
             Stop::Control(at) => {
-                let given = self.controls(children, layout, renderer, Some(at));
-                if let Some(id) = given.given {
-                    crate::window::keyboard_target(&id);
-                }
+                let mut give = GiveToNumber {
+                    number: at,
+                    met: 0,
+                    id: None,
+                };
+                let content = self.content.as_widget_mut();
+                content.operate_in(children, layout, renderer, &mut give);
+                crate::window::focus_moved(give.id.as_ref());
+                let controls = self.controls(children, layout, renderer);
                 crate::frames::redraw(shell, crate::frames::Kind::Change);
                 let mut noted = reader.borrow_mut();
                 noted.seek_no_more();
-                noted.focus_moved(&given.found, false);
+                noted.focus_moved(&controls, false);
                 drop(noted);
-                self.show_focus(&given.found, top, shell)
+                self.show_focus(&controls, top, shell)
             }
         }
     }
@@ -352,25 +361,16 @@ fn tab(event: &Event) -> Option<bool> {
     }
 }
 
-/// Finds the controls in a list's scrollable, and gives one of them the focus
-/// where it is told which.
-///
-/// A control in another scroller inside the list is where that scroller is: it can
-/// be scrolled out of its box, and then reaches over another item's.
-struct FindControls {
-    /// The list's scrollable.
-    list: widget::Id,
-    found: Controls,
-    /// The number of the control to be given the focus.
-    give: Option<usize>,
-    /// Its id, where it has one.
-    given: Option<widget::Id>,
-    /// The scrollables that are being gone through, each with how many controls
-    /// were found before it.
-    inside: Vec<(widget::Id, usize)>,
+/// Gives the focus to the control of this number among those that it meets, and takes
+/// it from every other.
+struct GiveToNumber {
+    number: usize,
+    met: usize,
+    /// The id of the control, where it has one.
+    id: Option<widget::Id>,
 }
 
-impl widget::Operation for FindControls {
+impl widget::Operation for GiveToNumber {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
         operate(self);
     }
@@ -378,18 +378,37 @@ impl widget::Operation for FindControls {
     fn focusable(
         &mut self,
         id: Option<&widget::Id>,
-        bounds: Rectangle,
+        _: Rectangle,
         state: &mut dyn operation::Focusable,
     ) {
-        let at = self.found.boxes.len();
-        if self.give == Some(at) {
+        if self.met == self.number {
             state.focus();
-            self.given = id.cloned();
-        } else if self.give.is_some() {
+            self.id = id.cloned();
+        } else {
             state.unfocus();
         }
-        if state.is_focused() {
-            self.found.focused = Some(at);
+        self.met += 1;
+    }
+}
+
+/// Finds the controls in a list's scrollable.
+///
+/// A control in another scroller inside the list is where that scroller is: it can
+/// be scrolled out of its box, and then reaches over another item's.
+struct FindControls {
+    /// The list's scrollable.
+    list: widget::Id,
+    found: Controls,
+    /// The scrollables that are being gone through, each with how many controls
+    /// were found before it.
+    inside: Vec<(widget::Id, usize)>,
+}
+
+leaves_the_focus!(FindControls);
+impl LeavesTheFocus for FindControls {
+    fn focusable(&mut self, _: Option<&widget::Id>, bounds: Rectangle, has_focus: bool) {
+        if has_focus {
+            self.found.focused = Some(self.found.boxes.len());
         }
         self.found.boxes.push(bounds);
     }
@@ -509,7 +528,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         let content = self.content.as_widget_mut();
         content.operate_in(children, layout, renderer, operation);
         if look == Look::Note {
-            let controls = self.controls(children, layout, renderer, None).found;
+            let controls = self.controls(children, layout, renderer);
             self.list.reader.borrow_mut().focus_moved(&controls, false);
         }
     }
@@ -527,6 +546,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
     ) {
         use crate::forward::InChild;
         let (last, children) = Last::of(tree);
+        let moves = crate::focus::moves();
         self.content.as_widget_mut().update_in(
             children, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
@@ -536,7 +556,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         self.read(last, children, layout, renderer);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
-        let needs_a_view = self.mind_the_focus(last, children, event, layout, renderer, shell);
+        let needs_a_view =
+            self.mind_the_focus(last, children, event, moves, layout, renderer, shell);
         let is_due = std::mem::take(&mut last.due);
         let is_short = needs_a_view
             || self.list.leaves_out()

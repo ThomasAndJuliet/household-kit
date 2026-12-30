@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::button::Button;
-use crate::focus::{FocusProbe, Loan, give_focus};
+use crate::focus::{FocusEffect, FocusProbe, give_focus};
 use crate::layout::{Level, child};
 use crate::switch_tests::{Flip, Window, alone, enter, key};
 use crate::{segmented_control, tab_strip, tabs};
@@ -151,7 +151,7 @@ fn the_focus_is_given_to_any_part_by_its_name() {
         assert!(probe.focused.is_some(), "{which}");
         window.tab();
         assert_eq!(at(&mut window), Some("after"), "{which}");
-        window.operate(&mut give_focus(probe.focused, Loan::None));
+        window.operate(&mut give_focus(probe.focused, FocusEffect::MayMove));
         assert_eq!(at(&mut window), Some("Elm"), "{which}");
     }
 }

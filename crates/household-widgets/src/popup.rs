@@ -16,7 +16,7 @@
 //! In an application the host is a window's root ([`crate::window`]), whose
 //! owner says what is open and makes the panels.
 
-use crate::focus::{FocusProbe, Loan, RevealTarget, give_focus};
+use crate::focus::{FocusEffect, FocusProbe, RevealTarget, give_focus};
 use crate::forward::InChild;
 use crate::layout::{
     AttachedPlan, Attachment, ChainCard, ChainFailure, NoFit, RetainedGeometry, Stage,
@@ -449,10 +449,10 @@ impl<'a, Message: 'a> Host<'a, Message> {
                 // What the application has given the focus to since keeps it, as
                 // in `overlay`, and the move starts there
                 if shown.focused.is_some() {
-                    return (Loan::None, None);
+                    return (FocusEffect::MayMove, None);
                 }
                 let opener = state.opener(state.active_source.as_ref(), shown, &self.anchors);
-                (Loan::GivenBack, opener)
+                (FocusEffect::GivesBack, opener)
             };
             move_focus(
                 &mut self.content,
@@ -541,7 +541,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
 /// content and the pop-ups over it, whatever they are and at any depth.
 /// `target` is told what can have the focus and what has it, and says whether
 /// this lends the focus or gives it back, and to what. Where that is nothing the
-/// focus stays, and what remembers who has it is told of the [`Loan`] all the
+/// focus stays, and what remembers who has it is told of the [`FocusEffect`] all the
 /// same. The pop-ups are laid out and traversed for it, once, before it is asked,
 /// so that what they hold is in the registry then. This is done only as a chain
 /// opens and closes.
@@ -552,7 +552,7 @@ fn move_focus<Message>(
     renderer: &Renderer,
     viewport: &Rectangle,
     translation: Vector,
-    target: impl FnOnce(&FocusProbe) -> (Loan, Option<Id>),
+    target: impl FnOnce(&FocusProbe) -> (FocusEffect, Option<Id>),
 ) {
     let content = content.as_widget_mut();
     let mut shown = FocusProbe::default();
@@ -566,8 +566,8 @@ fn move_focus<Message>(
     if let Some((over, node)) = &mut over {
         over.operate(Layout::new(node), renderer, &mut shown);
     }
-    let (loan, target) = target(&shown);
-    let mut focus = give_focus(target, loan);
+    let (effect, target) = target(&shown);
+    let mut focus = give_focus(target, effect);
     if let Some((over, node)) = &mut over {
         over.operate(Layout::new(node), renderer, &mut focus);
     }
@@ -914,18 +914,18 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             let target = |shown: &FocusProbe| match &focus {
                 FocusMove::Take => {
                     state.return_focus.clone_from(&shown.focused);
-                    (Loan::Taken, Some(Id::unique()))
+                    (FocusEffect::Lends, Some(Id::unique()))
                 }
                 // The menu took the focus from everything, so what has it now was
                 // given it since by the application (a box to write a new name in,
                 // which a row of the menu asked for). It keeps it, and a list
                 // shows it as it shows anything that is given the focus
-                _ if shown.focused.is_some() => (Loan::None, None),
+                _ if shown.focused.is_some() => (FocusEffect::MayMove, None),
                 FocusMove::ToOpener(source) => {
                     let opener = state.opener(source.as_ref(), shown, &anchors);
-                    (Loan::GivenBack, opener)
+                    (FocusEffect::GivesBack, opener)
                 }
-                FocusMove::GiveBack(_) => (Loan::GivenBack, state.return_focus.clone()),
+                FocusMove::GiveBack(_) => (FocusEffect::GivesBack, state.return_focus.clone()),
             };
             move_focus(
                 content,

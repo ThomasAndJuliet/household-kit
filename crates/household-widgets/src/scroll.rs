@@ -33,8 +33,9 @@ pub fn horizontal_scroll<'a, Message: 'a>(content: Element<'a, Message>) -> Elem
 }
 
 /// A scroller that brings what takes the focus in it into view, by no more than that
-/// needs ([`Follow`]). Every scroller of the kit's is in one, but a list's, which has
-/// items to build first (`crate::layout`'s `listed`).
+/// needs ([`Follow`]). Every scroller of a view is in one, but a list's, which has
+/// items to build first (`crate::layout`'s `listed`). Those of a menu
+/// (`crate::menu_surface`) and of [`crate::scroll_list`] go by rules of their own.
 ///
 /// One in another each does its own part, the inner first: a control that is out of
 /// sight in both is seen after
@@ -120,6 +121,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Follows<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let moves = crate::focus::moves();
         self.content.as_widget_mut().update_in(
             &mut tree.children,
             event,
@@ -131,7 +133,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Follows<'_, Message> {
             viewport,
         );
         let followed = tree.state.downcast_mut::<Followed>();
-        let look = followed.follow.heard(event);
+        let look = followed.follow.heard(event, moves, shell);
         if self.look(look, tree, layout, renderer) {
             crate::frames::redraw(shell, crate::frames::Kind::Change);
         }

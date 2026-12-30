@@ -8,24 +8,146 @@
 //! whoever wants to know sends an operation too. What such operations say to one
 //! another, and to the widgets on their way, is here:
 //!
+//! - [`FocusEffect`] is asked by what follows the focus: whether an operation may
+//!   move it, only asks, lends it to a menu, or gives it back;
+//! - [`LeavesTheFocus`] is what every operation of the kit's is made of that only asks,
+//!   so that none forgets to say so;
 //! - [`FocusProbe`] asks which controls there are, and which has the focus;
 //! - [`GiveFocus`] gives it to one, and says so to what asks;
 //! - [`Wanted`] is asked by a control of several parts that is one stop: whom an
-//!   operation is looking for;
-//! - [`Loan`] is asked by what remembers who has the focus: whether an operation
-//!   only lends it to a menu, or gives it back.
+//!   operation is looking for.
 //!
 //! **What takes the focus is brought into view**, by whatever it can be scrolled out
 //! of: a scroller ([`Follows`](crate::scroll::Follows)), a list, the tab strip. When
-//! that is due is one rule, [`Follow`]. How far a view moves is [`nearest`], whatever
+//! that is due is one rule, [`Follow`]. A widget that moves the focus itself, and by no
+//! key, says so to what is round it ([`window::focus_moved`](crate::window::focus_moved),
+//! [`moves`]). How far a view moves is [`nearest`], whatever
 //! is moved and whoever moves it. [`RevealTarget`] does it to every scroller round a
 //! control, and [`ScrollProbe`] reads and moves one.
 //!
 //! The module knows neither the view nor the layout, nor which widgets there are.
 
+use cosmic::iced::advanced::Shell;
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
 use cosmic::iced::{Event, Rectangle, Vector, keyboard, mouse, touch, window};
+use std::any::Any;
+use std::cell::Cell;
+
+/// What an operation does to the focus, as what follows the focus asks of each that it
+/// is handed ([`Operation::custom`]): every scroller, a list, a tab strip.
+///
+/// An operation of the toolkit's or of an application's says nothing, and so may move
+/// it. Those of the kit's that only ask say that ([`LeavesTheFocus`]).
+///
+/// An open menu has the focus for as long as it is open, and what had it has it
+/// again after. To what is under the menu nothing has happened: nobody went away
+/// from the control that had the focus, and nobody went to it. By the focus alone
+/// that cannot be told from a person who does both, so what a menu does says it
+/// ([`GiveFocus`]). Whether a menu has the focus now is asked of the window
+/// ([`has_open_menu`](crate::window::has_open_menu)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FocusEffect {
+    /// It may move it, and what has the focus after has it for good
+    #[default]
+    MayMove,
+    /// It leaves it where it is
+    Leaves,
+    /// It takes it for a menu
+    Lends,
+    /// It puts it where it belongs, though nobody went there: a menu has done with it,
+    /// or the control that had it is gone and another stands in. Where that is
+    /// nothing, the focus stays
+    GivesBack,
+}
+
+/// An operation that leaves the focus where it is: it asks something, or moves
+/// scrollers. It is written as this, and [`leaves_the_focus!`] makes the toolkit's
+/// [`Operation`] of it, which says so to what asks ([`FocusEffect`]).
+///
+/// It is told whether a control has the focus and is not handed the focus itself, so
+/// that what it says is true. The other methods are the toolkit's own
+pub(crate) trait LeavesTheFocus: Operation + Sized {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, _has_focus: bool) {}
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        _bounds: Rectangle,
+        _content: Rectangle,
+        _translation: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+    }
+    fn text(&mut self, _: Option<&Id>, _: Rectangle, _: &str) {}
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, _: &mut dyn Any) {}
+    fn pre_operation(&mut self, _: Option<&Id>) {}
+}
+
+/// Makes the toolkit's operation of one that [`LeavesTheFocus`]
+macro_rules! leaves_the_focus {
+    ($operation:ty) => {
+        impl cosmic::iced::advanced::widget::Operation for $operation {
+            fn traverse(
+                &mut self,
+                operate: &mut dyn FnMut(&mut dyn cosmic::iced::advanced::widget::Operation),
+            ) {
+                $crate::focus::LeavesTheFocus::traverse(self, operate);
+            }
+            fn focusable(
+                &mut self,
+                id: Option<&cosmic::iced::advanced::widget::Id>,
+                bounds: cosmic::iced::Rectangle,
+                state: &mut dyn cosmic::iced::advanced::widget::operation::Focusable,
+            ) {
+                let has_focus = state.is_focused();
+                $crate::focus::LeavesTheFocus::focusable(self, id, bounds, has_focus);
+            }
+            fn scrollable(
+                &mut self,
+                id: Option<&cosmic::iced::advanced::widget::Id>,
+                bounds: cosmic::iced::Rectangle,
+                content: cosmic::iced::Rectangle,
+                translation: cosmic::iced::Vector,
+                state: &mut dyn cosmic::iced::advanced::widget::operation::Scrollable,
+            ) {
+                $crate::focus::LeavesTheFocus::scrollable(
+                    self,
+                    id,
+                    bounds,
+                    content,
+                    translation,
+                    state,
+                );
+            }
+            fn text(
+                &mut self,
+                id: Option<&cosmic::iced::advanced::widget::Id>,
+                bounds: cosmic::iced::Rectangle,
+                text: &str,
+            ) {
+                $crate::focus::LeavesTheFocus::text(self, id, bounds, text);
+            }
+            fn custom(
+                &mut self,
+                id: Option<&cosmic::iced::advanced::widget::Id>,
+                bounds: cosmic::iced::Rectangle,
+                state: &mut dyn std::any::Any,
+            ) {
+                match state.downcast_mut::<$crate::focus::FocusEffect>() {
+                    Some(effect) => *effect = $crate::focus::FocusEffect::Leaves,
+                    None => $crate::focus::LeavesTheFocus::custom(self, id, bounds, state),
+                }
+            }
+            fn pre_operation(&mut self, id: Option<&cosmic::iced::advanced::widget::Id>) {
+                $crate::focus::LeavesTheFocus::pre_operation(self, id);
+            }
+        }
+    };
+}
+pub(crate) use leaves_the_focus;
 
 /// Which controls can have the focus, and which has it
 #[derive(Default)]
@@ -53,20 +175,13 @@ impl FocusProbe {
         })
     }
 }
-impl Operation for FocusProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
+leaves_the_focus!(FocusProbe);
+impl LeavesTheFocus for FocusProbe {
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, has_focus: bool) {
         if let Some(id) = id {
             self.ids.push(id.clone());
         }
-        if state.is_focused() {
+        if has_focus {
             self.focused = id.cloned();
             self.focused_at = Some((self.met, bounds));
         }
@@ -105,54 +220,32 @@ impl PartialEq for Held {
 #[derive(Default)]
 pub(crate) struct Wanted(pub(crate) Option<Id>);
 
-/// Whether an operation lends the focus, as what remembers who has it asks of
-/// the operation it is handed ([`Operation::custom`]): a list, a tab strip or a bar
-/// of tabs, which brings into view what takes the focus. Whether a menu has it now is
-/// asked of the window ([`has_open_menu`](crate::window::has_open_menu)).
-///
-/// An open menu has the focus for as long as it is open, and what had it has it
-/// again after. To what is under the menu nothing has happened: nobody went away
-/// from the control that had the focus, and nobody went to it. By the focus alone
-/// that cannot be told from a person who does both. Every operation leaves this
-/// as it is but the one by which a menu takes the focus and gives it back
-/// ([`GiveFocus`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Loan {
-    /// It does not: what has the focus after it has it for good
-    #[default]
-    None,
-    /// It takes the focus for a menu
-    Taken,
-    /// The menu has done with the focus. It goes to what is to have it after the
-    /// menu, or stays where it is if that is nothing
-    GivenBack,
-}
-
 /// The toolkit's operation that gives the focus to `target`, if there is one,
-/// which says so to what asks ([`Wanted`], [`Loan`])
+/// which says so to what asks ([`Wanted`], [`FocusEffect`])
 pub(crate) struct GiveFocus<O> {
     target: Option<Id>,
     focus: Option<O>,
-    loan: Loan,
+    effect: FocusEffect,
 }
-/// This lends the focus or gives it back, as `loan` says, and to `target`. Where that
-/// is nothing the focus stays, and what remembers who has it is told all the same
-pub(crate) fn give_focus(target: Option<Id>, loan: Loan) -> GiveFocus<impl Operation> {
+/// This gives the focus to `target`, which is a move, a loan or its end, as `effect`
+/// says. Where the target is nothing the focus stays, and what follows it is told all
+/// the same
+pub(crate) fn give_focus(target: Option<Id>, effect: FocusEffect) -> GiveFocus<impl Operation> {
     GiveFocus {
         focus: target.clone().map(operation::focusable::focus::<()>),
         target,
-        loan,
+        effect,
     }
 }
 impl<O: Operation> Operation for GiveFocus<O> {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
     }
-    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
         if let Some(wanted) = state.downcast_mut::<Wanted>() {
             wanted.0.clone_from(&self.target);
-        } else if let Some(loan) = state.downcast_mut::<Loan>() {
-            *loan = self.loan;
+        } else if let Some(effect) = state.downcast_mut::<FocusEffect>() {
+            *effect = self.effect;
         }
     }
     fn focusable(
@@ -167,25 +260,45 @@ impl<O: Operation> Operation for GiveFocus<O> {
     }
 }
 
+thread_local! {
+    static MOVES: Cell<u64> = const { Cell::new(0) };
+}
+/// How many times a widget has said so far that it moved the focus itself. What is
+/// round the widget hands it an event, and where this is another number after, the
+/// focus was moved in there. No more is read from it, so all windows count together
+pub(crate) fn moves() -> u64 {
+    MOVES.get()
+}
+/// Counts one more of the [`moves`]. A widget says it by
+/// [`window::focus_moved`](crate::window::focus_moved), which tells the window too
+pub(crate) fn count_a_move() {
+    MOVES.set(moves().wrapping_add(1));
+}
+
 /// When what scrolls looks who has the focus, and whether it brings that into view.
 /// The holder says what goes through it, and does what the answer says:
 ///
 /// - The keyboard or the application can move the focus: a widget by a key, the window
-///   or the application by an operation. After either the holder looks, and what has
-///   the focus is shown if it is another than at the last look. So it is shown once,
-///   and a person who scrolls away from it is left alone.
+///   or the application by an operation, and a widget in the holder by itself, which
+///   says so ([`moves`]). After any of them the holder looks, and what has the focus is
+///   shown if it is another than at the last look. So it is shown once, and a person
+///   who scrolls away from it is left alone.
 /// - After a press of the pointer the holder looks and moves nothing: what was pressed
 ///   is under the pointer. A press takes the focus away too, and what is gone back to
 ///   after is shown again.
-/// - A menu only borrows the focus ([`Loan`]). What has it back is noted, and nothing
-///   moves.
+/// - An operation says what it does ([`FocusEffect`]). After one that only asks there
+///   is nothing to look at. A menu only borrows the focus: what has it back is noted,
+///   and nothing moves.
 ///
 /// An operation can ask for no frame, and one that comes after it can move the focus
-/// again. So the look for it is at the next frame. A frame with nothing before it, as
-/// each is while a busy mark turns, looks at nothing
+/// again. So the look for it is at the next frame. Something in the holder can ask for
+/// a new layout in the event, because it is to stand elsewhere: a tab strip that moves
+/// its tabs. What is to be shown is then not where the layout has it, and the look is
+/// at the next frame too, which is asked for. A frame with nothing before it, as each
+/// is while a busy mark turns, looks at nothing
 #[derive(Debug, Default)]
 pub(crate) struct Follow {
-    /// An operation may have moved the focus since the last look
+    /// The focus may have been moved since the last look
     is_due: bool,
 }
 /// What there is to do now about the focus ([`Follow`])
@@ -202,18 +315,24 @@ impl Follow {
     /// `operation` is about to go through the holder. The answer is for when it has
     #[must_use]
     pub(crate) fn operated(&mut self, operation: &mut dyn Operation, bounds: Rectangle) -> Look {
-        let mut loan = Loan::default();
-        operation.custom(None, bounds, &mut loan);
-        match loan {
-            Loan::None => self.is_due = true,
-            Loan::Taken => {}
-            Loan::GivenBack => return Look::Note,
+        let mut effect = FocusEffect::default();
+        operation.custom(None, bounds, &mut effect);
+        match effect {
+            FocusEffect::MayMove => self.is_due = true,
+            FocusEffect::Leaves | FocusEffect::Lends => {}
+            FocusEffect::GivesBack => return Look::Note,
         }
         Look::No
     }
-    /// What the holder shows has heard `event`
+    /// What the holder shows has heard `event`. There were so many [`moves`] `before`
     #[must_use]
-    pub(crate) fn heard(&mut self, event: &Event) -> Look {
+    pub(crate) fn heard<M>(
+        &mut self,
+        event: &Event,
+        before: u64,
+        shell: &mut Shell<'_, M>,
+    ) -> Look {
+        self.is_due |= moves() != before;
         let look = match event {
             Event::Keyboard(keyboard::Event::KeyPressed { .. }) => Look::Show,
             Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_))
@@ -223,7 +342,11 @@ impl Follow {
             Event::Window(window::Event::RedrawRequested(_)) if self.is_due => Look::Show,
             _ => return Look::No,
         };
-        self.is_due = false;
+        self.is_due = look == Look::Show && shell.is_layout_invalid();
+        if self.is_due {
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
+            return Look::No;
+        }
         look
     }
     /// The holder looks now, for a reason of its own
@@ -287,7 +410,8 @@ impl RevealTarget {
         }
     }
 }
-impl Operation for RevealTarget {
+leaves_the_focus!(RevealTarget);
+impl LeavesTheFocus for RevealTarget {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let previous = self.found.take();
         match self.target {
@@ -297,15 +421,10 @@ impl Operation for RevealTarget {
         self.subtree = self.found;
         self.found = self.found.or(previous);
     }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, has_focus: bool) {
         let is_it = match &self.target {
             Target::Named(name) => id == Some(name),
-            Target::Focused => state.is_focused(),
+            Target::Focused => has_focus,
             Target::At(_) => false,
         };
         if is_it {
@@ -363,7 +482,8 @@ impl ScrollProbe {
         }
     }
 }
-impl Operation for ScrollProbe {
+leaves_the_focus!(ScrollProbe);
+impl LeavesTheFocus for ScrollProbe {
     fn traverse(&mut self, _: &mut dyn FnMut(&mut dyn Operation)) {}
     fn scrollable(
         &mut self,
@@ -398,28 +518,79 @@ mod tests {
         let moved = Event::Mouse(mouse::Event::CursorLeft);
         let key = crate::window::fixture::key_down(keyboard::key::Named::ArrowDown);
         let mut follow = Follow::default();
-        let gives = |follow: &mut Follow, loan| {
-            follow.operated(&mut give_focus(None, loan), Rectangle::default())
+        let gives = |follow: &mut Follow, effect| {
+            follow.operated(&mut give_focus(None, effect), Rectangle::default())
         };
-        assert_eq!(follow.heard(&frame()), Look::No);
-        assert_eq!(follow.heard(&key), Look::Show);
-        assert_eq!(follow.heard(&frame()), Look::No, "it is shown already");
-        assert_eq!(gives(&mut follow, Loan::None), Look::No);
-        assert_eq!(follow.heard(&moved), Look::No);
-        assert_eq!(follow.heard(&frame()), Look::Show);
-        assert_eq!(follow.heard(&frame()), Look::No, "once");
-        assert_eq!(gives(&mut follow, Loan::Taken), Look::No);
-        assert_eq!(follow.heard(&frame()), Look::No, "a menu has it");
-        assert_eq!(gives(&mut follow, Loan::GivenBack), Look::Note);
-        assert_eq!(follow.heard(&frame()), Look::No, "and gave it back");
-        assert_eq!(gives(&mut follow, Loan::None), Look::No);
-        assert_eq!(follow.heard(&press), Look::Note);
-        assert_eq!(follow.heard(&frame()), Look::No, "it is under the pointer");
+        // Nothing in the scroller moves the focus itself, or asks for a new layout
+        let hears = |follow: &mut Follow, event: &Event| {
+            let mut sent: Vec<()> = Vec::new();
+            follow.heard(event, moves(), &mut Shell::new(&mut sent))
+        };
+        assert_eq!(hears(&mut follow, &frame()), Look::No);
+        assert_eq!(hears(&mut follow, &key), Look::Show);
+        assert_eq!(
+            hears(&mut follow, &frame()),
+            Look::No,
+            "it is shown already"
+        );
+        assert_eq!(gives(&mut follow, FocusEffect::MayMove), Look::No);
+        assert_eq!(hears(&mut follow, &moved), Look::No);
+        assert_eq!(hears(&mut follow, &frame()), Look::Show);
+        assert_eq!(hears(&mut follow, &frame()), Look::No, "once");
+        assert_eq!(gives(&mut follow, FocusEffect::Lends), Look::No);
+        assert_eq!(hears(&mut follow, &frame()), Look::No, "a menu has it");
+        assert_eq!(gives(&mut follow, FocusEffect::GivesBack), Look::Note);
+        assert_eq!(hears(&mut follow, &frame()), Look::No, "and gave it back");
+        assert_eq!(gives(&mut follow, FocusEffect::MayMove), Look::No);
+        assert_eq!(hears(&mut follow, &press), Look::Note);
+        assert_eq!(
+            hears(&mut follow, &frame()),
+            Look::No,
+            "it is under the pointer"
+        );
+        let _ = follow.operated(&mut FocusProbe::default(), Rectangle::default());
+        assert_eq!(hears(&mut follow, &frame()), Look::No, "it only asked");
         // Looking for a reason of its own takes no move from what is to be shown
         assert_eq!(follow.now(), Look::Note);
-        assert_eq!(gives(&mut follow, Loan::None), Look::No);
+        assert_eq!(gives(&mut follow, FocusEffect::MayMove), Look::No);
         assert_eq!(follow.now(), Look::Show);
-        assert_eq!(follow.heard(&frame()), Look::No, "it is shown already");
+        assert_eq!(
+            hears(&mut follow, &frame()),
+            Look::No,
+            "it is shown already"
+        );
+    }
+
+    /// What is in the scroller moved the focus itself, in a frame: it is shown. Where it
+    /// asked for a new layout too, it is shown in the next frame, which is asked for
+    #[test]
+    fn a_view_follows_what_moves_the_focus_in_it_once_the_layout_is_true() {
+        let frame = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let key = crate::window::fixture::key_down(keyboard::key::Named::End);
+        for (event, moves_it) in [(&frame, true), (&key, false)] {
+            for is_laid_out_anew in [false, true] {
+                let mut follow = Follow::default();
+                let mut sent: Vec<()> = Vec::new();
+                let mut shell = Shell::new(&mut sent);
+                let before = moves();
+                if moves_it {
+                    count_a_move();
+                }
+                if is_laid_out_anew {
+                    shell.invalidate_layout();
+                }
+                let looks = [
+                    follow.heard(event, before, &mut shell),
+                    follow.heard(&frame, moves(), &mut Shell::new(&mut Vec::<()>::new())),
+                ];
+                if is_laid_out_anew {
+                    assert_eq!(looks, [Look::No, Look::Show]);
+                    assert_eq!(shell.redraw_request(), window::RedrawRequest::NextFrame);
+                } else {
+                    assert_eq!(looks, [Look::Show, Look::No]);
+                }
+            }
+        }
     }
 
     /// A control is known again by its id where both have one, however many come

@@ -30,7 +30,7 @@ use cosmic::iced::advanced::{Layout, Shell};
 use cosmic::iced::{Event, Rectangle, Vector, window};
 use cosmic::{Element, Renderer};
 
-use crate::focus::Wanted;
+use crate::focus::{LeavesTheFocus, Wanted, leaves_the_focus};
 use crate::list_navigation::Axis;
 use crate::pressable;
 
@@ -82,14 +82,12 @@ struct Stop {
     is_found: bool,
 }
 
-impl Operation for Stop {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn operation::Focusable) {
+leaves_the_focus!(Stop);
+impl LeavesTheFocus for Stop {
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, has_focus: bool) {
         if !std::mem::replace(&mut self.is_found, true) {
             self.id = id.cloned();
-            self.has_focus = state.is_focused();
+            self.has_focus = has_focus;
         }
     }
 }

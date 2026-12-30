@@ -9,7 +9,7 @@
 //! layer's traversal recorded apart ([`Layer`]).
 
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
@@ -249,10 +249,8 @@ struct Source {
 struct ContentProbe {
     union: Option<Rectangle>,
 }
-impl Operation for ContentProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
+crate::focus::leaves_the_focus!(ContentProbe);
+impl crate::focus::LeavesTheFocus for ContentProbe {
     fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
         if text.trim().is_empty() {
             return;
@@ -289,16 +287,14 @@ pub(crate) struct Told {
     pub(crate) open: bool,
     pub(crate) focus: Option<Id>,
 }
-impl Operation for Told {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
+crate::focus::leaves_the_focus!(Told);
+impl crate::focus::LeavesTheFocus for Told {
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(menu) = state.downcast_mut::<crate::pressable::MenuOpen>() {
             menu.0 = Some(self.open);
         }
     }
-    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, _: &mut dyn operation::Focusable) {
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, _: bool) {
         if self.focus.is_none() {
             self.focus = id.cloned();
         }

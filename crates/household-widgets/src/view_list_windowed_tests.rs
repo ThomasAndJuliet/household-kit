@@ -137,6 +137,8 @@ struct App {
     is_in_two: bool,
     /// Which of the two controls beside the list there are.
     beside: Vec<&'static str>,
+    /// The list is far to the right in a page that scrolls across.
+    is_far_across: bool,
     /// How many trees' parts were made.
     made: Rc<Cell<usize>>,
 }
@@ -161,6 +163,7 @@ impl App {
             is_a_page: false,
             is_in_two: false,
             beside: vec!["before", "after"],
+            is_far_across: false,
             made: Rc::default(),
         }
     }
@@ -221,6 +224,12 @@ impl App {
             let is_there = self.beside.contains(&name);
             is_there.then(|| TextBox(name.to_owned()).into_part())
         };
+        if self.is_far_across {
+            let far = block(1000.0, 20.0).into_part();
+            let parts = [control("before"), Some(far), Some(trees)];
+            let page = sideways(row(Kind::GroupSeparate, parts.into_iter().flatten()));
+            return stages(last, page);
+        }
         let parts = [control("before"), Some(trees), control("after")];
         stages(
             last,
@@ -236,6 +245,8 @@ struct Look {
     scroll_to: Option<f32>,
     focus: Option<Id>,
     top: f32,
+    /// How far across the page round the list is scrolled.
+    across: f32,
     bounds: Rectangle,
     focused: Option<String>,
     /// The control to look for, and its box.
@@ -264,6 +275,7 @@ impl Operation for Look {
             });
         }
         (self.top, self.bounds) = (at.y, bounds);
+        self.across += at.x;
     }
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
         if self.find.is_some() && self.find.as_ref() == id {
@@ -1053,6 +1065,39 @@ fn tab_goes_past_items_with_no_control_and_back() {
     for next in back {
         assert_eq!(window.tab(false).as_deref(), Some(next));
     }
+}
+
+// A person scrolls across, away from the list, and presses Tab. The next control is
+// several views down in it, so the list gives it the focus itself, in a later frame. The
+// page is told, and brings it into view. Tab is not let go of: what the window asks then
+// is not to be what puts this right.
+#[test]
+fn a_page_goes_to_what_a_list_in_it_gives_the_focus() {
+    let mut app = app_with_controls(&[0, 170]);
+    app.is_far_across = true;
+    let mut window = Window::new(app);
+    // How far the control is right of the window's left edge, and whether it is seen
+    let across = |window: &mut Window, name: &str| {
+        let look = window.look(Look {
+            find: Some(Id::new(name.to_owned())),
+            ..Look::default()
+        });
+        assert_eq!(look.focused.as_deref(), Some(name));
+        let at = look.found.expect("the control is built");
+        let start = at.x - look.across;
+        (start, start >= -1.0 && start + at.width <= ROOM.width + 1.0)
+    };
+    window.focus("tree-0");
+    assert!(across(&mut window, "tree-0").1);
+    let delta = mouse::ScrollDelta::Pixels { x: 2000.0, y: 0.0 };
+    window.send(Event::Mouse(mouse::Event::WheelScrolled { delta }));
+    window.settle();
+    assert!(!across(&mut window, "tree-0").1, "it is scrolled away from");
+    assert_eq!(window.tab_key(true), event::Status::Captured);
+    window.settle();
+    window.frame();
+    let (start, is_seen) = across(&mut window, "tree-170");
+    assert!(is_seen, "from {start}");
 }
 
 // Tab looks for the next control far down, which takes many frames. Meanwhile another

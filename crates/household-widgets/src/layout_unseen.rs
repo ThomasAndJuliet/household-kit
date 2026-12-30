@@ -50,6 +50,19 @@ impl Operation for ForTheFocused<'_> {
             self.0.focusable(id, bounds, focus);
         }
     }
+
+    // What scrolls in the part asks what the operation does to the focus. Without an
+    // answer each would count as a move of it.
+    fn custom(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        if state.is::<crate::focus::FocusEffect>() {
+            self.0.custom(id, bounds, state);
+        }
+    }
 }
 
 /// Whether `event` takes the focus from every control: the left button or a

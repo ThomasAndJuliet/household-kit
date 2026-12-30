@@ -1412,8 +1412,8 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
                 focused: None,
             };
             self.operate_child(tree, layout, renderer, child, &mut focus);
-            if let Some(Some(id)) = focus.focused {
-                crate::window::keyboard_target(&id);
+            if let Some(id) = focus.focused {
+                crate::window::focus_moved(id.as_ref());
             }
         }
         crate::frames::redraw(shell, crate::frames::Kind::Change);

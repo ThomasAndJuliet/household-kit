@@ -756,7 +756,7 @@ pub(crate) fn is_open(id: &Id) -> bool {
 }
 
 /// Whether a menu is open in the current window. It has the focus then, on loan
-/// ([`Loan`](crate::focus::Loan)). What remembers which of its controls has the
+/// ([`FocusEffect`](crate::focus::FocusEffect)). What remembers which of its controls has the
 /// focus asks this where it finds that none has: while a menu is open nobody has
 /// gone away from the control it remembers. It is asked at each look and not kept,
 /// so that nothing goes on believing in a menu that has closed.
@@ -802,13 +802,21 @@ pub(crate) fn take_right_press_claim() -> bool {
     current().is_some_and(|context| context.claimed.replace(false))
 }
 
-/// A key has moved the focus to `id`, whose information follows after the usual
-/// delay. The window sees that by itself for a key that moves it at once: it compares
-/// before and after. This is for a list, which moves the focus in a later frame, once
-/// the item it goes to is built. Outside a window root it does nothing.
-pub(crate) fn keyboard_target(id: &Id) {
+/// A widget has moved the focus itself for a key that it had before, to the control
+/// `id` if that has a name. This is for a list, which moves the focus in a later frame,
+/// once the item it goes to is built. For a key that moves it at once nobody says
+/// anything: the window compares before and after, and what scrolls looks after a key.
+///
+/// What the widget is in brings the control into view ([`moves`](crate::focus::moves)),
+/// and the control's information follows after the usual delay, if it is in a window
+/// root
+pub(crate) fn focus_moved(id: Option<&Id>) {
+    crate::focus::count_a_move();
     if let Some(context) = current() {
-        context.anchors.keyboard_target(id);
+        match id {
+            Some(id) => context.anchors.keyboard_target(id),
+            None => context.anchors.leave_keyboard_target(),
+        }
     }
 }
 

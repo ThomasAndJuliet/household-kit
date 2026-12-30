@@ -77,11 +77,8 @@ impl SourceReports {
     }
 }
 
-impl Operation for SourceReports {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-
+crate::focus::leaves_the_focus!(SourceReports);
+impl crate::focus::LeavesTheFocus for SourceReports {
     fn custom(
         &mut self,
         _: Option<&cosmic::iced::advanced::widget::Id>,
