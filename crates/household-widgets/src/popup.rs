@@ -16,7 +16,7 @@
 //! In an application the host is a window's root ([`crate::window`]), whose
 //! owner says what is open and makes the panels.
 
-use crate::focus::{FocusEffect, FocusProbe, RevealTarget, give_focus};
+use crate::focus::{FocusEffect, FocusProbe, give_focus};
 use crate::forward::InChild;
 use crate::layout::{
     AttachedPlan, Attachment, ChainCard, ChainFailure, NoFit, RetainedGeometry, Stage,
@@ -25,7 +25,7 @@ use crate::layout::{
 };
 use crate::list_navigation::{Axis, EndPolicy, Navigation};
 use crate::window::SourceRegion;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme, widget};
@@ -1387,7 +1387,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         else {
             return;
         };
-        let mut native_focus = operation::focusable::focus::<()>(target.clone());
+        let mut native_focus = give_focus(Some(target.clone()), FocusEffect::Moves);
         for card in cards {
             let Some(level) = self.levels.get_mut(card.index) else {
                 continue;
@@ -1997,8 +1997,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 .targets
                 .iter()
                 .position(|entry| entry.id == target);
-            let card = last.held.card;
-            let mut native_focus = operation::focusable::focus::<()>(target.clone());
+            let mut native_focus = give_focus(Some(target.clone()), FocusEffect::Moves);
             let shown = self.levels.iter_mut().zip(&layouts).take(count);
             for (depth, (level, layout)) in shown.enumerate() {
                 if level.held.card != Some(depth) {
@@ -2006,14 +2005,6 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 }
                 let content = level.panel.content.as_widget_mut();
                 content.operate(&mut level.held.tree, *layout, renderer, &mut native_focus);
-                if card == Some(depth) {
-                    content.operate(
-                        &mut level.held.tree,
-                        *layout,
-                        renderer,
-                        &mut RevealTarget::new(target.clone()),
-                    );
-                }
             }
             for (depth, level) in self.levels.iter_mut().enumerate() {
                 level.held.focused = None;
@@ -2196,6 +2187,10 @@ fn hit_panel(layout: Layout<'_>, cursor: mouse::Cursor) -> Option<usize> {
         })
         .next_back()
 }
+
+/// What the tests below use too
+#[cfg(test)]
+use cosmic::iced::advanced::widget::operation;
 
 #[cfg(test)]
 #[path = "popup_tests.rs"]

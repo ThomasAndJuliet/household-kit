@@ -429,3 +429,45 @@ fn a_page_stays_when_what_had_the_focus_goes() {
         assert_eq!(seen.moved, away, "{which}");
     }
 }
+
+/// A menu with more rows than the window has room for shows the row that the arrows
+/// go to, down to the last and round to the first
+#[test]
+fn the_row_of_a_long_menu_that_an_arrow_goes_to_is_seen() {
+    let view = || -> Element<'static, ()> {
+        let rows = (1..=8).map(|bed| MenuItem::new(format!("Bed {bed}"), ()));
+        let whole = widget::space().width(ROOM.width).height(ROOM.height);
+        crate::window::context_menu("garden", rows.fold(Menu::new(), Menu::item), whole)
+    };
+    let mut app = App::new(view);
+    let at = Point::new(20.0, 20.0);
+    app.window.press(&app.view, at, mouse::Button::Right);
+    let first = app.seen().moved;
+    for row in 0..8 {
+        app.window.key(&app.view, Named::ArrowDown);
+        let seen = app.seen();
+        assert!(seen.at.is_some() && !seen.is_cut, "{row}: {seen:?}");
+    }
+    assert_ne!(app.seen().moved, first, "it scrolls");
+    app.window.key(&app.view, Named::ArrowDown);
+    let seen = app.seen();
+    assert!(seen.at.is_some() && !seen.is_cut, "{seen:?}");
+    assert_eq!(seen.moved, first);
+}
+
+/// A dropdown that a key opens begins at the option that is chosen, which is seen
+/// however far down the list it is
+#[test]
+fn the_chosen_option_of_a_long_dropdown_is_seen_as_it_opens() {
+    let view = || -> Element<'static, ()> {
+        let beds = (1..=8).map(|bed| crate::view::Choice::new(bed, format!("Bed {bed}")));
+        crate::dropdown::Dropdown::new(beds, &8, |_| ()).element("bed")
+    };
+    let mut app = App::new(view);
+    app.tab(false);
+    app.window.key(&app.view, Named::Enter);
+    app.frame();
+    assert!(app.window.open_menu().is_some());
+    let seen = app.seen();
+    assert!(seen.at.is_some() && !seen.is_cut, "{seen:?}");
+}

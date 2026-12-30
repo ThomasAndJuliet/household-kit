@@ -51,6 +51,10 @@ pub(crate) enum FocusEffect {
     /// It may move it, and what has the focus after has it for good
     #[default]
     MayMove,
+    /// It gives it to one control for good, by itself, as the arrows of a menu do. What
+    /// takes it can be shown as soon as the operation has gone through, and so before
+    /// anyone asks whether that is in view
+    Moves,
     /// It leaves it where it is
     Leaves,
     /// It takes it for a menu
@@ -291,7 +295,8 @@ pub(crate) fn count_a_move() {
 ///   and nothing moves.
 ///
 /// An operation can ask for no frame, and one that comes after it can move the focus
-/// again. So the look for it is at the next frame. Something in the holder can ask for
+/// again. So the look for it is at the next frame, but for one that says that it is all
+/// there is to it ([`FocusEffect::Moves`]). Something in the holder can ask for
 /// a new layout in the event, because it is to stand elsewhere: a tab strip that moves
 /// its tabs. What is to be shown is then not where the layout has it, and the look is
 /// at the next frame too, which is asked for. A frame with nothing before it, as each
@@ -321,6 +326,11 @@ impl Follow {
         operation.custom(None, bounds, &mut effect);
         match effect {
             FocusEffect::MayMove => self.is_due = true,
+            // Who cannot show it yet does so at the next frame
+            FocusEffect::Moves => {
+                self.is_due = true;
+                return Look::Show;
+            }
             FocusEffect::Leaves | FocusEffect::Lends => {}
             FocusEffect::GivesBack => return Look::Note,
         }
@@ -385,17 +395,12 @@ pub(crate) struct RevealTarget {
 }
 /// What a [`RevealTarget`] reveals
 enum Target {
-    /// The control of this name, wherever it is
-    Named(Id),
     /// The control that has the focus, wherever it is
     Focused,
     /// What is at this place of the one scroller that is asked
     At(Rectangle),
 }
 impl RevealTarget {
-    pub(crate) fn new(target: Id) -> Self {
-        Self::of(Target::Named(target))
-    }
     pub(crate) fn focused() -> Self {
         Self::of(Target::Focused)
     }
@@ -417,19 +422,14 @@ impl LeavesTheFocus for RevealTarget {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let previous = self.found.take();
         match self.target {
-            Target::Named(_) | Target::Focused => operate(self),
+            Target::Focused => operate(self),
             Target::At(place) => self.found = Some(place),
         }
         self.subtree = self.found;
         self.found = self.found.or(previous);
     }
-    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, has_focus: bool) {
-        let is_it = match &self.target {
-            Target::Named(name) => id == Some(name),
-            Target::Focused => has_focus,
-            Target::At(_) => false,
-        };
-        if is_it {
+    fn focusable(&mut self, _: Option<&Id>, bounds: Rectangle, has_focus: bool) {
+        if has_focus && matches!(self.target, Target::Focused) {
             self.found = Some(bounds);
         }
     }
@@ -540,6 +540,12 @@ mod tests {
         assert_eq!(hears(&mut follow, &moved), Look::No);
         assert_eq!(hears(&mut follow, &frame()), Look::Show);
         assert_eq!(hears(&mut follow, &frame()), Look::No, "once");
+        assert_eq!(
+            gives(&mut follow, FocusEffect::Moves),
+            Look::Show,
+            "at once"
+        );
+        assert_eq!(hears(&mut follow, &frame()), Look::Show, "or if not then");
         assert_eq!(gives(&mut follow, FocusEffect::Lends), Look::No);
         assert_eq!(hears(&mut follow, &frame()), Look::No, "a menu has it");
         assert_eq!(gives(&mut follow, FocusEffect::GivesBack), Look::Note);

@@ -12,6 +12,7 @@ use crate::menu_parts::{self, ActionRow, RowContour, RowSlots};
 use crate::popup::Anchors;
 use crate::popup::{FocusTarget, Panel};
 use crate::pressable::Standing;
+use crate::scroll::Follows;
 use crate::spacing::{Kind, SPACE_XXS};
 use crate::window::{Owner, SourceRegion};
 use cosmic::iced::advanced::widget::Id;
@@ -763,6 +764,7 @@ impl<M: Clone + 'static> Content<M> {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into();
+            let scroll: Element<'static, M> = Follows::new(scroll).into();
             crate::popup::state_scope(
                 Id::new(format!(
                     "{}:menu-scroll-state:{:?}",

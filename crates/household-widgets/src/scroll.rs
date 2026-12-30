@@ -34,8 +34,8 @@ pub fn horizontal_scroll<'a, Message: 'a>(content: Element<'a, Message>) -> Elem
 
 /// A scroller that brings what takes the focus in it into view, by no more than that
 /// needs ([`Follow`]). Every scroller of a view is in one, but a list's, which has
-/// items to build first (`crate::layout`'s `listed`). Those of a menu
-/// (`crate::menu_surface`) and of [`crate::scroll_list`] go by rules of their own.
+/// items to build first (`crate::layout`'s `listed`), and so is that of a menu
+/// (`crate::menu_surface`). [`crate::scroll_list`] goes by a rule of its own.
 ///
 /// One in another each does its own part, the inner first: a control that is out of
 /// sight in both is seen after
