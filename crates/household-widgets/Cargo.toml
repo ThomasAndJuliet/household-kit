@@ -51,6 +51,10 @@ household-derive = { path = "../household-derive" }
 # Zeroing what a password box lets go of (PasswordBox), as the terminal
 # zeroes its secrets; MIT OR Apache-2.0
 zeroize = "1"
+# The persistent vector that an application gives a long list its rows in (`view::Rows`):
+# the list finds what changed by the parts two of them share; MPL-2.0 or later. An app
+# that makes one depends on the same major version, so that the type is one
+imbl = "7"
 
 # The content model the `content` boxes draw (inline content, maths laid
 # out by RaTeX, the formula cache), and the views' typography (formulas'

@@ -148,6 +148,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "view_list_blocks.rs"]
+#[allow(dead_code, reason = "the list is built on it next")]
+mod blocks;
 #[path = "view_list_place.rs"]
 mod place;
 use place::Jump;
