@@ -898,6 +898,27 @@ mod accessibility {
         }
     }
 
+    /// A tickbox is off, on, or on for some of what it stands for
+    #[test]
+    fn a_tickbox_says_off_on_or_some() {
+        use crate::pressable::Ticks;
+        for (ticks, wanted) in [
+            (Ticks::Off, Toggled::False),
+            (Ticks::On, Toggled::True),
+            (Ticks::Some, Toggled::Mixed),
+        ] {
+            let look = |state, theme: &Theme| crate::button::paint(LOOK, false, None, state, theme);
+            let node = only(
+                Pressable::new(widget::Space::new().into(), look).said(Said {
+                    standing: Standing::Ticked(ticks),
+                    ..Said::default()
+                }),
+            );
+            assert_eq!(node.node().role(), Role::CheckBox);
+            assert_eq!(node.node().toggled(), Some(wanted));
+        }
+    }
+
     /// A button with a name says its words no more, and a control in it is under it,
     /// where it can be come to
     #[test]

@@ -170,6 +170,19 @@ pub(crate) struct Said {
     pub(crate) under_way: bool,
 }
 
+/// How many of the things that a tickbox stands for are ticked
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(all(test, feature = "a11y")),
+    expect(dead_code, reason = "for the tickbox")
+)]
+pub(crate) enum Ticks {
+    Off,
+    On,
+    /// Some of the boxes under it are, and some are not
+    Some,
+}
+
 /// What a button is among others, beside what it does
 #[derive(Default)]
 #[cfg_attr(
@@ -194,6 +207,10 @@ pub(crate) enum Standing {
     /// is not: a radio button to assistive technology, and not a button. What
     /// holds them all says that they are one group
     OneOf(bool),
+    /// It is ticked, or is not, or some of what it stands for is: a tickbox to
+    /// assistive technology, and not a button
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the tickbox"))]
+    Ticked(Ticks),
 }
 
 /// The state a button is drawn in, from the one it is in and whether its menu is
@@ -769,12 +786,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Action, AriaCurrent, HasPopup, Node, Rect, Role};
+        use iced_accessibility::accesskit::{
+            Action, AriaCurrent, HasPopup, Node, Rect, Role, Toggled,
+        };
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
         let mut node = Node::new(match self.said.standing {
             Standing::Shows(_) => Role::ComboBox,
             Standing::OneOf(_) => Role::RadioButton,
+            Standing::Ticked(_) => Role::CheckBox,
             Standing::Plain | Standing::Chosen(_) | Standing::Current(_) | Standing::Opens(_) => {
                 Role::Button
             }
@@ -792,6 +812,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             }
             Standing::Plain => {}
             Standing::Chosen(chosen) | Standing::OneOf(chosen) => node.set_toggled(chosen.into()),
+            Standing::Ticked(ticks) => node.set_toggled(match ticks {
+                Ticks::Off => Toggled::False,
+                Ticks::On => Toggled::True,
+                Ticks::Some => Toggled::Mixed,
+            }),
             Standing::Opens(open) => node.set_expanded(open),
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
