@@ -55,7 +55,7 @@
 use crate::button::Button;
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
-use crate::list_navigation::{Axis, Direction};
+use crate::list_navigation::Axis;
 use crate::menu::{Menu, MenuItem};
 use crate::popup::{self, FocusProbe};
 use crate::pressable::{self, Ink, Paint, Pressable, Said, Standing, State as PressState};
@@ -755,17 +755,6 @@ impl<M> Strip<'_, M> {
         self.names.iter().position(|name| *name == focused)
     }
 
-    /// The tab that a key goes to from the tab `at`
-    fn towards(&self, at: usize, direction: Direction) -> usize {
-        let last = self.count.saturating_sub(1);
-        match direction {
-            Direction::Previous => at.saturating_sub(1),
-            Direction::Next => (at + 1).min(last),
-            Direction::First => 0,
-            Direction::Last => last,
-        }
-    }
-
     /// The tab that is being dragged
     fn dragged(&self, tree: &Tree) -> Option<usize> {
         let drag = tree.state.downcast_ref::<State>().drag.as_ref()?;
@@ -1007,7 +996,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
             && let Some(direction) = Axis::Horizontal.direction(event)
             && !shell.is_event_captured()
         {
-            let to = self.towards(at, direction);
+            let to = direction.step(at, self.count);
             if let Some(name) = self.names.get(to).cloned() {
                 let mut focus = operation::focusable::focus::<()>(name.clone());
                 self.operate_on_tabs(&mut tree.children, layout, renderer, &mut focus);

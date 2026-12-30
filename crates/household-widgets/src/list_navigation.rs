@@ -57,6 +57,20 @@ pub enum Direction {
     Last,
 }
 
+impl Direction {
+    /// Where this goes from the entry `at` of a row of `count`: at an end it
+    /// goes no further
+    pub(crate) fn step(self, at: usize, count: usize) -> usize {
+        let last = count.saturating_sub(1);
+        match self {
+            Self::Previous => at.saturating_sub(1),
+            Self::Next => (at + 1).min(last),
+            Self::First => 0,
+            Self::Last => last,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EndPolicy {
     #[default]
@@ -140,17 +154,12 @@ impl<Id: Clone + PartialEq> Navigation<Id> {
             self.current = None;
             return None;
         };
-        let next = match direction {
-            Direction::First => 0,
-            Direction::Last => last,
-            Direction::Next => current.map_or(0, |at| match self.end_policy {
-                EndPolicy::Clamp => (at + 1).min(last),
-                EndPolicy::Wrap => (at + 1) % self.entries.len(),
-            }),
-            Direction::Previous => current.map_or(last, |at| match self.end_policy {
-                EndPolicy::Clamp => at.saturating_sub(1),
-                EndPolicy::Wrap => (at + last) % self.entries.len(),
-            }),
+        let next = match (direction, current, self.end_policy) {
+            (Direction::Next, None, _) => 0,
+            (Direction::Previous, None, _) => last,
+            (Direction::Next, Some(at), EndPolicy::Wrap) if at == last => 0,
+            (Direction::Previous, Some(0), EndPolicy::Wrap) => last,
+            (_, at, _) => direction.step(at.unwrap_or(0), self.entries.len()),
         };
         self.current = self.entries.get(next).cloned();
         self.current()

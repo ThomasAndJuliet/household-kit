@@ -48,7 +48,7 @@
 //!
 //! The bar is **one stop** of Tab: the chosen part, or the first where none is
 //! chosen. From there the arrows go to the parts beside it, and Home and End to
-//! the ends ([`Axis::direction`], [`Navigation`]). Going to a part does not
+//! the ends ([`Axis::direction`]). Going to a part does not
 //! choose it, since a choice can have consequences: Space or Enter does.
 //!
 //! A part that cannot be had is reached like any other, because its tip says
@@ -77,7 +77,7 @@ use cosmic::{Element, Renderer, Theme, widget};
 use crate::button::{fade, part_corners};
 use crate::frames::{self, Kind};
 use crate::hover_card;
-use crate::list_navigation::{Axis, Navigation};
+use crate::list_navigation::Axis;
 use crate::muted_colours;
 use crate::popup::{FocusProbe, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, keep_the_place};
@@ -495,13 +495,8 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         let (ids, Some(from)) = self.stops(tree, layout, renderer) else {
             return;
         };
-        let mut parts = Navigation::new(Axis::Horizontal);
-        parts.reconcile(&ids);
-        if let Some(from) = ids.get(from) {
-            parts.set_current(from);
-        }
         // At an end the arrow has nowhere to go, and is the bar's all the same
-        if let Some(to) = parts.navigate(direction) {
+        if let Some(to) = ids.get(direction.step(from, ids.len())) {
             let mut focus = operation::focusable::focus::<()>(to.clone());
             self.operate_on(None, tree, layout, renderer, &mut focus);
             crate::window::keyboard_target(to);

@@ -31,7 +31,7 @@ use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::layout::{Child, Level, child};
-use crate::list_navigation::{Axis, Direction};
+use crate::list_navigation::Axis;
 use crate::popup::{FocusProbe, RevealTarget, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
@@ -350,14 +350,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         let Some(focused) = self.focused(tree, layout, renderer) else {
             return;
         };
-        let next = match direction {
-            Direction::Previous => focused.saturating_sub(1),
-            Direction::Next => focused + 1,
-            Direction::First => 0,
-            Direction::Last => self.ids.len().saturating_sub(1),
-        };
         shell.capture_event();
-        if let Some(id) = self.ids.get(next) {
+        if let Some(id) = self.ids.get(direction.step(focused, self.ids.len())) {
             let mut focus = operation::focusable::focus::<()>(id.clone());
             for ((tab, tree), layout) in self.held(tree, layout) {
                 let tab = tab.as_widget_mut();
