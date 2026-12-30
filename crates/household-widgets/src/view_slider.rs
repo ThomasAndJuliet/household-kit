@@ -7,10 +7,7 @@ use super::{IntoPart, Leaf, Part, TextStyle, TipText, Unmeasured, Value, Width, 
 use crate::layout::Level;
 use crate::slider::{self, OnValue, Steps};
 use crate::spacing::Kind;
-use cosmic::iced::advanced::widget::{Operation, Tree};
-use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Alignment, Event, Length, Rectangle, Size, Vector};
-use cosmic::{Element, Renderer, Theme, theme, widget};
+use cosmic::Element;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -145,10 +142,20 @@ struct Rail<'a, Message> {
     on_value: Unmeasured<Option<OnValue<'a, Message>>>,
 }
 
+impl<'a, Message> Rail<'a, Message> {
+    fn slider(&self) -> slider::Slider<'a, Message> {
+        let (value, said) = self.now.0.clone();
+        slider::Slider::new(self.steps, value, said, self.on_value.0.clone())
+    }
+}
+
 impl<'a, Message: 'a> Leaf<'a, Message> for Rail<'a, Message> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let (value, said) = self.now.0.clone();
-        slider::Slider::new(self.steps, value, said, self.on_value.0.clone()).into()
+        self.slider().into()
+    }
+
+    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, Message> {
+        self.slider().called(Some(name)).into()
     }
 
     fn width(&self) -> Width {
@@ -170,34 +177,12 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Said {
         let widest = (self.all.iter())
             .map(|words| style.width_of(words))
             .fold(0.0, f32::max);
-        let words = style.text(self.now.0.clone());
-        let words = if self.is_enabled.0 {
-            words
-        } else {
-            words.class(theme::Text::Custom(|theme| {
-                cosmic::iced::widget::text::Style {
-                    color: Some(crate::look::disabled_text(theme)),
-                    ..Default::default()
-                }
-            }))
-        };
-        let room = widget::container(words)
-            .width(widest.ceil())
-            .align_x(Alignment::End);
-        Element::new(Quiet {
-            content: room.into(),
+        Element::new(slider::Words {
+            said: self.now.0.clone(),
+            room: widest.ceil(),
+            is_enabled: self.is_enabled.0,
         })
     }
-}
-
-/// Something that is drawn, of which assistive technology is told nothing: the
-/// slider says its value itself.
-struct Quiet<'a, Message> {
-    content: Element<'a, Message>,
-}
-
-impl<Message> Widget<Message, Theme, Renderer> for Quiet<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, layout, operate, update, draw, mouse_interaction, overlay, drag_destinations);
 }
 
 #[cfg(test)]

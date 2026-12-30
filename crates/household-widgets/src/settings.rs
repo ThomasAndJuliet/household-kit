@@ -241,8 +241,8 @@ impl Place {
 /// **A control that grows** (a slider, a field) has the width it prefers beside
 /// the label, so that the label has the rest, and the row's width under it.
 ///
-/// **Its control is called by its title** to assistive technology, where it has
-/// no name of its own ([`IntoPart::called`]).
+/// **Its control is called by its title** to assistive technology, where the
+/// application called it nothing else ([`IntoPart::called`]).
 ///
 /// **It has one menu**, where it was told [`menu`](Self::menu),
 /// [`changed`](Self::changed) or [`shared`](Self::shared): the application's

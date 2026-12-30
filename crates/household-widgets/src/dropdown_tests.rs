@@ -804,7 +804,7 @@ fn a_text_trigger_opens_as_the_pointer_goes_down_and_takes_the_release() {
     let mut app = App::new();
     let face = Face::new("Small".into(), None, FaceWidth::Given(100.0.into()), false);
     let mut ui = UserInterface::build(
-        trigger(face, trigger_id("sizes"), Some(Toggle)),
+        trigger(face, trigger_id("sizes"), Some(Toggle), None),
         SIZE,
         Default::default(),
         &mut app.renderer,
@@ -1451,7 +1451,7 @@ fn the_cost_of_asking_for_the_caret_at_each_draw() {
             FaceWidth::Given(Length::Shrink),
             false,
         );
-        let face = trigger(face, widget::Id::unique(), Some(Toggle));
+        let face = trigger(face, widget::Id::unique(), Some(Toggle), None);
         let mut ui = UserInterface::build(face, Size::new(300.0, 60.0), cache, &mut renderer);
         ui.draw(
             &mut renderer,
@@ -1490,7 +1490,7 @@ fn assistive_technology_is_told_the_value_and_can_open_the_list() {
         let width = FaceWidth::Given(Length::Fill);
         let face = Face::new("Lined".to_owned(), None, width, !opens);
         let own = widget::Id::unique();
-        let mut face = trigger(face, own.clone(), opens.then_some(1_u8));
+        let mut face = trigger(face, own.clone(), opens.then_some(1_u8), None);
         let mut tree = Tree::new(&face as &dyn Widget<u8, Theme, Renderer>);
         let (at, unseen) = (Layout::new(&node), mouse::Cursor::Unavailable);
         let told = face.a11y_nodes(at, &tree, unseen);
@@ -1548,7 +1548,7 @@ fn a_dropdown_given_a_portion_has_its_share() {
     let face = |portion| {
         let width = FaceWidth::Given(Length::FillPortion(portion));
         let face = Face::new("Oak".into(), None, width, false);
-        Element::<()>::new(trigger(face, widget::Id::unique(), Some(())))
+        Element::<()>::new(trigger(face, widget::Id::unique(), Some(()), None))
     };
     let mut row = widget::row::with_children(vec![face(1), face(3)]).width(400.0);
     let mut tree = Tree::new(&row as &dyn Widget<(), Theme, Renderer>);

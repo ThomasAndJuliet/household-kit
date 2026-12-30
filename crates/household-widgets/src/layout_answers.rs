@@ -207,9 +207,12 @@ impl<'a, Message> LeafView<'a, Message> {
         self.number
     }
 
-    /// The leaf's native view at `level`, built anew.
-    pub(super) fn build(&self, level: Level) -> Element<'a, Message> {
-        (self.view)(self.value.map_or(level, |value| value.form(level)))
+    /// The leaf's native view at `level`, built anew, told what the view
+    /// `called` the control in it. To be measured it is told nothing: no size
+    /// follows from a name.
+    pub(super) fn build(&self, level: Level, called: Option<Rc<str>>) -> Element<'a, Message> {
+        let form = self.value.map_or(level, |value| value.form(level));
+        (self.view)(form, called)
     }
 
     /// The leaf's size at `level` within `offer`: the answer already given
@@ -248,7 +251,7 @@ impl<'a, Message> LeafView<'a, Message> {
         // No borrow of the pass is held here: measuring this view may ask
         // the leaves inside it.
         let size = measure_element_in(
-            || self.build(level),
+            || self.build(level, None),
             renderer,
             toolkit_size(room),
             needed_height,

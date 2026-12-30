@@ -224,6 +224,19 @@ pub trait Leaf<'a, Message>: Hash {
     /// and `Level::Preferred` for a leaf with one form.
     fn view(&self, form: Level) -> Element<'a, Message>;
 
+    /// Draw this value in `form`, as [`Leaf::view`] does, where the view called
+    /// the control in it `name` ([`IntoPart::called`]): by what stands beside it
+    /// on the screen, as a setting's row does. A control with no words of its
+    /// own gives the name to its widget, which tells assistive technology.
+    ///
+    /// The default draws it without: a leaf that is no control has nothing to
+    /// name, and one that shows its own words has its name in them. Nothing is
+    /// shown of the name, and no size may follow from it.
+    fn view_called(&self, form: Level, name: Rc<str>) -> Element<'a, Message> {
+        let _ = name;
+        self.view(form)
+    }
+
     /// The levels at which this leaf's form changes, in order, starting
     /// with `Level::Preferred`. At a level between two of them it is drawn
     /// in the form of the earlier. The default is one form, drawn at every
@@ -428,8 +441,12 @@ pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Me
     let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
     let tells = value.clone();
+    let draw = move |form, called| match called {
+        Some(name) => value.view_called(form, name),
+        None => value.view(form),
+    };
     Part::of_leaf(
-        layout::value_child(move |form| value.view(form), kept_under)
+        layout::value_child(draw, kept_under)
             .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
             .asking(asks),
         width,

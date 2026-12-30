@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! What assistive technology is told of a thing that the thing does not say
-//! itself: what it is called, by what stands beside it (`view::IntoPart::called`),
-//! whether it is on, and whether it shows what it opens.
+//! What assistive technology is told of a control that its widget has no word
+//! for yet: what it is called, whether it is on, and whether it shows what it
+//! opens. The leaf that draws the control says it, of that one widget.
 use super::*;
 
 /// Something that says more to assistive technology than it does by itself. It
@@ -19,7 +19,7 @@ pub(crate) struct Told<'a, Message> {
 /// What is said of it
 #[cfg_attr(not(feature = "a11y"), expect(dead_code, reason = "nobody to tell"))]
 enum Words {
-    /// Its name, which every control in it takes that has none of its own
+    /// Its name
     Called(Rc<str>),
     /// Whether it is on
     Toggled(bool),
@@ -28,8 +28,8 @@ enum Words {
 }
 
 impl<'a, Message> Told<'a, Message> {
-    /// `content`, called `words`.
-    pub(super) fn called(content: Element<'a, Message>, words: Rc<str>) -> Self {
+    /// `content`, a control called `words`.
+    pub(crate) fn called(content: Element<'a, Message>, words: Rc<str>) -> Self {
         Self {
             content,
             words: Words::Called(words),
@@ -65,33 +65,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Told<'_, Message> {
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
         use crate::forward::InChild;
-        use iced_accessibility::accesskit::Role;
         let content = self.content.as_widget();
         let mut told = content.a11y_nodes_in(layout, &tree.children, cursor);
-        match &self.words {
-            Words::Toggled(on) => {
-                for node in told.root_mut() {
-                    node.node_mut().set_toggled((*on).into());
-                }
-            }
-            Words::Expanded(expanded) => {
-                for node in told.root_mut() {
-                    node.node_mut().set_expanded(*expanded);
-                }
-            }
-            Words::Called(words) => {
-                // What only holds others or shows something is no control
-                let is_control =
-                    |role| !matches!(role, Role::ScrollView | Role::ScrollBar | Role::Image);
-                let name = |nodes: &mut Vec<iced_accessibility::A11yNode>| {
-                    for node in nodes.iter_mut().map(|node| node.node_mut()) {
-                        if node.label().is_none() && is_control(node.role()) {
-                            node.set_label(&**words);
-                        }
-                    }
-                };
-                name(told.root_mut());
-                name(told.children_mut());
+        for node in told.root_mut() {
+            let node = node.node_mut();
+            match &self.words {
+                Words::Called(words) => node.set_label(&**words),
+                Words::Toggled(on) => node.set_toggled((*on).into()),
+                Words::Expanded(expanded) => node.set_expanded(*expanded),
             }
         }
         told

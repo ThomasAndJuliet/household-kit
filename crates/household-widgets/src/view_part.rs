@@ -908,8 +908,10 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// This part, whose control is called `words` to assistive technology. It is
     /// for a control with no words of its own, a [`Switch`](super::Switch), a
     /// [`Dropdown`](super::Dropdown) or a slider, which what stands beside it
-    /// names on the screen. Every control in the part that has no name takes
-    /// this one, and one that has keeps its own. Nothing is shown of it.
+    /// names on the screen ([`Leaf::view_called`](super::Leaf::view_called)).
+    /// Every such control in the part has this name, but for one that was
+    /// called something nearer to it, on itself or on a part of this one: a name
+    /// that a control has is never taken from it. Nothing is shown of it.
     ///
     /// The control of a setting's row is called by the setting's title
     /// already ([`SettingRow`](crate::settings::SettingRow)).

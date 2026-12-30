@@ -301,7 +301,7 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
     }
 
     fn element_with(self, name: String, width: FaceWidth) -> Element<'a, M> {
-        let control = self.shown().control(trigger_id(&name), width);
+        let control = self.shown().control(trigger_id(&name), width, None);
         let (list, opens) = self.opens();
         declare(widget::Id::new(name), Rc::new(list), opens, control)
     }
@@ -365,21 +365,36 @@ struct Closed {
 impl Closed {
     /// The trigger, which asks for its list, or for nothing where it does not
     /// open
-    fn control<'a, M: Clone + 'a>(&self, id: widget::Id, width: FaceWidth) -> Element<'a, M> {
+    fn control<'a, M: Clone + 'a>(
+        &self,
+        id: widget::Id,
+        width: FaceWidth,
+        called: Option<Rc<str>>,
+    ) -> Element<'a, M> {
         let (label, leading) = (self.label.clone(), self.leading.clone());
         let face = Face::new(label, leading, width, !self.opens);
         if self.opens {
-            menu_control(trigger(face, id, Some(Toggle)))
+            menu_control(trigger(face, id, Some(Toggle), called))
         } else {
-            Element::new(trigger::<M>(face, id, None))
+            Element::new(trigger::<M>(face, id, None, called))
         }
+    }
+
+    /// The trigger as wide as the box a view gives it
+    fn in_its_box<'a, M: Clone + 'a>(&self, called: Option<Rc<str>>) -> Element<'a, M> {
+        // The toolkit keeps an unnamed widget's identity while it stands
+        let width = FaceWidth::Box(self.widest.clone());
+        self.control(widget::Id::unique(), width, called)
     }
 }
 
 impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed {
     fn view(&self, _: Level) -> Element<'a, M> {
-        // The toolkit keeps an unnamed widget's identity while it stands
-        self.control(widget::Id::unique(), FaceWidth::Box(self.widest.clone()))
+        self.in_its_box(None)
+    }
+
+    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, M> {
+        self.in_its_box(Some(name))
     }
 
     fn asks_for_a_menu(&self) -> bool {
@@ -396,10 +411,16 @@ pub fn trigger_id(name: &str) -> widget::Id {
 /// The trigger: the selected value and a caret in a button of the kit's
 /// (`pressable.rs`). It opens its list as the pointer goes down on it, and by
 /// Enter and Space. To assistive technology it is a box that opens a list, and
-/// says the value it shows. What it is called stands beside it, and the view
-/// says that (`view::IntoPart::called`).
-fn trigger<'a, M: Clone + 'a>(face: Face, id: widget::Id, message: Option<M>) -> Pressable<'a, M> {
+/// says the value it shows. What it is `called` stands beside it, and the view
+/// says that (`view::Leaf::view_called`).
+fn trigger<'a, M: Clone + 'a>(
+    face: Face,
+    id: widget::Id,
+    message: Option<M>,
+    called: Option<Rc<str>>,
+) -> Pressable<'a, M> {
     let said = Said {
+        name: called.map(|name| name.to_string()),
         standing: Standing::Shows(face.label.clone()),
         ..Said::default()
     };

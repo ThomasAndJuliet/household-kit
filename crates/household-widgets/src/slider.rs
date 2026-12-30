@@ -58,7 +58,9 @@ use crate::frames::{self, Kind};
 use crate::keyboard_target::{self, TargetState};
 use crate::press::Pointer;
 use crate::spacing::{control_height, toggle_height};
+use crate::text_style::TextStyle;
 use crate::view::measures;
+use cosmic::iced::advanced::text::{self, Renderer as _};
 use cosmic::iced::advanced::widget::operation::Focusable as _;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{
@@ -204,6 +206,8 @@ pub(crate) struct Slider<'a, Message> {
         expect(dead_code, reason = "assistive technology alone is told it")
     )]
     said: String,
+    /// What it is called, where the view says it (`view::Leaf::view_called`)
+    called: Option<Rc<str>>,
     /// None is a slider that is disabled.
     on_value: Option<OnValue<'a, Message>>,
 }
@@ -242,8 +246,15 @@ impl<'a, Message> Slider<'a, Message> {
             steps,
             value,
             said,
+            called: None,
             on_value,
         }
+    }
+
+    /// Called `name`, or nothing
+    pub(crate) fn called(mut self, name: Option<Rc<str>>) -> Self {
+        self.called = name;
+        self
     }
 
     fn is_enabled(&self) -> bool {
@@ -582,6 +593,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         let value = self.value.clamp(self.steps.first, self.steps.last());
         node.set_numeric_value(f64::from(value));
         node.set_value(self.said.clone());
+        if let Some(name) = &self.called {
+            node.set_label(&**name);
+        }
         if self.is_enabled() {
             for action in [Action::Increment, Action::Decrement, Action::SetValue] {
                 node.add_action(action);
@@ -596,6 +610,58 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
 impl<'a, Message: 'a> From<Slider<'a, Message>> for Element<'a, Message> {
     fn from(slider: Slider<'a, Message>) -> Self {
         Element::new(slider)
+    }
+}
+
+/// The value in words, as the slider shows it beside its rail: at the right of
+/// a room as wide as it is told, so that nothing moves as the value changes.
+///
+/// Assistive technology is told nothing of it: the words are the value of the
+/// slider's own node, and would be read twice.
+pub(crate) struct Words {
+    pub(crate) said: String,
+    pub(crate) room: f32,
+    pub(crate) is_enabled: bool,
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Words {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(self.room), Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let own = Size::new(self.room, TextStyle::Interface.line());
+        layout::Node::new(limits.resolve(self.room, Length::Shrink, own))
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let words = text::Text {
+            bounds: bounds.size(),
+            align_x: text::Alignment::Right,
+            ..TextStyle::Interface.plain(self.said.clone())
+        };
+        let right = Point::new(bounds.x + bounds.width, bounds.y);
+        let colour = if self.is_enabled {
+            style.text_color
+        } else {
+            crate::look::disabled_text(theme)
+        };
+        renderer.fill_text(words, right, colour, *viewport);
     }
 }
 

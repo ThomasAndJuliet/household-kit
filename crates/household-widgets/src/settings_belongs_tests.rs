@@ -286,36 +286,64 @@ fn a_control_that_grows_has_its_own_width_beside_the_label() {
 }
 
 // The control of a row is called by its title to assistive technology, in every
-// stage, where it has no name of its own; and nothing else is.
+// stage, unless it was called something already; one that has words of its own
+// goes by those. Nothing else is told the title but the title itself, and the
+// value of a slider is told once.
 #[cfg(feature = "a11y")]
 #[test]
 fn a_rows_control_is_called_by_its_title() {
+    use crate::view::{Slider, Switch};
     use iced_accessibility::accesskit::Role;
     let rows = || {
-        let title = "Paper of the sheets";
-        let paper = Dropdown::new(["Plain", "Lined"], Some(1), Sent::Paper);
+        let paper = || Dropdown::new(["Plain", "Lined"], Some(1), Sent::Paper);
         let more = Disclosure::new(false, Sent::Open(true), &words());
+        let depth = Slider::new(0..=10, 1, 7, |_| Sent::Reset).says(|value| format!("{value} m"));
+        let own = Switch::new(true, Sent::Reset).called("Ring the bells at night");
+        let pair = row(
+            Kind::GroupRelated,
+            [paper().called("Paper of the notes"), paper().into()],
+        );
         [
-            (
-                "switch",
-                SettingRow::new(title, crate::view::Switch::new(true, Sent::Reset)),
-            ),
-            ("paper", SettingRow::new(title, paper)),
-            ("more", SettingRow::new(title, more)),
+            ("Bells", Switch::new(true, Sent::Reset).into()),
+            ("Paper", paper().into()),
+            ("Details", more.into()),
+            ("Depth", depth.into()),
+            ("Night", own),
+            ("Papers", pair),
         ]
+        .map(|(title, control): (&'static str, Part<'static, Sent>)| {
+            (title, SettingRow::new(title, control))
+        })
     };
     for wide in [700.0, 260.0, 90.0] {
         let section = SettingsSection::new("sheets", "Sheets").rows(rows());
         let told = crate::view::part_tests::told(&section.into(), Size::new(wide, 900.0));
-        let of = |role| {
-            let node = told.iter().find(|node| node.role() == role);
-            node.unwrap_or_else(|| panic!("no {role:?} at {wide}"))
+        let called = |words: &str| -> Vec<Role> {
+            let nodes = told.iter().filter(|node| node.label() == Some(words));
+            let mut roles: Vec<_> = nodes.map(|node| node.role()).collect();
+            // The title first: what is in a scroller, as the label is in the
+            // narrowest room, is after everything else in `told`
+            roles.sort_by_key(|role| *role != Role::Paragraph);
+            roles
         };
-        assert_eq!(of(Role::Switch).label(), Some("Paper of the sheets"));
-        let paper = of(Role::ComboBox);
-        assert_eq!(paper.label(), Some("Paper of the sheets"));
-        assert_eq!(paper.value(), Some("Lined"));
-        assert_eq!(of(Role::Button).label(), Some("Show details"));
+        let title = Role::Paragraph;
+        assert_eq!(called("Bells"), [title, Role::Switch], "{wide}");
+        assert_eq!(called("Paper"), [title, Role::ComboBox], "{wide}");
+        assert_eq!(called("Depth"), [title, Role::Slider], "{wide}");
+        for (own, words, role) in [
+            ("Details", "Show details", Role::Button),
+            ("Night", "Ring the bells at night", Role::Switch),
+        ] {
+            assert_eq!(called(own), [title], "{wide}");
+            assert_eq!(called(words), [role], "{wide}");
+        }
+        assert_eq!(called("Paper of the notes"), [Role::ComboBox], "{wide}");
+        assert_eq!(called("Papers"), [title, Role::ComboBox], "{wide}");
+        assert_eq!(called("7 m"), [], "{wide}");
+        let values = told.iter().filter(|node| node.value() == Some("7 m"));
+        assert_eq!(values.count(), 1, "{wide}");
+        let paper = told.iter().find(|node| node.role() == Role::ComboBox);
+        assert_eq!(paper.and_then(|node| node.value()), Some("Lined"));
         // The chevron is a picture of what the button says, and is not told.
         assert!(told.iter().all(|node| node.role() != Role::Image));
     }

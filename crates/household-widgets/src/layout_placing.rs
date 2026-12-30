@@ -291,16 +291,6 @@ impl<'a, Message> Held<'a, Message> {
         self
     }
 
-    /// This thing, with `words` for the name of the control in it
-    /// (`told::Told`). Nothing else of it changes.
-    pub(super) fn called(mut self, words: Rc<str>) -> Self
-    where
-        Message: 'a,
-    {
-        self.element = Element::new(super::told::Told::called(self.element, words));
-        self
-    }
-
     /// This thing made a source of the window's by `make`: of its one
     /// information card (`crate::hover_card::tip`), or of a menu
     /// (`crate::window::declare`).

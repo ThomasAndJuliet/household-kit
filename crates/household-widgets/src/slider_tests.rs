@@ -694,6 +694,17 @@ mod accessibility {
         for action in actions {
             assert!(node.supports_action(action), "{action:?}");
         }
+        // The number is one of its range, whatever the value is, and the words
+        // are the value's
+        for (value, number) in [(50, 30.0), (-5, 10.0)] {
+            let node = told(&slider(value, true));
+            assert_eq!(node.numeric_value(), Some(number));
+            assert_eq!(node.value(), Some(&*format!("{value} percent")));
+        }
+        // What it is called is the view's to say
+        assert_eq!(told(&slider(20, true)).label(), None);
+        let called = slider(20, true).called(Some("Tides".into()));
+        assert_eq!(told(&called).label(), Some("Tides"));
         let node = told(&slider(20, false));
         assert!(node.is_disabled());
         for action in actions {

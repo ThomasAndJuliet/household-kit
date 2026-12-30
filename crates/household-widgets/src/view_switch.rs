@@ -5,7 +5,9 @@
 
 use super::{Leaf, On, Value};
 use crate::layout::Level;
+use crate::layout::told::Told;
 use cosmic::Element;
+use std::rc::Rc;
 
 /// A switch: something is on or off, and a press asks for the other. It
 /// is the kit's own switch (`crate::switch`), which says how it looks and
@@ -74,5 +76,9 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
         crate::switch::toggler(self.on)
             .on_toggle_maybe(press)
             .into()
+    }
+
+    fn view_called(&self, form: Level, name: Rc<str>) -> Element<'a, Message> {
+        Element::new(Told::called(self.view(form), name))
     }
 }

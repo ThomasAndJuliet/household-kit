@@ -490,14 +490,18 @@ impl GeometryPlan {
 }
 
 /// What a part is rendered with, beside its plan: where its widgets record
-/// what is not as planned, and, in a view, what a part that is kept by its
-/// name is kept under (an item, a named scroller).
+/// what is not as planned; in a view, what a part that is kept by its name is
+/// kept under (an item, a named scroller); and what the control in it is
+/// called.
 struct Rendering<'r, 'a, Message> {
     faults: &'r Faults,
     /// None outside a view: a list of the layout module, a pop-up and a
     /// part's own view have no key, and everything there keeps its state
     /// by its place in the tree of widgets.
-    kept: Option<Kept<'r, 'a, Message>>,
+    kept: Option<&'r Kept<'r, 'a, Message>>,
+    /// What a part round this one said that the control in it is called
+    /// (`Child::called`), the innermost that did.
+    called: Option<&'r Rc<str>>,
 }
 
 /// What a view's items and its named scrollers keep their state under:
@@ -519,12 +523,27 @@ impl<Message> Rendering<'_, '_, Message> {
     }
 }
 
+impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
+    /// This, for a part whose control is `called` something, or is what a part
+    /// round it said.
+    fn of_a_part<'p>(&'p self, called: Option<&'p Rc<str>>) -> Rendering<'p, 'a, Message>
+    where
+        'r: 'p,
+    {
+        Rendering {
+            faults: self.faults,
+            kept: self.kept,
+            called: called.or(self.called),
+        }
+    }
+}
+
 impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
     /// What the named part that made the node at `at` keeps its state
     /// under: a scroller its reading position, an item everything in it.
     /// None outside a view.
     fn key_of(&self, at: &Path) -> Option<String> {
-        Some(self.kept.as_ref()?.under(at.steps()))
+        Some(self.kept?.under(at.steps()))
     }
 
     /// What the menus of the part that made the node at `at` are known by in
@@ -533,7 +552,7 @@ impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
     /// (`Child::known_at`). None outside a view, and for a part that is known
     /// by none.
     fn known_as(&self, at: &Path) -> Option<String> {
-        let kept = self.kept.as_ref()?;
+        let kept = self.kept?;
         let known = kept.stage.known_at(kept.level, at.steps())?;
         Some(kept.under(known))
     }
@@ -578,7 +597,9 @@ impl<'a, Message: 'a> Kept<'_, 'a, Message> {
     }
 }
 
-type ViewFactory<'a, Message> = Rc<dyn Fn(Level) -> Element<'a, Message> + 'a>;
+/// What draws a leaf: given the level, and what the view called the control in
+/// it (`view::Leaf::view_called`), where it did. Its size is the same either way.
+type ViewFactory<'a, Message> = Rc<dyn Fn(Level, Option<Rc<str>>) -> Element<'a, Message> + 'a>;
 type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Message> + 'a>;
 
 /// A part of a stage that was given a menu, as the mistakes of a view are
@@ -737,8 +758,8 @@ struct Note<'a, Message> {
     unseen: Option<bool>,
     /// What the control in the part is called, where the view said it
     /// (`view::IntoPart::called`). Planning never reads it. Where the part is
-    /// rendered, what is held for it says it to assistive technology
-    /// (`Child::held`, step 5).
+    /// rendered, every leaf in it is told it as it is drawn, unless a part
+    /// nearer to the leaf says another (`Rendering::called`).
     called: Option<Rc<str>>,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
@@ -1053,9 +1074,11 @@ impl<'a, Message: 'a> Child<'a, Message> {
     }
 
     /// Say what the control in this part is called (`view::IntoPart::called`),
-    /// kept as a tip is.
+    /// kept as a tip is. What was said first stays: a component that names a
+    /// control it was given by what stands beside it does not take away the
+    /// name it came with.
     pub(crate) fn called(mut self, words: Rc<str>) -> Self {
-        self.part.note_mut().called = Some(words);
+        self.part.note_mut().called.get_or_insert(words);
         self
     }
 
@@ -1517,7 +1540,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     && note.presentation.is_none()
                     && note.information.is_none() =>
             {
-                leaf.content().build(level)
+                leaf.content().build(level, note.called.clone())
             }
             Structure::Leaf(_)
             | Structure::Composition(_)
@@ -1639,13 +1662,15 @@ impl<'a, Message: 'a> Child<'a, Message> {
         faults: &Faults,
         key: Option<&str>,
     ) -> Element<'a, Message> {
+        let kept = key.map(|key| Kept {
+            key,
+            stage: self,
+            level,
+        });
         let rendering = Rendering {
             faults,
-            kept: key.map(|key| Kept {
-                key,
-                stage: self,
-                level,
-            }),
+            kept: kept.as_ref(),
+            called: None,
         };
         let root = Path::root();
         let part = self.part.held(level, plan, position, &root, &rendering);
@@ -1818,9 +1843,7 @@ trait Commit<'a, Message> {
     ///    decorator is held as the decoration, a native widget, round a
     ///    placing widget of the part's size that holds step 3's thing at
     ///    its corner; any other part is step 3's thing itself.
-    /// 5. A part whose control was given a name (`Child::called`) says it to
-    ///    assistive technology: step 4's thing is wrapped (`told::Told`), and
-    ///    is the same in every other way. Then a part with a tip (`Child::tooltip`) is a source of the window's
+    /// 5. A part with a tip (`Child::tooltip`) is a source of the window's
     ///    one information card: step 4's thing is wrapped as one
     ///    (`crate::hover_card::tip`), the same whether the tip says words
     ///    now or nothing. The source is the part's box, so a leaf's bare
@@ -1913,6 +1936,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         rendering: &Rendering<'_, 'a, Message>,
     ) -> Result<Held<'a, Message>, Path> {
         let note = self.note();
+        let rendering = &rendering.of_a_part(note.called.as_ref());
         // 1. The plan is not the part's.
         let bound = plan
             .bindings
@@ -1945,7 +1969,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     return Err(at.clone());
                 };
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
-                let view = leaf.content().build(level);
+                let view = leaf.content().build(level, rendering.called.cloned());
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
             }
             Structure::Composition(composition) => {
@@ -2010,7 +2034,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 // another stage, and is kept as the list it scrolls.
                 let list = note.list.as_ref();
                 let kept_under = match (list, &note.name, note.item) {
-                    (Some(list), _, _) => rendering.kept.as_ref().map(|_| list.kept_under()),
+                    (Some(list), _, _) => rendering.kept.map(|_| list.kept_under()),
                     (None, Some(_), false) => rendering.key_of(at),
                     _ => None,
                 };
@@ -2039,15 +2063,11 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     .publishing(own)
             }
         };
-        // 5. A name for the control in it, and a tip: the part's own words with
-        // the view's, or the view's alone. The source goes round the whole of
-        // what is held for the part, the decoration too, so the pointer
-        // anywhere on the part's box is on it; and inside the keeper of step 8,
-        // so an item is still matched by its name.
-        let held = match &note.called {
-            Some(words) => held.called(words.clone()),
-            None => held,
-        };
+        // 5. A tip: the part's own words with the view's, or the view's alone.
+        // The source goes round the whole of what is held for the part, the
+        // decoration too, so the pointer anywhere on the part's box is on it;
+        // and inside the keeper of step 8, so an item is still matched by its
+        // name.
         let tip = match &note.tells {
             Some(tells) => tells(level, plan.size.width, note.tip.clone()),
             None => note.tip.clone(),
@@ -2164,10 +2184,10 @@ fn highlighted_part<Message>(
 }
 
 /// A leaf that is a value (`crate::view::leaf`): `view` draws the form it is
-/// given, and the leaf's answers are kept under `value` between passes
-/// (`layout_answers.rs`).
+/// given, told what the view called it, and the leaf's answers are kept under
+/// `value` between passes (`layout_answers.rs`).
 pub(crate) fn value_child<'a, Message: 'a>(
-    view: impl Fn(Level) -> Element<'a, Message> + 'a,
+    view: impl Fn(Level, Option<Rc<str>>) -> Element<'a, Message> + 'a,
     value: answers::Value,
 ) -> Child<'a, Message> {
     let view: ViewFactory<'a, Message> = Rc::new(view);
@@ -2177,7 +2197,7 @@ pub(crate) fn value_child<'a, Message: 'a>(
 pub fn child<'a, Message: 'a>(
     view: impl Fn(Level) -> Element<'a, Message> + 'a,
 ) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(view);
+    let view: ViewFactory<'a, Message> = Rc::new(move |level, _| view(level));
     Child::from_part(Part::leaf(LeafView::new(view)))
 }
 
@@ -2337,7 +2357,7 @@ pub fn scroll_child_with_minimum<'a, Message: 'a>(
     view: impl Fn(Level) -> Element<'a, Message> + 'a,
     minimum: impl Fn(Level, &Renderer) -> Size + 'a,
 ) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(view);
+    let view: ViewFactory<'a, Message> = Rc::new(move |level, _| view(level));
     Child::from_part(Part::ranged_leaf(
         LeafView::new(view),
         move |level, renderer: &Renderer, _| core_size(minimum(level, renderer)),
