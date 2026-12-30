@@ -363,7 +363,7 @@ impl Mounted {
         &mut self,
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Option<Rectangle> {
-        let mut probe = crate::popup::FocusProbe::default();
+        let mut probe = crate::focus::FocusProbe::default();
         self.operate(view, &mut probe);
         probe.focused_bounds()
     }

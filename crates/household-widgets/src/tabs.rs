@@ -31,9 +31,9 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 
+use crate::focus::{FocusProbe, Loan, RevealTarget, Wanted};
 use crate::layout::{Child, Level, child};
 use crate::list_navigation::Axis;
-use crate::popup::{FocusProbe, Loan, RevealTarget, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 use crate::spacing::{Kind, SPACE_S};

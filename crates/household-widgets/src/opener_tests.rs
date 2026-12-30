@@ -7,10 +7,11 @@
 
 use super::*;
 use crate::button::{Button, ButtonLook};
+use crate::focus::FocusProbe;
 use crate::layout::Side;
 use crate::menu::{Menu, MenuItem};
 use crate::menu_bar::MenuBar;
-use crate::popup::{FocusProbe, FrozenClock, Panel};
+use crate::popup::{FrozenClock, Panel};
 use crate::split_button::SplitButton;
 use crate::tab_strip::{Overflow, Tab, TabId, TabStrip, TabStripModel};
 use cosmic::iced::advanced::renderer::Headless;

@@ -34,9 +34,10 @@
 use super::{
     Context, Entry, Internal, MenuPlace, Queued, Root, SourceRegion, Toggle, current, queue, window,
 };
+use crate::focus::FocusProbe;
 use crate::forward::InChild;
 use crate::menu::Menu;
-use crate::popup::{Answer, FocusProbe};
+use crate::popup::Answer;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};

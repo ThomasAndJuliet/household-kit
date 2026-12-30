@@ -75,11 +75,11 @@ use cosmic::widget::icon::Icon;
 use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::button::{fade, part_corners};
+use crate::focus::{FocusProbe, Wanted};
 use crate::frames::{self, Kind};
 use crate::hover_card;
 use crate::list_navigation::Axis;
 use crate::muted_colours;
-use crate::popup::{FocusProbe, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, keep_the_place};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
 use crate::text_style::{OneLine, TextStyle};

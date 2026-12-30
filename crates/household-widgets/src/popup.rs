@@ -16,6 +16,7 @@
 //! In an application the host is a window's root ([`crate::window`]), whose
 //! owner says what is open and makes the panels.
 
+use crate::focus::{FocusProbe, Loan, RevealTarget, give_focus};
 use crate::forward::InChild;
 use crate::layout::{
     AttachedPlan, Attachment, ChainCard, ChainFailure, NoFit, RetainedGeometry, Stage,
@@ -566,83 +567,12 @@ fn move_focus<Message>(
         over.operate(Layout::new(node), renderer, &mut shown);
     }
     let (loan, target) = target(&shown);
-    let mut focus = GiveFocus {
-        focus: target.clone().map(operation::focusable::focus::<()>),
-        target,
-        loan,
-    };
+    let mut focus = give_focus(target, loan);
     if let Some((over, node)) = &mut over {
         over.operate(Layout::new(node), renderer, &mut focus);
     }
     drop(over);
     content.operate(tree, layout, renderer, &mut focus);
-}
-
-/// Who is to have the focus, as a control of several parts that is one stop
-/// asks it of the operation it is handed ([`Operation::custom`]): a bar of
-/// choices, a set of radio buttons, a list.
-///
-/// Such a control shows an operation the one part that Tab comes to, and so an
-/// operation that gives the focus to another of its parts by name would not
-/// find it. The focus can well have been there: the arrows took it there, a
-/// menu opened and took it, and gives it back as it closes. The control does
-/// not remember that. It hands this to every operation first, and shows all of
-/// its parts to one that says it wants one of them. Every operation leaves it
-/// empty but the one that gives the focus back ([`GiveFocus`]).
-#[derive(Default)]
-pub(crate) struct Wanted(pub(crate) Option<Id>);
-
-/// Whether an operation lends the focus, as what remembers who has it asks of
-/// the operation it is handed ([`Operation::custom`]): a list, a tab strip or a bar
-/// of tabs, which brings into view what takes the focus. Whether a menu has it now is
-/// asked of the window ([`has_open_menu`](crate::window::has_open_menu)).
-///
-/// An open menu has the focus for as long as it is open, and what had it has it
-/// again after. To what is under the menu nothing has happened: nobody went away
-/// from the control that had the focus, and nobody went to it. By the focus alone
-/// that cannot be told from a person who does both. Every operation leaves this
-/// as it is but the one by which a menu takes the focus and gives it back
-/// ([`GiveFocus`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Loan {
-    /// It does not: what has the focus after it has it for good
-    #[default]
-    None,
-    /// It takes the focus for a menu
-    Taken,
-    /// The menu has done with the focus. It goes to what is to have it after the
-    /// menu, or stays where it is if that is nothing
-    GivenBack,
-}
-
-/// The toolkit's operation that gives the focus to `target`, if there is one,
-/// which says so to what asks ([`Wanted`], [`Loan`])
-struct GiveFocus<O> {
-    target: Option<Id>,
-    focus: Option<O>,
-    loan: Loan,
-}
-impl<O: Operation> Operation for GiveFocus<O> {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
-        if let Some(wanted) = state.downcast_mut::<Wanted>() {
-            wanted.0.clone_from(&self.target);
-        } else if let Some(loan) = state.downcast_mut::<Loan>() {
-            *loan = self.loan;
-        }
-    }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        if let Some(focus) = &mut self.focus {
-            focus.focusable(id, bounds, state);
-        }
-    }
 }
 
 /// What a host keeps between views: a record for each panel of its chain,
@@ -2186,120 +2116,6 @@ fn inside(at: Point, window: Rectangle, insets: Padding) -> Rectangle {
         at.y.min(bottom).max(window.y + insets.top),
     );
     Rectangle::new(at, PIXEL)
-}
-
-#[derive(Default)]
-pub(crate) struct FocusProbe {
-    pub(crate) focused: Option<Id>,
-    pub(crate) ids: Vec<Id>,
-    focused_bounds: Option<Rectangle>,
-}
-impl FocusProbe {
-    /// The focused control's bounds, in its layout's coordinates
-    pub(crate) fn focused_bounds(&self) -> Option<Rectangle> {
-        self.focused_bounds
-    }
-}
-impl Operation for FocusProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        if let Some(id) = id {
-            self.ids.push(id.clone());
-        }
-        if state.is_focused() {
-            self.focused = id.cloned();
-            self.focused_bounds = Some(bounds);
-        }
-    }
-}
-
-/// Native DFS operation: reveal only scroll ancestors containing the target.
-/// Unrelated scrollables and nonfocused editors retain their offsets.
-pub(crate) struct RevealTarget {
-    target: Target,
-    found: Option<Rectangle>,
-    subtree: Option<Rectangle>,
-}
-/// What a [`RevealTarget`] reveals
-enum Target {
-    /// The control of this name, wherever it is
-    Named(Id),
-    /// What is at this place of the one scroller that is asked
-    At(Rectangle),
-}
-impl RevealTarget {
-    pub(crate) fn new(target: Id) -> Self {
-        Self::of(Target::Named(target))
-    }
-    /// For what is no stop now, and so is not found by its name: its place in the
-    /// layout that the operation is handed with, which has one scroller
-    pub(crate) fn at(place: Rectangle) -> Self {
-        Self::of(Target::At(place))
-    }
-    fn of(target: Target) -> Self {
-        Self {
-            target,
-            found: None,
-            subtree: None,
-        }
-    }
-}
-impl Operation for RevealTarget {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        let previous = self.found.take();
-        match self.target {
-            Target::Named(_) => operate(self),
-            Target::At(place) => self.found = Some(place),
-        }
-        self.subtree = self.found;
-        self.found = self.found.or(previous);
-    }
-    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn operation::Focusable) {
-        if matches!(&self.target, Target::Named(name) if id == Some(name)) {
-            self.found = Some(bounds);
-        }
-    }
-    fn scrollable(
-        &mut self,
-        _: Option<&Id>,
-        bounds: Rectangle,
-        content: Rectangle,
-        translation: Vector,
-        state: &mut dyn operation::Scrollable,
-    ) {
-        let Some(mut target) = self.subtree else {
-            return;
-        };
-        target.x -= translation.x;
-        target.y -= translation.y;
-        let delta = |start: f32, extent: f32, view_start: f32, view_extent: f32| {
-            if start < view_start {
-                start - view_start
-            } else if start + extent > view_start + view_extent {
-                (start + extent - view_start - view_extent).min(start - view_start)
-            } else {
-                0.0
-            }
-        };
-        let x = delta(target.x, target.width, bounds.x, bounds.width);
-        let y = delta(target.y, target.height, bounds.y, bounds.height);
-        state.scroll_by(
-            operation::scrollable::AbsoluteOffset { x, y },
-            bounds,
-            content,
-        );
-        target.x -= x;
-        target.y -= y;
-        self.found = Some(target);
-        self.subtree = Some(target);
-    }
 }
 
 /// Whether the key leaves a menu for what is round what opened it

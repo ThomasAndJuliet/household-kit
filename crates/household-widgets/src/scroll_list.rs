@@ -37,6 +37,7 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::focus::{FocusProbe, ScrollProbe, ScrollTo, nearest};
 use crate::forward::InChild;
 use cosmic::iced::advanced::widget::operation::Scrollable;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
@@ -176,12 +177,10 @@ impl Reveal {
     /// Where a view starts once it shows what goes from `start` to `end` in
     /// the content, if it starts at `view` now, is `page` long, and can start
     /// at `most` at the furthest
-    pub(crate) fn view_start(self, start: f32, end: f32, view: f32, page: f32, most: f32) -> f32 {
+    fn view_start(self, start: f32, end: f32, view: f32, page: f32, most: f32) -> f32 {
         let wanted = match self {
             Self::Start { margin } => start - margin,
-            Self::Nearest if start < view => start,
-            Self::Nearest if end > view + page => end - page,
-            Self::Nearest => view,
+            Self::Nearest => nearest(start, end, view, page),
         };
         wanted.clamp(0.0, most)
     }
@@ -1342,21 +1341,6 @@ impl<K: Copy + Eq + Hash + 'static, Message> Widget<Message, Theme, Renderer>
     }
 }
 
-/// Whether any focusable widget it visits has the keyboard's focus
-#[derive(Default)]
-struct FocusProbe {
-    focused: bool,
-}
-
-impl Operation for FocusProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn operation::Focusable) {
-        self.focused |= state.is_focused();
-    }
-}
-
 /// Focus the first focusable widget it visits (`focus`), or none, and
 /// take the focus from every other
 struct FocusFirst {
@@ -1462,7 +1446,7 @@ impl<K: Copy + Eq + Hash + 'static, Message> Column<'_, K, Message> {
         let focused = items.into_iter().find(|&(child, ..)| {
             let mut probe = FocusProbe::default();
             self.operate_child(tree, layout, renderer, child, &mut probe);
-            probe.focused
+            probe.focused_bounds().is_some()
         });
         {
             let mut geometry = self.geometry.borrow_mut();
@@ -1611,39 +1595,6 @@ impl<T> Operation<T> for PageToEnd {
     }
 }
 
-/// The scrollable `id`'s offset, bounds and content, and a new offset to
-/// give it along `axis`, or its end; nothing inside it is visited
-pub(crate) struct Probe {
-    pub(crate) id: Id,
-    pub(crate) axis: Axis,
-    pub(crate) found: Option<(Rectangle, Rectangle, Vector)>,
-    pub(crate) scroll_to: Option<f32>,
-    pub(crate) snap_end: bool,
-}
-
-impl Operation for Probe {
-    fn traverse(&mut self, _operate: &mut dyn FnMut(&mut dyn Operation)) {}
-
-    fn scrollable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        content: Rectangle,
-        translation: Vector,
-        state: &mut dyn Scrollable,
-    ) {
-        if id == Some(&self.id) {
-            self.found = Some((bounds, content, translation));
-            if let Some(offset) = self.scroll_to {
-                state.scroll_to(self.axis.to(offset));
-            }
-            if self.snap_end {
-                state.snap_to(self.axis.fraction(1.0));
-            }
-        }
-    }
-}
-
 /// The list's scrollable, keeping the reader's place in its items across
 /// layouts, or its end if it follows the end
 struct Anchored<'a, K, Message> {
@@ -1659,16 +1610,9 @@ impl<K: Copy + Eq + Hash, Message> Anchored<'_, K, Message> {
         children: &mut [Tree],
         renderer: &Renderer,
         node: &layout::Node,
-        scroll_to: Option<f32>,
-        snap_end: bool,
+        to: Option<ScrollTo>,
     ) -> Option<(Rectangle, Rectangle, Vector)> {
-        let mut probe = Probe {
-            id: self.id.clone(),
-            axis: self.axis,
-            found: None,
-            scroll_to,
-            snap_end,
-        };
+        let mut probe = ScrollProbe::new(self.id.clone(), to);
         self.content
             .as_widget_mut()
             .operate_in(children, Layout::new(node), renderer, &mut probe);
@@ -1740,7 +1684,7 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
                 Size::new(last.bounds.0, last.bounds.1),
                 vec![layout::Node::new(Size::new(last.content.0, last.content.1))],
             );
-            self.probe(&mut tree.children, renderer, &node, None, false)
+            self.probe(&mut tree.children, renderer, &node, None)
                 .map(|(_, _, translation)| axis.of(translation))
         });
         // Whether the view stood at its end, decided against the layout it
@@ -1764,8 +1708,9 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
         // A list that follows its end is pinned to its new end in this same
         // layout, rather than by a task that may find it moved by then
         let snap_end = follow && was_at_end && !self.geometry.borrow().scrolling_up;
+        let to_end = snap_end.then(|| ScrollTo::Share(axis.fraction(1.0)));
         let Some((bounds, content, translation)) =
-            self.probe(&mut tree.children, renderer, &node, None, snap_end)
+            self.probe(&mut tree.children, renderer, &node, to_end)
         else {
             return node;
         };
@@ -1782,7 +1727,8 @@ impl<K: Copy + Eq + Hash, Message> Widget<Message, Theme, Renderer> for Anchored
         geometry.counts.kept += u64::from(moves);
         drop(geometry);
         if moves {
-            self.probe(&mut tree.children, renderer, &node, Some(offset), false);
+            let to = ScrollTo::At(axis.to(offset));
+            self.probe(&mut tree.children, renderer, &node, Some(to));
         } else {
             offset = stands;
         }

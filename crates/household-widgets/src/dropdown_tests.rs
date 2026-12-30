@@ -5,9 +5,10 @@
 //! explains itself. The same list can reveal additional choices in place.
 
 use super::*;
+use crate::focus::FocusProbe;
 use crate::menu::Row;
 use crate::menu_surface::{more_key, row_id, row_key};
-use crate::popup::{FocusProbe, FrozenClock, Panel};
+use crate::popup::{FrozenClock, Panel};
 use crate::test_renderer::renderer;
 use crate::view::choice::numbered;
 use crate::window::{Entry, MenuPlace, UiEvent, WindowAction, WindowUi};

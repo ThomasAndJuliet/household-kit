@@ -43,7 +43,7 @@
 use super::super::Name;
 use super::blocks::{Items, KeptOf};
 use super::window::{Control, Search};
-use crate::scroll_list;
+use crate::focus::nearest;
 use cosmic::iced::Point;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -58,15 +58,6 @@ pub enum Reveal {
     /// Just into view, moving no more than is needed, and not at all where it
     /// is in view already.
     Nearest,
-}
-
-impl From<Reveal> for scroll_list::Reveal {
-    fn from(reveal: Reveal) -> Self {
-        match reveal {
-            Reveal::Start => Self::Start { margin: 0.0 },
-            Reveal::Nearest => Self::Nearest,
-        }
-    }
 }
 
 /// The boxes of a list's items and groups in one layout: those that are
@@ -578,8 +569,11 @@ impl Reader {
         let Some((reach, place, reveal)) = target else {
             return top;
         };
-        let to =
-            scroll_list::Reveal::from(reveal).view_start(reach.start, reach.end, top, page, most);
+        let to = match reveal {
+            Reveal::Start => reach.start,
+            Reveal::Nearest => nearest(reach.start, reach.end, top, page),
+        };
+        let to = to.clamp(0.0, most);
         match reveal {
             // What stands at the very top is gone to by going there, and there
             // the reader stays.

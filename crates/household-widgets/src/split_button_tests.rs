@@ -890,7 +890,7 @@ mod chain {
     #[test]
     fn each_part_is_one_stop() {
         let mut app = App::new();
-        let mut stops = crate::popup::FocusProbe::default();
+        let mut stops = crate::focus::FocusProbe::default();
         app.operate(&mut stops);
         assert_eq!(stops.ids.len(), 2, "{:?}", stops.ids);
         assert_eq!(stops.ids[1], widget::Id::new("split"));

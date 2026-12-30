@@ -88,6 +88,7 @@ pub mod button;
 #[cfg(feature = "content")]
 pub mod content;
 pub mod dropdown;
+mod focus;
 pub mod focus_regions;
 pub mod form;
 pub mod frames;

@@ -11,7 +11,7 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 
-use crate::popup::Wanted;
+use crate::focus::Wanted;
 use crate::window::Owner;
 
 pub struct Group {

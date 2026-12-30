@@ -6,9 +6,10 @@
 //! target they were opened on.
 
 use super::*;
+use crate::focus::FocusProbe;
 use crate::layout::Side;
 use crate::menu::{Menu, MenuItem, MenuMark};
-use crate::popup::{FocusProbe, FrozenClock, Panel};
+use crate::popup::{FrozenClock, Panel};
 use crate::scroll_list::{
     Estimate, EstimateClass, ItemSpec, ListChild, ListState, Reveal, scroll_list,
 };

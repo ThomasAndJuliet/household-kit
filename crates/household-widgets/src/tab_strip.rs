@@ -53,11 +53,11 @@
 //! application puts round a tab asks it in the same way ([`is_held`]).
 
 use crate::button::Button;
+use crate::focus::{self, FocusProbe, Loan};
 use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
 use crate::list_navigation::Axis;
 use crate::menu::{Menu, MenuItem};
-use crate::popup::{self, FocusProbe};
 use crate::pressable::{self, Ink, Paint, Pressable, Said, Standing, State as PressState};
 use crate::spacing::Kind;
 use crate::text_style::TextStyle;
@@ -126,13 +126,7 @@ pub mod geometry {
     /// The least movement from `offset` that shows the tab `start..end` in
     /// full (its start, if it is wider than the viewport)
     pub fn reveal(offset: f32, start: f32, end: f32, total: f32, viewport: f32) -> f32 {
-        let moved = if start < offset || end - start > viewport {
-            start
-        } else if end > offset + viewport {
-            end - viewport
-        } else {
-            offset
-        };
+        let moved = crate::focus::nearest(start, end, offset, viewport);
         clamp(moved, total, viewport)
     }
 
@@ -907,11 +901,11 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
     ) {
         operation.container(None, layout.bounds());
         // One that gives the focus to a tab by its name is handed them all
-        // ([`popup::Wanted`])
-        let mut wanted = popup::Wanted::default();
+        // ([`focus::Wanted`])
+        let mut wanted = focus::Wanted::default();
         operation.custom(None, layout.bounds(), &mut wanted);
         let wanted = wanted.0.is_some_and(|name| self.names.contains(&name));
-        let mut loan = popup::Loan::default();
+        let mut loan = Loan::default();
         operation.custom(None, layout.bounds(), &mut loan);
         let focused = self.focused(&mut tree.children, layout, renderer);
         // The strip may show no tab as current, and is a stop then too
@@ -949,7 +943,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         });
         // Nobody moved the focus to where a menu gives it back: it is noted, and
         // nothing is brought into view for it
-        if loan == popup::Loan::GivenBack {
+        if loan == Loan::GivenBack {
             let focused = self.focused(&mut tree.children, layout, renderer);
             let state = tree.state.downcast_mut::<State>();
             state.focused = focused.and_then(|at| self.ids.get(at)).copied();

@@ -785,7 +785,7 @@ fn a_held_mark_wakes_when_its_window_is_shown_in_front() {
 
 /// Which field of `window` has the keyboard, by its id
 fn focused_field(window: &mut Harness) -> Option<Id> {
-    let mut probe = crate::popup::FocusProbe::default();
+    let mut probe = crate::focus::FocusProbe::default();
     window.operate(&mut probe);
     probe.focused
 }

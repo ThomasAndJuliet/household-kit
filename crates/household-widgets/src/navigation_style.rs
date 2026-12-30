@@ -333,7 +333,7 @@ mod tests {
             .layout(&mut tree, &renderer, &limits);
         let before = node.size();
         let focused = |element: &mut Element<'_, ()>, tree: &mut Tree| {
-            let mut probe = crate::popup::FocusProbe::default();
+            let mut probe = crate::focus::FocusProbe::default();
             let layout = Layout::new(&node);
             element
                 .as_widget_mut()

@@ -4,13 +4,12 @@
 //! from the plan; the widget of its scroller, which keeps the reader's place;
 //! and what the check of a view finds wrong in it.
 use super::*;
-use crate::list_navigation::Axis;
-use crate::popup::Loan;
-use crate::scroll_list::Probe;
+use crate::focus::{Loan, ScrollProbe, ScrollTo};
 use crate::view::list::{Boxes, Controls, Items, ScrolledList, Stop};
 use crate::view::{Mistake, Name};
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
+use cosmic::iced::widget::scrollable::AbsoluteOffset;
 use cosmic::iced::{Point, touch};
 use std::collections::HashSet;
 
@@ -187,13 +186,13 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         renderer: &Renderer,
         scroll_to: Option<f32>,
     ) -> Option<Scrolled> {
-        let mut probe = Probe {
-            id: self.id.clone(),
-            axis: Axis::Vertical,
-            found: None,
-            scroll_to,
-            snap_end: false,
-        };
+        let to = scroll_to.map(|top| {
+            ScrollTo::At(AbsoluteOffset {
+                x: None,
+                y: Some(top),
+            })
+        });
+        let mut probe = ScrollProbe::new(self.id.clone(), to);
         crate::forward::InChild::operate_in(
             self.content.as_widget_mut(),
             children,

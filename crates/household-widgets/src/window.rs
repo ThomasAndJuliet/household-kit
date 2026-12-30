@@ -756,7 +756,7 @@ pub(crate) fn is_open(id: &Id) -> bool {
 }
 
 /// Whether a menu is open in the current window. It has the focus then, on loan
-/// ([`Loan`](crate::popup::Loan)). What remembers which of its controls has the
+/// ([`Loan`](crate::focus::Loan)). What remembers which of its controls has the
 /// focus asks this where it finds that none has: while a menu is open nobody has
 /// gone away from the control it remembers. It is asked at each look and not kept,
 /// so that nothing goes on believing in a menu that has closed.
