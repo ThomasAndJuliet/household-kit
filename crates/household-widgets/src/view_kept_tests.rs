@@ -58,13 +58,11 @@ fn sheet(name: &'static str, with_id: bool) -> Part<'static, Message> {
         let text = native::text_input("", TEXT).on_input(typed).width(200);
         if with_id { text.id(name) } else { text }.into()
     }));
-    item(
-        row(
-            Kind::GroupRelated,
-            [button.named("open"), text.named("text")],
-        ),
-        name,
+    row(
+        Kind::GroupRelated,
+        [button.named("open"), text.named("text")],
     )
+    .named(name)
 }
 
 /// A list of `names`, each a [`sheet`]

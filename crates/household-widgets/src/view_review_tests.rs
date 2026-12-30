@@ -416,12 +416,10 @@ fn inner_scrollers_of_one_name_keep_their_reading_positions() {
 /// box being typed in, a dropdown that is open).
 fn card_of(names: &'static [&'static str]) -> Element<'static, ()> {
     let made = |name: &'static str| {
-        item(
-            scroller(block(100.0, 3000.0))
-                .up_to(Extent::lines(5))
-                .into_part(),
-            name,
-        )
+        scroller(block(100.0, 3000.0))
+            .up_to(Extent::lines(5))
+            .into_part()
+            .named(name)
     };
     stages(
         none(),
@@ -473,20 +471,18 @@ fn a_named_item_of_a_card_keeps_its_state_as_its_neighbours_come_and_go() {
 fn a_named_scroller_in_a_named_item_keeps_its_reading_position() {
     fn card(names: &'static [&'static str]) -> Element<'static, ()> {
         let made = |name: &'static str| {
-            item(
-                column(
-                    Kind::GroupRelated,
-                    [
-                        scroller(block(100.0, 3000.0))
-                            .up_to(Extent::lines(5))
-                            .named("text"),
-                        scroller(block(100.0, 3000.0))
-                            .up_to(Extent::lines(5))
-                            .into(),
-                    ],
-                ),
-                name,
+            column(
+                Kind::GroupRelated,
+                [
+                    scroller(block(100.0, 3000.0))
+                        .up_to(Extent::lines(5))
+                        .named("text"),
+                    scroller(block(100.0, 3000.0))
+                        .up_to(Extent::lines(5))
+                        .into(),
+                ],
             )
+            .named(name)
         };
         stages(
             none(),
@@ -3651,9 +3647,10 @@ fn a_view_laid_out_in_a_tree_that_is_not_its_own_keeps_its_scrollers_by_place() 
     };
     let (size, stages_laid_out, kept) = laid_out(true);
     assert_eq!((size, stages_laid_out), (room, 1));
-    let [key] = kept.as_slice() else {
-        panic!("one scroller is kept by name: {kept:?}");
+    let [round, key] = kept.as_slice() else {
+        panic!("one scroller is kept by name, and what is in it: {kept:?}");
     };
+    assert_eq!(*round, format!("{key}:round"));
     // The view is known by its place, and the key says so.
     let (view, path) = key.split_once('/').unwrap_or_default();
     assert_eq!(path, "cards");
@@ -3673,8 +3670,8 @@ fn a_view_laid_out_in_a_tree_that_is_not_its_own_keeps_its_scrollers_by_place() 
             .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, room));
         names(&tree)
     };
-    let [told] = told.as_slice() else {
-        panic!("one scroller is kept by name: {told:?}");
+    let [_, told] = told.as_slice() else {
+        panic!("one scroller is kept by name, and what is in it: {told:?}");
     };
     assert!(
         told.starts_with("told-") && told.ends_with("/cards"),
@@ -3836,9 +3833,9 @@ fn page_with_an_item(before: Before) -> Element<'static, ()> {
     match before {
         Before::Nothing => {}
         Before::Block => parts.push(block(100.0, 20.0).into()),
-        Before::Item => parts.push(item(own_root(none(), keeps()), "first")),
+        Before::Item => parts.push(own_root(none(), keeps()).named("first")),
     }
-    parts.push(item(own_root(none(), keeps()), "row"));
+    parts.push(own_root(none(), keeps()).named("row"));
     parts.push(block(100.0, 20.0).into());
     stages(none(), column(Kind::GroupSeparate, parts).named("page")).into()
 }

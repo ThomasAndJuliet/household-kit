@@ -84,6 +84,24 @@ pub(crate) fn key_down(key: cosmic::iced::keyboard::key::Named) -> Event {
     })
 }
 
+/// The key of `letter` goes down, and types it.
+pub(crate) fn typing(letter: char) -> Event {
+    use cosmic::iced::keyboard;
+    let text = cosmic::iced::core::SmolStr::new(letter.to_string());
+    let key = keyboard::Key::Character(text.clone());
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: key.clone(),
+        key,
+        modifiers: keyboard::Modifiers::empty(),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        text: Some(text),
+        repeat: false,
+    })
+}
+
 /// The application's own menus of a window that has none: a type with no
 /// value, so no chain can be open in it.
 #[derive(Clone, Debug, PartialEq)]

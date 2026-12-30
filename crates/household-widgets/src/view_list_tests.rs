@@ -119,7 +119,7 @@ impl App {
     }
 
     fn view<'a>(&'a self) -> View<'a, Message> {
-        let search: Part<'a, Message> = item(TextBox.into(), "search");
+        let search: Part<'a, Message> = TextBox.named("search");
         let list = self.list();
         let page = |trees: Scroller<'a, Message, High>| {
             let trees = trees.ranges_from(Extent::lines(6)).grows().named("trees");

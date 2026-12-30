@@ -92,32 +92,33 @@
 //! what it holds. A name may itself be a path (`setting-row/label`), for a
 //! component that names its parts and has no part of its own round them.
 //!
-//! **What a name does.** Four things, and nothing else:
+//! **What a name does.** Three things, and nothing else:
 //!
 //! - *It is how a part's box is found.* The boxes are read from what a
 //!   view showed ([`View::shown`]), each under its name path, which is
 //!   what the test against the specification reads.
-//! - *A named scroller keeps its reading position by it.* A view's stages
-//!   are different trees, and a scroller that is in two of them is one
-//!   scroller to whoever is reading: its position is kept under the view
-//!   ([`View::instance`]) and its name path, wherever a stage builds it.
-//! - *An item keeps its state by it.* A component that holds a list of
-//!   parts that come and go makes each of them an item under its name, as
-//!   a section of settings does for every item of its card. An item is
-//!   matched by its name among its neighbours and keeps everything in
-//!   it, where the toolkit alone would give it what stood at its place.
-//!   (An item of a [`list`](super::list()) keeps its state by its key, in
+//! - *A part keeps its state by it*: the focus, the caret, the text being
+//!   typed, an open dropdown, how far a scroller is scrolled. The toolkit alone
+//!   gives a widget the state of what stood at its place. But the stages of a
+//!   view, and of an own root in it, have one part at several places, and
+//!   neighbours come and go. So everything in a named part is kept under the
+//!   view ([`View::instance`]) and the part's name path, wherever a stage builds
+//!   it. (An item of a [`list`](super::list()) keeps its state by its key, in
 //!   whichever column and stage it stands.)
 //! - *A menu is known by it* ("Menus", below).
 //!
-//! So a name path is one part's in a stage, and [`View::problems`] reports
-//! one that two parts have ([`Mistake::NamePathUsedTwice`]). A name on any
-//! other part keeps nothing: a named row, column, frame or own root that
-//! is no item is matched by its place, as an unnamed one is.
+//! So **a component that arranges a control in more than one way names it**, by
+//! the same path in each, and has nothing else to do. A scroller or an own root
+//! and the part it shows have one name: the control that is `control` in a row is
+//! the same one in the last stage, where `control` is the strip it scrolls in.
+//! A part with no name is matched by its place in what holds it.
 //!
-//! Measuring and planning read nothing of a name, and a name that keeps
-//! nothing costs a pass that does not ask for boxes nothing: a name
-//! written in the code (`&'static str`) is stored as it is, with no copy.
+//! A name path is one part's in a stage, and [`View::problems`] reports
+//! one that two parts have ([`Mistake::NamePathUsedTwice`]): the second of them
+//! would keep nothing.
+//!
+//! Measuring and planning read nothing of a name. A name written in the code
+//! (`&'static str`) is stored as it is, with no copy.
 //!
 //! # Tips
 //!
@@ -558,31 +559,8 @@ pub(crate) fn unconverted<'a, Message: 'a>(child: Child<'a, Message>) -> Part<'a
     Part::new(child, Words::default())
 }
 
-/// `part` as an item of its holder, named `name`: one of a list of parts
-/// that come and go, such as the items of a card. An item keeps its state
-/// by its name. When an item before it goes, or one comes in front of it,
-/// it is given back what was in it (the text being typed, an open
-/// dropdown, how far a list was scrolled), where the toolkit by itself
-/// would give it what stood at its place. What the item is made of has no
-/// say: a row that chooses its arrangement, a frame round a part, a
-/// component by itself are kept alike, whole.
-///
-/// It is the kit's own word, for a component that holds a list of parts
-/// (`settings::SettingsSection` makes each item of its card with it). The
-/// names of one holder's items must differ, as every name path of a view
-/// must ([`Mistake::NamePathUsedTwice`]).
-pub(crate) fn item<'a, Message: 'a>(
-    part: Part<'a, Message>,
-    name: impl Into<Name>,
-) -> Part<'a, Message> {
-    let mut part = part;
-    part.child = part.child.item(name.into());
-    part
-}
-
-/// `part` as what it is in a list (`view::list`). An item is one as [`item`]
-/// makes it, named by its key unless it has a name, and is kept by its key and
-/// not by its name.
+/// `part` as what it is in a list (`view::list`). An item is named by its key
+/// unless it has a name, and is kept by its key and not by its name.
 pub(super) fn in_list<'a, Message: 'a>(
     mut part: Part<'a, Message>,
     is: InList,
@@ -1358,10 +1336,9 @@ impl<'a, Message: 'a> From<Scroller<'a, Message, Wide>> for Stage<'a, Message> {
 /// `if`. [`View::problems`] reports an empty stage by the part's name.
 ///
 /// **A name on an own root** is a name as on any other part (the module's
-/// documentation, "Names"), and does not keep what is in the own root. A
-/// component whose own roots are the items of a list, as a setting's rows
-/// are of a card, makes each one an item, and it is the item that is
-/// matched by its name and kept.
+/// documentation, "Names"), and it is also that of the stage it shows. What
+/// stands in more than one stage has the same name in each, and so keeps what
+/// is in it.
 ///
 /// **A component with an own root owes one test.** The list is written
 /// once, for content that is a parameter: a setting row has three stages
@@ -1625,9 +1602,9 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// stand at its place.
     ///
     /// A named scroller keeps its reading position under its view and its
-    /// name path, and an item of a list what is in it. What is said below
-    /// of a scroller and its position is as true of an item and its
-    /// state, which are kept under the same key.
+    /// name path, as every named part keeps what is in it. What is said below
+    /// of a scroller and its position is as true of any named part and its
+    /// state.
     ///
     /// With no word said, a view is known by **its place in the window's
     /// tree of widgets**: the toolkit keeps a state for whatever is built

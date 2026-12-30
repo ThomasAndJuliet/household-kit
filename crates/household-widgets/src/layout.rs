@@ -502,8 +502,8 @@ impl GeometryPlan {
 }
 
 /// What a part is rendered with, beside its plan: where its widgets record
-/// what is not as planned; in a view, what a part that is kept by its name is
-/// kept under (an item, a named scroller); and what stands beside the control
+/// what is not as planned; in a view, what makes the key that a named part is
+/// kept under; and what stands beside the control
 /// in it (`view::Beside`).
 struct Rendering<'r, 'a, Message> {
     faults: &'r Faults,
@@ -521,9 +521,12 @@ struct Rendering<'r, 'a, Message> {
     /// in: to the edge of the surface it is in, where it reaches as far as the surface's
     /// inset lets it. The bar of a scroller stands there ([`scroller::held`]).
     beside: f32,
+    /// Whether the part is all that a scroller or an own root shows. With no name
+    /// of its own it is then known by that one's (`Child::known_at`).
+    is_shown_alone: bool,
 }
 
-/// What a view's items and its named scrollers keep their state under:
+/// What the named parts of a view keep their state under:
 /// the view's key, and what turns the path to a node of the plan being
 /// rendered into the name path of its part.
 struct Kept<'r, 'a, Message> {
@@ -555,6 +558,15 @@ impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
             called: note.called.as_ref().or(self.called),
             says: note.says.as_ref().or(self.says),
             beside: self.beside,
+            is_shown_alone: false,
+        }
+    }
+
+    /// This, for what a scroller or an own root shows.
+    fn of_what_is_shown_alone(self) -> Self {
+        Self {
+            is_shown_alone: true,
+            ..self
         }
     }
 
@@ -602,11 +614,26 @@ fn room_beside(placed: &Placement, plan: &GeometryPlan, beside: f32) -> f32 {
 }
 
 impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
-    /// What the named part that made the node at `at` keeps its state
-    /// under: a scroller its reading position, an item everything in it.
-    /// None outside a view.
-    fn key_of(&self, at: &Path) -> Option<String> {
-        Some(self.kept?.under(at.steps()))
+    /// What the part that made the node at `at`, of this `structure` and `name`,
+    /// keeps everything in it under (`Child::held`, step 8). None outside a view,
+    /// and for a part that is known by no name.
+    ///
+    /// A scroller or an own root and the one part it shows are known by one name.
+    /// So the part has the key itself, whether it stands in a strip that scrolls or
+    /// not in the stage at hand, and what is round it has a key made of that one.
+    fn kept_under(
+        &self,
+        structure: &Structure<'a, Native<'a, Message>>,
+        name: Option<&crate::said::Name>,
+        at: &Path,
+    ) -> Option<String> {
+        if !shows_one_part(structure) {
+            return (name.is_some() || self.is_shown_alone)
+                .then(|| self.known_as(at))
+                .flatten();
+        }
+        name?;
+        Some(format!("{}:round", self.known_as(at)?))
     }
 
     /// The items of the list that the part that made the node at `at` is in: of the
@@ -670,6 +697,12 @@ impl<'a, Message: 'a> Kept<'_, 'a, Message> {
             format!("{key}/{}", name.as_str())
         })
     }
+}
+
+/// Whether a part of this structure shows one part and has no space of its own, so
+/// that the two are known by one name (`Child::known_at`).
+fn shows_one_part<'a, Message>(structure: &Structure<'a, Native<'a, Message>>) -> bool {
+    matches!(structure, Structure::Scroller(_) | Structure::OwnRoot(_))
 }
 
 /// What is wrong with the component a part is, given what stands beside the
@@ -799,19 +832,11 @@ struct Note<'a, Message> {
     /// The name the view gave this part (`view::Part::named`). Planning
     /// never reads it. It is read for what a view showed
     /// (`Child::named_parts`), and where the part is rendered in a view
-    /// it is what a part that is kept by its name is kept under
-    /// (`Rendering::key_of`): an item, and a named scroller.
+    /// everything in it is kept under it (`Child::held`, step 8).
     name: Option<crate::said::Name>,
-    /// Whether the part is an item of its holder: one of a list of parts
-    /// that come and go, kept by its name where it is rendered in a view
-    /// (`Child::item`, `Child::held`). It is written with the name, by
-    /// the one word that makes an item, so no item is without a name.
-    /// Planning never reads it.
-    item: bool,
     /// What the part is in a list, where the view layer made it a part of one
     /// (`crate::view::list`, `Child::in_list`). An item of a list has a name
-    /// and is an `item` too. Planning never reads it. Where the part is
-    /// rendered, the list's items are kept by their keys (`Kept::under`).
+    /// Planning never reads it. Where the part is rendered, the list's items are kept by their keys (`Kept::under`).
     in_list: Option<InList>,
     /// The list this part is the scroller of (`Child::of_list`). Planning never
     /// reads it. Where the part is rendered, it stands where the list's reader
@@ -898,7 +923,6 @@ impl<Message> Default for Note<'_, Message> {
             information: None,
             regions: Vec::new(),
             name: None,
-            item: false,
             in_list: None,
             list: None,
             tip: None,
@@ -930,7 +954,6 @@ impl<Message> Clone for Note<'_, Message> {
             information: self.information.clone(),
             regions: self.regions.clone(),
             name: self.name.clone(),
-            item: self.item,
             in_list: self.in_list.clone(),
             list: self.list.clone(),
             tip: self.tip.clone(),
@@ -1100,28 +1123,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
-    /// Give this part a name and make it an item of its holder
-    /// (`view::item`): one of a list of parts that come and go, such
-    /// as a card's. Where it is rendered in a view, the outermost thing
-    /// held for it is matched by its name among what its holder holds and
-    /// keeps everything in it under its name path, whatever the part is
-    /// made of (`held`, `kept::KeepsState`). Like the name alone, this is
-    /// kept in the part's note and changes nothing that was prepared.
-    pub(crate) fn item(mut self, name: crate::said::Name) -> Self {
-        let note = self.part.note_mut();
-        note.name = Some(name);
-        note.item = true;
-        self
-    }
-
     /// Say what this part is in a list (`view::list`), kept in its note as a
-    /// name is. An item of a list is an item of its holder (`Self::item`), and
-    /// has its key for its name unless it was given another.
+    /// name is. An item of a list has its key for its name unless it was given
+    /// another.
     pub(crate) fn in_list(mut self, is: InList) -> Self {
         let note = self.part.note_mut();
         if let InList::Item(item, _) = &is {
             note.name.get_or_insert_with(|| item.key.clone());
-            note.item = true;
         }
         note.in_list = Some(is);
         self
@@ -1379,9 +1387,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
             }
             path = path.split_last()?.1;
             let holder = self.part.part_at(level, path)?;
-            match holder.structure() {
-                Structure::Scroller(_) | Structure::OwnRoot(_) => {}
-                _ => return None,
+            if !shows_one_part(holder.structure()) {
+                return None;
             }
         }
     }
@@ -1845,6 +1852,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             called: None,
             says: None,
             beside: 0.0,
+            is_shown_alone: false,
         };
         let root = Path::root();
         let part = self.part.held(level, plan, position, &root, &rendering);
@@ -2038,9 +2046,9 @@ trait Commit<'a, Message> {
     /// 7. A part that was told whether it is unseen (`Child::unseen`) is
     ///    wrapped so that it can be, its tip and its menus with it, and the
     ///    same whether it is now (`unseen::Unseen`).
-    /// 8. An item of a view (`Child::item`) is kept by its name: step 7's
-    ///    thing is wrapped in the keeper (`kept::KeepsState`), which the
-    ///    holder matches by the item's key (`Rendering::key_of`).
+    /// 8. A named part of a view is kept by its name: step 7's thing is
+    ///    wrapped in the keeper (`kept::KeepsState`), which the holder
+    ///    matches by the part's key (`Rendering::kept_under`).
     fn held(
         &self,
         level: Level,
@@ -2115,6 +2123,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         rendering: &Rendering<'_, 'a, Message>,
     ) -> Result<Held<'a, Message>, Path> {
         let note = self.note();
+        let key = rendering.kept_under(self.structure(), note.name.as_ref(), at);
         let rendering = &rendering.of_a_part(note);
         // 1. The plan is not the part's.
         let bound = plan
@@ -2197,7 +2206,9 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     &placed.geometry,
                     placed.position,
                     &at.below(placed.index),
-                    &rendering.of_a_part_in(placed, plan),
+                    &rendering
+                        .of_a_part_in(placed, plan)
+                        .of_what_is_shown_alone(),
                 );
                 let placing = Placing::of(plan.size, at.clone(), [stage], rendering.faults());
                 Held::filling(placing.into(), within, plan.size, at.clone())
@@ -2206,18 +2217,12 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 frame::held(frame, level, plan, within, at, rendering, note.surface)?
             }
             Structure::Scroller(scroller) => {
-                // A named scroller of a view keeps its reading position by
-                // its name path, under the view's key (`KeepsState`). One
-                // that is an item is kept whole under that key (step 8),
-                // its reading position with it, and is not kept twice. A
-                // list's scroller is the same one whatever it is called in
-                // another stage, and is kept as the list it scrolls.
+                // A list's scroller is the same one whatever it is called in
+                // another stage, and is kept as the list it scrolls. Any other
+                // keeps its reading position by its name, as every part keeps
+                // what is in it (step 8).
                 let list = note.list.as_ref();
-                let kept_under = match (list, &note.name, note.item) {
-                    (Some(list), _, _) => rendering.kept.map(|_| list.kept_under()),
-                    (None, Some(_), false) => rendering.key_of(at),
-                    _ => None,
-                };
+                let kept_under = list.and_then(|list| rendering.kept.map(|_| list.kept_under()));
                 let keeps = scroller::Keeps { kept_under, list };
                 scroller::held(scroller, level, plan, within, at, rendering, keeps)?
             }
@@ -2247,7 +2252,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         // without what is read beside it already.
         // The source goes round the whole of what is held for the part, the
         // decoration too, so the pointer anywhere on the part's box is on it;
-        // and inside the keeper of step 8, so an item is still matched by its
+        // and inside the keeper of step 8, so the part is still matched by its
         // name.
         let tip = match &note.tells {
             Some(tells) => tells(level, plan.size.width, note.tip.clone()),
@@ -2290,17 +2295,18 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
             Some(unseen) => held.that_may_be_unseen(unseen),
             None => held,
         };
-        // 8. An item is kept by its name. The toolkit gives a widget the
-        // state of whatever stood at its place among its siblings, and an
-        // item's neighbours come and go: by place, the item after one that
-        // went would be given that one's state. So the outermost thing
-        // held for an item is the keeper (`kept::KeepsState`), which its
-        // holder matches by the item's key (`Placing::diff`) and
-        // which keeps everything in the item under it. It goes round the
+        // 8. A named part is kept by its name. The toolkit gives a widget
+        // the state of whatever stood at its place among its siblings. But
+        // a part's neighbours come and go, and by place the part after one
+        // that went would be given that one's state; and another stage has
+        // the part at another place, where it would begin again. So the
+        // outermost thing held for it is the keeper (`kept::KeepsState`),
+        // which its holder matches by the part's key (`Placing::diff`) and
+        // which keeps everything in the part under it. It goes round the
         // whole of what is held, the decoration too, so nothing of the
-        // item is matched by place, whatever the item is made of. Outside
-        // a view there is no key, and an item is held as any other part.
-        Ok(match note.item.then(|| rendering.key_of(at)).flatten() {
+        // part is matched by place, whatever it is made of. Outside a view
+        // there is no key, and a named part is held as any other.
+        Ok(match key {
             Some(key) => held.kept_under(key),
             None => held,
         })

@@ -4,7 +4,7 @@
 //! magnifier and a button that clears it. One leaf to the engine.
 
 use super::text_entry::Entry;
-use super::{IntoPart, Part, item, leaf};
+use super::{IntoPart, Part, leaf};
 use crate::ShortTextBox;
 use crate::short_text_box::Action;
 use cosmic::widget::Id;
@@ -28,8 +28,8 @@ use std::rc::Rc;
 /// **It is a control high, and takes the width it is given**: it grows, and
 /// is squeezed no further than [`measures::SEARCH`].
 ///
-/// **It keeps its caret and its selection by its name**, as an item of a card
-/// does, whatever comes and goes round it and whatever stage its view is in.
+/// **It keeps its caret and its selection by its name**, as every part keeps what is
+/// in it, whatever comes and goes round it and whatever stage its view is in.
 /// Its name is `search`, and the page may give it another
 /// ([`IntoPart::named`]); two search boxes of one holder are given names that
 /// differ.
@@ -75,7 +75,7 @@ impl<'a, Message: Clone> SearchBox<'a, Message> {
 
 impl<'a, Message: Clone + 'static> From<SearchBox<'a, Message>> for Part<'a, Message> {
     fn from(search: SearchBox<'a, Message>) -> Self {
-        item(leaf(search.entry), "search")
+        leaf(search.entry).named("search")
     }
 }
 

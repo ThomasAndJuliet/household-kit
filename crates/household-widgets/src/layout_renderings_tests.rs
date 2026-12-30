@@ -157,7 +157,7 @@ struct Came {
 }
 
 /// The names of the widgets in `tree` whose state is kept by a name, in
-/// the tree's order: a named scroller of a view, under the view's key
+/// the tree's order: a named part of a view, under the view's key
 /// and its own name path (`kept::KeepsState`). Nothing else of the kit's
 /// gives a widget a name, and a leaf's view may.
 fn kept_by_name(tree: &Tree, found: &mut Vec<String>) {
@@ -1774,9 +1774,11 @@ fn a_random_view_is_told_pointed_at_and_scrolled_as_its_plan_says() {
     // scrolled; a random view has no scrollable that is not a scroller's.
     assert_eq!(tally.in_order, 658_159);
     assert_eq!(tally.scrollers, [39_036, 0]);
-    // Of the 19,518 scrollers, 10,519 are named and keep their reading
-    // position under a name; no two widgets of a rendering have one name.
-    assert_eq!(tally.kept, [10_519, 0]);
+    // Of the 19,518 scrollers, 10,519 are named. They keep their reading
+    // position under a name, and what each shows is kept under it too. No two
+    // widgets of a rendering have one name. (A named scroller that is a form of
+    // a family with no name is known by none: a view cannot say one.)
+    assert_eq!(tally.kept, [20_226, 0]);
     // A random view's leaves are these tests' own, and its chrome and
     // decorations are containers: none says anything else of itself. Each
     // scroller asks, in each of the two listenings, whether the focus is
@@ -2541,8 +2543,8 @@ fn the_layouts_fixtures_record_the_faults_written_out_and_are_otherwise_as_plann
     // after it is scrolled, and no other scrollable is told.
     assert_eq!(all.scrollers, [6, 0]);
     // One of the three is named and rendered in a view, and keeps its
-    // reading position under its name.
-    assert_eq!(all.kept, [1, 0]);
+    // reading position under its name, as what it shows does what is in it.
+    assert_eq!(all.kept, [2, 0]);
     // One fixture's chrome is a button, which says in each of the two
     // listenings that it can be focused; nothing else says anything of
     // itself. Each of the three scrollers asks in each whether the focus is

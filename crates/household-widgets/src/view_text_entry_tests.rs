@@ -78,7 +78,7 @@ impl App {
                 others.push(sent);
                 continue;
             };
-            let mut now = ShortTextBox::starting_with(self.0.typed.borrow().value());
+            let mut now = self.0.typed.borrow().as_it_is();
             now.perform(action);
             *self.0.typed.borrow_mut() = kept(now);
         }

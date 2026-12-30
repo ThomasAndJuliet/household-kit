@@ -167,7 +167,7 @@
 //! keeps its room for the same reason; one that was given no group is not
 //! there.
 
-use super::part::{in_list, item};
+use super::part::in_list;
 use super::{Extent, column, row_top_aligned, scroller};
 use super::{
     High, IntoPart, Kind, Leaf, Level, LogicalPixels, Measure, Name, Part, Scroller, Value, Wide,
@@ -608,7 +608,7 @@ impl<'a, Message: 'a> Group<'a, Message> {
         let shown = (0..all.len()).filter(|number| all.is_shown(*number));
         let made = shown.filter_map(|number| {
             let part = self.take(number)?.grows();
-            Some(item(part, all.key(number)?.clone()))
+            Some(part.named(all.key(number)?.clone()))
         });
         let items = made.collect();
         self.arranged(items)

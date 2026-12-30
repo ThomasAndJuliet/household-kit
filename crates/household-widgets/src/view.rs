@@ -239,7 +239,7 @@ pub use part::{
     IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
     scroller, sideways, stages, wrap,
 };
-pub(crate) use part::{item, line};
+pub(crate) use part::line;
 
 /// A leaf: a value, and one function that draws it in a form.
 ///

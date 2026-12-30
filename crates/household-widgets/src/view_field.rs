@@ -5,7 +5,6 @@
 // For the links of the documentation alone
 #[cfg(doc)]
 use super::TextEntry;
-use super::part::item;
 use super::text_entry::Under;
 use super::{
     IntoPart, Kind, Label, Measure, Name, Part, Status, column, frame, leaf, measures, own_root,
@@ -123,7 +122,7 @@ impl<'a, Message: 'a> Field<'a, Message> {
         };
         // It keeps what is typed, the caret and the focus where the label moves above it, and
         // where another field comes or goes before it
-        let control = item(control.called(self.label.clone()), "control");
+        let control = control.called(self.label.clone()).named("control");
         let beside = frame(Kind::Field, label().into_part()).wide(measures::FIELD_LABEL);
         [
             row_top_aligned(Kind::Field, [beside, control.clone()]),

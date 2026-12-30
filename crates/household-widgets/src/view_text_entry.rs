@@ -82,8 +82,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// further than [`measures::ENTRY`], and what does not fit is scrolled sideways. A paste of
 /// several lines is one line.
 ///
-/// **It keeps its caret and its selection by its place in the view**, as every part does.
-/// One of several that come and go is [`named`](IntoPart::named).
+/// **It keeps its caret and its selection by its name**, as every part does
+/// ([`IntoPart::named`]), and with no name by its place in what holds it.
 pub struct TextEntry<'a, Message, Held = Plain> {
     entry: Entry<'a, Message>,
     helper: Option<String>,

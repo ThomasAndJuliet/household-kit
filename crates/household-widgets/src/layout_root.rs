@@ -157,8 +157,8 @@ enum Which {
 }
 
 impl Which {
-    /// The view's key, the first part of what its named scrollers keep
-    /// their reading positions under and its items their state. Each way
+    /// The view's key, the first part of what its named parts keep
+    /// their state under. Each way
     /// of knowing a view has a word of its own in front of its number, so
     /// a place's key and a told value's key are never the same text,
     /// whatever the two numbers are: a value an application gives cannot
@@ -233,17 +233,16 @@ impl<'a, Message: 'a> Root<'a, Message> {
         self.earlier.len()
     }
 
-    /// The view's key: what a named scroller's reading position and an
-    /// item's state are kept under, and a part's menus known by, before the
-    /// part's name path (`Rendering::key_of`, `known_as`). The view is
+    /// The view's key: what a named part's state is kept under and its
+    /// menus known by, before the part's name path (`Rendering::kept_under`, `known_as`). The view is
     /// known by the value the application told it (`instance`), or else
     /// by the identity kept in `tree`, this widget's own tree
     /// (`Identity`), and the key says which of the two (`Which::key`).
     ///
     /// None where neither is there, which is a tree that was not made for
     /// this widget: the view is then rendered with no key, and its named
-    /// scrollers and its items keep their state by their place in the
-    /// tree of widgets, as every other part does.
+    /// parts keep their state by their place in the tree of widgets, as every
+    /// other part does.
     fn key(&self, tree: &Tree) -> Option<String> {
         self.instance
             .map(Which::Told)

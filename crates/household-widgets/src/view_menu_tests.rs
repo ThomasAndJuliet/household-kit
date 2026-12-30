@@ -80,7 +80,7 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
     );
     let sheet = own_root([beside], under).menu(menu);
     // A row that comes and goes is an item, as a card's are
-    item(sheet, name)
+    sheet.named(name)
 }
 
 fn sheets(names: &[&'static str], shown: Shown) -> View<'static, Message> {

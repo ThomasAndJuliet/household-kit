@@ -10,10 +10,10 @@ use crate::spacing::{SPACE_M, SPACE_S, SPACE_XXXS, control_height};
 use crate::text_style::tests::WithInterfaceSize;
 use crate::view::part_tests::{boxes_in, mistakes_in, named};
 use crate::view::{Choice, Dropdown, InterfaceSize, Mistake, Switch, TextEntry, TextStyle, stages};
-use crate::window::fixture::Mounted;
+use crate::window::fixture::{Mounted, key_down, typing};
 use cosmic::Element;
-use cosmic::iced::keyboard::{self, Modifiers, key};
-use cosmic::iced::{Event, Point, Size, mouse};
+use cosmic::iced::keyboard::key;
+use cosmic::iced::{Point, Size, mouse};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
@@ -130,19 +130,6 @@ fn a_problem_takes_the_helpers_place() {
     assert_eq!(high(Some("On the chart"), Some("No such tree")), helped);
 }
 
-fn typing(letter: &'static str) -> Event {
-    let key = keyboard::Key::Character(letter.into());
-    Event::Keyboard(keyboard::Event::KeyPressed {
-        modified_key: key.clone(),
-        key,
-        modifiers: Modifiers::empty(),
-        physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
-        location: keyboard::Location::Standard,
-        text: Some(letter.into()),
-        repeat: false,
-    })
-}
-
 // A person types into the second field while the window is made narrower, a problem comes,
 // and the field before theirs goes. They notice nothing of it.
 #[test]
@@ -152,7 +139,7 @@ fn typing_goes_on_as_the_form_changes_round_it() {
     let view = {
         let (typed, problem, first) = (typed.clone(), problem.clone(), first.clone());
         move || -> Element<'static, Sent> {
-            let now = kept(ShortTextBox::starting_with(typed.borrow().value()));
+            let now = kept(typed.borrow().as_it_is());
             let harbour = Field::new("Harbour", entry(now)).problem(problem.get());
             let before = first.get().then(bell);
             let form = fields(before.into_iter().chain([harbour]));
@@ -176,17 +163,19 @@ fn typing_goes_on_as_the_form_changes_round_it() {
         Point::new(390.0, below_the_bell),
         mouse::Button::Left,
     );
-    types(&mut window, "a");
+    // Before what is there, so a caret that is lost is seen
+    window.send(&view, &[key_down(key::Named::Home)]);
+    types(&mut window, 'a');
     window.resize(Size::new(200.0, 300.0));
-    types(&mut window, "b");
+    types(&mut window, 'b');
     problem.set(Some("No such tree"));
-    types(&mut window, "c");
+    types(&mut window, 'c');
     first.set(false);
     window.frame(&view, Instant::now());
-    types(&mut window, "d");
+    types(&mut window, 'd');
     window.resize(Size::new(400.0, 300.0));
-    types(&mut window, "e");
-    assert_eq!(typed.borrow().value(), "elmabcde");
+    types(&mut window, 'e');
+    assert_eq!(typed.borrow().value(), "abcdeelm");
 }
 
 // Two fields of one name would be taken for each other, and are reported; a name tells them

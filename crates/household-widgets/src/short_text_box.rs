@@ -334,6 +334,19 @@ impl<P> Default for ShortTextBox<P> {
     }
 }
 
+/// A test's view lives for ever, and so do the boxes in it: each is given the application's
+/// one as it is then, without its history
+#[cfg(test)]
+impl<P> ShortTextBox<P> {
+    pub(crate) fn as_it_is(&self) -> Self {
+        Self {
+            value: self.value.clone(),
+            place: self.place,
+            history: History::default(),
+        }
+    }
+}
+
 impl<P> Drop for ShortTextBox<P> {
     fn drop(&mut self) {
         if self.history.is_sensitive() {

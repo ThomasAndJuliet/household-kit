@@ -1238,14 +1238,11 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
         (tally.planned, tally.in_order, tally.scrollers),
         ([0; 4], 0, [2 * 23, 0])
     );
-    // Every scroller of the page is named, so each keeps its reading
-    // position under a name and not by its place in the tree: 23 names
-    // in the nine rooms. The search box is an item, so the caret in it
-    // stays as the stage changes: a name in each room. Every setting row is
-    // an item of its card, which keeps what is in it under its name as its
-    // neighbours come and go: 28 rows in each room, 252. No two widgets of a
-    // rendering have one name.
-    assert_eq!(tally.kept, [23 + 9 + 9 * 28, 0]);
+    // Every named part of the page keeps what is in it under its name and not
+    // by its place in the tree: the scrollers how far they are scrolled, the
+    // search box its caret, the 28 rows of each room and the control in each
+    // what a person does there. No two widgets of a rendering have one name.
+    assert_eq!(tally.kept, [1314, 0]);
     // What the page's own content tells an operation of itself, in each room
     // in each of the two listenings. The things that can be focused: the 11
     // switches of the settings, the page's own, the search box and the 10

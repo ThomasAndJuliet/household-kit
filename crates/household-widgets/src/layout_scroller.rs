@@ -19,10 +19,9 @@ use household_layout::Way;
 
 /// How a scroller keeps how far it is scrolled.
 pub(super) struct Keeps<'r, 'a, Message> {
-    /// The key it keeps its state under (`KeepsState`): of a named scroller of
-    /// a view its name path's (`Rendering::key_of`), and of a list's scroller
-    /// the list's. Any other, and every scroller outside a view, has none, and
-    /// keeps its state by its place in the tree of widgets.
+    /// The key it keeps its state under itself (`KeepsState`): a list's scroller
+    /// in a view, the list's. Any other is kept as every part is, by its name or
+    /// by its place (`Child::held`).
     pub(super) kept_under: Option<String>,
     /// The list it scrolls, where it is a list's.
     pub(super) list: Option<&'r ScrolledList<'a, Message>>,
@@ -76,10 +75,13 @@ pub(super) fn held<'a, Message: 'a>(
         return Err(at.clone());
     };
     let inside = at.below(*index);
-    let content =
-        scroller
-            .content()
-            .held(level, inner, *placed, &inside, &rendering.with_beside(0.0));
+    let content = scroller.content().held(
+        level,
+        inner,
+        *placed,
+        &inside,
+        &rendering.with_beside(0.0).of_what_is_shown_alone(),
+    );
     let beside = match scroller.way() {
         Way::Down => rendering.beside,
         Way::Sideways => 0.0,

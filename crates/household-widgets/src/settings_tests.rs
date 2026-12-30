@@ -5,12 +5,18 @@
 //! and items. Every box is read by name from what a view showed.
 
 use super::*;
+use crate::ShortTextBox;
+use crate::short_text_box::Action;
 use crate::test_renderer::renderer;
+use crate::view::TextEntry;
 use crate::view::part_tests::{block, boxes_in, named};
 use crate::view::surface_tests::{Picture, bytes, drawn, same};
 use crate::view::{Made, Stage, View, Width, stages};
-use crate::window::fixture::Mounted;
+use crate::window::fixture::{Mounted, key_down, typing};
+use cosmic::Element;
+use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::{Point, Rectangle, Size, mouse};
+use std::cell::RefCell;
 use std::time::Instant;
 
 /// The two places a row is in: a card, and a panel.
@@ -1033,5 +1039,76 @@ fn a_reason_that_the_description_gives_is_said_once() {
     for (description, says_it) in [(REASON, false), ("How bright it is.", true)] {
         let says_more = tip(Some(REASON), description) != tip(None, description);
         assert_eq!(says_more, says_it, "{description}");
+    }
+}
+
+/// Where a setting's row may hold a text entry
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Holds {
+    Control,
+    SharedControl,
+    Preview,
+    Under,
+}
+
+/// Who types in a row's text entry keeps the focus, the caret and what is typed, whichever
+/// arrangement the row takes, down to the one in which each part scrolls sideways. The
+/// row's parts are told of by their names alone, so this is what a name does.
+#[test]
+fn typing_goes_on_as_a_row_changes_its_arrangement() {
+    /// Wide enough for each arrangement in turn, there and back
+    const WIDTHS: [f32; 9] = [
+        900.0, 640.0, 420.0, 300.0, 120.0, 300.0, 420.0, 640.0, 900.0,
+    ];
+    for holds in [
+        Holds::Control,
+        Holds::SharedControl,
+        Holds::Preview,
+        Holds::Under,
+    ] {
+        let typed = Rc::new(RefCell::new(ShortTextBox::<()>::starting_with("elm")));
+        let view = {
+            let typed = typed.clone();
+            move || -> Element<'static, Action> {
+                let now = typed.borrow().as_it_is();
+                let entry = TextEntry::new(Box::leak(Box::new(now)), |action| action);
+                let block = || block(180.0, 32.0);
+                let row = match holds {
+                    Holds::Control => SettingRow::new("Tree", entry).preview(block()),
+                    Holds::SharedControl => SettingRow::new("Tree", entry).shared(
+                        false,
+                        |_| Action::Undo,
+                        &super::shared_tests::shared_words(),
+                    ),
+                    Holds::Preview => SettingRow::new("Tree", block()).preview(entry),
+                    Holds::Under => SettingRow::new("Tree", block()).under(entry),
+                };
+                let row = row
+                    .in_place(Place::Card, InItsCard::default())
+                    .named("tree");
+                stages([] as [Part<'_, Action>; 0], row).into()
+            }
+        };
+        let mut window = Mounted::new(Size::new(WIDTHS[0], 400.0));
+        window.frame(&view, Instant::now());
+        // "Use shared" stands before the entry
+        let stops = if holds == Holds::SharedControl { 2 } else { 1 };
+        for _ in 0..stops {
+            window.tab(&view, false);
+        }
+        // They type before what is there, so a caret that is lost is seen
+        window.send(&view, &[key_down(Named::Home)]);
+        let mut expected = String::new();
+        for (width, letter) in WIDTHS.into_iter().zip('a'..) {
+            window.resize(Size::new(width, 400.0));
+            window.frame(&view, Instant::now());
+            for action in window.send(&view, &[typing(letter)]) {
+                typed.borrow_mut().perform(action);
+            }
+            window.frame(&view, Instant::now());
+            expected.push(letter);
+            let now = typed.borrow().value().to_owned();
+            assert_eq!(now, format!("{expected}elm"), "{holds:?} at {width}");
+        }
     }
 }
