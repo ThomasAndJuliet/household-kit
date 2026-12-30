@@ -10,7 +10,6 @@ use super::label::is_cut;
 use super::{Leaf, On, TextStyle, TipText, Value};
 use crate::button::{Button, ButtonLook, label_width};
 use crate::layout::Level;
-use crate::layout::told::Told;
 use crate::spacing::toggle_height;
 use cosmic::Element;
 use cosmic::widget::{self, icon};
@@ -231,7 +230,7 @@ impl<Message> IconButton<Message> {
     }
 
     /// The kit's button that this is
-    fn button<'a>(&self) -> Button<'a, Message>
+    pub(super) fn button<'a>(&self) -> Button<'a, Message>
     where
         Message: Clone + 'a,
     {
@@ -312,8 +311,8 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
     fn view(&self, _: Level) -> Element<'a, Message> {
         // The kit's button is a control high wherever it has the room. Here it
         // is given a toggle's room, and is as large as that.
-        let button = self.button.button().selected(self.on).into();
-        widget::container(Element::new(Told::toggled(button, self.on)))
+        let button = self.button.button().selected(self.on);
+        widget::container(button)
             .width(toggle_height())
             .height(toggle_height())
             .into()

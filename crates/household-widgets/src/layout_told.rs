@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! What assistive technology is told of a control that its widget has no word
-//! for yet: what it is called, whether it is on, and whether it shows what it
-//! opens. The leaf that draws the control says it, of that one widget.
+//! for yet: what it is called. The leaf that draws the control says it, of that
+//! one widget.
 use super::*;
 
 /// Something that says more to assistive technology than it does by itself. It
@@ -13,44 +13,14 @@ use super::*;
 pub(crate) struct Told<'a, Message> {
     content: Element<'a, Message>,
     #[cfg_attr(not(feature = "a11y"), expect(dead_code, reason = "nobody to tell"))]
-    words: Words,
-}
-
-/// What is said of it
-#[cfg_attr(not(feature = "a11y"), expect(dead_code, reason = "nobody to tell"))]
-enum Words {
     /// Its name
-    Called(Rc<str>),
-    /// Whether it is on
-    Toggled(bool),
-    /// Whether what it opens is there
-    Expanded(bool),
+    words: Rc<str>,
 }
 
 impl<'a, Message> Told<'a, Message> {
     /// `content`, a control called `words`.
     pub(crate) fn called(content: Element<'a, Message>, words: Rc<str>) -> Self {
-        Self {
-            content,
-            words: Words::Called(words),
-        }
-    }
-
-    /// `content`, a control that is `on` or off.
-    pub(crate) fn toggled(content: Element<'a, Message>, on: bool) -> Self {
-        Self {
-            content,
-            words: Words::Toggled(on),
-        }
-    }
-
-    /// `content`, a control that opens and closes something, which is
-    /// `expanded` now.
-    pub(crate) fn expanded(content: Element<'a, Message>, expanded: bool) -> Self {
-        Self {
-            content,
-            words: Words::Expanded(expanded),
-        }
+        Self { content, words }
     }
 }
 
@@ -68,12 +38,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Told<'_, Message> {
         let content = self.content.as_widget();
         let mut told = content.a11y_nodes_in(layout, &tree.children, cursor);
         for node in told.root_mut() {
-            let node = node.node_mut();
-            match &self.words {
-                Words::Called(words) => node.set_label(&**words),
-                Words::Toggled(on) => node.set_toggled((*on).into()),
-                Words::Expanded(expanded) => node.set_expanded(*expanded),
-            }
+            node.node_mut().set_label(&*self.words);
         }
         told
     }

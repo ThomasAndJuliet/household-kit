@@ -482,6 +482,8 @@ pub struct Button<'a, M> {
     compact: bool,
     /// Whether it is chosen, where it was told
     selected: Option<bool>,
+    /// Whether what it shows and hides is there, where it was told
+    opens: Option<bool>,
     on_press: Option<M>,
     offered: Option<Box<dyn Fn() -> bool + 'a>>,
     id: Option<widget::Id>,
@@ -508,6 +510,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             trailing: None,
             compact: false,
             selected: None,
+            opens: None,
             on_press: None,
             offered: None,
             id: None,
@@ -691,6 +694,13 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// The button shows and hides something of the page, which is there while it
+    /// is `open`. Assistive technology is told; the look does not change
+    pub(crate) fn opens(mut self, open: bool) -> Self {
+        self.opens = Some(open);
+        self
+    }
+
     /// A fixed or filling width, the content centred in it, in place of
     /// the content's own
     pub fn width(mut self, width: impl Into<Length>) -> Self {
@@ -812,6 +822,11 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             }
             paint
         };
+        let standing = match (self.opens, self.selected) {
+            (Some(open), _) => Standing::Opens(open),
+            (None, Some(selected)) => Standing::Chosen(selected),
+            (None, None) => Standing::Plain,
+        };
         let mut button = Pressable::new(content, drawn)
             .padding(Padding::from([0.0, inset]))
             .width(width)
@@ -825,7 +840,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             .joined(self.joined)
             .said(Said {
                 name: Some(self.label),
-                standing: self.selected.map_or(Standing::Plain, Standing::Chosen),
+                standing,
                 reason: None,
             });
         if let Some(offered) = self.offered {

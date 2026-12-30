@@ -64,10 +64,10 @@
 //!
 //! It is one node: a button, a combo box where it shows what is chosen from
 //! the list it opens, or a radio button where it is one of a few to choose
-//! from; its name, whether it is chosen or current ([`Standing`]), whether it
-//! is disabled and why ([`Said`]). Its content adds no node of its own, or its
-//! words would be read twice. Only where it was given no name is its content
-//! under it, whose words name it then.
+//! from; its name, whether it is chosen or current, or what it shows and hides
+//! is there ([`Standing`]), whether it is disabled and why ([`Said`]). Its
+//! content adds no node of its own, or its words would be read twice. Only where
+//! it was given no name is its content under it, whose words name it then.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
@@ -174,6 +174,9 @@ pub(crate) enum Standing {
     Chosen(bool),
     /// It goes to a place, which is the one being read or is not
     Current(bool),
+    /// It shows and hides something of the page, which is there now or is not.
+    /// A button with a menu says so of the menu by itself
+    Opens(bool),
     /// It opens a list to choose from, and shows what is chosen: a combo box
     /// to assistive technology, with this for its value, and not a button
     Shows(String),
@@ -703,7 +706,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let mut node = Node::new(match self.said.standing {
             Standing::Shows(_) => Role::ComboBox,
             Standing::OneOf(_) => Role::RadioButton,
-            Standing::Plain | Standing::Chosen(_) | Standing::Current(_) => Role::Button,
+            Standing::Plain | Standing::Chosen(_) | Standing::Current(_) | Standing::Opens(_) => {
+                Role::Button
+            }
         });
         node.set_bounds(Rect::new(
             f64::from(bounds.x),
@@ -718,6 +723,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             }
             Standing::Plain => {}
             Standing::Chosen(chosen) | Standing::OneOf(chosen) => node.set_toggled(chosen.into()),
+            Standing::Opens(open) => node.set_expanded(open),
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
         }
