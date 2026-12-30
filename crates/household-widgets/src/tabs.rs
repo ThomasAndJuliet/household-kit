@@ -19,7 +19,8 @@
 //! **The keyboard.** The bar is one stop: Tab comes to the current tab and goes
 //! on past the others. Left, Right, Home and End move the focus among the tabs,
 //! and Enter or Space goes to the one that has it. A bar that scrolls brings the
-//! tab that gets the focus into view, and the current tab when that changes.
+//! tab that gets the focus into view, and the current tab when that changes. A menu
+//! only borrows the focus, and the bar stays where it is as one opens and closes.
 //!
 //! The narrowest form is libcosmic's own dropdown still, given the `Interface`
 //! style's size, line and font.
@@ -32,7 +33,7 @@ use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::layout::{Child, Level, child};
 use crate::list_navigation::Axis;
-use crate::popup::{FocusProbe, RevealTarget, Wanted};
+use crate::popup::{FocusProbe, Loan, RevealTarget, Wanted};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 use crate::spacing::{Kind, SPACE_S};
@@ -435,7 +436,8 @@ struct RevealState {
     /// The current tab: which it was, where it was along the bar, and the room it
     /// had
     last: Option<(usize, Rectangle, f32)>,
-    /// The tab that had the focus at the last event
+    /// The tab that had the focus at the last event, or was given it back by a menu
+    /// since
     focused: Option<Id>,
 }
 
@@ -451,7 +453,7 @@ struct Reveal<'a, Message> {
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, draw, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<RevealState>()
@@ -483,6 +485,26 @@ impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
             }
         }
         node
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let mut loan = Loan::default();
+        operation.custom(None, layout.bounds(), &mut loan);
+        let content = self.content.as_widget_mut();
+        content.operate_in(&mut tree.children, layout, renderer, operation);
+        // Nobody moved the focus to where a menu gives it back: it is noted, and
+        // nothing is brought into view for it
+        if loan == Loan::GivenBack {
+            let mut probe = FocusProbe::default();
+            content.operate_in(&mut tree.children, layout, renderer, &mut probe);
+            tree.state.downcast_mut::<RevealState>().focused = probe.focused;
+        }
     }
 
     fn update(

@@ -996,6 +996,42 @@ fn a_menu_gives_the_focus_back_to_the_tab_that_had_it() {
     assert_eq!(app.stops().1, Some(name(1)));
 }
 
+/// The tab that has the focus is scrolled out of view, and the menu of another is
+/// opened and closed. The strip stays where it is, whatever closes the menu, and the
+/// focus is where it was
+#[test]
+fn a_menu_does_not_move_a_strip_that_was_scrolled() {
+    for by_key in [true, false] {
+        let mut app = App::new(12, NARROW);
+        app.tab_on(false);
+        app.point(app.title_point(0));
+        let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -100.0 };
+        app.send(&[Event::Mouse(mouse::Event::WheelScrolled { delta })]);
+        app.frame();
+        let last = app.tab(11);
+        assert!(app.tab(0).is_none() && last.is_some(), "it is scrolled");
+        app.point(app.title_point(11));
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Right),
+            mouse::Event::ButtonReleased(mouse::Button::Right),
+        ] {
+            app.send(&[Event::Mouse(event)]);
+        }
+        app.frame();
+        assert!(app.window.declared().is_some());
+        assert_eq!(app.tab(11), last, "{by_key}: it is open");
+        if by_key {
+            app.taken(Named::Escape, keyboard::Modifiers::empty());
+        } else {
+            app.click_at(Point::new(10.0, 500.0));
+        }
+        app.frame();
+        assert!(app.window.declared().is_none());
+        assert_eq!(app.stops().1, Some(name(0)), "{by_key}");
+        assert_eq!(app.tab(11), last, "{by_key}: it is closed");
+    }
+}
+
 #[test]
 fn tabs_keep_the_tab_bars_measures_equal_widths_and_no_maximum() {
     // COSMIC's tab bar (libcosmic `tab_bar`, as Terminal sets it up): the

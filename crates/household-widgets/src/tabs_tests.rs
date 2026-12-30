@@ -489,6 +489,63 @@ fn a_menu_gives_the_focus_back_to_the_tab_that_had_it() {
     assert_eq!(window.key(&view, Named::Enter), [1]);
 }
 
+/// The tab that has the focus is scrolled out of view, and a menu is opened and
+/// closed. The bar stays where it is, whatever closes the menu, and the focus is where
+/// it was
+#[test]
+fn a_menu_does_not_move_a_bar_that_was_scrolled() {
+    use crate::menu::{Menu, MenuItem};
+    use crate::window::fixture::Mounted;
+    use keyboard::key::Named;
+    const ROOM: Size = Size::new(260.0, 300.0);
+    let tab = |label: &str| Tab {
+        label: label.into(),
+        icon: widget::icon::from_name("computer-symbolic").handle(),
+    };
+    let names = ["Quayside", "Mastheads", "Keelsons", "Bowsprits", "Halyards"];
+    let model: &'static Model = Box::leak(Box::new(Model::new(names.map(tab).to_vec(), 0)));
+    let view = move || -> Element<'static, usize> {
+        let menu = Menu::new().item(MenuItem::new("Water", 9));
+        let policy = Overflow::Scroll {
+            minimum_viewport: 100.0,
+        };
+        let bar = strip(model, policy, |index| index).view(Level::Mild);
+        let garden = widget::container(bar).width(ROOM.width).height(ROOM.height);
+        crate::window::context_menu("garden", menu, garden)
+    };
+    for by_key in [true, false] {
+        let mut window = Mounted::new(ROOM);
+        let offset = |window: &mut Mounted| {
+            let mut position = ScrollPosition::default();
+            window.operate(&view, &mut position);
+            position.offset
+        };
+        window.tab(&view, false);
+        window.key(&view, Named::End);
+        let last = window.focused(&view);
+        assert!(
+            offset(&mut window) > 50.0,
+            "the last tab is brought into view"
+        );
+        window.point(&view, Point::new(100.0, 10.0));
+        let delta = mouse::ScrollDelta::Pixels { x: 5000.0, y: 0.0 };
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+        window.send(&view, &[wheel]);
+        assert_eq!(offset(&mut window), 0.0, "it is scrolled away from");
+        window.press(&view, Point::new(100.0, 150.0), mouse::Button::Right);
+        assert!(window.open_menu().is_some());
+        assert_eq!(offset(&mut window), 0.0, "{by_key}: it is open");
+        if by_key {
+            window.key(&view, Named::Escape);
+        } else {
+            window.press(&view, Point::new(5.0, 290.0), mouse::Button::Left);
+        }
+        assert!(window.open_menu().is_none());
+        assert_eq!(window.focused(&view), last, "{by_key}");
+        assert_eq!(offset(&mut window), 0.0, "{by_key}: it is closed");
+    }
+}
+
 /// A bar that scrolls brings the tab that gets the focus into view, and the
 /// current tab when that changes, also while another tab has the focus and is the
 /// bar's one stop

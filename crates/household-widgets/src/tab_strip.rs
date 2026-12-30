@@ -38,9 +38,10 @@
 //! the one that has the focus, and goes on past the others. Left, Right, Home and
 //! End move the focus among all the tabs, and Enter or Space goes to the one that
 //! has it. A tab that gets the focus is brought into view. The wheel may take it
-//! out of view again, and it is the one stop as before. A tab's close button is
-//! no stop: a tab is closed by keyboard from its menu, which is the
-//! application's ([`TabStrip::decorate`]). F6 goes to the content the tabs are
+//! out of view again, and it is the one stop as before. A menu only borrows the
+//! focus, so the strip stays where it is as one opens and as it closes. A tab's
+//! close button is no stop: a tab is closed by keyboard from its menu, which is
+//! the application's ([`TabStrip::decorate`]). F6 goes to the content the tabs are
 //! for and back ([`TabStrip::editor`]).
 //!
 //! A tab is a button of the kit's (`pressable.rs`) which acts as the mouse
@@ -649,8 +650,8 @@ struct State {
     /// Tabs' starts and widths along the strip (not scrolled)
     spans: Vec<(f32, f32)>,
     drag: Option<Drag>,
-    /// The tab that had the focus at the last event: only to know when another
-    /// has it, which is brought into view then
+    /// The tab that had the focus at the last event, or was given it back by a menu
+    /// since: only to know when another has it, which is brought into view then
     focused: Option<TabId>,
 }
 
@@ -910,6 +911,8 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         let mut wanted = popup::Wanted::default();
         operation.custom(None, layout.bounds(), &mut wanted);
         let wanted = wanted.0.is_some_and(|name| self.names.contains(&name));
+        let mut loan = popup::Loan::default();
+        operation.custom(None, layout.bounds(), &mut loan);
         let focused = self.focused(&mut tree.children, layout, renderer);
         // The strip may show no tab as current, and is a stop then too
         let stop = focused.or(self.selected).unwrap_or(0);
@@ -944,6 +947,13 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                 }
             }
         });
+        // Nobody moved the focus to where a menu gives it back: it is noted, and
+        // nothing is brought into view for it
+        if loan == popup::Loan::GivenBack {
+            let focused = self.focused(&mut tree.children, layout, renderer);
+            let state = tree.state.downcast_mut::<State>();
+            state.focused = focused.and_then(|at| self.ids.get(at)).copied();
+        }
     }
 
     fn update(
@@ -1007,8 +1017,9 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
         }
         let held = self.held(&tree.children);
         let state = tree.state.downcast_mut::<State>();
-        // Another tab has the focus, by one of those keys, by Tab or from a menu
-        // that closed: it is brought into view
+        // Another tab has the focus, by one of those keys, by Tab or from the
+        // application: it is brought into view. One that has it back from a menu is
+        // noted already (see `operate`)
         let now = focused.and_then(|at| self.ids.get(at)).copied();
         if std::mem::replace(&mut state.focused, now) != now
             && let Some((start, width)) = focused.and_then(|at| state.spans.get(at)).copied()

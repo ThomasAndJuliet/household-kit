@@ -593,9 +593,9 @@ fn move_focus<Message>(
 pub(crate) struct Wanted(pub(crate) Option<Id>);
 
 /// Whether an operation lends the focus, as what remembers who has it asks of
-/// the operation it is handed ([`Operation::custom`]): a list, which brings into
-/// view what takes the focus. Whether a menu has it now is asked of the window
-/// ([`has_open_menu`](crate::window::has_open_menu)).
+/// the operation it is handed ([`Operation::custom`]): a list, a tab strip or a bar
+/// of tabs, which brings into view what takes the focus. Whether a menu has it now is
+/// asked of the window ([`has_open_menu`](crate::window::has_open_menu)).
 ///
 /// An open menu has the focus for as long as it is open, and what had it has it
 /// again after. To what is under the menu nothing has happened: nobody went away
