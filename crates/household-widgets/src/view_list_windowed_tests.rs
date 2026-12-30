@@ -810,6 +810,29 @@ fn a_view_that_changes_nothing_moves_nothing() {
     }
 }
 
+// The list is ordered by what is newest, and the tree at the top of the view goes to the
+// front of it, or to the end. The reader sees the others where they were.
+#[test]
+fn a_tree_that_moves_does_not_take_the_reader_along() {
+    for mut window in both(|| with_all_controls(App::new(300, 300, |_| (100.0, 40.0)))) {
+        for (top, to) in [(150, 0), (200, 299)] {
+            window.go_to(&format!("tree-{top}"));
+            let next = format!("tree-{}", top + 2);
+            let before = window.seen(&next);
+            assert!((1.0..ROOM.height).contains(&before), "{next}: {before}");
+            let trees = &mut window.app.woods[0];
+            let name = format!("tree-{top}");
+            let at = trees.iter().position(|tree| tree.name == name);
+            let tree = trees.remove(at.expect("it is in the wood"));
+            trees.insert(to, tree);
+            window.settle();
+            let after = window.seen(&next);
+            assert!((after - before).abs() <= 1.0, "{next}: {before}, {after}");
+            window.assert_no_blank(&next);
+        }
+    }
+}
+
 // The trees at the end are far longer than those that were laid out, or shorter.
 // The scroller is let go at the very bottom, and the last tree is seen, whole, at
 // the bottom of the view. More trees come after it, and what is read stays.

@@ -11,7 +11,8 @@
 //!
 //! - **The reader keeps their place.** The item at the top of the view stays
 //!   there when the width changes, when two columns become one, when another
-//!   stage is shown, and when items come and go.
+//!   stage is shown, and when items come and go. Where that item itself moves to
+//!   another place in the list, the reader stays with those round it.
 //! - **An item keeps what is in it**, by its key: the text being typed, how far
 //!   a strip is scrolled. It does so in every arrangement of the list, in
 //!   whichever column and group it stands.

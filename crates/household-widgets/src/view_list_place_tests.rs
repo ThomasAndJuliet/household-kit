@@ -119,6 +119,79 @@ fn the_next_item_takes_the_place_of_one_that_went() {
     assert_eq!(without(&mut reader, &["pine", "elm"]), 130.0);
 }
 
+/// Lay `reader` out with these trees in this order, each 40 high, under no heading.
+fn in_order(reader: &mut Reader, trees: &[&'static str]) -> f32 {
+    let mut boxes = Boxes::of(items(trees, trees));
+    boxes.column(0.0..100.0);
+    boxes.group("wood".into(), 0.0..f32::INFINITY);
+    let mut top = 0.0;
+    for tree in trees {
+        tell(&mut boxes, tree, top..top + 40.0);
+        top += 40.0;
+    }
+    reader.laid_out(boxes.into(), 100.0, 10_000.0)
+}
+
+// The view begins 20 into willow, with cedar and alder under it. A tree that moves
+// does not take the reader with it, and those that stay are seen where they were. A tree
+// that is put in or taken out is no move, and neither is a whole new order: the reader
+// stays with willow.
+#[test]
+fn an_item_that_moves_gives_the_place_on() {
+    let begun = ["pine", "elm", "willow", "cedar", "alder", "beech", "larch"];
+    for (what, now, top) in [
+        (
+            "willow to the front",
+            &["willow", "pine", "elm", "cedar", "alder", "beech", "larch"][..],
+            100.0,
+        ),
+        (
+            "willow to the end",
+            &["pine", "elm", "cedar", "alder", "beech", "larch", "willow"],
+            60.0,
+        ),
+        (
+            "elm to the front",
+            &["elm", "pine", "willow", "cedar", "alder", "beech", "larch"],
+            100.0,
+        ),
+        (
+            "elm to the end",
+            &["pine", "willow", "cedar", "alder", "beech", "larch", "elm"],
+            60.0,
+        ),
+        (
+            "cedar to the end: it is alder that stays",
+            &["pine", "elm", "willow", "alder", "beech", "larch", "cedar"],
+            100.0,
+        ),
+        (
+            "one put in on either side",
+            &[
+                "pine", "elm", "yew", "willow", "oak", "cedar", "alder", "beech", "larch",
+            ],
+            140.0,
+        ),
+        (
+            "one taken out on either side",
+            &["pine", "willow", "alder", "beech", "larch"],
+            60.0,
+        ),
+        (
+            "the order turned round",
+            &["larch", "beech", "alder", "cedar", "willow", "elm", "pine"],
+            180.0,
+        ),
+    ] {
+        let mut reader = Reader::default();
+        in_order(&mut reader, &begun);
+        reader.moved_to(100.0);
+        assert_eq!(in_order(&mut reader, now), top, "{what}");
+        // The view after it has the same order, and nothing moves in it.
+        assert_eq!(in_order(&mut reader, now), top, "{what}, and again");
+    }
+}
+
 // A link brings its item to the top and is what is being read after; the
 // nearest way moves no more than it must; a group comes with its heading; and
 // what is not shown moves nothing, and is not gone to later.

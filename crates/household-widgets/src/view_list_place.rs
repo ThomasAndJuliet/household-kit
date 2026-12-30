@@ -18,6 +18,12 @@
 //! column where there were two, another stage of the view, items that come and
 //! go.
 //!
+//! **An item that moves does not take the reader with it.** In a list that is ordered
+//! by what is newest, the item at the top of the view can go to the top of the list
+//! for something that the reader had no part in. So an item that has moved past the
+//! one before it or after it gives the place on to one in the view that has not, where
+//! that one is seen ([`Reader::passed_on`]).
+//!
 //! **The lengths that are kept** ([`Place`]) were taken among the boxes of an
 //! earlier layout: how far into its item the view began, or how far down the
 //! page above the list. Among the boxes of this one each counts only as far as
@@ -665,13 +671,14 @@ impl Reader {
 
     /// The place in a list of these `items`: where the item being read is not
     /// among them, the first that came after it and is takes its place, or else
-    /// the last that came before.
+    /// the last that came before. One that has moved among them passes it on.
     pub(super) fn place_among(&self, items: &Items) -> Place {
         let Place::At { item, into } = &self.place else {
             return self.place.clone();
         };
         if items.has(item) {
-            return self.place.clone();
+            let passed_on = self.passed_on(item, items);
+            return passed_on.unwrap_or_else(|| self.place.clone());
         }
         let old = &self.boxes.items;
         let at = old.number(item).unwrap_or(0);
@@ -681,6 +688,58 @@ impl Reader {
                 item: key.clone(),
                 into: into.min(0.0),
             })
+    }
+
+    /// The place given on by `item`, which has it and has moved among `items`: to the
+    /// next item in the view that has not, at the height where that one is seen. None
+    /// where it has not moved, and where all in the view after it have, as when the
+    /// whole order is another: then it keeps the place.
+    ///
+    /// Which of two neighbours moved past the other cannot be told from the two alone.
+    /// Where it was the other, the place goes on all the same, and nothing is seen
+    /// of it: the item that takes it stays where it is.
+    fn passed_on(&self, item: &Name, items: &Items) -> Option<Place> {
+        let old = &self.boxes.items;
+        let at = old.number(item)?;
+        if !self.has_moved(at, items) {
+            return None;
+        }
+        // Where the view begins, which is not where the place says if the list ends
+        // too soon for that.
+        let top = self.top_of_place().clamp(0.0, self.most);
+        let foot = top + self.page?;
+        let mut after = at + 1;
+        while let Some(number) = old.first_shown(after..old.len()) {
+            let stands = self.boxes.stands(number)?;
+            if stands.top >= foot {
+                break;
+            }
+            let key = old.key(number)?;
+            let is_shown = items.number(key).is_some_and(|now| items.is_shown(now));
+            if is_shown && !self.has_moved(number, items) {
+                return Some(Place::At {
+                    item: key.clone(),
+                    into: top - stands.top,
+                });
+            }
+            after = number + 1;
+        }
+        None
+    }
+
+    /// Whether the item that had this number in the last layout has moved among
+    /// `items`: of those that are still there, the one that came just before it comes
+    /// after it now, or the one just after it before. So one that is put in beside it,
+    /// or taken out, is no move.
+    fn has_moved(&self, number: usize, items: &Items) -> bool {
+        let old = &self.boxes.items;
+        let now = |number: usize| items.number(old.key(number)?);
+        let Some(here) = now(number) else {
+            return false;
+        };
+        let before = (0..number).rev().find_map(now);
+        let after = (number + 1..old.len()).find_map(now);
+        before.is_some_and(|before| before > here) || after.is_some_and(|after| after < here)
     }
 }
 
