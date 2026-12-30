@@ -207,6 +207,36 @@ fn the_focus_stays_when_the_choice_changes() {
     assert_eq!(at(&mut window), [("Elm", true)]);
 }
 
+/// Where the part that has the focus is taken away, the last that is left has
+/// it. A bar without the focus gets none by losing a part, and one whose
+/// focused part stays keeps the place
+#[test]
+fn the_focus_of_a_part_taken_away_goes_to_the_last_one_left() {
+    fn first(count: usize) -> Element<'static, Flip> {
+        let choices = NAMES.iter().take(count).map(|name| Choice {
+            label: (*name).into(),
+            icon: None,
+            message: Some((*name, true)),
+            tip: None,
+        });
+        view(choices.collect(), Some(0), Some(PART), false)
+    }
+    for (to, wanted) in [
+        (Some(Named::End), vec![("Elm", true)]),
+        (Some(Named::Home), vec![("Ash", true)]),
+        (None, vec![]),
+    ] {
+        let mut window = Window::new(|| first(3));
+        if let Some(to) = to {
+            window.tab();
+            send(&mut window, to);
+        }
+        window.show(|| first(2));
+        assert_eq!(at(&mut window), wanted, "{to:?}");
+        assert_eq!(window.focused(), [to.is_some()]);
+    }
+}
+
 /// A menu takes the focus as it opens and gives it back as it closes, by a key
 /// or by a press outside it: to the part that had it, though that is not the
 /// chosen one

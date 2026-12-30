@@ -81,7 +81,7 @@ use crate::hover_card;
 use crate::list_navigation::{Axis, Navigation};
 use crate::muted_colours;
 use crate::popup::{FocusProbe, Wanted};
-use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
+use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, keep_the_place};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
 use crate::text_style::TextStyle;
 
@@ -409,6 +409,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
     }
 
     fn diff(&mut self, tree: &mut Tree) {
+        keep_the_place(&mut tree.children, self.parts.len());
         tree.diff_children(&mut self.parts);
     }
 

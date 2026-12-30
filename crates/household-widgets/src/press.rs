@@ -216,6 +216,17 @@ impl Press {
         }
     }
 
+    /// Whether the control has the keyboard's focus, shown or not
+    pub(crate) fn has_focus(&self) -> bool {
+        self.focus.is_focused()
+    }
+
+    /// The control has the keyboard's focus from now on. What had it is to lose
+    /// it: this is for what holds several controls and passes it on among them
+    pub(crate) fn take_focus(&mut self) {
+        self.focus.focus();
+    }
+
     /// Whether the keyboard's outline is drawn
     pub(crate) fn outlined(&self) -> bool {
         self.focus.shows()

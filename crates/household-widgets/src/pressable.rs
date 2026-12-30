@@ -416,6 +416,32 @@ pub(crate) fn is_held(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.is_held())
 }
 
+/// Keeps the keyboard's place in a row of buttons of which only the first
+/// `count` are to be left: where one that goes has the focus, the last that is
+/// left has it instead. `trees` are the trees of the row, a button in each.
+///
+/// What holds a row that is one stop (a bar of choices, a set of radio buttons)
+/// calls this before it compares its trees with its new parts, since the focus
+/// is in the tree of the part that has it and goes with that. Without it the
+/// next key would go nowhere, and Tab would begin at the top of the window
+pub(crate) fn keep_the_place(trees: &mut [Tree], count: usize) {
+    fn kept_mut(tree: &mut Tree) -> Option<&mut Kept> {
+        if tree.tag == tree::Tag::of::<Kept>() {
+            return Some(tree.state.downcast_mut::<Kept>());
+        }
+        tree.children.iter_mut().find_map(kept_mut)
+    }
+    let Some((left, gone)) = trees.split_at_mut_checked(count) else {
+        return;
+    };
+    let had_focus = |tree: &Tree| kept(tree).is_some_and(|kept| kept.press.has_focus());
+    if gone.iter().any(had_focus)
+        && let Some(last) = left.last_mut().and_then(kept_mut)
+    {
+        last.press.take_focus();
+    }
+}
+
 /// Whether the menu that the button in `tree` opens is open
 pub(crate) fn menu_is_open(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.menu.0 == Some(true))
