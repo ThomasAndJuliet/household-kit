@@ -143,14 +143,16 @@ use super::{
 use cosmic::Element;
 use cosmic::iced::Task;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "view_list_blocks.rs"]
-#[allow(dead_code, reason = "the list is built on it next")]
 mod blocks;
+pub(crate) use blocks::Items;
+use blocks::{Block, KeptOf};
 #[path = "view_list_place.rs"]
 mod place;
 use place::Jump;
@@ -158,8 +160,8 @@ pub use place::Reveal;
 pub(crate) use place::{Boxes, Reader};
 #[path = "view_list_window.rs"]
 mod window;
-use window::Item;
-pub(crate) use window::{Controls, Items, Stop};
+use window::Built;
+pub(crate) use window::{Controls, Stop};
 
 /// The next number to give a list ([`ListState::new`]).
 static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
@@ -322,23 +324,35 @@ impl<'a, Message: 'a> NewList<'a, Message> {
         let mut list = self.list;
         let groups: Vec<_> = groups.into_iter().collect();
         list.groups = groups.iter().map(|group| group.id.clone()).collect();
-        let items = groups.iter().flat_map(|group| {
-            let id = &group.id;
-            let given = group.items.iter();
-            given.map(|given| Item::built(given.key.clone(), id.clone(), given.make.is_some()))
+        // The application's code says what the keys are and what is shown, and makes
+        // the items' parts: with nothing of the reader borrowed.
+        let (before, mut kept) = {
+            let mut reader = list.reader.borrow_mut();
+            (reader.latest.clone(), std::mem::take(&mut reader.kept))
+        };
+        let mut now = HashMap::new();
+        let given = groups.iter().map(|group| {
+            let (blocks, keeps) = group.blocks(kept.remove(&group.id).unwrap_or_default());
+            now.insert(group.id.clone(), keeps);
+            (group.id.clone(), blocks)
         });
-        let mut items = Items::from(items.collect::<Vec<_>>());
-        // The items' parts are made after, by the application's code, with
-        // nothing of the reader borrowed.
-        if list.windowed {
-            list.reader.borrow().choose(&mut items);
-        }
-        list.items = Rc::new(items);
+        let given = given.collect();
+        let items = Rc::new(Items::after(&before, given));
+        let mut reader = list.reader.borrow_mut();
+        (reader.latest, reader.kept) = (items.clone(), now);
+        let every = 0..items.len();
+        let built = if list.windowed {
+            reader.choose(&items, Vec::new())
+        } else {
+            Built::of(vec![every])
+        };
+        drop(reader);
+        list.items = items;
         let mut from = 0;
         let parts = groups.into_iter().map(|group| {
             let its = from..from + group.items.len();
             from = its.end;
-            group.into_part(&list, its)
+            group.into_part(&list, its, &built)
         });
         let parts = parts.collect();
         List { list, parts }
@@ -526,41 +540,49 @@ impl<'a, Message: 'a> Group<'a, Message> {
         self
     }
 
+    /// The blocks of its items, and what to keep of them for the next view, where
+    /// `before` was kept in the last.
+    fn blocks(&self, before: Vec<KeptOf>) -> (Vec<Block>, Vec<KeptOf>) {
+        let before = before.into_iter().next();
+        let before = before.and_then(|before| before.downcast::<Block>().ok());
+        let keys = self.items.iter().map(|given| given.key.clone()).collect();
+        let shown = self.items.iter().map(|given| given.make.is_some());
+        let block = Block::new(keys, shown, before.as_deref());
+        (vec![block.clone()], vec![Box::new(block)])
+    }
+
     /// The group's part in `list`, whose items `its` are this group's, or none
-    /// where it shows no item. Those that are built are parts, and each run of
+    /// where it shows no item. Those that are `built` are parts, and each run of
     /// others between them is one empty part ([`LeftOut`]).
     fn into_part(
         mut self,
         list: &ScrolledList<'a, Message>,
         its: Range<usize>,
+        built: &Built,
     ) -> Option<Part<'a, Message>> {
-        let given = std::mem::take(&mut self.items);
-        let told = list.items.get(its.clone());
-        if !told.iter().any(|item| item.shown) {
-            return None;
-        }
+        let mut given = std::mem::take(&mut self.items);
+        list.items.first_shown(its.clone())?;
         let gap = self.holds_the_items().gap();
         let mut parts = Vec::new();
-        let mut run: Option<LeftOut> = None;
-        for ((at, told), given) in its.zip(told).zip(given) {
-            let Some(make) = given.make else {
-                continue;
-            };
-            if told.is_left_out() {
-                run = Some(match run {
-                    None => LeftOut::one(at, told.length, gap),
-                    Some(run) => run.and(at, told.length),
-                });
+        for (run, is_built) in built.cut(its.clone()) {
+            if !is_built {
+                parts.extend(LeftOut::of(&list.items, run, gap).map(LeftOut::into_part));
                 continue;
             }
-            parts.extend(run.take().map(LeftOut::into_part));
-            let item = ItemOf {
-                list: list.number,
-                key: given.key,
-            };
-            parts.push(in_list(make().grows(), InList::Item(item, at)));
+            for number in run {
+                let given = given.get_mut(number - its.start);
+                let Some((key, make)) =
+                    given.and_then(|given| Some((given.key.clone(), given.make.take()?)))
+                else {
+                    continue;
+                };
+                let item = ItemOf {
+                    list: list.number,
+                    key,
+                };
+                parts.push(in_list(make().grows(), InList::Item(item, number)));
+            }
         }
-        parts.extend(run.map(LeftOut::into_part));
         let id = self.id.clone();
         Some(in_list(self.arranged(parts), InList::Group(id)))
     }
@@ -697,22 +719,14 @@ pub(crate) struct LeftOut {
 }
 
 impl LeftOut {
-    /// The run of the item numbered `at` alone, in a column with this `gap`.
-    fn one(at: usize, length: f32, gap: f32) -> Self {
-        Self {
-            items: at..at + 1,
+    /// These of `items`, in a column with this `gap`. None where none is shown.
+    fn of(items: &Items, run: Range<usize>, gap: f32) -> Option<Self> {
+        let of = items.length_of(run.clone(), gap);
+        (of.shown > 0).then_some(Self {
+            items: run,
             gap,
-            length,
-        }
-    }
-
-    /// This run, and then the item numbered `at`.
-    fn and(self, at: usize, length: f32) -> Self {
-        Self {
-            items: self.items.start..at + 1,
-            length: self.length + self.gap + length,
-            ..self
-        }
+            length: of.length,
+        })
     }
 
     fn into_part<'a, Message: 'a>(self) -> Part<'a, Message> {

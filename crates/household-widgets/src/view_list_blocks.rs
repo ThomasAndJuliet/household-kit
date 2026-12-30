@@ -448,6 +448,30 @@ impl Items {
         items
     }
 
+    /// One group of these keys, each shown or not.
+    #[cfg(test)]
+    pub(super) fn for_test(id: &'static str, items: Vec<(Name, bool)>) -> Self {
+        let keys = items.iter().map(|(key, _)| key.clone()).collect();
+        let block = Block::new(keys, items.iter().map(|(_, is_shown)| *is_shown), None);
+        Self::after(&Self::default(), vec![(id.into(), vec![block])])
+    }
+
+    /// The same items in the next view.
+    #[cfg(test)]
+    pub(super) fn again(&self) -> Self {
+        let of = |group: &GroupOf| {
+            let its = self
+                .blocks
+                .iter()
+                .filter(|(at, _)| group.items.contains(at));
+            (
+                group.id.clone(),
+                its.map(|(_, block)| block.clone()).collect(),
+            )
+        };
+        Self::after(self, self.groups.iter().map(of).collect())
+    }
+
     /// Fill in where each key is, and give what is new the lengths known by their keys.
     fn find_spots(&mut self, before: &Self) {
         let address = |(_, block): &(usize, Block)| Rc::as_ptr(&block.keys);

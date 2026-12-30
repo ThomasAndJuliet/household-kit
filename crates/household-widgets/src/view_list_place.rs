@@ -35,10 +35,11 @@
 //! where the place says. All lengths are down from the top of what the scroller scrolls.
 
 use super::super::Name;
-use super::window::{Control, Items, Known, Search};
+use super::blocks::{Items, KeptOf};
+use super::window::{Control, Search};
 use crate::scroll_list;
 use cosmic::iced::Point;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -177,11 +178,6 @@ impl Boxes {
         });
     }
 
-    /// The key of the item of this number.
-    pub(super) fn key(&self, number: usize) -> Option<&Name> {
-        self.items.key(number)
-    }
-
     /// Where the item of this number stands. None where it is not shown.
     fn stands(&self, number: usize) -> Option<Stands> {
         let at = self
@@ -215,13 +211,6 @@ impl Boxes {
     /// Where the item of this key is.
     pub(super) fn reach(&self, key: &Name) -> Option<Range<f32>> {
         self.of_key(key).map(|item| item.reach())
-    }
-
-    /// The items that are built, in the list's order: the number of each, where it is
-    /// and how long.
-    pub(super) fn built(&self) -> impl DoubleEndedIterator<Item = (usize, Range<f32>, f32)> {
-        let built = self.pieces.iter().filter(|piece| piece.left_out.is_none());
-        built.map(|piece| (piece.items.start, piece.reach(), piece.length))
     }
 
     /// Whether an item that reaches into `seen` is left out.
@@ -294,7 +283,7 @@ impl Boxes {
     }
 
     /// The key of the first item that is left out in `between`, or of the last
-    /// where it is not `forward`, those in `but` passed over.
+    /// where it is not `forward`. Those up to the item `past` are passed over.
     ///
     /// So is one whose key was given to another item before it. An item is built by
     /// its key, so that one would be built again and again, and this one never
@@ -303,25 +292,64 @@ impl Boxes {
         &self,
         between: Range<f32>,
         forward: bool,
-        but: Option<&HashSet<Name>>,
+        past: Option<&Name>,
     ) -> Option<&Name> {
-        let is_there = |number: &usize| {
-            self.items.is_shown(*number)
-                && self.items.key(*number).is_some_and(|key| {
-                    but.is_none_or(|but| !but.contains(key))
-                        && self.items.number(key) == Some(*number)
-                })
+        let past = past.and_then(|past| self.items.number(past));
+        let first_in = |run: &Piece| {
+            let mut its = run.items.clone();
+            match past {
+                Some(past) if forward => its.start = its.start.max(past + 1),
+                Some(past) => its.end = its.end.min(past),
+                None => {}
+            }
+            loop {
+                let number = if forward {
+                    self.items.first_shown(its.clone())?
+                } else {
+                    self.items.last_shown(its.clone())?
+                };
+                let key = self.items.key(number)?;
+                if self.items.number(key) == Some(number) {
+                    return Some(key);
+                }
+                if forward {
+                    its.start = number + 1;
+                } else {
+                    its.end = number;
+                }
+            }
         };
         let mut runs = self.pieces.iter().filter(|piece| {
             let reach = piece.reach();
             piece.left_out.is_some() && reach.start >= between.start && reach.end <= between.end
         });
-        let number = if forward {
-            runs.find_map(|run| run.items.clone().find(is_there))
+        if forward {
+            runs.find_map(first_in)
         } else {
-            runs.rev().find_map(|run| run.items.clone().rfind(is_there))
+            runs.rev().find_map(first_in)
+        }
+    }
+
+    /// The key of the last item that is built with none left out between it and the
+    /// item `from`, going down the list or, where it is not `forward`, up. None where
+    /// `from` is not built.
+    pub(super) fn built_from(&self, from: &Name, forward: bool) -> Option<&Name> {
+        let number = self.items.number(from)?;
+        let is_built = |piece: &&Piece| piece.left_out.is_none();
+        let mut built = self.pieces.iter().filter(is_built);
+        built.find(|piece| piece.items.contains(&number))?;
+        let last = if forward {
+            let after = self
+                .pieces
+                .iter()
+                .skip_while(|piece| piece.items.end <= number);
+            after.take_while(is_built).last()
+        } else {
+            let before = self.pieces.iter().rev();
+            let before = before.skip_while(|piece| piece.items.start > number);
+            before.take_while(is_built).last()
         };
-        self.items.key(number?)
+        self.items.key(last?.items.start)
     }
 
     /// The box of the group of this id, and that of its first item or run of items.
@@ -461,8 +489,12 @@ pub(crate) struct Reader {
     pub(super) page: Option<f32>,
     /// The furthest down that the view could begin in the last layout.
     most: f32,
-    /// What is known of the items, built or not.
-    pub(super) known: Known,
+    /// The items as the last view has them, laid out yet or not. The next view's are
+    /// told from these, and take from them the lengths that are known.
+    pub(super) latest: Rc<Items>,
+    /// What that view was given, by its groups' ids: for each group, what is kept of
+    /// what it was given, in that order.
+    pub(super) kept: HashMap<Name, Vec<KeptOf>>,
     /// The control that had the focus when that was looked at last. The item it is
     /// in is built wherever it is.
     pub(super) focused: Option<Control>,
@@ -525,12 +557,10 @@ impl Reader {
     /// is where it must begin: where the place stands now, or where a jump
     /// that waited goes.
     pub(crate) fn laid_out(&mut self, boxes: Rc<Boxes>, page: f32, most: f32) -> f32 {
-        for (number, _, length) in boxes.built() {
-            if let Some(key) = boxes.items.key(number) {
-                self.known.laid_out(key, length);
-            }
+        let built = boxes.pieces.iter().filter(|piece| piece.left_out.is_none());
+        for piece in built {
+            boxes.items.laid_out(piece.items.start, piece.length);
         }
-        self.known.forget_all_but(&boxes.items);
         self.place = self.place_among(&boxes.items);
         self.boxes = boxes;
         self.page = Some(page);
@@ -626,7 +656,9 @@ impl Reader {
     /// it. None where nothing is shown.
     fn shown_for(&self, item: &Name) -> Option<Stands> {
         let items = &self.boxes.items;
-        let shown = items.number(item).and_then(|at| items.shown_from(at));
+        let shown = items
+            .number(item)
+            .and_then(|at| items.first_shown(at..items.len()));
         let shown = shown.and_then(|number| self.boxes.stands(number));
         shown.or_else(|| self.boxes.last())
     }
@@ -638,13 +670,13 @@ impl Reader {
         let Place::At { item, into } = &self.place else {
             return self.place.clone();
         };
-        if items.number(item).is_some() {
+        if items.has(item) {
             return self.place.clone();
         }
         let old = &self.boxes.items;
         let at = old.number(item).unwrap_or(0);
         let mut near = (at..old.len()).chain((0..at).rev());
-        near.find_map(|number| old.key(number).filter(|key| items.number(key).is_some()))
+        near.find_map(|number| old.key(number).filter(|key| items.has(key)))
             .map_or(Place::Head(0.0), |key| Place::At {
                 item: key.clone(),
                 into: into.min(0.0),

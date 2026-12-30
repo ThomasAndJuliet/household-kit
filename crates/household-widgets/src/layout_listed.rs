@@ -289,7 +289,7 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         if !is_windowed {
             return false;
         }
-        reader.borrow_mut().looked(&controls);
+        reader.borrow_mut().looked();
         let Some(forward) = pressed.or(reader.borrow().is_seeking()) else {
             return is_short;
         };
@@ -663,7 +663,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 let at = part.map_or(&shown.scroller, |(_, at)| at);
                 found.push((at.clone(), Mistake::KeyGivenTwice));
             };
-            for key in given_twice(shown.list.items.keys()) {
+            for key in shown.list.items.given_twice() {
                 again(key, &shown.items);
             }
             for id in given_twice(ids.iter()) {

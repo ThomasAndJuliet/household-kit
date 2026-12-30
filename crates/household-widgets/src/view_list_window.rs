@@ -38,150 +38,56 @@
 //! asked for without end.
 
 use super::super::Name;
+use super::blocks::Items;
 use super::place::{Jump, Place, Reader, Reveal, RoomOf};
 use cosmic::iced::advanced::widget::operation::{self, Operation, Outcome, focusable};
 use cosmic::iced::runtime::{Action, task};
 use cosmic::iced::{Rectangle, Task, Vector, window};
 use cosmic::widget::Id;
-use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// How high a list is taken to be before it was ever laid out, in pixels. More
 /// than it is costs a few items built for nothing; less, a second view.
 const LIKELY_PAGE: f32 = 1000.0;
 
-/// How long an item is taken to be while none was ever laid out, in pixels: a
-/// line of text and the room round it. An item is mostly longer, and then more
-/// of them are built the first time than are needed.
-const LIKELY_LENGTH: f32 = 40.0;
+/// Which items of a list are built: runs of their numbers, in order, no two of which
+/// touch.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Built(Vec<Range<usize>>);
 
-/// An item of a list as one view of the list has it, hidden or not.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Item {
-    pub(crate) key: Name,
-    /// The id of the group it is in.
-    pub(super) group: Name,
-    /// Whether it is shown, or hidden by the application. A hidden one takes no
-    /// room and has no part.
-    pub(crate) shown: bool,
-    /// Whether its part is made, if it is shown.
-    pub(crate) built: bool,
-    /// How long it is taken to be while it is left out, in pixels.
-    pub(crate) length: f32,
-}
-
-impl Item {
-    /// An item that is built, as each of a list that is whole is.
-    pub(super) fn built(key: Name, group: Name, shown: bool) -> Self {
-        Self {
-            key,
-            group,
-            shown,
-            built: true,
-            length: 0.0,
-        }
-    }
-
-    /// Whether it is shown and is in one of the empty parts.
-    pub(super) fn is_left_out(&self) -> bool {
-        self.shown && !self.built
-    }
-}
-
-/// Every item of a list as one view of it has them, in their order, by number.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Items(Vec<Item>);
-
-/// What a run of items comes to.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Length {
-    /// How many of them are shown.
-    pub(crate) shown: usize,
-    /// How long those are together, with the gaps between them.
-    pub(crate) length: f32,
-}
-
-impl From<Vec<Item>> for Items {
-    fn from(items: Vec<Item>) -> Self {
-        Self(items)
-    }
-}
-
-impl Items {
-    /// How many there are, hidden or not.
-    pub(super) fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// These of them, or none where there are not so many.
-    pub(super) fn get(&self, numbers: Range<usize>) -> &[Item] {
-        self.0.get(numbers).unwrap_or_default()
-    }
-
-    /// Their keys.
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &Name> {
-        self.0.iter().map(|item| &item.key)
-    }
-
-    /// The number of the item of this key, and of two of one key the first's.
-    pub(super) fn number(&self, key: &Name) -> Option<usize> {
-        self.0.iter().position(|item| item.key == *key)
-    }
-
-    pub(super) fn key(&self, number: usize) -> Option<&Name> {
-        self.0.get(number).map(|item| &item.key)
-    }
-
-    pub(super) fn is_shown(&self, number: usize) -> bool {
-        self.0.get(number).is_some_and(|item| item.shown)
-    }
-
-    /// The number of the first item from `number` on that is shown.
-    pub(super) fn shown_from(&self, number: usize) -> Option<usize> {
-        (number..self.len()).find(|number| self.is_shown(*number))
-    }
-
-    /// How long this item is taken to be while it is left out.
-    pub(super) fn length(&self, number: usize) -> f32 {
-        self.0.get(number).map_or(0.0, |item| item.length)
-    }
-
-    /// How long those of these items that are shown are together, with this `gap`
-    /// between them.
-    pub(super) fn length_of(&self, numbers: Range<usize>, gap: f32) -> Length {
-        let mut of = Length {
-            shown: 0,
-            length: 0.0,
-        };
-        for item in self.get(numbers).iter().filter(|item| item.shown) {
-            of.length += item.length + if of.shown > 0 { gap } else { 0.0 };
-            of.shown += 1;
-        }
-        of
-    }
-
-    /// The number of the first item in a run of these that ends below `down`,
-    /// reckoned from the run's top, or of its last. None where it shows none.
-    pub(super) fn number_at(&self, numbers: Range<usize>, gap: f32, down: f32) -> Option<usize> {
-        let mut end = 0.0;
-        let mut last = None;
-        for number in numbers.filter(|number| self.is_shown(*number)) {
-            end += self.length(number) + if last.is_some() { gap } else { 0.0 };
-            last = Some(number);
-            if end > down {
-                break;
+impl Built {
+    /// The items in any of these runs.
+    pub(super) fn of(mut runs: Vec<Range<usize>>) -> Self {
+        runs.retain(|run| !run.is_empty());
+        runs.sort_by_key(|run| run.start);
+        let mut built: Vec<Range<usize>> = Vec::new();
+        for run in runs {
+            match built.last_mut() {
+                Some(last) if run.start <= last.end => last.end = last.end.max(run.end),
+                _ => built.push(run),
             }
         }
-        last
+        Self(built)
     }
-}
 
-/// What the layouts of a list have found out about its items, which is kept
-/// while they are left out.
-#[derive(Debug, Default)]
-pub(super) struct Known {
-    /// How long each was when it was laid out last.
-    lengths: HashMap<Name, f32>,
+    /// `items` cut where what is built begins and ends: each part, and whether it is
+    /// built.
+    pub(super) fn cut(&self, items: Range<usize>) -> Vec<(Range<usize>, bool)> {
+        let mut parts = Vec::new();
+        let mut at = items.start;
+        for run in &self.0 {
+            let run = run.start.max(at)..run.end.min(items.end);
+            if run.is_empty() {
+                continue;
+            }
+            parts.push((at..run.start, false));
+            at = run.end;
+            parts.push((run, true));
+        }
+        parts.push((at..items.end, false));
+        parts.retain(|(part, _)| !part.is_empty());
+        parts
+    }
 }
 
 /// Tab looking for the next control among items that are left out. What it has
@@ -192,61 +98,9 @@ pub(super) struct Search {
     /// The item to look in next.
     item: Name,
     forward: bool,
-    /// Those that were built for this search, or were when it began, and have no
-    /// control in them.
-    without: HashSet<Name>,
-}
-
-impl Known {
-    /// An item was laid out this long.
-    pub(super) fn laid_out(&mut self, key: &Name, length: f32) {
-        match self.lengths.get_mut(key) {
-            Some(known) => *known = length,
-            None => {
-                self.lengths.insert(key.clone(), length);
-            }
-        }
-    }
-
-    /// Forget the items that are not among `items`, once there are as many of
-    /// them as there are items. One that comes back sooner is known again.
-    pub(super) fn forget_all_but(&mut self, items: &Items) {
-        if self.lengths.len() <= 2 * items.len() {
-            return;
-        }
-        let there: HashSet<_> = items.keys().collect();
-        self.lengths.retain(|key, _| there.contains(key));
-    }
-
-    /// Say of each of `items` how long it is taken to be.
-    fn estimate(&self, items: &mut [Item]) {
-        let known = |item: &Item| self.lengths.get(&item.key).copied();
-        let all = mean(items.iter().filter_map(known)).unwrap_or(LIKELY_LENGTH);
-        for group in items.chunk_by_mut(|a, b| a.group == b.group) {
-            let likely = mean(group.iter().filter_map(known)).unwrap_or(all);
-            for item in group {
-                item.length = known(item).unwrap_or(likely);
-            }
-        }
-    }
-
-    /// How long `item` is as far as is known. A hidden one has no length.
-    fn length(&self, item: &Item) -> f32 {
-        if item.shown {
-            self.lengths.get(&item.key).copied().unwrap_or(item.length)
-        } else {
-            0.0
-        }
-    }
-}
-
-/// The mean of `lengths`, or none where there are none.
-fn mean(lengths: impl Iterator<Item = f32>) -> Option<f32> {
-    let (sum, count) = lengths.fold((0.0, 0.0), |(sum, count), length| {
-        (sum + f64::from(length), count + 1.0)
-    });
-    #[expect(clippy::cast_possible_truncation, reason = "a mean of f32s is one")]
-    (count > 0.0).then_some((sum / count) as f32)
+    /// The furthest item that was looked in, and all between it and where Tab began:
+    /// none of them has a control that Tab could go to.
+    past: Option<Name>,
 }
 
 /// What Tab does next in a list ([`Reader::next_stop`]).
@@ -293,14 +147,11 @@ impl Control {
 }
 
 impl Reader {
-    /// Say of each of `items`, a list's as its view is built now, whether it is
-    /// built, and how long it is taken to be if it is not.
-    pub(super) fn choose(&self, items: &mut Items) {
-        self.known.estimate(&mut items.0);
-        let wanted = self.wanted(items);
-        for (at, item) in items.0.iter_mut().enumerate() {
-            item.built = wanted.iter().any(|run| run.contains(&at));
-        }
+    /// Which of `items`, a list's as its view is built now, are built. Those in
+    /// `always` are, wherever the reader is.
+    pub(super) fn choose(&self, items: &Items, mut always: Vec<Range<usize>>) -> Built {
+        always.extend(self.wanted(items));
+        Built::of(always)
     }
 
     /// Whether the list as it was laid out last leaves out what the reader is
@@ -326,10 +177,10 @@ impl Reader {
         let margin = self.page();
         let mut wanted = Vec::new();
         if let Some(view) = self.view_among(items) {
-            let (end, short) = self.down(items, view.at, view.below + margin);
+            let (end, short) = Self::down(items, view.at, view.below + margin);
             // Near the end of the list the view begins further up than where it
             // was to begin, by what there is too little of below.
-            let start = self.up(items, view.at, view.above + margin + short);
+            let start = Self::up(items, view.at, view.above + margin + short);
             wanted.push(start..end);
         }
         let at = |key: &Name| items.number(key);
@@ -341,9 +192,9 @@ impl Reader {
             && let Some(at) = at(&search.item)
         {
             wanted.push(if search.forward {
-                at..self.down(items, at, margin).0
+                at..Self::down(items, at, margin).0
             } else {
-                self.up(items, at + 1, margin)..at + 1
+                Self::up(items, at + 1, margin)..at + 1
             });
         }
         wanted
@@ -351,26 +202,25 @@ impl Reader {
 
     /// The number after the last of the items from `at` on that together are
     /// `length` long, and how much they are too short where the list ends first.
-    fn down(&self, items: &Items, at: usize, mut length: f32) -> (usize, f32) {
+    fn down(items: &Items, at: usize, mut length: f32) -> (usize, f32) {
         let mut end = at;
         while length > 0.0
-            && let Some(item) = items.0.get(end)
+            && let Some(next) = items.first_shown(end..items.len())
         {
-            length -= self.known.length(item);
-            end += 1;
+            length -= items.length(next);
+            end = next + 1;
         }
         (end, length.max(0.0))
     }
 
     /// The number of the first of the items before `at` that together are
     /// `length` long, or of the list's first.
-    fn up(&self, items: &Items, at: usize, mut length: f32) -> usize {
+    fn up(items: &Items, at: usize, mut length: f32) -> usize {
         let mut start = at;
         while length > 0.0
-            && let Some(before) = start.checked_sub(1)
-            && let Some(item) = items.0.get(before)
+            && let Some(before) = items.last_shown(0..start)
         {
-            length -= self.known.length(item);
+            length -= items.length(before);
             start = before;
         }
         start
@@ -380,18 +230,20 @@ impl Reader {
     /// and otherwise where the place is. None where no item is shown.
     fn view_among(&self, items: &Items) -> Option<View> {
         let page = self.page();
-        let first =
-            |is: &dyn Fn(&Item) -> bool| items.0.iter().position(|item| item.shown && is(item));
         let from_the_top_of = |at| View {
             at,
             above: 0.0,
             below: page,
         };
+        let first = || items.first_shown(0..items.len()).map(from_the_top_of);
+        let last = || items.last_shown(0..items.len()).map(from_the_top_of);
+        let of_group = |id: &Name| items.first_shown(items.of_group(id)?);
+        let of_key = |key: &Name| items.number(key).filter(|at| items.is_shown(*at));
         let jump = match &self.jump {
             None => None,
-            Some(Jump::Top | Jump::Start) => first(&|_| true).map(from_the_top_of),
-            Some(Jump::Group(id)) => first(&|item| item.group == *id).map(from_the_top_of),
-            Some(Jump::Item(key, reveal)) => first(&|item| item.key == *key).map(|at| View {
+            Some(Jump::Top | Jump::Start) => first(),
+            Some(Jump::Group(id)) => of_group(id).map(from_the_top_of),
+            Some(Jump::Item(key, reveal)) => of_key(key).map(|at| View {
                 // The nearest way can bring it to the bottom of the view.
                 above: match reveal {
                     Reveal::Start => 0.0,
@@ -400,47 +252,34 @@ impl Reader {
                 ..from_the_top_of(at)
             }),
             Some(Jump::Control(room, control)) => match room {
-                RoomOf::Item(key) => first(&|item| item.key == *key).map(|at| View {
+                RoomOf::Item(key) => of_key(key).map(|at| View {
                     at,
                     above: page,
                     below: control.end.max(0.0) + page,
                 }),
-                RoomOf::Heading(id) => first(&|item| item.group == *id).map(|at| View {
+                RoomOf::Heading(id) => of_group(id).map(|at| View {
                     above: page,
                     ..from_the_top_of(at)
                 }),
-                RoomOf::Head => first(&|_| true).map(from_the_top_of),
-                RoomOf::Foot => items
-                    .0
-                    .iter()
-                    .rposition(|item| item.shown)
-                    .map(from_the_top_of),
+                RoomOf::Head => first(),
+                RoomOf::Foot => last(),
             },
         };
         jump.or_else(|| match self.place_among(items) {
-            Place::Head(_) => first(&|_| true).map(from_the_top_of),
-            Place::End => items
-                .0
-                .iter()
-                .rposition(|item| item.shown)
-                .map(from_the_top_of),
+            Place::Head(_) => first(),
+            Place::End => last(),
             Place::At { item: key, into } => {
-                let at = items.0.iter().position(|item| item.key == key)?;
-                let after = items.0.get(at..)?.iter().position(|item| item.shown);
-                match after {
-                    // It is hidden: the next one shown stands for it, or the
-                    // last.
-                    Some(on) if on > 0 => Some(from_the_top_of(at + on)),
-                    None => items
-                        .0
-                        .iter()
-                        .rposition(|item| item.shown)
-                        .map(from_the_top_of),
-                    Some(_) => Some(View {
+                let at = items.number(&key)?;
+                match items.first_shown(at..items.len()) {
+                    Some(shown) if shown == at => Some(View {
                         at,
                         above: (-into).max(0.0),
-                        below: into.clamp(0.0, self.known.length(items.0.get(at)?)) + page,
+                        below: into.clamp(0.0, items.length(at)) + page,
                     }),
+                    // It is hidden: the next one shown stands for it, or the
+                    // last.
+                    Some(next) => Some(from_the_top_of(next)),
+                    None => last(),
                 }
             }
         })
@@ -501,18 +340,14 @@ impl Reader {
         true
     }
 
-    /// `controls` were found in the list as it was laid out last: if Tab is looking
-    /// for one, note which of the items that are built have none.
-    pub(crate) fn looked(&mut self, controls: &Controls) {
+    /// The list was laid out: if Tab is looking for a control in it, note how far it
+    /// has come. What was built for it is one run from the item it looks in next.
+    pub(crate) fn looked(&mut self) {
         let Some(search) = &mut self.search else {
             return;
         };
-        for (number, reach, _) in self.boxes.built() {
-            let mut controls = controls.boxes.iter();
-            let has = controls.any(|control| reach.contains(&control.center_y()));
-            if let Some(key) = self.boxes.key(number).filter(|_| !has) {
-                search.without.insert(key.clone());
-            }
+        if let Some(past) = self.boxes.built_from(&search.item, search.forward) {
+            search.past = Some(past.clone());
         }
     }
 
@@ -537,8 +372,8 @@ impl Reader {
         let from = middle(here).unwrap_or(far);
         let to = next.and_then(middle).unwrap_or(far);
         let between = from.min(to)..from.max(to);
-        let without = self.search.as_ref().map(|search| &search.without);
-        let left_out = self.boxes.left_out_in(between, forward, without);
+        let past = self.search.as_ref().and_then(|search| search.past.as_ref());
+        let left_out = self.boxes.left_out_in(between, forward, past);
         match (left_out, next) {
             (Some(key), _) => Stop::LeftOut(key.clone()),
             (None, Some(at)) => Stop::Control(at),
@@ -554,7 +389,7 @@ impl Reader {
         self.search = Some(Search {
             item: key,
             forward,
-            without: same_way.map(|search| search.without).unwrap_or_default(),
+            past: same_way.and_then(|search| search.past),
         });
     }
 

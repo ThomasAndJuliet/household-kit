@@ -6,45 +6,63 @@ use super::super::place::Boxes;
 use super::*;
 use std::rc::Rc;
 
+/// A list's items, and which of them the last view built.
+struct All {
+    items: Rc<Items>,
+    built: Built,
+}
+
 /// `count` items in one group, with these hidden.
-fn items(count: usize, hidden: &[usize]) -> Items {
-    let item = |at: usize| {
-        let key = Name::from(format!("tree-{at}"));
-        Item::built(key, "wood".into(), !hidden.contains(&at))
-    };
-    Items((0..count).map(item).collect())
+fn items(count: usize, hidden: &[usize]) -> All {
+    let item = |at: usize| (Name::from(format!("tree-{at}")), !hidden.contains(&at));
+    All {
+        items: Rc::new(Items::for_test("wood", (0..count).map(item).collect())),
+        built: Built::default(),
+    }
 }
 
 /// The numbers of the items that are built.
-fn built(items: &Items) -> Vec<usize> {
-    let built = items.0.iter().enumerate().filter(|(_, item)| item.built);
-    built.map(|(at, _)| at).collect()
+fn built(all: &All) -> Vec<usize> {
+    let parts = all.built.cut(0..all.items.len()).into_iter();
+    parts
+        .filter(|part| part.1)
+        .flat_map(|part| part.0)
+        .collect()
 }
 
-/// Lay `items` out in a view 100 high, every item that is built `length` long.
-fn lay_out(reader: &mut Reader, items: &Items, length: f32) -> f32 {
-    let mut boxes = Boxes::of(Rc::new(items.clone()));
+/// Lay `all` out in a view 100 high, every item that is built `length` long.
+fn lay_out(reader: &mut Reader, all: &All, length: f32) -> f32 {
+    let mut boxes = Boxes::of(all.items.clone());
     boxes.column(0.0..100.0);
     boxes.group("wood".into(), 0.0..f32::MAX);
     let mut top = 0.0;
-    for (at, item) in items.0.iter().enumerate().filter(|(_, item)| item.shown) {
-        let length = if item.built { length } else { item.length };
-        if item.built {
-            boxes.item(at, top, length);
+    for (run, is_built) in all.built.cut(0..all.items.len()) {
+        if is_built {
+            for at in run.filter(|at| all.items.is_shown(*at)) {
+                boxes.item(at, top, length);
+                top += length;
+            }
         } else {
-            boxes.left_out(at..at + 1, 0.0, top, length);
+            let length = all.items.length_of(run.clone(), 0.0).length;
+            boxes.left_out(run, 0.0, top, length);
+            top += length;
         }
-        top += length;
     }
     let most = (top - 100.0).max(0.0);
     reader.laid_out(Rc::new(boxes), 100.0, most)
 }
 
+/// The next view of `all`.
+fn choose(reader: &Reader, all: &mut All) {
+    all.items = Rc::new(all.items.again());
+    all.built = reader.choose(&all.items, Vec::new());
+}
+
 /// Choose and lay out until enough is built, and say how many views it took.
-fn settle(reader: &mut Reader, items: &mut Items, length: f32) -> usize {
+fn settle(reader: &mut Reader, all: &mut All, length: f32) -> usize {
     for views in 1..100 {
-        reader.choose(items);
-        let top = lay_out(reader, items, length);
+        choose(reader, all);
+        let top = lay_out(reader, all, length);
         if !reader.is_short(top) {
             return views;
         }
@@ -54,13 +72,13 @@ fn settle(reader: &mut Reader, items: &mut Items, length: f32) -> usize {
 
 /// All that a view 100 high which begins at `top` shows is built, each item `length`
 /// long, and no more than a few such views have room for.
-fn assert_built_round(items: &Items, top: f32, length: f32) {
-    let built = built(items);
+fn assert_built_round(all: &All, top: f32, length: f32) {
+    let built = built(all);
     let seen = |at: &usize| {
         let start = *at as f32 * length;
         start < top + 100.0 && start + length > top
     };
-    let mut seen = (0..items.0.len()).filter(seen);
+    let mut seen = (0..all.items.len()).filter(seen);
     assert!(seen.all(|at| built.contains(&at)), "{top}: {built:?}");
     let room = 5.0 * 100.0 / length + 5.0;
     assert!(built.len() as f32 <= room, "{top}: {built:?}");
@@ -76,7 +94,7 @@ fn what_is_seen_is_built_and_little_more() {
         for (to, at) in [("tree-0", 0.0), ("tree-500", 500.0), ("tree-999", 999.0)] {
             reader.go_to(Jump::Item(to.into(), Reveal::Start));
             settle(&mut reader, &mut all, length);
-            reader.choose(&mut all);
+            choose(&reader, &mut all);
             let top = (at * length).min(1000.0 * length - 100.0);
             assert_built_round(&all, top, length);
         }
@@ -117,13 +135,12 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
     }));
     reader.go_to(Jump::Top);
     settle(&mut reader, &mut all, 10.0);
-    reader.choose(&mut all);
+    choose(&reader, &mut all);
     let mut built = built(&all);
     built.retain(|at| at % 10 == 0);
     assert_eq!(built.pop(), Some(700));
-    let shown: Vec<_> = all.0.into_iter().step_by(10).collect();
     assert!(built.iter().all(|at| *at < 500), "{built:?}");
-    assert!((0..10).all(|at| shown[at].built), "what is seen");
+    assert!((0..10).all(|at| built.contains(&(at * 10))), "what is seen");
 }
 
 // The next stop is an item that is left out where one may have a control before
@@ -133,11 +150,16 @@ fn the_focus_is_built_and_the_hidden_have_no_length() {
 fn the_next_stop_passes_over_items_with_no_control() {
     let mut reader = Reader::default();
     let mut all = items(6, &[]);
-    let leave_out = |all: &mut Items, is_left_out: bool| {
-        for item in &mut all.0[2..4] {
-            (item.built, item.length) = (!is_left_out, 10.0);
-        }
+    let leave_out = |all: &mut All, is_left_out: bool| {
+        all.built = if is_left_out {
+            Built::of(vec![4..6, 0..2])
+        } else {
+            Built::of(vec![0..6])
+        };
     };
+    // So that the length of each is known.
+    leave_out(&mut all, false);
+    lay_out(&mut reader, &all, 10.0);
     leave_out(&mut all, true);
     lay_out(&mut reader, &all, 10.0);
     // One in tree 1, one in tree 4.
@@ -159,7 +181,7 @@ fn the_next_stop_passes_over_items_with_no_control() {
     reader.seek("tree-2".into(), true);
     leave_out(&mut all, false);
     lay_out(&mut reader, &all, 10.0);
-    reader.looked(&at(0));
+    reader.looked();
     leave_out(&mut all, true);
     lay_out(&mut reader, &all, 10.0);
     assert_eq!(reader.next_stop(&at(0), true), Stop::Control(1));

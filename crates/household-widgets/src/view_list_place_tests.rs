@@ -2,7 +2,6 @@
 
 //! The place by itself: boxes told, and where the view must begin.
 
-use super::super::window::Item;
 use super::*;
 
 /// Every tree there is, hidden or not, in the list's order.
@@ -10,9 +9,8 @@ const TREES: [&str; 5] = ["pine", "elm", "willow", "cedar", "alder"];
 
 /// `names` as items, of which these are shown.
 fn items(names: &[&'static str], shown: &[&'static str]) -> Rc<Items> {
-    let item =
-        |name: &&'static str| Item::built((*name).into(), "wood".into(), shown.contains(name));
-    Rc::new(names.iter().map(item).collect::<Vec<_>>().into())
+    let item = |name: &&'static str| ((*name).into(), shown.contains(name));
+    Rc::new(Items::for_test("wood", names.iter().map(item).collect()))
 }
 
 /// Tell `boxes` of the tree `name`.
