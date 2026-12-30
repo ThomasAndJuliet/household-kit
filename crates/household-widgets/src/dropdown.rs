@@ -413,15 +413,18 @@ fn trigger<'a, M: Clone + 'a>(face: Face, id: widget::Id, message: Option<M>) ->
         .at_once()
         .on_press_maybe(message)
         .said(said)
+        // An open list is not a state of the trigger's look: it goes on
+        // answering the pointer
+        .shown_as(|own, _| own)
 }
 
 /// What the trigger draws round its face: the theme's paint of a pick list, as
-/// libcosmic draws its own dropdown's trigger. While its list is open it is as
-/// it is at rest
+/// libcosmic draws its own dropdown's trigger. A pick list has no look of its own
+/// for a press, so it is then as it is under the pointer
 fn paint(state: State, theme: &Theme) -> Paint {
     let status = match state {
-        State::Hovered => Status::Hovered,
-        State::Rest | State::Pressed | State::Disabled => Status::Active,
+        State::Hovered | State::Pressed => Status::Hovered,
+        State::Rest | State::Disabled => Status::Active,
     };
     let style = Catalog::style(theme, &(), status);
     let ink = Ink::Colour(match state {

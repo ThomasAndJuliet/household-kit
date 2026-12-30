@@ -167,7 +167,7 @@ impl<'a, M: Clone + 'a, R: Clone + 'static> From<SplitButton<'a, M, R>> for Elem
         let mut action = Button::new(look, split.label)
             .width(split.width)
             .joined(true)
-            .shown_as(move || action_lit.get())
+            .shown_as(move |own, _| action_lit.get().unwrap_or(own))
             .corners(part_corners(0, 2, radius))
             .on_press_maybe(split.on_press);
         if let Some(icon) = split.leading {

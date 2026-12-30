@@ -20,7 +20,8 @@
 //! message, where the pointer is, whether a press stands on it) and is
 //! nowhere set. A press by a key has no pressed look: it is over as the key
 //! goes down. A button that opens a menu is drawn pressed while the menu is
-//! open, which the window tells it ([`MenuOpen`]).
+//! open, which the window tells it ([`MenuOpen`]), unless its holder has another
+//! word for that ([`shown_as`](Pressable::shown_as)).
 //!
 //! Without a message it is **disabled**: it is drawn so, and nothing acts on
 //! it. A disabled button is no stop for the keyboard. What a person comes to by
@@ -56,7 +57,8 @@
 //! What holds a button can have two words in this. Of one that is
 //! [`joined`](Pressable::joined) to others the holder draws the border and the
 //! outline, over all of them. And the holder can say which state a button is
-//! shown in ([`shown_as`](Pressable::shown_as)).
+//! shown in, from the state it is in and whether its menu is open
+//! ([`shown_as`](Pressable::shown_as)).
 //!
 //! # Assistive technology
 //!
@@ -180,8 +182,9 @@ pub(crate) enum Standing {
     Shows(String),
 }
 
-/// The state a holder shows a button in, while it has one to say
-type ShownAs<'a> = Box<dyn Fn() -> Option<State> + 'a>;
+/// The state a button is drawn in, from the one it is in and whether its menu is
+/// open
+pub(crate) type ShownAs<'a> = Box<dyn Fn(State, bool) -> State + 'a>;
 type Look<'a> = Box<dyn Fn(State, &Theme) -> Paint + 'a>;
 
 /// Something that is pressed (see the module's documentation)
@@ -207,7 +210,7 @@ pub(crate) struct Pressable<'a, M> {
     align_x: Alignment,
     /// What holds it draws its border and the keyboard's outline
     joined: bool,
-    shown_as: Option<ShownAs<'a>>,
+    shown_as: ShownAs<'a>,
     said: Said,
 }
 
@@ -228,7 +231,7 @@ impl<'a, M> Pressable<'a, M> {
             height: Length::Shrink,
             align_x: Alignment::Start,
             joined: false,
-            shown_as: None,
+            shown_as: Box::new(|own, open| if open { State::Pressed } else { own }),
             said: Said::default(),
         }
     }
@@ -301,12 +304,19 @@ impl<'a, M> Pressable<'a, M> {
         self
     }
 
-    /// It is drawn in the state that `shown` gives, whatever the pointer does,
-    /// and in its own while that is `None` (a disabled button always is). It is
-    /// asked as the button is drawn. What a press does goes by the button's own
-    /// state as ever
-    pub(crate) fn shown_as(mut self, shown: impl Fn() -> Option<State> + 'a) -> Self {
-        self.shown_as = Some(Box::new(shown));
+    /// It is drawn in the state that `shown` gives, from the state it is in and
+    /// whether the menu it opens is open. Without this word it is pressed while
+    /// its menu is open, and in its own state else. One whose look has a word of
+    /// its own for an open menu (a folder's row), or none (a dropdown), goes on
+    /// answering the pointer: `|own, _| own`. One that is lit together with
+    /// another button (a split button's action) has that button's state from its
+    /// holder.
+    ///
+    /// It is asked as the button is drawn, and a disabled button is drawn
+    /// disabled without asking. What a press does goes by the button's own state
+    /// as ever
+    pub(crate) fn shown_as(mut self, shown: impl Fn(State, bool) -> State + 'a) -> Self {
+        self.shown_as = Box::new(shown);
         self
     }
 
@@ -356,12 +366,10 @@ impl<'a, M> Pressable<'a, M> {
     /// The state it is drawn in, where `own` is the one it is in and `menu`
     /// says whether its menu is open
     fn drawn_in(&self, own: State, menu: &MenuOpen) -> State {
-        if own == State::Disabled {
-            return own;
+        match own {
+            State::Disabled => own,
+            _ => (self.shown_as)(own, menu.0 == Some(true)),
         }
-        let shown = self.shown_as.as_ref().and_then(|shown| shown());
-        let open = (menu.0 == Some(true)).then_some(State::Pressed);
-        shown.or(open).unwrap_or(own)
     }
 }
 

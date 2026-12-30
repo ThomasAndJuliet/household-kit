@@ -135,7 +135,7 @@ use household_tones::Srgb;
 
 use crate::forward::InChild;
 pub use crate::pressable::{Ink, Paint, State, Stroke};
-use crate::pressable::{Pressable, Said, Standing};
+use crate::pressable::{Pressable, Said, ShownAs, Standing};
 use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
 use crate::text_style::TextStyle;
 use crate::tooltip::{Tip, tooltip_when_cut, tooltip_with};
@@ -491,7 +491,7 @@ pub struct Button<'a, M> {
     fill: Option<FillColours>,
     corners: Option<[f32; 4]>,
     joined: bool,
-    shown: Option<Box<dyn Fn() -> Option<State> + 'a>>,
+    shown: Option<ShownAs<'a>>,
 }
 
 impl<'a, M: Clone + 'a> Button<'a, M> {
@@ -669,11 +669,10 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
-    /// The button is drawn in the state that `shown` gives, asked at each
-    /// frame, whatever the pointer does, and in its own while that is `None`
-    /// (a disabled button stays disabled): the action part of
-    /// [`crate::split_button`] is lit with its menu part
-    pub(crate) fn shown_as(mut self, shown: impl Fn() -> Option<State> + 'a) -> Self {
+    /// The state the button is drawn in, as
+    /// [`Pressable::shown_as`](crate::pressable::Pressable::shown_as) has it:
+    /// the action part of [`crate::split_button`] is lit with its menu part
+    pub(crate) fn shown_as(mut self, shown: impl Fn(State, bool) -> State + 'a) -> Self {
         self.shown = Some(Box::new(shown));
         self
     }

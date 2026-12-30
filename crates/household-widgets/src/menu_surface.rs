@@ -1061,10 +1061,11 @@ impl<M: Clone + 'static> Content<M> {
             } else {
                 row
             };
-            // No row is told that it is an opener, not even an open folder's:
-            // a button whose menu is open is drawn pressed, and an open row
-            // has a look of its own, which goes on answering the pointer
-            let row = crate::popup::source(self.owner.clone(), id, row, false, None);
+            // A folder's row opens a menu, as any opener does. So it is told
+            // whether its folder is open, which assistive technology is told by
+            // it, and is a stop for the focus that comes back as the folder closes
+            let folder = matches!(&rows[at], Row::Folder(_, _));
+            let row = crate::popup::source(self.owner.clone(), id, row, folder, None);
             let row = match self.resting(embedded, &rows[at], keys[at]) {
                 Some(message) => Element::new(Resting {
                     content: row,

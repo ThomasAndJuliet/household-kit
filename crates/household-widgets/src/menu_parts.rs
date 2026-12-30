@@ -265,6 +265,9 @@ impl<'a, M: Clone + 'a> From<ActionRow<'a, M>> for Element<'a, M> {
         .width(Length::Fill)
         .on_press_maybe(row.on_press)
         .always_a_stop()
+        // An open folder's row has a look of its own ([`RowLook::Row`]), in which
+        // it goes on answering the pointer
+        .shown_as(|own, _| own)
         .said(row.said);
         match row.id {
             Some(id) => button.id(id).into(),

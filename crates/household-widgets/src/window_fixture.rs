@@ -267,8 +267,12 @@ impl Mounted {
     pub(crate) fn menu_row(&self, label: &str) -> Option<Rectangle> {
         let namespace = format!("declared-{:?}", self.open_menu()?);
         let key = crate::menu_surface::row_key(label, false, 0);
-        let row = crate::menu_surface::row_id(&namespace, &[], key);
-        self.window.anchors().visible(&row)
+        self.shown(&crate::menu_surface::row_id(&namespace, &[], key))
+    }
+
+    /// The box of the source `id` as last laid out, where it is shown.
+    pub(crate) fn shown(&self, id: &Id) -> Option<Rectangle> {
+        self.window.anchors().visible(id)
     }
 
     /// The open menu's root card as last laid out, without its shadow.

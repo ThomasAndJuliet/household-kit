@@ -289,6 +289,11 @@ impl App {
 
     /// The colour drawn at `at`
     fn drawn_at(&mut self, at: Point) -> [u8; 4] {
+        self.drawn_under(mouse::Cursor::Unavailable, at)
+    }
+
+    /// The colour drawn at `at` while the pointer is where `cursor` has it
+    fn drawn_under(&mut self, cursor: mouse::Cursor, at: Point) -> [u8; 4] {
         use cosmic::iced::advanced::renderer::Headless as _;
         let root = view(&self.window, self.selected, &self.picker);
         let cache = self.cache.take().unwrap_or_default();
@@ -297,7 +302,7 @@ impl App {
             &[Event::Window(native_window::Event::RedrawRequested(
                 Instant::now(),
             ))],
-            mouse::Cursor::Unavailable,
+            cursor,
             &mut self.renderer,
             &mut cosmic::iced::advanced::clipboard::Null,
             &mut Vec::new(),
@@ -308,12 +313,7 @@ impl App {
             scale_factor: 1.0,
         };
         let theme = Theme::light();
-        ui.draw(
-            &mut self.renderer,
-            &theme,
-            &style,
-            mouse::Cursor::Unavailable,
-        );
+        ui.draw(&mut self.renderer, &theme, &style, cursor);
         self.cache = Some(ui.into_cache());
         let size = Size::new(self.size.width as u32, self.size.height as u32);
         let ground = cosmic::iced::Color::WHITE;
@@ -1514,6 +1514,25 @@ fn assistive_technology_is_told_the_value_and_can_open_the_list() {
                 &Rectangle::INFINITE,
             );
             assert_eq!(sent.len(), usize::from(opens && is_its_own));
+
+/// The trigger answers the pointer as it does at any other time while its list is
+/// open, and while a press stands on it: a pick list has no look for either
+#[test]
+fn an_open_dropdown_goes_on_answering_the_pointer() {
+    let mut app = App::new();
+    let at = app.trigger();
+    // The border, on which no word or caret stands
+    let edge = Point::new(at.x, at.y - control_height() / 2.0);
+    let (away, over) = (mouse::Cursor::Unavailable, mouse::Cursor::Available(at));
+    let (resting, hovered) = (app.drawn_under(away, edge), app.drawn_under(over, edge));
+    assert_ne!(resting, hovered);
+    app.click(at);
+    assert!(app.is_dropdown_open());
+    assert_eq!(app.drawn_under(away, edge), resting);
+    assert_eq!(app.drawn_under(over, edge), hovered);
+    let theme = Theme::light();
+    assert_eq!(paint(State::Pressed, &theme), paint(State::Hovered, &theme));
+}
         }
     }
 }
