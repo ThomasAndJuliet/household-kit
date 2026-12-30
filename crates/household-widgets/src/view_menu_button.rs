@@ -4,7 +4,7 @@
 //! (`super::button`) that asks for a menu where another sends a message. One
 //! leaf to the engine.
 
-use super::{ActionButton, IconButton, Leaf, TipText, Value};
+use super::{ActionButton, Beside, IconButton, Leaf, TipText, Value};
 use crate::button::ButtonLook;
 use crate::layout::Level;
 use crate::window::{Toggle, menu_control};
@@ -49,6 +49,8 @@ pub struct MenuButton {
     /// None for the ⋮, which shows no word
     look: Option<ButtonLook>,
     words: String,
+    /// Why it opens nothing now, where it does not
+    reason: Option<String>,
 }
 
 impl MenuButton {
@@ -57,6 +59,7 @@ impl MenuButton {
         Self {
             look: Some(look),
             words: label.into(),
+            reason: None,
         }
     }
 
@@ -66,17 +69,29 @@ impl MenuButton {
         Self {
             look: None,
             words: name.into(),
+            reason: None,
         }
+    }
+
+    /// It cannot be pressed now, for `reason`, as an
+    /// [`ActionButton`] ([`ActionButton::disabled`]).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.reason = reason.into().words().map(str::to_owned);
+        self
     }
 
     /// The kit's button that this is
     fn button(&self) -> Shown {
         let words = self.words.as_str();
+        let reason = self.reason.as_deref();
         match self.look {
-            Some(look) => Shown::Label(ActionButton::new(look, words, Toggle).opening_a_menu()),
+            Some(look) => {
+                let button = ActionButton::new(look, words, Toggle).opening_a_menu();
+                Shown::Label(button.disabled(reason))
+            }
             None => {
                 let more = icon::from_name("view-more-symbolic");
-                Shown::Icon(IconButton::new(more, words, Toggle))
+                Shown::Icon(IconButton::new(more, words, Toggle).disabled(reason))
             }
         }
     }
@@ -90,9 +105,13 @@ enum Shown {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
     fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
+    }
+
+    fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
         menu_control(match self.button() {
-            Shown::Label(button) => button.view(form),
-            Shown::Icon(button) => button.view(form),
+            Shown::Label(button) => button.view_beside(form, beside),
+            Shown::Icon(button) => button.view_beside(form, beside),
         })
     }
 

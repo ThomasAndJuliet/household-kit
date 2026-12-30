@@ -648,7 +648,7 @@ impl Read {
                     };
                     alone.push(Alone {
                         leaf: self.leaves.len(),
-                        view: leaf.content().build(level, None),
+                        view: leaf.content().build(level, &crate::view::Beside::default()),
                         limits: layout::Limits::with_compression(
                             Size::ZERO,
                             Size::new(plan.size.width, height),

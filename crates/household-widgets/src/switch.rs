@@ -118,6 +118,7 @@ pub fn toggler<'a, M>(on: bool) -> Toggler<'a, M> {
         on_toggle: None,
         label: None,
         called: None,
+        reason: None,
         width: Length::Shrink,
         track: Size::new(2.0 * toggle_height(), toggle_height()),
         gap: SPACE_XS,
@@ -134,6 +135,8 @@ pub struct Toggler<'a, M> {
     label: Option<Label<'a, M>>,
     /// Its name where it has no label
     called: Option<Rc<str>>,
+    /// Why it is disabled, where it is
+    reason: Option<String>,
     width: Length,
     /// The track's size and the gap before it, read when the view is built,
     /// as the label's style is: the parts of one switch are of one interface
@@ -169,6 +172,13 @@ impl<'a, M> Toggler<'a, M> {
     /// label is the name of a switch that has one
     pub(crate) fn called(mut self, name: Option<Rc<str>>) -> Self {
         self.called = name;
+        self
+    }
+
+    /// Why it is disabled, for assistive technology alone: what shows the switch
+    /// shows the reason
+    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
+        self.reason = reason;
         self
     }
 
@@ -611,6 +621,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
             node.add_action(Action::Click);
         } else {
             node.set_disabled();
+            if let Some(reason) = &self.reason {
+                node.set_description(reason.clone());
+            }
         }
         let label = self.label.as_ref().map(|label| label.words.as_str());
         if let Some(name) = label.or(self.called.as_deref()) {

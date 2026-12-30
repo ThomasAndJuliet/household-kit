@@ -5,7 +5,7 @@
 //! to the engine.
 
 use super::label::is_cut;
-use super::{Leaf, On, TextStyle, TipText, Value, Width, measures};
+use super::{Beside, Leaf, On, TextStyle, TipText, Value, Width, measures};
 use crate::layout::Level;
 use crate::navigation_style::{NavigationButton, Prominence};
 use crate::spacing::{SPACE_XS, SPACE_XXS, control_height, toggle_height};
@@ -32,7 +32,7 @@ use std::borrow::Cow;
 /// entry is current or not, so nothing moves as the reader goes from one
 /// place to the next.
 ///
-/// **An entry that cannot be pressed says why.** Made with
+/// **An entry that cannot be pressed says why.** Told
 /// [`disabled`](Self::disabled) it is faded, sends nothing, and gives the
 /// reason in its tip.
 ///
@@ -53,7 +53,7 @@ use std::borrow::Cow;
 ///     [
 ///         NavigationEntry::new("Tides", Message::Read("tides")).current(current == "tides"),
 ///         NavigationEntry::new("Harbour", Message::Read("harbour")).current(current == "harbour"),
-///         NavigationEntry::disabled("Willow", "Nothing here is changed"),
+///         NavigationEntry::new("Willow", Message::Read("willow")).disabled("Nothing here is changed"),
 ///     ]
 /// }
 ///
@@ -72,7 +72,7 @@ pub struct NavigationEntry<'a, Message> {
     current: bool,
     press: On<Message>,
     /// Why it cannot be pressed, where it cannot.
-    reason: Option<Cow<'a, str>>,
+    reason: Option<String>,
     in_a_row: bool,
 }
 
@@ -89,16 +89,12 @@ impl<'a, Message> NavigationEntry<'a, Message> {
         }
     }
 
-    /// An entry that reads `words` and cannot be pressed now, for `reason`.
-    pub fn disabled(words: impl Into<Cow<'a, str>>, reason: impl Into<Cow<'a, str>>) -> Self {
-        Self {
-            words: words.into(),
-            icon: None,
-            current: false,
-            press: On::nothing(),
-            reason: Some(reason.into()),
-            in_a_row: false,
-        }
+    /// It cannot be pressed now, for `reason`, as an
+    /// [`ActionButton`](super::ActionButton)
+    /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.reason = reason.into().words().map(str::to_owned);
+        self
     }
 
     /// With `icon` before the words, letter-sized.
@@ -125,7 +121,11 @@ impl<'a, Message> NavigationEntry<'a, Message> {
 const STYLE: TextStyle = TextStyle::InterfaceEmphasised;
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
+    }
+
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
         let words = STYLE
             .text(self.words.clone())
             .wrapping(Wrapping::None)
@@ -148,10 +148,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
             .padding([0.0, SPACE_XS])
             .width(width)
             .height(height)
-            .on_press_maybe(self.press.get())
+            .on_press_maybe(self.press.get().filter(|_| self.reason.is_none()))
             .name(self.words.clone());
-        match &self.reason {
-            Some(reason) => entry.reason(reason.clone()),
+        match beside.unsaid(self.reason.as_deref()) {
+            Some(reason) => entry.reason(reason),
             None => entry,
         }
         .into()

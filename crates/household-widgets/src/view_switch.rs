@@ -3,10 +3,9 @@
 //! The switch as a part of a view: the kit's own switch (`crate::switch`)
 //! with no label of its own. One leaf to the engine.
 
-use super::{Leaf, On, Value};
+use super::{Beside, Leaf, On, TipText, Value};
 use crate::layout::Level;
 use cosmic::Element;
-use std::rc::Rc;
 
 /// A switch: something is on or off, and a press asks for the other. It
 /// is the kit's own switch (`crate::switch`), which says how it looks and
@@ -22,11 +21,12 @@ use std::rc::Rc;
 /// **It does not turn itself.** A press sends the message it was given,
 /// the application takes it, and the next view says `on` with the other
 /// value. The message is given the value the switch is to have, so nobody
-/// writes the opposite of what is. A switch made with [`Switch::disabled`] sends
-/// nothing: it shows its value, faded, and nothing acts on it.
+/// writes the opposite of what is.
 ///
-/// Its value is whether it is on and whether it sends anything. It has
-/// one form.
+/// **One that cannot be turned says why** ([`disabled`](Self::disabled)): it
+/// shows its value, faded, and nothing acts on it.
+///
+/// It has one form.
 ///
 /// ```
 /// use household_widgets::view::{Part, Switch};
@@ -44,6 +44,8 @@ use std::rc::Rc;
 pub struct Switch<Message> {
     on: bool,
     press: On<Message>,
+    /// Why it cannot be turned now, where it cannot
+    reason: Option<String>,
 }
 
 impl<Message> Switch<Message> {
@@ -53,40 +55,38 @@ impl<Message> Switch<Message> {
         Self {
             on,
             press: On::message(message(!on)),
+            reason: None,
         }
     }
 
-    /// A switch that shows `on` and cannot be turned.
-    pub fn disabled(on: bool) -> Self {
-        Self {
-            on,
-            press: On::nothing(),
-        }
-    }
-}
-
-impl<Message: Clone + 'static> Switch<Message> {
-    /// The kit's switch that this is, `called` something or nothing
-    fn switch<'a>(&self, called: Option<Rc<str>>) -> Element<'a, Message> {
-        // The kit's switch publishes the message for the value it is to
-        // have; a view's switch was given that one message already.
-        let press = self
-            .press
-            .get()
-            .map(|message| move |_: bool| message.clone());
-        crate::switch::toggler(self.on)
-            .on_toggle_maybe(press)
-            .called(called)
-            .into()
+    /// It cannot be turned now, for `reason`, which its tip says, after what the
+    /// view says of it. The reason is as an
+    /// [`ActionButton`](super::ActionButton)'s
+    /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.reason = reason.into().words().map(str::to_owned);
+        self
     }
 }
 
 impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Switch<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        self.switch(None)
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
     }
 
-    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, Message> {
-        self.switch(Some(name))
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
+        // The kit's switch publishes the message for the value it is to
+        // have; a view's switch was given that one message already.
+        let press = self.press.get().filter(|_| self.reason.is_none());
+        crate::switch::toggler(self.on)
+            .on_toggle_maybe(press.map(|message| move |_: bool| message.clone()))
+            .called(beside.name())
+            .reason(beside.unsaid(self.reason.as_deref()))
+            .into()
+    }
+
+    fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        let said = said.as_ref().and_then(TipText::words);
+        Some(TipText::lines([said, self.reason.as_deref()]))
     }
 }

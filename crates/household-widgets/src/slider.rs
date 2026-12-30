@@ -225,8 +225,10 @@ pub(crate) struct Slider<'a, Message> {
         expect(dead_code, reason = "assistive technology alone is told it")
     )]
     said: String,
-    /// What it is called, where the view says it (`view::Leaf::view_called`)
+    /// What it is called, where the view says it (`view::Leaf::view_beside`)
     called: Option<Rc<str>>,
+    /// Why it is disabled, where it is
+    reason: Option<String>,
     /// None is a slider that is disabled.
     on_value: Option<OnValue<'a, Message>>,
 }
@@ -266,6 +268,7 @@ impl<'a, Message> Slider<'a, Message> {
             value,
             said,
             called: None,
+            reason: None,
             on_value,
         }
     }
@@ -273,6 +276,12 @@ impl<'a, Message> Slider<'a, Message> {
     /// Called `name`, or nothing
     pub(crate) fn called(mut self, name: Option<Rc<str>>) -> Self {
         self.called = name;
+        self
+    }
+
+    /// Why it is disabled, for assistive technology alone
+    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
+        self.reason = reason;
         self
     }
 
@@ -621,6 +630,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             }
         } else {
             node.set_disabled();
+            if let Some(reason) = &self.reason {
+                node.set_description(reason.clone());
+            }
         }
         iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }

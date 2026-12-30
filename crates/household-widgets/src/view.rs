@@ -224,16 +224,16 @@ pub trait Leaf<'a, Message>: Hash {
     /// and `Level::Preferred` for a leaf with one form.
     fn view(&self, form: Level) -> Element<'a, Message>;
 
-    /// Draw this value in `form`, as [`Leaf::view`] does, where the view called
-    /// the control in it `name` ([`IntoPart::called`]): by what stands beside it
-    /// on the screen, as a setting's row does. A control with no words of its
-    /// own gives the name to its widget, which tells assistive technology.
+    /// Draw this value in `form`, as [`Leaf::view`] does, where the view said
+    /// what stands `beside` the control in it ([`Beside`]). A control with no
+    /// words of its own gives its widget the name, and one that cannot be used
+    /// the reason, unless that stands there already; the widget tells assistive
+    /// technology.
     ///
     /// The default draws it without: a leaf that is no control has nothing to
-    /// name, and one that shows its own words has its name in them. Nothing is
-    /// shown of the name, and no size may follow from it.
-    fn view_called(&self, form: Level, name: Rc<str>) -> Element<'a, Message> {
-        let _ = name;
+    /// name. Nothing is shown of it, and no size may follow from it.
+    fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
+        let _ = beside;
         self.view(form)
     }
 
@@ -272,6 +272,37 @@ pub trait Leaf<'a, Message>: Hash {
     /// says otherwise on the part. The default is fixed.
     fn width(&self) -> Width {
         Width::Fixed
+    }
+}
+
+/// What stands beside a control on the screen, which assistive technology is
+/// told as the control's own: the words that name it
+/// ([`IntoPart::called`]), as the title of a setting's row does; and what else is
+/// said there, the row's description, so that the control does not say it once
+/// more. The default is a control that nothing was said of.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    called: Option<Rc<str>>,
+    says: Option<Rc<str>>,
+}
+
+impl Beside {
+    /// Beside a control that is `called` something, where `says` is read.
+    pub(crate) fn new(called: Option<Rc<str>>, says: Option<Rc<str>>) -> Self {
+        Self { called, says }
+    }
+
+    /// What the view called the control.
+    pub fn name(&self) -> Option<Rc<str>> {
+        self.called.clone()
+    }
+
+    /// `reason`, why the control cannot be used, unless it is read beside the
+    /// control already.
+    pub fn unsaid(&self, reason: Option<&str>) -> Option<String> {
+        reason
+            .filter(|reason| self.says.as_deref() != Some(*reason))
+            .map(str::to_owned)
     }
 }
 
@@ -441,10 +472,7 @@ pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Me
     let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
     let tells = value.clone();
-    let draw = move |form, called| match called {
-        Some(name) => value.view_called(form, name),
-        None => value.view(form),
-    };
+    let draw = move |form, beside: &Beside| value.view_beside(form, beside);
     Part::of_leaf(
         layout::value_child(draw, kept_under)
             .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))

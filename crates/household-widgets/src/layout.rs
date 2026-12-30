@@ -14,8 +14,8 @@
 // not match the child given it is refused; a widget tree or layout without the
 // part it should hold does nothing there.
 
-use crate::view::TipText;
 use crate::view::list::{InList, ScrolledList};
+use crate::view::{Beside, TipText};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
@@ -489,8 +489,8 @@ impl GeometryPlan {
 
 /// What a part is rendered with, beside its plan: where its widgets record
 /// what is not as planned; in a view, what a part that is kept by its name is
-/// kept under (an item, a named scroller); and what the control in it is
-/// called.
+/// kept under (an item, a named scroller); and what stands beside the control
+/// in it (`view::Beside`).
 struct Rendering<'r, 'a, Message> {
     faults: &'r Faults,
     /// None outside a view: a list of the layout module, a pop-up and a
@@ -500,6 +500,9 @@ struct Rendering<'r, 'a, Message> {
     /// What a part round this one said that the control in it is called
     /// (`Child::called`), the innermost that did.
     called: Option<&'r Rc<str>>,
+    /// What a part round this one said that is read beside the control in it
+    /// (`Child::beside`), the innermost that did.
+    says: Option<&'r Rc<str>>,
 }
 
 /// What a view's items and its named scrollers keep their state under:
@@ -522,16 +525,17 @@ impl<Message> Rendering<'_, '_, Message> {
 }
 
 impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
-    /// This, for a part whose control is `called` something, or is what a part
-    /// round it said.
-    fn of_a_part<'p>(&'p self, called: Option<&'p Rc<str>>) -> Rendering<'p, 'a, Message>
+    /// This, for a part with this `note`: what stands beside its control is
+    /// what it says, or what a part round it said.
+    fn of_a_part<'p>(&'p self, note: &'p Note<'a, Message>) -> Rendering<'p, 'a, Message>
     where
         'r: 'p,
     {
         Rendering {
             faults: self.faults,
             kept: self.kept,
-            called: called.or(self.called),
+            called: note.called.as_ref().or(self.called),
+            says: note.says.as_ref().or(self.says),
         }
     }
 }
@@ -595,9 +599,9 @@ impl<'a, Message: 'a> Kept<'_, 'a, Message> {
     }
 }
 
-/// What draws a leaf: given the level, and what the view called the control in
-/// it (`view::Leaf::view_called`), where it did. Its size is the same either way.
-type ViewFactory<'a, Message> = Rc<dyn Fn(Level, Option<Rc<str>>) -> Element<'a, Message> + 'a>;
+/// What draws a leaf: given the level, and what stands beside the control in it
+/// (`view::Leaf::view_beside`). Its size is the same whatever that is.
+type ViewFactory<'a, Message> = Rc<dyn Fn(Level, &Beside) -> Element<'a, Message> + 'a>;
 type ViewMap<'a, Message> = Rc<dyn Fn(Element<'a, Message>) -> Element<'a, Message> + 'a>;
 
 /// A part of a stage that was given a menu, as the mistakes of a view are
@@ -759,6 +763,9 @@ struct Note<'a, Message> {
     /// rendered, every leaf in it is told it as it is drawn, unless a part
     /// nearer to the leaf says another (`Rendering::called`).
     called: Option<Rc<str>>,
+    /// What is read beside the control in the part (`view::Part::beside`), kept
+    /// and told as `called` is. The part's tip leaves it out.
+    says: Option<Rc<str>>,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
     /// read for the mistakes of a view alone (`Child::menu_mistakes`).
@@ -817,6 +824,7 @@ impl<Message> Default for Note<'_, Message> {
             opens: None,
             unseen: None,
             called: None,
+            says: None,
             opens_already: false,
             asks: false,
             mistake: None,
@@ -847,6 +855,7 @@ impl<Message> Clone for Note<'_, Message> {
             opens: self.opens.clone(),
             unseen: self.unseen,
             called: self.called.clone(),
+            says: self.says.clone(),
             opens_already: self.opens_already,
             asks: self.asks,
             mistake: self.mistake,
@@ -1083,6 +1092,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// name it came with.
     pub(crate) fn called(mut self, words: Rc<str>) -> Self {
         self.part.note_mut().called.get_or_insert(words);
+        self
+    }
+
+    /// Say what is read beside the control in this part
+    /// (`view::Part::beside`), kept as a tip is.
+    pub(crate) fn beside(mut self, words: Rc<str>) -> Self {
+        self.part.note_mut().says = Some(words);
         self
     }
 
@@ -1569,7 +1585,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     && note.presentation.is_none()
                     && note.information.is_none() =>
             {
-                leaf.content().build(level, note.called.clone())
+                let beside = Beside::new(note.called.clone(), note.says.clone());
+                leaf.content().build(level, &beside)
             }
             Structure::Leaf(_)
             | Structure::Composition(_)
@@ -1700,6 +1717,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             faults,
             kept: kept.as_ref(),
             called: None,
+            says: None,
         };
         let root = Path::root();
         let part = self.part.held(level, plan, position, &root, &rendering);
@@ -1965,7 +1983,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         rendering: &Rendering<'_, 'a, Message>,
     ) -> Result<Held<'a, Message>, Path> {
         let note = self.note();
-        let rendering = &rendering.of_a_part(note.called.as_ref());
+        let rendering = &rendering.of_a_part(note);
         // 1. The plan is not the part's.
         let bound = plan
             .bindings
@@ -1998,7 +2016,8 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     return Err(at.clone());
                 };
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
-                let view = leaf.content().build(level, rendering.called.cloned());
+                let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned());
+                let view = leaf.content().build(level, &beside);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
             }
             Structure::Composition(composition) => {
@@ -2092,7 +2111,8 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     .publishing(own)
             }
         };
-        // 5. A tip: the part's own words with the view's, or the view's alone.
+        // 5. A tip: the part's own words with the view's, or the view's alone,
+        // without what is read beside it already.
         // The source goes round the whole of what is held for the part, the
         // decoration too, so the pointer anywhere on the part's box is on it;
         // and inside the keeper of step 8, so an item is still matched by its
@@ -2100,6 +2120,10 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         let tip = match &note.tells {
             Some(tells) => tells(level, plan.size.width, note.tip.clone()),
             None => note.tip.clone(),
+        };
+        let tip = match rendering.says {
+            Some(says) => tip.map(|tip| tip.without(says)),
+            None => tip,
         };
         let held = match tip {
             Some(tip) => held.made_a_source(rendering.faults(), |whole| {
@@ -2213,10 +2237,10 @@ fn highlighted_part<Message>(
 }
 
 /// A leaf that is a value (`crate::view::leaf`): `view` draws the form it is
-/// given, told what the view called it, and the leaf's answers are kept under
+/// given, told what stands beside it, and the leaf's answers are kept under
 /// `value` between passes (`layout_answers.rs`).
 pub(crate) fn value_child<'a, Message: 'a>(
-    view: impl Fn(Level, Option<Rc<str>>) -> Element<'a, Message> + 'a,
+    view: impl Fn(Level, &Beside) -> Element<'a, Message> + 'a,
     value: answers::Value,
 ) -> Child<'a, Message> {
     let view: ViewFactory<'a, Message> = Rc::new(view);
@@ -2226,7 +2250,7 @@ pub(crate) fn value_child<'a, Message: 'a>(
 pub fn child<'a, Message: 'a>(
     view: impl Fn(Level) -> Element<'a, Message> + 'a,
 ) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(move |level, _| view(level));
+    let view: ViewFactory<'a, Message> = Rc::new(move |level, _: &Beside| view(level));
     Child::from_part(Part::leaf(LeafView::new(view)))
 }
 
@@ -2386,7 +2410,7 @@ pub fn scroll_child_with_minimum<'a, Message: 'a>(
     view: impl Fn(Level) -> Element<'a, Message> + 'a,
     minimum: impl Fn(Level, &Renderer) -> Size + 'a,
 ) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(move |level, _| view(level));
+    let view: ViewFactory<'a, Message> = Rc::new(move |level, _: &Beside| view(level));
     Child::from_part(Part::ranged_leaf(
         LeafView::new(view),
         move |level, renderer: &Renderer, _| core_size(minimum(level, renderer)),

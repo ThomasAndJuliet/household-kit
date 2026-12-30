@@ -241,12 +241,10 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
     /// The navigation's entry for `section`, which is as the filter left it.
     fn entry(&self, section: &SettingsSection<'a, Message>) -> NavigationEntry<'a, Message> {
         let words = section.heading.clone();
-        let entry = if section.shows_something() {
-            let read = Action(Done::ReadSection(section.id.clone()));
-            NavigationEntry::new(words, (self.send)(read))
-        } else {
-            NavigationEntry::disabled(words, self.words.no_match_here.as_str())
-        };
+        let read = Action(Done::ReadSection(section.id.clone()));
+        let nothing_here = self.words.no_match_here.as_str();
+        let entry = NavigationEntry::new(words, (self.send)(read))
+            .disabled((!section.shows_something()).then_some(nothing_here));
         let entry = match &section.icon {
             Some(icon) => entry.icon(icon.clone()),
             None => entry,

@@ -935,3 +935,77 @@ fn a_section_in_a_list_is_the_section_by_itself() {
     assert!(alone.len() > 5);
     assert_eq!(listed, alone);
 }
+
+/// Every control that a row can have, disabled for `reason`.
+fn disabled_controls(reason: &'static str) -> Vec<Part<'static, ()>> {
+    use crate::dropdown::Dropdown;
+    use crate::view::{ActionButton, IconToggle, Segments, Slider, Switch};
+    let pin = cosmic::widget::icon::from_name("view-pin-symbolic").handle();
+    vec![
+        Switch::new(true, |_| ()).disabled(reason).into(),
+        Dropdown::new(vec!["Oak", "Pine"], Some(0), |_| ())
+            .disabled(reason)
+            .into(),
+        Segments::new(["Oak", "Pine"], Some(0), |_| ())
+            .disabled(reason)
+            .into(),
+        Slider::new(0..=4, 1, 2, |_| ()).disabled(reason).into(),
+        ActionButton::secondary("Choose", ())
+            .disabled(reason)
+            .into(),
+        IconToggle::new(pin, "Settings", true, |_| ())
+            .disabled(reason)
+            .into(),
+    ]
+}
+
+// Why a control cannot be used is said once. Where the row's description is the
+// reason, the control has no tip of it and assistive technology is not told it
+// of the control; where the description is another text, both are.
+#[test]
+fn a_reason_that_the_description_gives_is_said_once() {
+    const REASON: &str = "The screen is mirrored.";
+    const AN_ICON: usize = 5;
+    let room = Size::new(700.0, 90.0);
+    for (at, control) in disabled_controls(REASON).into_iter().enumerate() {
+        for (description, says_it) in [(REASON, false), ("How bright it is.", true)] {
+            let row = SettingRow::new("Glow", control.clone()).description(description);
+            let row: Part<'static, ()> = SettingsSection::new("screen", "Screen")
+                .rows([("glow", row)])
+                .into();
+            #[cfg(feature = "a11y")]
+            {
+                let told = crate::view::part_tests::told(&row, room);
+                let reasons = told.iter().filter(|node| {
+                    [node.description(), node.label(), node.value()].contains(&Some(REASON))
+                });
+                let of_a_control = told
+                    .iter()
+                    .filter(|node| node.description() == Some(REASON));
+                assert_eq!(reasons.count(), 1, "control {at}, {description}");
+                assert_eq!(of_a_control.count(), usize::from(says_it), "control {at}");
+            }
+            let view = || -> Element<'static, ()> {
+                stages(Vec::<Part<'static, ()>>::new(), row.clone()).into()
+            };
+            // A tip is laid out inside a window alone
+            let boxes = {
+                let _window = crate::window::Context::default().enter();
+                boxes_in(&row, room.width, room.height)
+            };
+            let control = (boxes.iter())
+                .find(|(path, _)| path.ends_with("control"))
+                .map(|(_, bounds)| *bounds);
+            let Some(control) = control else {
+                panic!("the row has its control in {boxes:?}");
+            };
+            let mut window = Mounted::new(room);
+            window.frame(&view, Instant::now());
+            window.point(&view, control.center());
+            window.wait(&view);
+            // An icon's tip gives its name, whatever else it says
+            let says_more = at == AN_ICON || says_it;
+            assert_eq!(window.informing().is_some(), says_more, "control {at}");
+        }
+    }
+}

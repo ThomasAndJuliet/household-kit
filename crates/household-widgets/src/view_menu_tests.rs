@@ -576,9 +576,12 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     let none = Vec::<String>::new();
     assert_eq!(said(held(more().into()).menu(Menu::new())), none);
     assert_eq!(said(held(more().named("more").opens(Menu::new()))), none);
-    // A locked dropdown asks for nothing
+    // A disabled dropdown asks for nothing
     let paper = Dropdown::new(PAPERS, None, |at| Message::Paper(String::new(), at));
-    assert_eq!(said(held(paper.locked(true).named("paper"))), none);
+    assert_eq!(
+        said(held(paper.disabled("No paper is left").named("paper"))),
+        none
+    );
 }
 
 // A menu that comes and goes keeps what is inside the part: the scroller has
@@ -659,7 +662,10 @@ fn the_controls_that_open_a_menu_are_leaves() {
     let own = paper(None).preferred_width();
     for chosen in [None, Some(0), Some(2)] {
         assert_eq!(width(paper(chosen).into()), own, "{chosen:?}");
-        assert_eq!(width(paper(chosen).locked(true).into()), own);
+        assert_eq!(
+            width(paper(chosen).disabled("No paper is left").into()),
+            own
+        );
     }
     assert!(width(paper(None).grows()) > own + 100.0);
 }

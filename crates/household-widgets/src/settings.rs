@@ -242,7 +242,10 @@ impl Place {
 /// the label, so that the label has the rest, and the row's width under it.
 ///
 /// **Its control is called by its title** to assistive technology, where the
-/// application called it nothing else ([`IntoPart::called`]).
+/// application called it nothing else ([`IntoPart::called`]). **Why it cannot be
+/// used is said once**: a control that is disabled for the very words of the
+/// row's description has no tip of them, and assistive technology reads them as
+/// the description alone.
 ///
 /// **It has one menu**, where it was told [`menu`](Self::menu),
 /// [`changed`](Self::changed) or [`shared`](Self::shared): the application's
@@ -584,6 +587,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     pub(crate) fn in_place(self, place: Place, card: InItsCard) -> Part<'a, Message> {
         let kind = place.kind();
         let title: Rc<str> = Rc::from(&*self.title);
+        let description: Rc<str> = Rc::from(&*self.description);
         // The label says how it shares width itself, as every text that
         // wraps does (`Width::wrapping_text`): the row adds no word.
         let label = Self::label(
@@ -620,7 +624,8 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
         let preview = self.preview.map(IntoPart::fixed);
         // Assistive technology is told of the control what names it on the
         // screen: the label beside it.
-        let control = self.control.called(title);
+        // And what is read there already, a reason too, it does not say again.
+        let control = self.control.called(title).beside(description);
         let whole = || control.clone().named("control");
         // What may stand beside the label, the line that needs more room first:
         // the control, and with it the chain and its button (the type's

@@ -41,8 +41,10 @@ fn every_entry() -> Vec<NavigationEntry<'static, u8>> {
             for entry in [
                 NavigationEntry::new("Harbour", 1),
                 NavigationEntry::new("Harbour", 1).current(true),
-                NavigationEntry::disabled("Harbour", WHY),
-                NavigationEntry::disabled("Harbour", WHY).current(true),
+                NavigationEntry::new("Harbour", 1).disabled(WHY),
+                NavigationEntry::new("Harbour", 1)
+                    .disabled(WHY)
+                    .current(true),
             ] {
                 let entry = if icon { entry.icon(mark()) } else { entry };
                 entries.push(if in_a_row { entry.in_a_row() } else { entry });
@@ -73,8 +75,10 @@ fn an_entry_has_the_box_of_its_shape_whatever_its_state() {
                     let entry = match state {
                         0 => NavigationEntry::new("Harbour", ()),
                         1 => NavigationEntry::new("Harbour", ()).current(true),
-                        2 => NavigationEntry::disabled("Harbour", WHY),
-                        _ => NavigationEntry::disabled("Harbour", WHY).current(true),
+                        2 => NavigationEntry::new("Harbour", ()).disabled(WHY),
+                        _ => NavigationEntry::new("Harbour", ())
+                            .disabled(WHY)
+                            .current(true),
                     };
                     if icon { entry.icon(mark()) } else { entry }
                 };
@@ -129,7 +133,7 @@ fn list(current: u8) -> impl Fn() -> Element<'static, u8> {
                     NavigationEntry::new("Harbour", 2)
                         .current(current == 2)
                         .into(),
-                    NavigationEntry::disabled("Willow", WHY).into_part(),
+                    NavigationEntry::new("Willow", 3).disabled(WHY).into_part(),
                     block(200.0, 10.0).into(),
                 ],
             ),
@@ -190,7 +194,7 @@ fn a_disabled_entry_sends_nothing_and_says_why() {
     assert_eq!(on_it, Some(second));
     let now_disabled = || -> Element<'static, u8> {
         let entries =
-            ["Tides", "Harbour"].map(|words| NavigationEntry::disabled(words, WHY).into());
+            ["Tides", "Harbour"].map(|words| NavigationEntry::new(words, 1).disabled(WHY).into());
         stages(
             Vec::<Part<'static, u8>>::new(),
             column(Kind::RowList, entries),

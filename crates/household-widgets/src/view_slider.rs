@@ -4,7 +4,8 @@
 //! value it has in words beside it.
 
 use super::{
-    IntoPart, Leaf, Mistake, Part, TextStyle, TipText, Unmeasured, Value, Width, measures, row,
+    Beside, IntoPart, Leaf, Mistake, Part, TextStyle, TipText, Unmeasured, Value, Width, measures,
+    row,
 };
 use crate::layout::Level;
 use crate::slider::{self, OnValue, Steps};
@@ -94,8 +95,8 @@ impl<'a, Message> Slider<'a, Message> {
     }
 
     /// It cannot be moved now, for `reason`, which its tip says, after what the
-    /// view says of it. The reason is a text, or an `Option` of one: with `None` nothing is in the way, and it is
-    /// as it was.
+    /// view says of it. The reason is a text, or an `Option` of one: with `None`
+    /// nothing is in the way, and it is as it was.
     pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
         self.reason = reason.into();
         self
@@ -121,6 +122,7 @@ impl<'a, Message: 'a> Slider<'a, Message> {
             steps: self.steps,
             now: Unmeasured((self.value, now.clone())),
             on_value: Unmeasured(is_enabled.then_some(self.on_value)),
+            reason: Unmeasured(self.reason.words().map(str::to_owned)),
         };
         let said = Said {
             all,
@@ -160,22 +162,20 @@ struct Rail<'a, Message> {
     /// The value, and what it is in words
     now: Unmeasured<(i32, String)>,
     on_value: Unmeasured<Option<OnValue<'a, Message>>>,
-}
-
-impl<'a, Message> Rail<'a, Message> {
-    fn slider(&self) -> slider::Slider<'a, Message> {
-        let (value, said) = self.now.0.clone();
-        slider::Slider::new(self.steps, value, said, self.on_value.0.clone())
-    }
+    reason: Unmeasured<Option<String>>,
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Rail<'a, Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        self.slider().into()
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
     }
 
-    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, Message> {
-        self.slider().called(Some(name)).into()
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
+        let (value, said) = self.now.0.clone();
+        slider::Slider::new(self.steps, value, said, self.on_value.0.clone())
+            .called(beside.name())
+            .reason(beside.unsaid(self.reason.0.as_deref()))
+            .into()
     }
 
     fn width(&self) -> Width {

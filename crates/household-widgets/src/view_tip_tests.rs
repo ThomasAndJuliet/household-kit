@@ -761,7 +761,7 @@ fn what_a_view_says_of_a_cut_text_follows_its_words() {
     }
     let label = Label::new(LONG).description("Second line").one_line();
     let entry = NavigationEntry::new(LONG, ());
-    let greyed = NavigationEntry::disabled(LONG, "Not now");
+    let greyed = NavigationEntry::new(LONG, ()).disabled("Not now");
     let wraps = Label::new(LONG);
     for (width, whole) in [(900.0, ""), (160.0, LONG)] {
         let lines = |lines: &[&str]| -> Option<String> {
@@ -773,6 +773,20 @@ fn what_a_view_says_of_a_cut_text_follows_its_words() {
         assert_eq!(words(&entry, width), lines(&[whole, SAID]));
         assert_eq!(words(&greyed, width), lines(&[whole, SAID, "Not now"]));
         assert_eq!(words(&wraps, width), lines(&[SAID]));
+    }
+}
+
+// What is read beside a control is left out of the end of its tip, where a
+// reason is, and nowhere else.
+#[test]
+fn a_tip_leaves_out_what_is_read_beside_it() {
+    for (tip, left) in [
+        ("Not now", None),
+        ("Thicker letters\nNot now", Some("Thicker letters")),
+        ("Not now\nThicker letters", Some("Not now\nThicker letters")),
+        ("It is Not now", Some("It is Not now")),
+    ] {
+        assert_eq!(TipText::from(tip).without("Not now").words(), left);
     }
 }
 

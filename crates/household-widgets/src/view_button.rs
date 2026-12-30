@@ -7,7 +7,7 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Leaf, On, TextStyle, TipText, Value};
+use super::{Beside, Leaf, On, TextStyle, TipText, Value};
 use crate::button::{Button, ButtonLook, label_width};
 use crate::layout::Level;
 use crate::spacing::toggle_height;
@@ -142,6 +142,10 @@ impl<Message> ActionButton<Message> {
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
+    }
+
+    fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
         let press = match self.reason {
             Some(_) => None,
             None => self.press.get(),
@@ -149,7 +153,8 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
         let mut button = Button::new(self.look, self.label.clone())
             .other_labels(self.other_labels.clone())
             .compact(self.is_the_icon_alone(form))
-            .on_press_maybe(press);
+            .on_press_maybe(press)
+            .reason(beside.unsaid(self.reason.as_deref()));
         if let Some(icon) = self.icon.clone() {
             button = button.leading_icon(icon);
         }
@@ -229,8 +234,8 @@ impl<Message> IconButton<Message> {
         self
     }
 
-    /// The kit's button that this is
-    pub(super) fn button<'a>(&self) -> Button<'a, Message>
+    /// The kit's button that this is, where that stands `beside` it
+    pub(super) fn button<'a>(&self, beside: &Beside) -> Button<'a, Message>
     where
         Message: Clone + 'a,
     {
@@ -241,6 +246,7 @@ impl<Message> IconButton<Message> {
         Button::new(ButtonLook::Icon, self.name.clone())
             .leading_icon(self.icon.clone())
             .on_press_maybe(press)
+            .reason(beside.unsaid(self.reason.as_deref()))
     }
 
     /// Its tip, where the view `said` something or nothing
@@ -251,8 +257,12 @@ impl<Message> IconButton<Message> {
 }
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        self.button().into()
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
+    }
+
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
+        self.button(beside).into()
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
@@ -305,13 +315,24 @@ impl<Message> IconToggle<Message> {
             on,
         }
     }
+
+    /// It cannot be turned now, for `reason`, as an
+    /// [`ActionButton`] ([`ActionButton::disabled`]).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.button = self.button.disabled(reason);
+        self
+    }
 }
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
+    }
+
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
         // The kit's button is a control high wherever it has the room. Here it
         // is given a toggle's room, and is as large as that.
-        let button = self.button.button().selected(self.on);
+        let button = self.button.button(beside).selected(self.on);
         widget::container(button)
             .width(toggle_height())
             .height(toggle_height())

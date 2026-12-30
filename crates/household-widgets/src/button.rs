@@ -479,6 +479,9 @@ pub struct Button<'a, M> {
     selected: Option<bool>,
     /// Whether what it shows and hides is there, where it was told
     opens: Option<bool>,
+    /// Why it cannot be pressed, where the caller said it for assistive
+    /// technology (`Button::reason`)
+    reason: Option<String>,
     on_press: Option<M>,
     offered: Option<Box<dyn Fn() -> bool + 'a>>,
     id: Option<widget::Id>,
@@ -506,6 +509,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             compact: false,
             selected: None,
             opens: None,
+            reason: None,
             on_press: None,
             offered: None,
             id: None,
@@ -696,6 +700,13 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// Why it cannot be pressed, for assistive technology alone: what shows the
+    /// button shows the reason
+    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
+        self.reason = reason;
+        self
+    }
+
     /// A fixed or filling width, the content centred in it, in place of
     /// the content's own
     pub fn width(mut self, width: impl Into<Length>) -> Self {
@@ -836,7 +847,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             .said(Said {
                 name: Some(self.label),
                 standing,
-                reason: None,
+                reason: self.reason,
             });
         if let Some(offered) = self.offered {
             button = button.offered_while(offered);

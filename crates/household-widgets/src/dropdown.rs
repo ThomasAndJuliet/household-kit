@@ -57,7 +57,7 @@ use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::{OneLine, TextStyle};
-use crate::view::{IntoPart, Leaf, Level, Part, Value, leaf};
+use crate::view::{Beside, IntoPart, Leaf, Level, Part, TipText, Value, leaf};
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::{Tree, tree};
@@ -167,7 +167,8 @@ fn choice_item<M>(choice: Choice, selected: bool, message: M) -> MenuItem<M> {
 pub struct Dropdown<'a, M> {
     choices: Vec<Choice>,
     reveal: Option<(usize, String)>,
-    locked: bool,
+    /// Why it does not open now, where it does not
+    reason: Option<String>,
     selected: Option<usize>,
     choose: Box<dyn Fn(usize) -> M + 'a>,
 }
@@ -197,7 +198,7 @@ impl<'a, M> Dropdown<'a, M> {
                 })
                 .collect(),
             reveal: None,
-            locked: false,
+            reason: None,
             selected,
             choose: Box::new(on),
         }
@@ -245,11 +246,9 @@ impl<'a, M> Dropdown<'a, M> {
     }
 
     /// Option `index` cannot be chosen, for `reason`
-    pub fn disabled(mut self, index: usize, reason: impl Into<String>) -> Self {
-        let reason = reason.into();
-        assert!(!reason.trim().is_empty(), "a disabled option says why");
+    pub fn option_disabled(mut self, index: usize, reason: impl Into<TipText>) -> Self {
         if let Some(choice) = self.choices.get_mut(index) {
-            choice.option.disabled_reason = Some(reason);
+            choice.option.disabled_reason = reason.into().words().map(str::to_owned);
         }
         self
     }
@@ -270,9 +269,12 @@ impl<'a, M> Dropdown<'a, M> {
         self
     }
 
-    /// Keep the current choice visible while preventing the list from opening.
-    pub fn locked(mut self, locked: bool) -> Self {
-        self.locked = locked;
+    /// It does not open now, for `reason`, which its tip says in a view, after
+    /// what the view says of it: it shows its value, faded. The reason is as an
+    /// [`ActionButton`](crate::view::ActionButton)'s
+    /// ([`ActionButton::disabled`](crate::view::ActionButton::disabled)).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.reason = reason.into().words().map(str::to_owned);
         self
     }
 }
@@ -301,7 +303,9 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
     }
 
     fn element_with(self, name: String, width: FaceWidth) -> Element<'a, M> {
-        let control = self.shown().control(trigger_id(&name), width, None);
+        let control = self
+            .shown()
+            .control(trigger_id(&name), width, &Beside::default());
         let (list, opens) = self.opens();
         declare(widget::Id::new(name), Rc::new(list), opens, control)
     }
@@ -315,19 +319,20 @@ impl<'a, M: Clone + 'static> Dropdown<'a, M> {
                 .unwrap_or_default(),
             leading: selected.and_then(|choice| choice.icon.clone()),
             widest: self.widest(),
-            opens: !self.locked && !self.choices.is_empty(),
+            opens: self.reason.is_none() && !self.choices.is_empty(),
+            reason: self.reason.clone(),
         }
     }
 
     /// The list, and that the dropdown answers its trigger with it. One that
     /// does not open has the empty list, and is the source of it all the
-    /// same, so that what is inside keeps its state as the dropdown is locked
-    /// and unlocked.
+    /// same, so that what is inside keeps its state as the dropdown is disabled
+    /// and not.
     fn opens(self) -> (Menu<M>, AnswersTo) {
         let answers = AnswersTo::ItsDropdown {
             selected: self.selected,
         };
-        let list = if self.locked {
+        let list = if self.reason.is_some() {
             Menu::new()
         } else {
             self.list()
@@ -358,8 +363,10 @@ struct Closed {
     label: String,
     leading: Option<icon::Handle>,
     widest: Widest,
-    /// A press on it opens the list: it is not locked, and has a choice
+    /// A press on it opens the list: it is not disabled, and has a choice
     opens: bool,
+    /// Why it is disabled, where it is
+    reason: Option<String>,
 }
 
 impl Closed {
@@ -369,32 +376,42 @@ impl Closed {
         &self,
         id: widget::Id,
         width: FaceWidth,
-        called: Option<Rc<str>>,
+        beside: &Beside,
     ) -> Element<'a, M> {
         let (label, leading) = (self.label.clone(), self.leading.clone());
+        let said = Said {
+            name: beside.name().map(|name| name.to_string()),
+            standing: Standing::Shows(label.clone()),
+            reason: beside.unsaid(self.reason.as_deref()),
+        };
         let face = Face::new(label, leading, width, !self.opens);
         if self.opens {
-            menu_control(trigger(face, id, Some(Toggle), called))
+            menu_control(trigger(face, id, Some(Toggle), said))
         } else {
-            Element::new(trigger::<M>(face, id, None, called))
+            Element::new(trigger::<M>(face, id, None, said))
         }
     }
 
     /// The trigger as wide as the box a view gives it
-    fn in_its_box<'a, M: Clone + 'a>(&self, called: Option<Rc<str>>) -> Element<'a, M> {
+    fn in_its_box<'a, M: Clone + 'a>(&self, beside: &Beside) -> Element<'a, M> {
         // The toolkit keeps an unnamed widget's identity while it stands
         let width = FaceWidth::Box(self.widest.clone());
-        self.control(widget::Id::unique(), width, called)
+        self.control(widget::Id::unique(), width, beside)
     }
 }
 
 impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed {
     fn view(&self, _: Level) -> Element<'a, M> {
-        self.in_its_box(None)
+        self.in_its_box(&Beside::default())
     }
 
-    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, M> {
-        self.in_its_box(Some(name))
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, M> {
+        self.in_its_box(beside)
+    }
+
+    fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        let said = said.as_ref().and_then(TipText::words);
+        Some(TipText::lines([said, self.reason.as_deref()]))
     }
 
     fn asks_for_a_menu(&self) -> bool {
@@ -411,19 +428,14 @@ pub fn trigger_id(name: &str) -> widget::Id {
 /// The trigger: the selected value and a caret in a button of the kit's
 /// (`pressable.rs`). It opens its list as the pointer goes down on it, and by
 /// Enter and Space. To assistive technology it is a box that opens a list, and
-/// says the value it shows. What it is `called` stands beside it, and the view
-/// says that (`view::Leaf::view_called`).
+/// what is `said` of it: the value it shows, what stands beside it for a name
+/// (`view::Leaf::view_beside`), and why it does not open.
 fn trigger<'a, M: Clone + 'a>(
     face: Face,
     id: widget::Id,
     message: Option<M>,
-    called: Option<Rc<str>>,
+    said: Said,
 ) -> Pressable<'a, M> {
-    let said = Said {
-        name: called.map(|name| name.to_string()),
-        standing: Standing::Shows(face.label.clone()),
-        ..Said::default()
-    };
     // As wide as the face says when it is laid out, or as its box is
     let width = match face.width() {
         width @ (Length::Fill | Length::FillPortion(_)) => width,

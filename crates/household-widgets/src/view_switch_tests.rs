@@ -20,8 +20,8 @@ fn the_switch_may_be_kept_by_value() {
     for switch in [
         Switch::new(true, |_| 1_u8),
         Switch::new(false, |_| 1),
-        Switch::disabled(true),
-        Switch::disabled(false),
+        Switch::new(true, |_| 1).disabled("It is foggy"),
+        Switch::new(false, |_| 1).disabled("It is foggy"),
     ] {
         assert_eq!(check::<u8, _>(&switch, &renderer), [], "{switch:?}");
     }
@@ -36,7 +36,10 @@ fn a_switch_is_a_fixed_leaf_of_the_tracks_size() {
     for size in InterfaceSize::ALL {
         let _size = WithInterfaceSize::set(size);
         let track = Size::new(2.0 * toggle_height(), toggle_height());
-        for switch in [Switch::new(true, |_| ()), Switch::disabled(false)] {
+        for switch in [
+            Switch::new(true, |_| ()),
+            Switch::new(false, |_| ()).disabled("It is foggy"),
+        ] {
             let beside: Part<'static, ()> = row(
                 Kind::GroupRelated,
                 [
@@ -99,7 +102,11 @@ fn a_press_on_a_switch_in_a_view_sends_its_message() {
         .0,
         Vec::<u8>::new()
     );
-    let (sent, shape) = click(view(Switch::disabled(true)), room, at);
+    let (sent, shape) = click(
+        view(Switch::new(true, |_| 9).disabled("It is foggy")),
+        room,
+        at,
+    );
     assert_eq!(sent, Vec::<u8>::new());
     assert_ne!(shape, mouse::Interaction::Pointer);
 }

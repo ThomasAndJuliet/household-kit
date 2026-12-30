@@ -3,11 +3,10 @@
 //! The segmented control as a part of a view: the kit's own
 //! (`crate::segmented_control`), as it is.
 
-use super::{Leaf, Unmeasured, Value};
+use super::{Beside, Leaf, TipText, Unmeasured, Value};
 use crate::layout::Level;
 use crate::segmented_control::{self, Choice};
 use cosmic::Element;
-use std::rc::Rc;
 
 /// A choice of a few, all of them shown: a bar a toggle high, one segment for
 /// each, as wide as the widest needs. It is fixed. For more choices than fit
@@ -36,6 +35,8 @@ pub struct Segments<Message> {
     selected: Unmeasured<Option<usize>>,
     /// One for each label
     messages: Unmeasured<Vec<Message>>,
+    /// Why nothing can be chosen now, where nothing can. It changes no size
+    reason: Unmeasured<Option<String>>,
 }
 
 impl<Message> Segments<Message> {
@@ -52,30 +53,46 @@ impl<Message> Segments<Message> {
             labels,
             selected: Unmeasured(selected),
             messages: Unmeasured(messages),
+            reason: Unmeasured(None),
         }
     }
-}
 
-impl<Message: Clone + 'static> Segments<Message> {
-    /// The kit's segmented control that this is, `called` something or nothing
-    fn bar<'a>(&self, called: Option<Rc<str>>) -> Element<'a, Message> {
-        let choices = (self.labels.iter().zip(&self.messages.0)).map(|(label, message)| Choice {
-            label: label.clone(),
-            icon: None,
-            message: Some(message.clone()),
-            tip: None,
-        });
-        segmented_control::view_called(choices.collect(), self.selected.0, None, false, called)
+    /// Nothing can be chosen now, for `reason`, which the tip of the whole says,
+    /// after what the view says of it. The reason is as an
+    /// [`ActionButton`](super::ActionButton)'s
+    /// ([`ActionButton::disabled`](super::ActionButton::disabled)).
+    pub fn disabled(mut self, reason: impl Into<TipText>) -> Self {
+        self.reason = Unmeasured(reason.into().words().map(str::to_owned));
+        self
     }
 }
 
 impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<Message> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
-        self.bar(None)
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.view_beside(form, &Beside::default())
     }
 
-    fn view_called(&self, _: Level, name: Rc<str>) -> Element<'a, Message> {
-        self.bar(Some(name))
+    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
+        let reason = self.reason.0.as_deref();
+        let choices = (self.labels.iter().zip(&self.messages.0)).map(|(label, message)| Choice {
+            label: label.clone(),
+            icon: None,
+            message: reason.is_none().then(|| message.clone()),
+            tip: None,
+        });
+        segmented_control::view_beside(
+            choices.collect(),
+            self.selected.0,
+            None,
+            false,
+            beside.name(),
+            beside.unsaid(reason),
+        )
+    }
+
+    fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        let said = said.as_ref().and_then(TipText::words);
+        Some(TipText::lines([said, self.reason.0.as_deref()]))
     }
 }
 

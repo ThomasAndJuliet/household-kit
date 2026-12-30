@@ -180,7 +180,7 @@ Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the sa
 | Where (`household-widgets`, unless named) | What an app does | Stage |
 |---|---|---|
 | `scroll_list.rs`, `leading` and `items` | adds a leading child after the items, or two runs of items (debug) | the list's redesign |
-| `dropdown.rs`, `disabled`; `menu.rs`, `item` | gives an empty reason for a disabled option or menu item | the menus' rebuild |
+| `menu.rs`, `item` | gives an empty reason for a disabled menu item | the menus' rebuild |
 | `tabs.rs`, `Model::new`, `select` and `strip` | gives no tabs, selects one past the last, or gives a least viewport that is negative or not finite | the tab strip's rebuild |
 | `tab_strip.rs`, `close_control`; `new` | gives a width that is not finite and above 0; gives tabs that are not the model's, in its order (debug) | the tab strip's rebuild |
 | `window.rs`, `mount` and `queue` | provides panels with no chain open, puts a trigger outside every window root or under a root of another type (debug) | the menus' rebuild as attached surfaces |

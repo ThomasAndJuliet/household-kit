@@ -607,6 +607,14 @@ impl<'a, Message: 'a> Part<'a, Message> {
         self
     }
 
+    /// This part, beside whose control `words` are read on the screen: the
+    /// control says them no more, by its tip or to assistive technology, where
+    /// they are the reason it cannot be used.
+    pub(crate) fn beside(mut self, words: impl Into<Rc<str>>) -> Self {
+        self.child = self.child.beside(words.into());
+        self
+    }
+
     /// This part, a component that was given what it cannot be: `mistake`, or
     /// none ([`View::problems`]).
     pub(super) fn mistaken(mut self, mistake: Option<Mistake>) -> Self {
@@ -839,6 +847,23 @@ impl TipText {
         Self::of(&lines.join("\n"))
     }
 
+    /// These words without what `beside` says, where they end in it: a reason is
+    /// said last. What is read beside a control is not said once more by its
+    /// tip.
+    pub(crate) fn without(self, beside: &str) -> Self {
+        let Some(words) = self.words() else {
+            return self;
+        };
+        if words == beside {
+            return Self(None);
+        }
+        let before = words.strip_suffix(beside);
+        match before.and_then(|before| before.strip_suffix('\n')) {
+            Some(before) => Self::of(before),
+            None => self,
+        }
+    }
+
     /// The words it says now.
     pub fn words(&self) -> Option<&str> {
         self.0.as_deref()
@@ -916,7 +941,7 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// for a control with no words of its own, a [`Switch`](super::Switch), a
     /// [`Dropdown`](super::Dropdown), a slider or [`Segments`](super::Segments)
     /// as a whole, which what stands beside it names on the screen
-    /// ([`Leaf::view_called`](super::Leaf::view_called)). Every such control in
+    /// ([`Leaf::view_beside`](super::Leaf::view_beside)). Every such control in
     /// the part has this name, but for one that was called something nearer to
     /// it, on itself or on a part of this one: a name that a control has is never
     /// taken from it. Nothing is shown of it.

@@ -833,7 +833,8 @@ mod accessibility {
         let node = only(Leaf::view(&entry, Level::Preferred));
         assert_eq!(node.node().label(), Some("Tides"));
         assert_eq!(node.node().description(), None);
-        let entry = NavigationEntry::<Flip>::disabled("Willow", "Nothing here is changed");
+        let entry =
+            NavigationEntry::new("Willow", ("willow", true)).disabled("Nothing here is changed");
         let node = only(Leaf::view(&entry, Level::Preferred));
         assert_eq!(node.node().label(), Some("Willow"));
         assert_eq!(node.node().description(), Some("Nothing here is changed"));
