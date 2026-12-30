@@ -18,6 +18,7 @@ pub(crate) struct Tones {
     pub(crate) text: Color,
     pub(crate) icon: Color,
     pub(crate) contour: Color,
+    pub(crate) fill: Color,
 }
 
 /// The tones of `meaning` on `ground` in `theme`. Of a ground that lets what is
@@ -28,6 +29,7 @@ pub(crate) fn tones(meaning: Meaning, ground: Color, theme: &Theme) -> Tones {
         text: opaque(tones.text),
         icon: opaque(tones.icon),
         contour: opaque(tones.contour),
+        fill: opaque(tones.fill),
     }
 }
 

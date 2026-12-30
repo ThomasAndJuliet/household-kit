@@ -131,6 +131,7 @@ use cosmic::{Element, Renderer, Theme, theme};
 use household_tones::{Meaning, Srgb};
 
 use crate::forward::InChild;
+use crate::look::srgb;
 pub use crate::pressable::{Ink, Paint, State, Stroke};
 use crate::pressable::{Pressable, Said, ShownAs, Standing};
 use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
@@ -434,10 +435,6 @@ pub(crate) fn fade(on: Color, ground: Color) -> Color {
         mix(on.g, ground.g),
         mix(on.b, ground.b),
     )
-}
-
-fn srgb(c: Color) -> Srgb {
-    Srgb::new(c.r, c.g, c.b)
 }
 
 fn with_alpha(c: Srgb, a: f32) -> Color {

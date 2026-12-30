@@ -19,6 +19,8 @@ use cosmic::iced::advanced::widget::{Tree, tree};
 use cosmic::iced::{Background, Color};
 use household_tones::{Srgb, Srgba, on_tint, over, tint};
 
+use crate::look::srgb;
+
 thread_local! {
     /// While a kept selection is drawn: whether the pointer is over the box
     static DRAWING: Cell<Option<bool>> = const { Cell::new(None) };
@@ -62,10 +64,6 @@ pub(crate) fn flat(background: Background, under: Color) -> Color {
     let rgba = |c: Color| Srgba::new(c.r, c.g, c.b, c.a);
     let flat = over(rgba(top), rgba(Color { a: 1.0, ..under }));
     Color::from_rgb(flat.r, flat.g, flat.b)
-}
-
-fn srgb(c: Color) -> Srgb {
-    Srgb::new(c.r, c.g, c.b)
 }
 
 fn colour(c: Srgb) -> Color {
