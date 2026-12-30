@@ -5,7 +5,7 @@
 //!
 //! An app keeps one [`WindowUi`] for each window it opens, and mounts the
 //! window's whole view through [`WindowUi::mount`]. The mounted root is the
-//! ordinary [`popup::Host`](crate::popup::Host); while any of its widget or
+//! ordinary `window_layers::Host`; while any of its widget or
 //! overlay methods runs, it makes the window current. Declarations in this
 //! module ([`anchor`], [`hover_box`], [`trigger`], [`focus_regions`], …) take
 //! no registry: they reach the window being traversed, so the same
@@ -416,7 +416,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 .as_ref()
                 .is_some_and(|chain| chain.entry == Entry::Keyboard),
         };
-        let mut host = crate::popup::host(content.into().map(UiEvent::Application));
+        let mut host = crate::window_layers::host(content.into().map(UiEvent::Application));
         if let Some(chain) = &self.chain {
             let (source, control) = match &chain.root {
                 Root::Application(_) => (provided.first().and_then(Panel::hangs_from), None),
@@ -642,7 +642,7 @@ impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
 
 /// A mounted window root; an [`Element`] of the window's [`UiEvent`]s.
 pub struct Mount<'a, R, M> {
-    host: crate::popup::Host<'a, UiEvent<R, M>>,
+    host: crate::window_layers::Host<'a, UiEvent<R, M>>,
 }
 
 impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
@@ -654,7 +654,7 @@ impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
         self.host = self.host.protected_keys(protected);
         self
     }
-    /// Temporary adapter A1: see [`Host::open_sources`](crate::popup::Host::open_sources).
+    /// Temporary adapter A1: see `Host::open_sources` (`crate::window_layers`).
     pub fn open_sources(mut self, sources: impl IntoIterator<Item = Id>) -> Self {
         self.host = self.host.open_sources(sources);
         self

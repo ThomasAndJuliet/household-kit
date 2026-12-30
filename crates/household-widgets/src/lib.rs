@@ -146,6 +146,7 @@ mod text_style;
 mod tooltip;
 pub mod view;
 pub mod window;
+mod window_layers;
 
 pub use button::{Button, ButtonLook};
 pub use history::{Turn, Undoable};
