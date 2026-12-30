@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The user-content tab strip: tabs the user opens, closes and reorders,
-//! as against the fixed sections of [`tabs`](crate::tabs). The rules are
-//! those Juliet agreed on 15 November (SECTION-NAVIGATION.md, "User-content
-//! tabs"):
+//! as against the fixed sections of [`tabs`](crate::tabs). The rules
+//! (15 November):
 //!
 //! - a title has at least seven characters' worth of the UI font's space
 //!   ([`MINIMUM_TITLE_CHARS`]), excluding icon, close control and padding;

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The short text box: a one-line field that does what a text box does.
-//! Juliet, 8 Nov 2026: "Yes we should have a "short text box" widget and
-//! much of the code can be shared between the text box and short text box
-//! but there are also obviously different."
+//! It shares much of its code with the text box, and is a widget of its own
+//! because the two also differ (8 Nov 2026).
 //!
 //! libcosmic's `text_input` is the field; this adds what it lacks, as
 //! [`crate::text_box`] does for the editor, without changing libcosmic.
@@ -602,9 +601,9 @@ fn field_style(
     }
 }
 
-/// Juliet, 13 Nov 2026: error cases should use "the light background or a
-/// red tint", rather than falling back to the surrounding grey surface.
-/// Keep the normal fill and libcosmic's error border and text colours.
+/// A field at fault: the normal light fill, and not the grey surface round it,
+/// which would make it look like no field (13 Nov 2026), with libcosmic's error
+/// border and text colours.
 fn field_error(theme: &Theme, base: &cosmic::theme::TextInput) -> Appearance {
     let mut appearance = theme.error(base);
     appearance.background = crate::look::background(theme);
@@ -927,12 +926,11 @@ impl<'a, M: Clone + 'static> Field<'a, M> {
         }
     }
 
-    /// Something is wrong with what it holds (a form's field at fault):
-    /// drawn with libcosmic's single error border and the normal light
-    /// fill, in every state, in place of the household border (rule 25a:
-    /// "error borders keep libcosmic's"; Juliet's 13 Nov fill correction). The app says
-    /// what is wrong where it says it, as libcosmic's own `error` would
-    /// write it under the field
+    /// Something is wrong with what it holds (a form's field at fault): drawn
+    /// with libcosmic's single error border and the normal light fill, in every
+    /// state, in place of the household border (rule 25a, 13 Nov). The app says
+    /// what is wrong where it says it, as libcosmic's own `error` would write
+    /// it under the field
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
         self.restyle()

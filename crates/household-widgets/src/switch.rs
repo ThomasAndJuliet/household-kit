@@ -314,8 +314,8 @@ struct Paint {
 }
 
 impl Paint {
-    /// Off, the track is the theme's middle grey; on, the muted accent (rule
-    /// 6: "yes use the muted accent for them all", Juliet, 30 Oct). Hovered,
+    /// Off, the track is the theme's middle grey; on, the muted accent, as
+    /// everything that is on has it (rule 6, 30 Oct). Hovered,
     /// the theme's furthest neutral lies over either at a tenth. Disabled,
     /// track and knob are at half their strength. These are the rules of
     /// libcosmic's own switch, and `switch_tests.rs` holds the two equal.

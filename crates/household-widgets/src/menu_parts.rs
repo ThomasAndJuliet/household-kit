@@ -102,10 +102,10 @@ pub fn row_paint(
 
 /// What a Tertiary action in a menu's list draws (the More row): the shared
 /// button's Tertiary paint ([`crate::button`]), its accent text and its wash on
-/// hover and press, as every Tertiary washes (Juliet, 21 Nov 2026, replacing
-/// rule 7's "no hover area"), in the row's contour rather than the button's
-/// pill, as the wash and the row's keyboard outline (rule 6a) share that
-/// contour. The label is drawn underlined and emphasised by the caller
+/// hover and press, as every Tertiary washes (21 Nov 2026), in the row's
+/// contour rather than the button's pill, as the wash and the row's keyboard
+/// outline (rule 6a) share that contour. The label is drawn underlined and
+/// emphasised by the caller
 /// ([`TextStyle::underlined`](crate::text_style::TextStyle::underlined)).
 pub fn tertiary_row_paint(contour: RowContour, state: State, theme: &Theme) -> Paint {
     Paint {

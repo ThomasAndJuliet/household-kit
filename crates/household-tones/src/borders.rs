@@ -2,13 +2,13 @@
 //! border" and "Text boxes come in two kinds"), from COSMIC Terminal's
 //! `tones.rs`, where they were first decided.
 //!
-//! - At rest: [`rest_border`], #5c5c5c on a dark theme
-//!   ([`DARK_REST_BORDER`], Juliet 19 Oct), libcosmic's divider on a light one.
+//! - At rest: [`rest_border`], #5c5c5c on a dark theme ([`DARK_REST_BORDER`]),
+//!   libcosmic's divider on a light one.
 //! - Hovered (a normal text box, a card): [`hovered_border`], the rest
 //!   colour [`HOVER_STEP`] of the way to the text.
 //! - A window behind others: [`faded_accent`], the accent faded
-//!   [`FADED_ACCENT`] of the way to the element's neutral colour (Tom,
-//!   2 Nov; the prominent text box's ring, Juliet 8 Nov).
+//!   [`FADED_ACCENT`] of the way to the element's neutral colour.
+//!   The prominent text box's ring is one.
 //!
 //! A normal text box's focused border is the muted accent
 //! ([`crate::muted_accent`]): the palette has only primary and muted.
@@ -18,7 +18,7 @@ use crate::tones::over;
 
 /// The border of a card or a text box at rest on a dark theme, in place of
 /// libcosmic's divider (#444444), which barely shows on the dark page
-/// (Juliet, 19 Oct, from a preview)
+/// (19 Oct)
 pub const DARK_REST_BORDER: Srgb = Srgb {
     r: 0x5c as f32 / 255.0,
     g: 0x5c as f32 / 255.0,
@@ -35,7 +35,7 @@ pub fn rest_border(divider: Srgba, dark: bool) -> Srgba {
 }
 
 /// How far a hovered border goes from the rest colour towards the text
-/// (the terminal's cards, and the normal text box of the 8 Nov sheet)
+/// (the terminal's cards, and the normal text box)
 pub const HOVER_STEP: f32 = 0.35;
 
 /// A hovered border: `rest`, as it shows on the page, [`HOVER_STEP`] of the
@@ -52,9 +52,9 @@ pub fn hovered_border(rest: Srgb, text: Srgb) -> Srgb {
 /// How far [`faded_accent`] goes towards its neutral
 pub const FADED_ACCENT: f32 = 0.5;
 
-/// A coloured element of a window behind others (Tom, 2 Nov: option C of
-/// the preview): `accent` faded [`FADED_ACCENT`] of the way to `neutral`,
-/// the same element's neutral colour, both as they show on `page`: opaque
+/// A coloured element of a window behind others (2 Nov): `accent` faded
+/// [`FADED_ACCENT`] of the way to `neutral`, the same element's neutral colour,
+/// both as they show on `page`: opaque
 pub fn faded_accent(accent: Srgba, neutral: Srgba, page: Srgb) -> Srgb {
     let (from, to) = (over(accent, page.into()), over(neutral, page.into()));
     let step = |f: f32, t: f32| f + (t - f) * FADED_ACCENT;
@@ -70,8 +70,7 @@ mod tests {
         c.to_hex()
     }
 
-    /// The values of the 8 Nov sheet Juliet chose from
-    /// (`sheets/text-box-look-sheet-*.png`), on COSMIC's default accents
+    /// The values that were chosen on 8 Nov, on COSMIC's default accents
     #[test]
     fn the_sheets_borders() {
         let page_dark = Role::Light.tone(Mode::Dark).unwrap();

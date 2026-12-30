@@ -282,13 +282,12 @@ impl<M: Clone + 'static> MenuSurface<M> {
         self
     }
 
-    /// Submenus open beside their menu when the pointer rests on their row
-    /// for [`SUBMENU_DELAY`], with `on_path`;
-    /// resting on another row of that menu closes them again. Never in a
-    /// menu that shows a submenu inline: an inline expansion opens and
-    /// closes only explicitly (Juliet, 12 Nov 2026). `level` is the panel
-    /// index of the level this opened, if the open path's last is one: it
-    /// is shown beside its parent or not at all, and a click on its row
+    /// Submenus open beside their menu when the pointer rests on their row for
+    /// [`SUBMENU_DELAY`], with `on_path`; resting on another row of that menu
+    /// closes them again. Never in a menu that shows a submenu inline: an
+    /// inline expansion opens and closes only explicitly (12 Nov 2026). `level`
+    /// is the panel index of the level this opened, if the open path's last is
+    /// one: it is shown beside its parent or not at all, and a click on its row
     /// keeps it open.
     pub fn hover(
         mut self,

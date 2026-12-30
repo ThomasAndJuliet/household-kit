@@ -1,13 +1,13 @@
 # household-widgets
 
-The household apps' shared libcosmic widgets. Juliet, 24 Oct 2026: "use shared code as shared UI component code to prevent having to maintain multiple versions of the same code and having inconsistent UI".
+The household apps' shared libcosmic widgets. They are here so that there is one version of each to maintain, and so that the apps look and behave alike.
 
 **The rule:** shared UI behaviour lives here, including generic controls and
 layout used initially by one app. App-specific content and actions stay in the
 app. A first consumer exercises the shared abstraction; it does not make a
 generic menu, list or hover policy app-specific.
 
-What goes where (household-ui `RULES.md`, memory `shared-ui-code`):
+What goes where:
 
 | Kind of code | Where |
 | --- | --- |
@@ -18,7 +18,7 @@ What goes where (household-ui `RULES.md`, memory `shared-ui-code`):
 
 ## What is here
 
-The muted switch, rule 6: a switch that is on uses the muted accent ("yes use the muted accent for them all", Juliet, 30 Oct). It is the kit's own widget on iced (`src/switch.rs`, whose documentation says what every press and key does); its other colours are the rules libcosmic's toggler has. It takes the keyboard's focus and shows the household outline on its track.
+The muted switch, rule 6: a switch that is on uses the muted accent, as everything that is on does (30 Oct). It is the kit's own widget on iced (`src/switch.rs`, whose documentation says what every press and key does); its other colours are the rules libcosmic's toggler has. It takes the keyboard's focus and shows the household outline on its track.
 
 | Call | Is |
 | --- | --- |
@@ -126,8 +126,8 @@ whole pill, and the whole pill is drawn pressed while the menu is open.
 six steps in pixels, `SPACE_XXXS` 4, `SPACE_XXS` 8, `SPACE_XS` 12, `SPACE_S` 16,
 `SPACE_M` 24 and `SPACE_L` 32, named as the design library names them. A
 container picks a `spacing::Kind`, whose `inset()` and `gap()` are steps of
-that scale; children set no space. There is no density mode (Juliet, 27 Nov
-2026): a tighter place or a roomier one is another kind, and the desktop's
+that scale; children set no space. There is no density mode (27 Nov 2026):
+a tighter place or a roomier one is another kind, and the desktop's
 Density setting changes nothing the kit lays out itself. Nothing in the kit
 takes a space from the theme, and Clippy refuses it (`clippy.toml`); a widget of
 the toolkit's that the kit still holds takes the desktop's steps inside itself
@@ -690,7 +690,7 @@ tells assistive technology its name and whether it is current. The bar is one st
 for the keyboard; Left, Right, Home and End move the focus among the tabs, and a
 tab that gets it is brought into view.
 
-The text box: "You were asked to implement a input text box. This obviously includes the usual functionality of such a box which includes ctrl + z" (Juliet, 6 Nov 2026). iced's `text_editor` with what it lacks: an undo history, Ctrl+Backspace and Ctrl+Delete, and Shift+click; iced already has the rest of the standard keys. Module `text_box`; its documentation has the steps Ctrl+Z goes back by.
+The text box has all that people expect of one, Ctrl+Z among it (6 Nov 2026): iced's `text_editor` with what it lacks: an undo history, Ctrl+Backspace and Ctrl+Delete, and Shift+click; iced already has the rest of the standard keys. Module `text_box`; its documentation has the steps Ctrl+Z goes back by.
 
 | Call | Is |
 | --- | --- |
@@ -718,7 +718,7 @@ A new draft is a new `TextBox` (the terminal's prompt, once sent). The history k
 
 ### The look: two kinds of text box
 
-Household rule 25a (Juliet, 8 Nov 2026, from the sheet in household-ui `sheets/text-box-look-sheet-*.png`: "the look should move into the shared widget but we have two cases a prominant text box (like the composer) which uses a thicker border width and the accent colour and normal text boxes which should be more subtle"). Module `look`, one place for both boxes; apps do not style text boxes.
+Household rule 25a (8 Nov 2026): a prominent text box, such as the composer, has a thicker border in the accent colour, and a normal one is more subtle. Module `look`, one place for both boxes; apps do not style text boxes.
 
 | | at rest | hovered | focused | focused, window behind others |
 |---|---|---|---|---|
@@ -731,7 +731,7 @@ Whether a window is behind others is the app's to say, per box, as it builds tha
 
 ### The short text box
 
-"Yes we should have a "short text box" widget and much of the code can be shared between the text box and short text box but there are also obviously different" (Juliet, 8 Nov 2026). Module `short_text_box`: a one-line field over libcosmic's `text_input`, with the text box's history.
+It shares much of its code with the text box, and is a widget of its own because the two also differ (8 Nov 2026). Module `short_text_box`: a one-line field over libcosmic's `text_input`, with the text box's history.
 
 | Call | Is |
 | --- | --- |
@@ -749,7 +749,7 @@ Whether a window is behind others is the app's to say, per box, as it builds tha
 | `short_text_box::inline(..)`, `short_text_box::editable(.., editing, on_toggle_edit)` | as `inline_input` and `editable_input` |
 | `.on_submit(m)`, `.on_clear(m)`, `.on_focus(m)`, `.on_unfocus(m)`, `.on_tab(m)`, `.on_paste(f)`, `.id`, `.width`, `.label`, `.helper_text`, `.error`, `.select_on_focus`, `.leading_icon`, `.trailing_icon` | on the field, passed on to libcosmic's input with the app's own messages; `.on_paste` is told after the box's own edit |
 | `.behind(window_behind)` | the field's window is behind others: its focused border is the rest colour |
-| `.invalid(at_fault)` | something is wrong with what it holds (a form's field at fault): libcosmic's single error border in every state, keeping the normal light fill (rule 25a and Juliet's 13 Nov correction); the app says what is wrong where it says it |
+| `.invalid(at_fault)` | something is wrong with what it holds (a form's field at fault): libcosmic's single error border in every state, keeping the normal light fill (rule 25a, 13 Nov); the app says what is wrong where it says it |
 | `.accepts(fn(char) -> bool)` | only those characters are typed: a key or an input method's text with another is not given to the input (a host takes no space, a number no letter), whatever the keys' timing; what is pasted is the app's to filter |
 
 The field is `text_menu(field, &words, find_icon).history(TextMenuHistory::of(&short, on_action))` for its menu with Undo · Redo, as a text box's editor is; a password's has no history to offer.
@@ -776,7 +776,7 @@ The field is `text_menu(field, &words, find_icon).history(TextMenuHistory::of(&s
 | `busy::bar(None)` | libcosmic's `indeterminate_linear`, stepped; `.width`, `.girth` are libcosmic's |
 | `busy::bar(Some(fraction))` | libcosmic's `determinate_linear` as it is: its chase to a new value is a short run of frames that settles |
 
-**`frames`**: which frames a window draws, applied by the window owner (`WindowUi::mount`, and the wrapper round its popups) to every update pass, so an app that mounts its windows through it has the policy with nothing else to wrap. Each window's two facts, in front (it or one of its own popups has the keyboard) and suspended, are kept once, in the owner's `Presence`, written only by the owner from the events iced hands the window itself, which are never dropped; the app reads them (`WindowUi::presence()`, thread-safe), hands the owner a reader for its platform's window-state event (`WindowUi::read_suspension`), and wraps each native popup's view in `frames::popup_of(parent_presence, view)`. Household widgets declare their frames, they do not demand them (Juliet, 29 Nov): every widget here asks only through `frames::request(shell, kind, at)` or `frames::redraw(shell, kind)`, and a clippy `disallowed-methods` rule (`clippy.toml`) fails the build on any other call of the shell's redraw methods outside `frames`. A busy mark's frames (`Kind::Motion`) keep their rate while the window is in front, and stand still behind others or hidden, woken when it is in front and shown again; what changes at a known moment (`Kind::Timer`: a running time, a tooltip's or submenu's opening delay) and what has just changed (`Kind::Change`) are drawn as asked. Anything unclaimed, a text field's caret blinking among it, is drawn as asked (Juliet, 29 Nov: "Let cursors blink"); nothing draws while the window is hidden. `WindowUi::set_focused_for_tests` and `set_suspended_for_tests` exist only with the `test-support` feature, for an app's tests. The module's comment has the whole table and a worked example.
+**`frames`**: which frames a window draws, applied by the window owner (`WindowUi::mount`, and the wrapper round its popups) to every update pass, so an app that mounts its windows through it has the policy with nothing else to wrap. Each window's two facts, in front (it or one of its own popups has the keyboard) and suspended, are kept once, in the owner's `Presence`, written only by the owner from the events iced hands the window itself, which are never dropped; the app reads them (`WindowUi::presence()`, thread-safe), hands the owner a reader for its platform's window-state event (`WindowUi::read_suspension`), and wraps each native popup's view in `frames::popup_of(parent_presence, view)`. Household widgets declare their frames, they do not demand them (29 Nov): every widget here asks only through `frames::request(shell, kind, at)` or `frames::redraw(shell, kind)`, and a clippy `disallowed-methods` rule (`clippy.toml`) fails the build on any other call of the shell's redraw methods outside `frames`. A busy mark's frames (`Kind::Motion`) keep their rate while the window is in front, and stand still behind others or hidden, woken when it is in front and shown again; what changes at a known moment (`Kind::Timer`: a running time, a tooltip's or submenu's opening delay) and what has just changed (`Kind::Change`) are drawn as asked. Anything unclaimed, a text field's caret blinking among it, is drawn as asked, so carets blink (29 Nov); nothing draws while the window is hidden. `WindowUi::set_focused_for_tests` and `set_suspended_for_tests` exist only with the `test-support` feature, for an app's tests. The module's comment has the whole table and a worked example.
 
 ## Depending on it
 
@@ -860,15 +860,14 @@ keyboard/accessibility support for divider resizing, and retained-state rehostin
 services supply real destination/replacement resources and apply successful
 promotion transfers atomically; the generic library does not create browser or
 terminal sessions. Layout queries never run those effects. Terminal has not been
-migrated to these APIs. See household-ui's `PANELS.md` for the agreed contract and
-its stress cases; tests here cover geometry, reducer and native event boundaries.
+migrated to these APIs. The tests here cover geometry, reducer and native event boundaries.
 
 ## Adding a widget
 
 1. Move the best of the apps' copies here, one module per widget, and keep its behaviour unless a rule says otherwise. Work out what every app's call sites use first, so that each changes by a line.
 2. Take colours from `household-tones`. If the maths is missing, add it there.
 3. Add tests that draw the real widget with iced's headless tiny-skia renderer and read the pixels, as `src/switch_tests.rs` does: the expected look comes from the rule's own values, or from libcosmic's widget drawn beside it.
-4. Name the rule and Juliet's words in the module's documentation.
+4. Name the rule in the module's documentation, and say why it holds.
 5. Build against the supported libcosmic revisions. `TextMenu` requires the native text target and session interfaces; older revisions cannot build it. `Widget` and the theme can change between revisions.
 
 ## Checks and CI

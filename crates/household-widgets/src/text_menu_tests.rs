@@ -848,10 +848,10 @@ fn disabled_paste_exposes_its_reason_as_a_nested_overlay() {
     );
 }
 
-/// Juliet's approved menu (7 Nov 2026): without a selection Cut · Copy ·
-/// Paste · Select all, with one Copy first (rule 28); for a text box with a
-/// history, Undo · Redo after Select all, each greyed with its reason, its
-/// keys the text box's own, publishing the box's message
+/// The menu (7 Nov 2026): without a selection Cut · Copy · Paste · Select all,
+/// with one Copy first (rule 28); for a text box with a history, Undo · Redo
+/// after Select all, each greyed with its reason, its keys the text box's own,
+/// publishing the box's message
 #[test]
 fn a_text_box_has_undo_and_redo_after_select_all() {
     let labels = |menu: &Menu<TextMenuCommand>| -> Vec<String> {

@@ -80,8 +80,8 @@ impl RowColours {
 /// no fill behind them, which is not the fill of a destructive button). Its
 /// shortcut is muted: the grey the household's tones name for body text
 /// ([`household_tones::FixedRole::Dark`], the design's `grey/text-body`), the one
-/// interface text not in the darkest tone (Juliet's decision of 9 December
-/// 2026, to match the stock COSMIC menu).
+/// interface text not in the darkest tone (9 December 2026, to match the
+/// stock COSMIC menu).
 ///
 /// A row that cannot be chosen is greyed as a whole by its surface, so
 /// nothing in it has a colour of its own: its shortcut, its icon and its

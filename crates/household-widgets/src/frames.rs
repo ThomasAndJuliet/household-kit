@@ -44,8 +44,8 @@
 //!
 //! # Kinds of frame
 //!
-//! Household widgets declare their frames; they do not demand them (Juliet,
-//! 29 Nov). A widget asks for a frame only through this module, saying what
+//! Household widgets declare their frames; they do not demand them
+//! (29 Nov). A widget asks for a frame only through this module, saying what
 //! it is for: [`request`] for a frame at a moment, [`redraw`] for one at
 //! once, each with a [`Kind`]. No other part of household-widgets calls
 //! the `Shell`'s redraw methods (a clippy `disallowed-methods` rule in the
@@ -63,10 +63,10 @@
 //! | [`Kind::Change`] (what is shown changed: draw it once) | none | kept | kept |
 //! | another widget's (`NextFrame`, an unclaimed `At`) | none | kept | kept |
 //!
-//! Carets blink as their fields have them, idle or behind others (Juliet,
-//! 29 Nov: "Let cursors blink"): the policy has no part in them, and so
-//! never focuses a field, which could take the keyboard's input from
-//! another window (libcosmic keeps one focused input for the whole app).
+//! Carets blink as their fields have them, idle or behind others (29 Nov): the
+//! policy has no part in them, and so never focuses a field, which could take
+//! the keyboard's input from another window (libcosmic keeps one focused input
+//! for the whole app).
 //!
 //! A claim is decided when it is made, so a busy mark knows at once whether
 //! to move. A granted Motion or Timer frame stays the window's until it is

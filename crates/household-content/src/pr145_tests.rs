@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Terminal PR 145's tests (`markdown.rs` at 031393ac), ported to the
-//! shared analysis: a display formula containing a line such as `=` or
-//! `- x` is one formula, never Markdown, in both dialects; and every
-//! formula's range is its source.
+//! Terminal's tests of formulas in a message, ported to the shared analysis: a
+//! display formula containing a line such as `=` or `- x` is one formula, never
+//! Markdown, in both dialects; and every formula's range is its source.
 
 use crate::Dialect;
 use crate::maths::tests::FORMULAS;
 use crate::syntax::{Analysis, ContainerKind, InlineKind, LeafKind, analyse_in};
 
-/// The reply in Juliet's screenshot of 30 Oct, as Codex wrote it
-const HER_REPLY: &str = "Classically, conjugation acts by algebra automorphisms:\n\\[\nh\\cdot(ab)=(h\\cdot a)(h\\cdot b).\n\\]\nFor a Hopf algebra \\(H\\), the corresponding requirement is\n\\[\nx\\cdot(a\\star b)\n=\n(x_{(1)}\\cdot a)\\star(x_{(2)}\\cdot b).\n\\]\nThe coproduct replaces the instruction “apply the same group element to both factors”.\n\nNow suppose \\(H\\) is quasitriangular.\n";
+/// A reply as an agent wrote it, which was once shown wrong (30 Oct)
+const REPLY: &str = "Classically, conjugation acts by algebra automorphisms:\n\\[\nh\\cdot(ab)=(h\\cdot a)(h\\cdot b).\n\\]\nFor a Hopf algebra \\(H\\), the corresponding requirement is\n\\[\nx\\cdot(a\\star b)\n=\n(x_{(1)}\\cdot a)\\star(x_{(2)}\\cdot b).\n\\]\nThe coproduct replaces the instruction “apply the same group element to both factors”.\n\nNow suppose \\(H\\) is quasitriangular.\n";
 
 const DIALECTS: [Dialect; 2] = [Dialect::Chat, Dialect::Document];
 
@@ -59,9 +58,9 @@ fn text_of(text: &str, a: &Analysis, kind: fn(&LeafKind) -> bool) -> Vec<String>
 }
 
 #[test]
-fn her_reply_is_sentences_and_formulas_with_no_titles() {
+fn a_reply_is_sentences_and_formulas_with_no_titles() {
     for dialect in DIALECTS {
-        let a = analyse_in(HER_REPLY, dialect);
+        let a = analyse_in(REPLY, dialect);
         assert!(
             !a.leaves
                 .iter()
@@ -79,7 +78,7 @@ fn her_reply_is_sentences_and_formulas_with_no_titles() {
             formulas(&a).iter().filter(|(l, d)| !d && l == "H").count(),
             2
         );
-        let paragraphs = text_of(HER_REPLY, &a, |k| *k == LeafKind::Paragraph);
+        let paragraphs = text_of(REPLY, &a, |k| *k == LeafKind::Paragraph);
         assert_eq!(paragraphs.len(), 4, "{paragraphs:?}");
         assert_eq!(
             paragraphs[0],
@@ -90,7 +89,7 @@ fn her_reply_is_sentences_and_formulas_with_no_titles() {
             .leaves
             .iter()
             .filter(|l| matches!(l.kind, LeafKind::Math { .. }))
-            .map(|l| &HER_REPLY[l.range.clone()])
+            .map(|l| &REPLY[l.range.clone()])
             .collect();
         assert_eq!(
             sources[1],

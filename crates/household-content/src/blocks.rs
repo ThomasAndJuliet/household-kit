@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The text's analysis kept up to date edit by edit (option C, decided by
-//! Juliet on 15 Oct): a keystroke re-parses the block it is in, not the
-//! document.
+//! The text's analysis kept up to date edit by edit: a keystroke re-parses the
+//! block it is in, not the document.
 //!
 //! The text is cut into *chunks*: runs of whole lines, each starting at a
 //! line where nothing is open — a block at the top level, after a blank
@@ -983,7 +982,7 @@ pub mod testing {
         "   ",
         "  - ",
         "\n    ",
-        // Display formulas whose lines look like Markdown (Terminal PR 145)
+        // Display formulas whose lines look like Markdown
         "\\begin{cases}\n",
         "\\end{cases}\n",
         "=\n",

@@ -5,9 +5,8 @@
 //! tint, keep their hue and chroma; only their lightness moves, as far as
 //! reading needs ([`ON_FILL_REACH`]). A grey has no hue for that move to
 //! distort, so it goes on to a set colour: the fill's on colour on a solid
-//! fill, the page's strongest text colour on a tint (Juliet, 24 and 25 Oct).
-//! A colour in between goes part of the way, by its chroma
-//! ([`ON_FILL_GREY_CHROMA`]).
+//! fill, the page's strongest text colour on a tint (24 and 25 Oct). A colour
+//! in between goes part of the way, by its chroma ([`ON_FILL_GREY_CHROMA`]).
 //!
 //! Solid accent marks text selected in something short being written (a
 //! composer, a text box, a note); the tint ([`SELECTION_TINT`]) marks
@@ -19,18 +18,17 @@ use crate::tones::{on_muted, over};
 
 /// How far the fill rule moves a colour's OKLab lightness from a fill whose
 /// on colour is lighter than it (a light theme's accent or muted fill), and
-/// how far from one whose on colour is darker (a dark theme's). Juliet's
-/// row C of household-ui `sheets/fill-rule-tuning.png` (19 Oct)
+/// how far from one whose on colour is darker (a dark theme's). Chosen by eye
+/// among several reaches (19 Oct)
 pub const ON_FILL_REACH: (f32, f32) = (0.34, 0.36);
 
 /// The OKLCh chroma below which the fill rule takes a colour all the way to
 /// the colour greys go to, and above which only as far as [`ON_FILL_REACH`];
-/// between them, part of the way. Sheet `sheets/fill-rule-greys.png`
-/// (Juliet, 24 Oct)
+/// between them, part of the way. Chosen by eye (24 Oct)
 pub const ON_FILL_GREY_CHROMA: (f32, f32) = (0.02, 0.08);
 
-/// How much of the accent the selection tint lays over what is beneath it
-/// (sheet `sheets/highlight-standard.png`, Juliet 25 Oct)
+/// How much of the accent the selection tint lays over what is beneath it.
+/// Chosen by eye (25 Oct)
 pub const SELECTION_TINT: f32 = 0.32;
 
 /// How much of a dimmed item's colour is kept over its fill, as the apps
@@ -192,7 +190,7 @@ mod tests {
         }
     }
 
-    /// On Juliet's dark-red accent (#7f2400), greys of any lightness go all
+    /// On a dark-red accent (#7f2400), greys of any lightness go all
     /// the way to white; a colour keeps its hue at the fill's lightness plus
     /// 0.34; white, already beyond that, is left alone (rule 6, 19 and
     /// 24 Oct)
@@ -382,7 +380,7 @@ mod tests {
     }
 
     /// A grey weighs 1 up to chroma 0.02, a colour 0 from 0.08, and between
-    /// them it falls steadily (rule 6, 24 Oct, sheet fill-rule-greys)
+    /// them it falls steadily (rule 6, 24 Oct)
     #[test]
     fn the_grey_weight_is_one_for_greys_none_for_colours_and_falls_between() {
         assert_eq!(grey_weight(0.0), 1.0);

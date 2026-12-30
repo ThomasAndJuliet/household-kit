@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The household apps' shared libcosmic widgets: "use shared code as shared
-//! UI component code to prevent having to maintain multiple versions of the
-//! same code and having inconsistent UI" (Juliet, 24 Oct).
+//! The household apps' shared libcosmic widgets. They are here so that
+//! there is one version of each to maintain, and so that the apps look and
+//! behave alike.
 //!
 //! - [`view`]: what an app writes its windows and panes with: components,
 //!   which are values, in rows, columns and scrollers whose kind decides

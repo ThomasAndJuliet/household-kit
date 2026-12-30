@@ -55,8 +55,8 @@
 //! | 18 | 16/22 | 18/24 | 20/26 | 24/30 |
 //!
 //! **Whose each rule is.** The row at 14, the rule for the line and the two
-//! weights (regular and semibold, and no other) are the design's (Juliet,
-//! 27 November 2026). The design draws the scale at 14 and says that it
+//! weights (regular and semibold, and no other) are the design's
+//! (27 November 2026). The design draws the scale at 14 and says that it
 //! follows one setting; it gives no rule for the other sizes. That each
 //! style keeps its difference from the interface size, that the setting has
 //! these three sizes, and that a monospace text of the interface follows
@@ -137,10 +137,9 @@
 //!
 //! # An icon beside a text follows the text
 //!
-//! A plain icon is tied to the size of the text it stands beside (Juliet,
-//! 23 November 2026: "Letter-sized and line-sized seems the correct
-//! relation … The plain icons are still tied to the text size"). There are
-//! two relations, and each is a function of the text's style:
+//! A plain icon is tied to the size of the text it stands beside (23 November
+//! 2026), and has no size of its own. There are two relations, and each is a
+//! function of the text's style:
 //!
 //! - **letter-sized** ([`TextStyle::letter_sized`]), the size and 2, "so
 //!   that the icon's keyline is as tall as the text": an action's icon, a

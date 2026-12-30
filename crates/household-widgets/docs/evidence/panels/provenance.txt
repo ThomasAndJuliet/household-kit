@@ -1,10 +1,10 @@
 Native shared panel example — 2026-11-15
 
 Validated worktree base: 91d371678fd7132f2b1cd8a22b7a1434a04be8f7
-Build/capture host: neo, jcooke-build toolbox through neo-work/neo-cargo; headless tiny-skia, light theme, scale 1, default native font 14px, symbols on 16px canvas.
+Build/capture host: a Linux build host; headless tiny-skia, light theme, scale 1, default native font 14px, symbols on 16px canvas.
 
 cargo fmt --all --check: passed
-cargo clippy --all-targets --all-features --locked -- -D warnings: passed on neo
+cargo clippy --all-targets --all-features --locked -- -D warnings: passed
 cargo test --locked -- --test-threads=2: 281 passed
 cargo test --all-features --locked -- --test-threads=2: 283 passed
 Two pre-existing ignored doctests in both configurations.

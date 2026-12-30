@@ -41,10 +41,10 @@ pub struct TextMenuWords {
     pub nothing_to_redo: String,
 }
 
-/// A text box's undo history, as its menu offers it: Undo and Redo after
-/// Select all, each publishing the box's own message (Juliet approved, 7
-/// Nov 2026). Made from a [`TextBox`](crate::TextBox) or a
-/// [`ShortTextBox`](crate::ShortTextBox) by [`Self::of`]
+/// A text box's undo history, as its menu offers it: Undo and Redo after Select
+/// all, each publishing the box's own message (7 Nov 2026). Made from a
+/// [`TextBox`](crate::TextBox) or a [`ShortTextBox`](crate::ShortTextBox) by
+/// [`Self::of`]
 #[derive(Clone)]
 pub struct TextMenuHistory<M> {
     pub can_undo: bool,

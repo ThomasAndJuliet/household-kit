@@ -1,5 +1,5 @@
-# Household widgets declare their frames; they do not demand them (Juliet,
-# 29 Nov 2026). Only the frames module (src/frames.rs) asks iced's shell for
+# Household widgets declare their frames; they do not demand them
+# (29 Nov 2026). Only the frames module (src/frames.rs) asks iced's shell for
 # frames; every other widget asks through `frames::request` / `frames::redraw`
 # with a kind, so that the window's frame policy decides. Each function of
 # that module that asks the shell is excepted by itself, with its reason
@@ -31,22 +31,21 @@
 # and `text_style`'s list names every such place. An app copies the entries
 # for texts (`text::Text::…` and `widget::text::…`) into its own clippy.toml.
 #
-# A space is a step of the kit's one scale (`spacing`, "There is one scale,
-# and it is here"): the household apps have no density mode (Juliet, 27 Nov
-# 2026), so nothing here asks the theme for a space. The toolkit's steps
-# follow the desktop's Density setting, and every door to them is refused:
-# the functions `theme::spacing` and `config::interface_density`, the
-# theme's `spacing` field and its ten `space_…` methods, and the types
-# `Spacing` and `Density` where they are written as a type or imported. One
-# place in the kit is allowed one of them, and takes no space from it: the
-# sizes kept between layouts are kept under the theme's steps
-# (`layout_answers.rs`, `surroundings`). Two things these entries do not
-# see: a variant of `Density` written by its whole path in an expression
-# (`cosmic::cosmic_theme::Density::Compact`), since Clippy looks at a type
-# only where one is written as a type or imported; and a widget of the
-# toolkit's that takes the steps inside itself (`spacing`'s documentation
-# says what that means). They are in this crate's file because it is the
-# one crate of the workspace that depends on the toolkit.
+# A space is a step of the kit's one scale (`spacing`, "There is one scale, and
+# it is here"): the household apps have no density mode (27 Nov 2026), so
+# nothing here asks the theme for a space. The toolkit's steps follow the
+# desktop's Density setting, and every door to them is refused: the functions
+# `theme::spacing` and `config::interface_density`, the theme's `spacing` field
+# and its ten `space_…` methods, and the types `Spacing` and `Density` where
+# they are written as a type or imported. One place in the kit is allowed one of
+# them, and takes no space from it: the sizes kept between layouts are kept
+# under the theme's steps (`layout_answers.rs`, `surroundings`). Two things
+# these entries do not see: a variant of `Density` written by its whole path in
+# an expression (`cosmic::cosmic_theme::Density::Compact`), since Clippy looks
+# at a type only where one is written as a type or imported; and a widget of the
+# toolkit's that takes the steps inside itself (`spacing`'s documentation says
+# what that means). They are in this crate's file because it is the one crate of
+# the workspace that depends on the toolkit.
 disallowed-methods = [
     { path = "cosmic::theme::spacing", reason = "a space is a step of the kit's one scale, which follows no density: spacing::SPACE_… or a spacing::Kind" },
     { path = "cosmic::config::interface_density", reason = "the household apps have no density mode: a tighter or roomier place is another spacing::Kind" },

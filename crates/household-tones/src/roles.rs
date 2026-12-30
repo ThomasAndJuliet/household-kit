@@ -1,4 +1,4 @@
-//! Seven tones, named by role (household rule 25d, Juliet 16 Oct; it
+//! Seven tones, named by role (household rule 25d, 16 Oct; it
 //! replaces the surface and text-tone parts of rule 25a).
 //!
 //! The names describe the light theme. In dark mode the text, hover,

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The household's one button. "These buttons should not actually behave
-//! that differently in any case and should share most of their code"
-//! (Juliet, 21 Nov 2026): every button look, Primary, Secondary, Tertiary,
-//! Destructive and Icon, is this one [`Button`]; a look changes only its
-//! paint and its side inset. How a button is pressed, and what it draws
-//! round its content, is `pressable.rs`', which the navigation entry is made
-//! of too.
+//! The household's one button. Buttons differ in how they look and hardly in
+//! what they do, so they share their code (21 Nov 2026): every button look,
+//! Primary, Secondary, Tertiary, Destructive and Icon, is this one [`Button`];
+//! a look changes only its paint and its side inset. How a button is pressed,
+//! and what it draws round its content, is `pressable.rs`', which the
+//! navigation entry is made of too.
 //!
 //! # What every button shares
 //!
@@ -18,16 +17,15 @@
 //!   [`toggle_height`](crate::spacing::toggle_height) tall
 //!   ([`crate::segmented_control`], the switch).
 //! - **Width:** its content plus its look's side inset on each side
-//!   ([`ButtonLook::inset`]), *measured in its largest state*. A button's
-//!   size never depends on its state ("the hovered size should be the same
-//!   as the non-hovered size from a layout perspective", Juliet, 21 Nov):
-//!   hover, press, focus, selection and the disabled fade only repaint, and a
-//!   label that changes with the button's own state (Copy, then Copied) is
-//!   given to [`Button::other_labels`], so the button is laid out as wide as
-//!   its widest label whichever one it shows. A *value* shown as the label
-//!   (which model is chosen) is not a state: a new value is a new button.
-//!   [`Button::width`] gives a fixed or filling width instead, the content
-//!   centred in it.
+//!   ([`ButtonLook::inset`]), *measured in its largest state*. A button's size
+//!   never depends on its state, so nothing beside it moves as the pointer
+//!   comes and goes (21 Nov): hover, press, focus, selection and the disabled
+//!   fade only repaint, and a label that changes with the button's own state
+//!   (Copy, then Copied) is given to [`Button::other_labels`], so the button is
+//!   laid out as wide as its widest label whichever one it shows. A *value*
+//!   shown as the label (which model is chosen) is not a state: a new value is
+//!   a new button. [`Button::width`] gives a fixed or filling width instead,
+//!   the content centred in it.
 //! - **The compact form** ([`Button::compact`]; rule 48, a responsive
 //!   component owns its compact form): a control-high square showing only the
 //!   leading icon or element, centred, with no side inset, so a mark up to
@@ -82,15 +80,14 @@
 //!
 //! # Borders
 //!
-//! A border is part of its box (Juliet, 21 Nov 2026: "the iced approach of
-//! considering the border as drawn inside the box ... makes the measurements
-//! much more predictable"). A button draws every border it has, Secondary's
-//! and the keyboard-target outline, *inside its own edge*, over its fill, and none of
-//! them takes layout room: a button is the same size at rest, hovered,
-//! pressed, focused and disabled, and whatever the width of its border.
-//! Nothing is drawn outside the box. The side inset is measured from the
-//! box's outer edge and is at least [`ButtonLook::thickest_border`], so a
-//! border that thickens with state never meets the content.
+//! A border is part of its box (21 Nov 2026), as iced has it, which makes its
+//! measurements predictable. A button draws every border it has, Secondary's
+//! and the keyboard-target outline, *inside its own edge*, over its fill, and
+//! none of them takes layout room: a button is the same size at rest, hovered,
+//! pressed, focused and disabled, and whatever the width of its border. Nothing
+//! is drawn outside the box. The side inset is measured from the box's outer
+//! edge and is at least [`ButtonLook::thickest_border`], so a border that
+//! thickens with state never meets the content.
 //!
 //! The keyboard's focus is the household's keyboard-target outline
 //! ([`crate::keyboard_target`], rule 6a), the same for every look, and the
@@ -149,7 +146,7 @@ use std::rc::Rc;
 fn action_icon(look: ButtonLook) -> u16 {
     label_style(look).letter_sized()
 }
-/// Secondary's border, drawn inside its box (Juliet, 15 Oct: 2 px)
+/// Secondary's border, drawn inside its box (15 Oct)
 pub(crate) const SECONDARY_BORDER: f32 = 2.0;
 
 /// The corner radii of part `n` of `count` buttons joined in a row (top
@@ -197,9 +194,7 @@ pub enum ButtonLook {
 impl ButtonLook {
     /// The space at each side of a labelled button's content: `SPACE_S`
     /// for every labelled look, so the same content makes the same box
-    /// whatever the look, and only the paint differs (Juliet, 21 Nov 2026:
-    /// "all button types have exactly the same box size and the only
-    /// difference is the styling"; "Make all the buttons the same").
+    /// whatever the look, and only the paint differs (21 Nov 2026).
     /// None for Icon, which is always the square
     pub fn inset(self) -> f32 {
         match self {

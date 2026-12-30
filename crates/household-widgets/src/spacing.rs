@@ -4,10 +4,9 @@
 //!
 //! # How it is meant to work
 //!
-//! Juliet's brief: "None of this should be hardcoded ... we want something
-//! simple with few choices that users can get wrong. Ideally, parents should
-//! make more choices than children." And of gaps: "they are meant to be in
-//! between elements, not after each".
+//! No space is a number of its own where it is used. There are few choices, so
+//! that there are few to get wrong, and what holds things makes more of them
+//! than what is held. A gap is between two things, and not after each.
 //!
 //! - **Children set no space.** A control, a line of text or an icon reports
 //!   the size of its content and nothing else: no padding, no margin.
@@ -25,7 +24,7 @@
 //!   the design library names its variables (`space/xxxs` ... `space/l`),
 //!   and like those each has one value. A tighter place or a roomier one
 //!   is another kind of container, never a mode: the household apps have
-//!   no density setting (Juliet, 27 Nov 2026), and the desktop's Density
+//!   no density setting (27 Nov 2026), and the desktop's Density
 //!   setting (Compact, Standard, Spacious) changes nothing that is laid
 //!   out from this module. The values are the ones COSMIC's own steps
 //!   have at Standard, so a household app beside a COSMIC one at Standard
@@ -42,7 +41,7 @@
 //!   such a widget outlasts a change of the setting (`layout_answers.rs`,
 //!   `surroundings`).
 //!
-//! The table is a draft until Juliet approves it (household rule 24c).
+//! The table is a draft (household rule 24c).
 //!
 //! | Kind | Inset | Gap |
 //! |---|---|---|
@@ -92,10 +91,10 @@
 //!
 //! # Heights follow the line
 //!
-//! The height of a control is not a step of the scale. It is derived from
-//! the line of the interface's text, L (the
-//! line of the `Interface` style at the interface size in force), in two
-//! heights (Juliet, 27 Nov 2026, the design's "Heights and bounds"):
+//! The height of a control is not a step of the scale. It is derived from the
+//! line of the interface's text, L (the line of the `Interface` style at the
+//! interface size in force), in two heights (27 Nov 2026, the design's "Heights
+//! and bounds"):
 //!
 //! - [`control_height`], L + 12: an action button, a split button, a
 //!   single-line text box, a dropdown's trigger, a menu's row, a menu
@@ -105,14 +104,14 @@
 //!
 //! So 32 and 26 at the default size of 14, 34 and 28 at 16, 36 and 30 at
 //! 18. This replaces the two fixed heights there were before, `space_l`
-//! for a control and, for a toggle, the 26 of 22 Nov 2026 ("Let's go for
-//! 26px for everything", Juliet, after comparing 24 and 26): the later
-//! decision gives the same numbers at 14 and says where they come from.
-//! What has such a height asks one of the two functions and keeps no
-//! number; what does not yet is in the type module's list
-//! (`text_style.rs`, "Heights that do not follow the line"). A menu's row is a control high because its inset above
-//! and below is half the control's room about its line (6 at every size),
-//! so a row of one line is L + 12 and a second line adds its own height.
+//! for a control and, for a toggle, the 26 of 22 Nov 2026 (chosen after
+//! comparing 24 and 26): the later decision gives the same numbers at 14 and
+//! says where they come from. What has such a height asks one of the two
+//! functions and keeps no number; what does not yet is in the type module's
+//! list (`text_style.rs`, "Heights that do not follow the line"). A menu's row
+//! is a control high because its inset above and below is half the control's
+//! room about its line (6 at every size), so a row of one line is L + 12 and a
+//! second line adds its own height.
 //!
 //! # What is not a kind
 //!
@@ -128,9 +127,8 @@
 //!
 //! # Borders take no room
 //!
-//! "I think the iced approach of considering the border as drawn inside the
-//! box is the approach we want to take as it makes the measurements much more
-//! predictable" (Juliet, 21 Nov 2026).
+//! A border is drawn inside the box, as iced has it, because that makes the
+//! measurements predictable (21 Nov 2026).
 //!
 //! - **A border is part of its box.** It is drawn inside the box's edge and
 //!   never takes layout room: a box is the same size with or without a
@@ -226,9 +224,8 @@ pub enum Kind {
     /// choices, a header's buttons, the actions over a block or figure.
     /// Its buttons touch, so their hover washes meet with no dead strip
     /// between them, as in COSMIC's panel; the space between their
-    /// contents is each button's own side inset (Juliet, 21 Nov 2026: "the
-    /// usual convention for UI elements (aka not forms) seems to be to
-    /// have no space so the hover washes would touch"). Groups within a
+    /// contents is each button's own side inset (21 Nov 2026), as is
+    /// usual for controls that are not a form's. Groups within a
     /// toolbar are [`Kind::GroupSeparate`] apart
     Toolbar,
     /// A tab's content

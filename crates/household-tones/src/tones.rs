@@ -76,15 +76,14 @@ pub const MUTED_CHROMA: f32 = 0.105;
 /// brought up to the muted lightness would otherwise look greyer
 pub const MUTED_CHROMA_GAIN: f32 = 1.2;
 
-/// The muted accent (household rule 6, Juliet 15 Oct): what toggles that
-/// are on, a segmented control's chosen part and the chosen side-panel tab
-/// are filled with, so that a row of them doesn't catch the eye as a
-/// Primary button does. The accent's hue, at a set lightness
-/// ([`MUTED_LIGHTNESS`]), its chroma raised by [`MUTED_CHROMA_GAIN`] up to
-/// [`MUTED_CHROMA`] (a grey stays grey), then held in sRGB. Juliet's
-/// reference pairs come out within a few units (tested): light #7f2400 →
-/// #954b33, #005b3d → #00755a, #484848 → #636363; dark #ff9f7d → #d7876d,
-/// #5cd7b0 → #55b394, #bdbdbd → #9e9e9e
+/// The muted accent (household rule 6, 15 Oct): what toggles that are on, a
+/// segmented control's chosen part and the chosen side-panel tab are filled
+/// with, so that a row of them doesn't catch the eye as a Primary button does.
+/// The accent's hue, at a set lightness ([`MUTED_LIGHTNESS`]), its chroma
+/// raised by [`MUTED_CHROMA_GAIN`] up to [`MUTED_CHROMA`] (a grey stays grey),
+/// then held in sRGB. The reference pairs come out within a few units (tested):
+/// light #7f2400 → #954b33, #005b3d → #00755a, #484848 → #636363; dark
+/// #ff9f7d → #d7876d, #5cd7b0 → #55b394, #bdbdbd → #9e9e9e
 pub fn muted_accent(accent: Srgb, dark: bool) -> Srgb {
     let mut lch = accent.to_oklch();
     lch.l = if dark {
@@ -182,11 +181,11 @@ mod tests {
         Srgb::parse(hex).unwrap()
     }
 
-    /// Juliet's reference pairs (household-ui sheets/muted-toggles.png)
+    /// The reference pairs, an accent and its muted one as they were chosen,
     /// come out within a few units of each channel, and text on every
     /// muted accent, of any hue, reads at 4.5:1 or more
     #[test]
-    fn the_muted_accent_matches_juliets_pairs_and_keeps_its_text_readable() {
+    fn the_muted_accent_matches_the_reference_pairs_and_keeps_its_text_readable() {
         for (accent, muted, dark) in [
             ("#7f2400", "#954b33", false),
             ("#005b3d", "#00755a", false),

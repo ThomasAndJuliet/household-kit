@@ -25,9 +25,8 @@
 //! }
 //! ```
 //!
-//! From the `ui_wait` draft (perf audit, 15 Oct), with the deadlines Tom and
-//! Juliet agreed on 16 Oct. Needs a tokio runtime (libcosmic's executor is
-//! one).
+//! The deadlines were set on 16 Oct. It needs a tokio runtime (libcosmic's
+//! executor is one).
 
 // No panic path in what an app runs: the README's "No panic paths" says the
 // rule, and how a module that does not keep it yet says so
@@ -94,8 +93,8 @@ pub fn key(kind: &'static str, subject: &impl Hash) -> Key {
     (kind, hasher.finish())
 }
 
-/// Where a wait's work happens, which sets its default deadline (Tom and
-/// Juliet, 16 Oct). The tier it shows goes by the time it actually takes,
+/// Where a wait's work happens, which sets its default deadline
+/// (16 Oct). The tier it shows goes by the time it actually takes,
 /// whatever its kind
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

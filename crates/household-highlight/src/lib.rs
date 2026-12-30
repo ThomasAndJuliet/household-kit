@@ -3,13 +3,12 @@
 //! [`Colour`], from one table. Coloured by class, not by a syntect theme,
 //! code takes the page's light or dark look like the text around it.
 //!
-//! From household-ui's `reference/code/highlight.rs` (and the copies in
-//! Cerea's prose-render and cosmic-term's thread view, which have the same
-//! table), without libcosmic's colours and without syntect: the app's glue
-//! keeps its own parser, passes each token's scope names to [`class_of`],
-//! and turns a [`Colour`] into its theme's colour. Some colours are the
-//! theme's own (muted text, the strong link colour, added and removed);
-//! the rest are fixed pairs, one for light plates and one for dark.
+//! The table is the one that Cerea's prose-render and cosmic-term's thread view
+//! have in copies of their own, without libcosmic's colours and without
+//! syntect: the app's glue keeps its own parser, passes each token's scope
+//! names to [`class_of`], and turns a [`Colour`] into its theme's colour. Some
+//! colours are the theme's own (muted text, the strong link colour, added and
+//! removed); the rest are fixed pairs, one for light plates and one for dark.
 
 // No panic path in what an app runs: the README's "No panic paths" says the
 // rule, and how a module that does not keep it yet says so

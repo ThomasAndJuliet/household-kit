@@ -2,14 +2,12 @@
 
 //! The household's keyboard-target outline, in one place.
 //!
-//! Juliet's decisions (rule 6a): 12 Nov, "the thin dark-grey keyboard-target
-//! outline ... 1px inside the row bounds"; 13 Nov, approved and generalised:
-//! "wherever a component provides a keyboard-target outline, use the shared
-//! on-fill contrast rule", and on a solid fill dark enough for the normal
-//! stroke to be indistinct, "1px white nearest the fill, then 1px dark".
-//! 21 Nov: a border is part of its box, drawn inside its edge and taking no
-//! layout room, so both strokes are inside the edge (household padding
-//! system, section 4a).
+//! It is a thin dark-grey line, 1 px wide (rule 6a, 12 Nov). Every component
+//! that shows one draws it by the one rule for contrast on a fill (13 Nov): on a
+//! solid fill dark enough for that line to be indistinct there are two, 1 px of
+//! white nearest the fill and then 1 px of dark. A border is part of its box,
+//! drawn inside its edge and taking no layout room, so both strokes are inside
+//! the edge (21 Nov; `spacing.rs`, "Borders take no room").
 //!
 //! [`draw_outline`] is the one drawing: the dark-grey stroke on the box's
 //! own edge, and where `fill` is a solid fill the dark stroke would not

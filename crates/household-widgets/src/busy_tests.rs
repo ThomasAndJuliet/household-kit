@@ -891,9 +891,8 @@ fn a_window_behind_does_not_take_the_keyboard_from_another() {
     }
 }
 
-/// Carets blink (Juliet, 29 Nov: "Let cursors blink"): an idle focused
-/// field asks for its blink's frames, about two a second, in front or
-/// behind others, and nothing focuses it again
+/// Carets blink (29 Nov): an idle focused field asks for its blink's frames,
+/// about two a second, in front or behind others, and nothing focuses it again
 #[test]
 fn an_idle_focused_field_blinks_as_it_asks() {
     let mut scene = Scene::probes(0);

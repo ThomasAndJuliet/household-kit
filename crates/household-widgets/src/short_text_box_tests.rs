@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The short text box: "Yes we should have a "short text box" widget and
-//! much of the code can be shared between the text box and short text box
-//! but there are also obviously different" (Juliet, 8 Nov), with "the usual
-//! functionality of such a box which includes ctrl + z" (6 Nov); and the
-//! selection either box keeps while unfocused, drawn dimmed.
+//! The short text box, which has what people expect of a text box, Ctrl+Z
+//! among it; and the selection either box keeps while unfocused, drawn dimmed.
 //!
 //! The box's steps are those of [`crate::TextBox`], so the cases here
 //! follow `text_box_tests.rs`'s; the widget is driven through a real
@@ -403,8 +400,7 @@ fn a_field_refuses_what_it_does_not_take_however_fast_it_comes() {
     }
 }
 
-/// An error keeps the normal box's light fill in both themes (Juliet,
-/// 13 Nov: "It should either use the light background or a red tint").
+/// An error keeps the normal box's light fill in both themes (13 Nov).
 /// The border is still libcosmic's single error border, in each state,
 /// whether the app marks the field invalid or supplies an error message.
 #[test]
@@ -1239,7 +1235,7 @@ fn the_apps_new_value_lets_a_kept_selection_go() {
 }
 
 // ---------------------------------------------------------------------------
-// The look: two kinds of text box (rule 25a, Juliet 8 Nov)
+// The look: two kinds of text box (rule 25a, 8 Nov)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
@@ -1306,9 +1302,8 @@ fn hex(colour: [u8; 3]) -> String {
 }
 
 /// Each kind in each state, on COSMIC's own dark and light themes, against
-/// the 8 Nov sheet's values (its report, `ui-evidence/text-box-look-sheet`),
-/// the normal box's focused border being the muted accent the rule settled
-/// on in place of the sheet's faded one
+/// the values chosen on 8 Nov. The normal box's focused border is the muted
+/// accent, on which the rule settled later
 #[test]
 fn each_kind_of_text_box_in_each_state_is_drawn_as_the_rule_says() {
     let mut wrong = Vec::new();

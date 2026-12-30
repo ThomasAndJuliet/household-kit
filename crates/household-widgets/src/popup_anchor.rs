@@ -460,8 +460,8 @@ impl Anchors {
     /// Where an information card attaches: the visible content the source
     /// draws (its text), clipped to the source's visible region, or that
     /// region itself when the source reports no content. The hover area is
-    /// always the whole source (Juliet, 18 Nov: "tying it to the actual
-    /// text shown would be more intuitive").
+    /// always the whole source. A card at the text itself shows better what it is
+    /// about (18 Nov).
     pub fn information_anchor(&self, id: &Id) -> Option<Rectangle> {
         self.0
             .borrow()

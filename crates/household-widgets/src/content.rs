@@ -4,15 +4,14 @@
 //! (`household-content`) looks like on screen: the inline text box and the
 //! formula box.
 //!
-//! - [`InlineText`] ([`inline_text`]): one box for every run of inline
-//!   text that is not a document — a tab's title, a list row's title, a
-//!   label. Its content is an [`InlineContent`], read with the same inline
-//!   rules as a message's text (Juliet's decision D2): emphasis, code spans,
-//!   links, maths. In a one-line control a block's syntax stays as written
-//!   and a link is drawn as text. It is one line ([`Lines::One`]), at most a
-//!   number of lines, or as many as its text wraps to; a limited box ends
-//!   in an ellipsis that never falls inside a formula, and reports the loss
-//!   (decision D3).
+//! - [`InlineText`] ([`inline_text`]): one box for every run of inline text
+//!   that is not a document — a tab's title, a list row's title, a label. Its
+//!   content is an [`InlineContent`], read with the same inline rules as a
+//!   message's text: emphasis, code spans, links, maths. In a one-line control
+//!   a block's syntax stays as written and a link is drawn as text. It is one
+//!   line ([`Lines::One`]), at most a number of lines, or as many as its text
+//!   wraps to; a limited box ends in an ellipsis that never falls inside a
+//!   formula, and reports the loss.
 //! - [`Formula`] ([`formula`], [`display_formula`]): LaTeX set by RaTeX, in
 //!   a line of text with its baseline, or as a display block that fits its
 //!   width. A formula that can't be set shows its source as written, in the

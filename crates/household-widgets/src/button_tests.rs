@@ -1032,9 +1032,8 @@ fn a_label_is_in_its_looks_style_at_every_interface_size() {
 }
 
 // Tertiary's label is semibold as Primary's is, so the same words make the
-// same box in both (Juliet, 21 Nov 2026: "all button types have exactly the
-// same box size and the only difference is the styling"). Its underline is
-// not type and changes no size.
+// same box in both (21 Nov 2026: every look has the same box, and only the
+// paint differs). Its underline is not type and changes no size.
 #[test]
 fn a_tertiary_is_as_wide_as_a_primary_of_the_same_words() {
     let renderer = renderer();

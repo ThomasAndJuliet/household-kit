@@ -187,7 +187,7 @@ impl<'a, Message: 'a> Panel<'a, Message> {
     }
     /// A level opened by the pointer resting on its row: it shows as a card
     /// of its own beside its parent or not at all, never as an inline
-    /// expansion, which opens only explicitly (Juliet, 12 Nov 2026). With
+    /// expansion, which opens only explicitly (12 Nov 2026). With
     /// no room beside, the chain reports no fit at its depth.
     pub fn lateral_only(mut self) -> Self {
         self.lateral_only = true;

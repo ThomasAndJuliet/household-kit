@@ -205,8 +205,8 @@ fn theme_with(dark: bool, [r, g, b]: Rgb) -> Theme {
     Theme::custom(Arc::new(builder.accent(accent).build()))
 }
 
-/// Juliet's reference pairs for orange (`sheets/muted-toggles.png`): the
-/// mode's accent, and its muted accent as she gave it
+/// The reference pairs for orange: the mode's accent, and its muted accent as it
+/// was chosen
 fn themes() -> [(Theme, Rgb, Srgb, bool); 2] {
     [
         (
@@ -246,7 +246,7 @@ fn an_on_switch_is_filled_with_the_muted_accent() {
         );
         assert!(
             distance(fill, rgb8(reference)) <= 2,
-            "dark {dark}: {fill:?} is not Juliet's {:?}",
+            "dark {dark}: {fill:?} is not the reference's {:?}",
             rgb8(reference)
         );
         // What libcosmic draws, which the switch must not be
@@ -425,8 +425,8 @@ fn a_disabled_settings_row_publishes_nothing() {
     assert!(shot.messages.is_empty());
 }
 
-/// Juliet, 22 Nov 2026: "Let's go for 26px for everything": the switch is
-/// 26 tall and keeps its 2:1 shape, with and without a label
+/// The switch is 26 tall, as every toggle is (22 Nov 2026), and keeps its 2:1
+/// shape, with and without a label
 #[test]
 fn the_switch_is_toggle_height_and_twice_as_wide() {
     let renderer = renderer();

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! A split button: an action and, at its end, a menu opener ("New terminal
-//! session" and its chevron). Juliet's design (22 Nov 2026): "We need to
-//! design a new button variant which contains a side dropdown option. It
-//! needs to be available in primary, secondary and tertiary. It should use
-//! the same height and rounding and general styling as the normal buttons."
-//! Of four prototypes she chose the one that is one pill, "but when you
-//! hover the chevron the full button should be highlighted".
+//! session" and its chevron). There is one of each look that a button has, with
+//! the same height, rounding and paint (22 Nov 2026). The two parts are one
+//! pill, and while the pointer is on the chevron the whole of it is highlighted.
 //!
 //! It is exactly an ordinary [`Button`] of its look, plus the menu part, and
 //! it **draws nothing a [`Button`] of the same look does not**, except the
