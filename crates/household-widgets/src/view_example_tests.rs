@@ -896,7 +896,8 @@ fn the_row_against_its_frame(stage: usize, place: &str) {
     };
     let view: View<'_, Message> = stages(
         Vec::<Part<'_, Message>>::new(),
-        row.in_place(place).named("setting-row"),
+        row.in_place(place, crate::settings::InItsCard::default())
+            .named("setting-row"),
     );
     let renderer = renderer();
     let shown = view.shown(&renderer, frame.room);
@@ -926,8 +927,11 @@ fn the_changed_row_against_its_frame(stage: usize, room: Size) {
         .changed(true, Message::Set(0, false), &words);
     let view: View<'_, Message> = stages(
         Vec::<Part<'_, Message>>::new(),
-        row.in_place(crate::settings::Place::Card)
-            .named("setting-row"),
+        row.in_place(
+            crate::settings::Place::Card,
+            crate::settings::InItsCard::default(),
+        )
+        .named("setting-row"),
     );
     let shown = view.shown(&renderer(), frame.room);
     let stand_in = ["setting-row/control".to_owned()];
@@ -1009,7 +1013,10 @@ fn the_shared_row_against_its_frame(stage: usize) {
             Message::Follows(0, true),
             &crate::settings::shared_tests::shared_words(),
         );
-    let row = row.in_place(crate::settings::Place::Card);
+    let row = row.in_place(
+        crate::settings::Place::Card,
+        crate::settings::InItsCard::default(),
+    );
     let view: View<'_, Message> = stages(Vec::<Part<'_, Message>>::new(), row.named("setting-row"));
     let shown = view.shown(&renderer(), frame.room);
     let stand_in = ["setting-row/control".to_owned()];
@@ -1039,7 +1046,12 @@ fn the_found_row_against_its_frame(stage: usize, state: &str) {
     let row = SettingRow::new(label.title, block(size.width, size.height))
         .description(label.description.expect("it is drawn"))
         .marking(&words);
-    let row = row.in_place(crate::settings::Place::Card).grows();
+    let row = row
+        .in_place(
+            crate::settings::Place::Card,
+            crate::settings::InItsCard::default(),
+        )
+        .grows();
     let highlighted = (state == "Highlighted").then(|| "setting-row".into());
     // The card has no name, so that the row's paths are the drawn ones
     let card = column(Kind::SettingsCard, [row.named("setting-row")]).highlighting(highlighted);
@@ -1084,8 +1096,11 @@ fn row_with_a_preview<'a>(frame: &'a spec::Frame, sample: Part<'a, Message>) -> 
         Some(description) => row.description(description),
         None => row,
     };
-    row.in_place(crate::settings::Place::Card)
-        .named("setting-row")
+    row.in_place(
+        crate::settings::Place::Card,
+        crate::settings::InItsCard::default(),
+    )
+    .named("setting-row")
 }
 
 /// The setting row with a preview against the frame that draws its

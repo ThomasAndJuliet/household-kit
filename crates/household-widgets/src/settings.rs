@@ -281,12 +281,31 @@ pub struct SettingRow<'a, Message> {
     menu: Option<Menu<Message>>,
     reset: Option<Reset<Message>>,
     shared: Option<Shared<'a, Message>>,
-    /// Whether it keeps the room of a chain beside its control where it has
-    /// none, as another row of its card has one ([`SettingsSection`]).
-    keeps_a_chains_room: bool,
-    /// The least width of its label
-    label_floor: Measure,
     words: SearchWords,
+}
+
+/// What a row's holder knows of the card the row is in, which the row is
+/// arranged by. The default is a row that is in none, or by itself in one.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct InItsCard {
+    /// Whether a row of the card has a chain: then one that has none keeps the
+    /// room of one beside its control ([`SettingsSection`]).
+    has_a_chain: bool,
+    /// Whether the row stands one indent in, as it belongs to the setting
+    /// before it ([`SettingsSection::inner`]): then its label comes down to
+    /// less.
+    is_set_in: bool,
+}
+
+impl InItsCard {
+    /// The least width of the row's label
+    fn label_floor(self) -> Measure {
+        if self.is_set_in {
+            page::measures::INNER_LABEL
+        } else {
+            measures::LABEL
+        }
+    }
 }
 
 /// What a row knows of a setting that may follow a shared value: whether it
@@ -334,8 +353,6 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             menu: None,
             reset: None,
             shared: None,
-            keeps_a_chains_room: false,
-            label_floor: measures::LABEL,
             words: SearchWords::default(),
         }
     }
@@ -537,8 +554,9 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             .named("label")
     }
 
-    /// The row as a part, in `place`, where its holder is: its stages,
-    /// each a container of the place's row kind ([`Place::kind`]).
+    /// The row as a part, in `place`, where its holder is, and as the holder
+    /// says of its `card`: its stages, each a container of the place's row kind
+    /// ([`Place::kind`]).
     ///
     /// **The names are one rule.** The row's parts are `label`, `preview`,
     /// `control`, `chain`, `use-shared` and `under`, each directly under the row in
@@ -557,7 +575,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
     /// A section gives the card. Nothing of the kit holds rows in a panel
     /// yet, so the panel is given by the kit's own tests alone, which hold
     /// the row against its drawing in a panel.
-    pub(crate) fn in_place(self, place: Place) -> Part<'a, Message> {
+    pub(crate) fn in_place(self, place: Place, card: InItsCard) -> Part<'a, Message> {
         let kind = place.kind();
         let title: Rc<str> = Rc::from(&*self.title);
         // The label says how it shares width itself, as every text that
@@ -567,7 +585,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
             self.description,
             &self.words,
             self.reset.as_ref(),
-            self.label_floor,
+            card.label_floor(),
             kind,
         );
         let (item, for_all, shared) = match self.shared {
@@ -618,7 +636,7 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
                     row(Kind::GroupSeparate, beside_a_label(chain.clone())),
                 ]
             }
-            None if self.keeps_a_chains_room => {
+            None if card.has_a_chain => {
                 let room = ChainsRoom.into_part();
                 vec![row(Kind::GroupSeparate, beside_a_label(room))]
             }
@@ -814,12 +832,13 @@ impl<'a, Message: 'static> Holds<'a, Message> {
     /// its card `has_a_chain`.
     fn into_part(self, belongs: Belongs, has_a_chain: bool) -> Part<'a, Message> {
         let part = match self {
-            Self::Row(mut row) => {
-                row.keeps_a_chains_room = has_a_chain;
-                if matches!(belongs, Belongs::Setting { .. }) {
-                    row.label_floor = page::measures::INNER_LABEL;
-                }
-                row.in_place(Place::Card)
+            Self::Row(row) => {
+                let is_set_in = matches!(belongs, Belongs::Setting { .. });
+                let card = InItsCard {
+                    has_a_chain,
+                    is_set_in,
+                };
+                row.in_place(Place::Card, card)
             }
             Self::Other { part, .. } => frame(Kind::SettingRow, *part),
         };

@@ -21,7 +21,7 @@ const PLACES: [Place; 2] = [Place::Card, Place::Panel];
 fn row_in(place: Place, control: f32) -> Part<'static, ()> {
     SettingRow::new("Reading column", block(control, 32.0))
         .description("How wide the text of a conversation is.")
-        .in_place(place)
+        .in_place(place, InItsCard::default())
 }
 
 // How a text that wraps shares width is said once (`Width::wrapping_text`:
@@ -141,7 +141,7 @@ fn row_with_a_preview(place: Place, control: f32) -> Part<'static, ()> {
     SettingRow::new("Thicken text", block(control, 26.0))
         .description("Draw normal text in semibold.")
         .preview(block(180.0, 106.0))
-        .in_place(place)
+        .in_place(place, InItsCard::default())
 }
 
 // A row with a preview has four stages, by the room it is given: the
@@ -244,7 +244,7 @@ fn a_preview_that_is_a_text_that_wraps_is_not_squeezed() {
             SettingRow::new("Thicken text", block(52.0, 26.0))
                 .description("Draw normal text in semibold.")
                 .preview(Label::new(SAMPLE))
-                .in_place(place)
+                .in_place(place, InItsCard::default())
         };
         let mut width = 900.0;
         while width >= sides + own {
@@ -363,7 +363,7 @@ fn a_rows_parts_have_one_name_each_in_every_stage() {
 fn a_row_of_one_line_is_a_control_and_its_inset_high() {
     for place in PLACES {
         let one_line: Part<'static, ()> = SettingRow::new("Density", block(52.0, 26.0))
-            .in_place(place)
+            .in_place(place, InItsCard::default())
             .named("row");
         let found = boxes_in(&one_line, 600.0, 2000.0);
         let whole = named(&found, "row");
@@ -373,7 +373,7 @@ fn a_row_of_one_line_is_a_control_and_its_inset_high() {
         assert_eq!((control.y, control.height), (11.0, 26.0), "{place:?}");
         let described: Part<'static, ()> = SettingRow::new("Theme", block(71.0, 26.0))
             .description("Light or dark, or as the system is.")
-            .in_place(place)
+            .in_place(place, InItsCard::default())
             .named("row");
         let found = boxes_in(&described, 600.0, 2000.0);
         assert_eq!(named(&found, "row").height, 58.0, "{place:?}");
@@ -650,7 +650,7 @@ fn a_change_of_a_setting_moves_nothing_in_its_row() {
                 Some(changed) => row.changed(changed, (), &reset_words()),
                 None => row,
             };
-            let row = row.in_place(Place::Card).named("row");
+            let row = row.in_place(Place::Card, InItsCard::default()).named("row");
             stages(Vec::<Part<'static, ()>>::new(), row)
         };
         for width in (210..700).step_by(7).map(|width| width as f32) {

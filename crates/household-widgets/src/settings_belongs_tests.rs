@@ -81,6 +81,44 @@ fn what_is_under_a_row_moves_nothing_of_it() {
     }
 }
 
+// Nor in a row that is lower than its least height, whose label and control stand
+// in the middle of that: they stay there. In a card and in a panel.
+#[test]
+fn what_is_under_a_low_row_moves_nothing_of_it() {
+    for place in [Place::Card, Place::Panel] {
+        let of = |under: bool| {
+            let row = SettingRow::<Sent>::new("Elm", block(52.0, 26.0));
+            let row = if under {
+                row.under(block(40.0, 30.0))
+            } else {
+                row
+            };
+            let row = row.in_place(place, InItsCard::default()).named("row");
+            crate::view::part_tests::boxes_in(&row, 500.0, 400.0)
+        };
+        let (without, with) = (of(false), of(true));
+        for part in ["row/label", "row/control"] {
+            assert_eq!(named(&with, part), named(&without, part), "{place:?}");
+        }
+        let (row, under) = (named(&without, "row"), named(&with, "row/under"));
+        assert_eq!(under.y, row.height + 4.0, "{place:?}");
+        let whole = named(&with, "row");
+        let inset = place.kind().inset();
+        assert_eq!(whole.height, under.y + under.height + inset.bottom);
+        assert_eq!(under.x, inset.left + Kind::Indented.inset().left);
+        assert_eq!(under.x + under.width, 500.0 - inset.right);
+    }
+}
+
+// The label of a setting that belongs to another comes down to what the
+// narrowest card leaves it.
+#[test]
+fn an_inner_settings_row_fits_the_narrowest_card() {
+    let (row, set_in) = (Kind::SettingRow.inset(), Kind::Indented.inset());
+    let label = page::measures::INNER_LABEL.pixels();
+    assert_eq!(set_in.left + row.left + label + row.right, 200.0);
+}
+
 // Something with nothing in it takes no room; and the control keeps what it has
 // open as what is under its row comes and goes.
 #[test]

@@ -43,7 +43,12 @@ use std::rc::Rc;
 
 /// How wide the page's parts are.
 pub(crate) mod measures {
+    use crate::spacing::SPACE_M;
     use crate::view::Measure;
+
+    /// The least width a card is made for: one whose settings have short titles
+    /// needs no more, and is not to need more as a setting in it opens.
+    const NARROWEST: f32 = 200.0;
 
     /// The list of sections at the side.
     #[expect(
@@ -69,15 +74,15 @@ pub(crate) mod measures {
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
     pub(crate) const CARD: Measure = Measure::named("CARD", 720.0);
-    /// The least width of the label of a setting that belongs to another. In
-    /// from the side as it is, its row then needs 200, and any other row whose
-    /// label is at its floor needs 208: so a setting that opens makes no card
-    /// wider than its room, down to 200.
+    /// The least width of the label of a setting that belongs to another: what
+    /// the narrowest card leaves beside the row's inset at both sides and the
+    /// indent. So a setting that opens makes no card wider than its room.
     #[expect(
         clippy::disallowed_methods,
         reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
     )]
-    pub(crate) const INNER_LABEL: Measure = Measure::named("INNER_LABEL", 128.0);
+    pub(crate) const INNER_LABEL: Measure =
+        Measure::named("INNER_LABEL", NARROWEST - 2.0 * SPACE_M - SPACE_M);
 }
 
 /// The least height the cards scroll in: a section's heading and its first row
@@ -208,21 +213,29 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
         self
     }
 
-    /// The section that the second column begins at
+    /// The sections that have items, which are all that the page has, and the
+    /// one of them that the second column begins at
     /// ([`second_column_from`](Self::second_column_from)). None is a page with
     /// one column; an id that can be no second column's is given on, for the
     /// list to report.
-    fn second_column(&self) -> Option<Name> {
-        let asked = self.second_column.clone()?;
-        let has_items = |section: &&SettingsSection<'a, Message>| !section.items.is_empty();
-        match self.sections.iter().position(|section| section.id == asked) {
-            None | Some(0) => Some(asked),
-            Some(at) => {
-                let (before, from_there) = self.sections.split_at_checked(at)?;
-                let next = from_there.iter().find(has_items)?;
-                (before.iter().any(|section| has_items(&section))).then(|| next.id.clone())
-            }
-        }
+    fn take_sections(&mut self) -> (Vec<SettingsSection<'a, Message>>, Option<Name>) {
+        let sections = std::mem::take(&mut self.sections);
+        let asked = self.second_column.take();
+        let asked_at = sections
+            .iter()
+            .position(|section| Some(&section.id) == asked.as_ref());
+        // Each with its place among all that the page was given
+        let (places, there): (Vec<_>, Vec<_>) = (sections.into_iter().enumerate())
+            .filter(|(_, section)| !section.items.is_empty())
+            .unzip();
+        let second = match asked_at {
+            None | Some(0) => asked,
+            Some(asked_at) => (places.iter().position(|place| *place >= asked_at))
+                .filter(|first| *first > 0)
+                .and_then(|first| there.get(first))
+                .map(|section| section.id.clone()),
+        };
+        (there, second)
     }
 
     /// The navigation's entry for `section`, which is as the filter left it.
@@ -297,10 +310,8 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
 impl<'a, Message: Clone + 'static> From<SettingsPage<'a, Message>> for View<'a, Message> {
     fn from(mut page: SettingsPage<'a, Message>) -> Self {
         let filter = page.state.filter();
-        let second_column = page.second_column();
-        let sections: Vec<_> = std::mem::take(&mut page.sections)
-            .into_iter()
-            .filter(|section| !section.items.is_empty())
+        let (sections, second_column) = page.take_sections();
+        let sections: Vec<_> = (sections.into_iter())
             .map(|section| {
                 section
                     .filtered(&filter)
