@@ -1081,6 +1081,7 @@ impl<M> Widget<M, Theme, Renderer> for Underlined<'_, M> {
                     height: 1.0,
                     ..bounds
                 },
+                snap: true,
                 ..renderer::Quad::default()
             },
             style.text_color,

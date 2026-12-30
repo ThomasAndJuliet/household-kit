@@ -925,6 +925,7 @@ impl<Message> Widget<Message, Theme, Renderer> for InlineTextWidget<'_> {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: *stroke + offset,
+                    snap: true,
                     ..renderer::Quad::default()
                 },
                 Background::Color(color),

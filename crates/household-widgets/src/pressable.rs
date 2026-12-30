@@ -598,6 +598,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                         radius,
                         ..Border::default()
                     },
+                    snap: true,
                     ..renderer::Quad::default()
                 },
                 colour,
@@ -634,6 +635,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                             width,
                             radius,
                         },
+                        snap: true,
                         ..renderer::Quad::default()
                     },
                     Color::TRANSPARENT,

@@ -457,6 +457,7 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                             width,
                             color,
                         },
+                        snap: true,
                         ..renderer::Quad::default()
                     },
                     Background::Color(Color::TRANSPARENT),
@@ -483,6 +484,7 @@ impl<M> Widget<M, Theme, Renderer> for Split<'_, M> {
                     width,
                     height: bounds.height - 2.0 * inset,
                 },
+                snap: true,
                 ..renderer::Quad::default()
             },
             Background::Color(colour),

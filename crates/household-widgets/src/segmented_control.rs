@@ -560,6 +560,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
                     radius: radius.into(),
                     ..Border::default()
                 },
+                snap: true,
                 ..renderer::Quad::default()
             };
             renderer.fill_quad(quad, colour);
@@ -601,6 +602,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
                         width: OUTLINE,
                         color: theme.cosmic().bg_divider().into(),
                     },
+                    snap: true,
                     ..renderer::Quad::default()
                 },
                 Color::TRANSPARENT,

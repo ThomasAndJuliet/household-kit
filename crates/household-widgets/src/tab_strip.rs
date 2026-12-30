@@ -1169,6 +1169,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Strip<'_, M> {
                         Point::new(x - 1.0, bounds.y),
                         Size::new(2.0, bounds.height),
                     ),
+                    snap: true,
                     ..Default::default()
                 },
                 Color::from(theme.cosmic().accent_color()),
@@ -1405,6 +1406,7 @@ impl<M> Widget<M, Theme, Renderer> for Lined<'_, M> {
                     Point::new(bounds.x, bounds.y + bounds.height - thick),
                     Size::new(bounds.width, thick),
                 ),
+                snap: true,
                 ..Default::default()
             },
             self.line

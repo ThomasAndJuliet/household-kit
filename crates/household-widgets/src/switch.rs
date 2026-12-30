@@ -544,6 +544,7 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
                     radius: corners.into(),
                     ..Border::default()
                 },
+                snap: true,
                 ..renderer::Quad::default()
             },
             paint.track,
@@ -562,6 +563,8 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
                     radius: corners.map(|corner| (corner - MARGIN).max(0.0)).into(),
                     ..Border::default()
                 },
+                // Not put on whole pixels, which it would slide by in steps
+                snap: false,
                 ..renderer::Quad::default()
             },
             paint.knob,

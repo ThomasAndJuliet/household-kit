@@ -181,6 +181,7 @@ pub(crate) fn draw_outline(
                     width: 1.0,
                     radius,
                 },
+                snap: true,
                 ..Default::default()
             },
             Color::TRANSPARENT,
@@ -206,6 +207,7 @@ pub(crate) fn draw_outline(
                         ]
                         .into(),
                     },
+                    snap: true,
                     ..Default::default()
                 },
                 Color::TRANSPARENT,

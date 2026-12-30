@@ -143,6 +143,7 @@ impl<Message> Widget<Message, Theme, Renderer> for PanelDivider<'_, Message> {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: line,
+                    snap: true,
                     ..Default::default()
                 },
                 colour,

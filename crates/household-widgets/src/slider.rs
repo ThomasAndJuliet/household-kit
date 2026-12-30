@@ -510,6 +510,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
                 renderer::Quad {
                     bounds,
                     border,
+                    snap: true,
                     ..renderer::Quad::default()
                 },
                 colour.scale_alpha(strength),

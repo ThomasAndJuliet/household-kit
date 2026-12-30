@@ -229,6 +229,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Marked<'a, Message> {
                 renderer.fill_quad(
                     Quad {
                         bounds: mark,
+                        snap: true,
                         ..Quad::default()
                     },
                     Background::Color(colour),
