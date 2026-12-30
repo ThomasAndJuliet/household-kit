@@ -154,7 +154,7 @@ fn the_next_stop_passes_over_items_with_no_control() {
         all.built = if is_left_out {
             Built::of(vec![4..6, 0..2])
         } else {
-            Built::of(vec![0..6])
+            Built::of(vec![0..2, 2..6])
         };
     };
     // So that the length of each is known.

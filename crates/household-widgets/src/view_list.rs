@@ -121,6 +121,10 @@
 //! so there is nothing for it to forget. A vector that is made anew each time is right
 //! too, and every row of it is asked again.
 //!
+//! A group's heading is built wherever the reader is, so a view costs something for
+//! each group. Rows in a few long groups are cheap however many there are. Hundreds of
+//! short groups are not.
+//!
 //! **Which of the two.** `rows` for what can become long, and `items` for what is made
 //! in the view and stays short: a page of settings, the entries of a panel. More than
 //! 150 items in a list is a mistake ([`Mistake::TooManyItems`](super::Mistake::TooManyItems)).

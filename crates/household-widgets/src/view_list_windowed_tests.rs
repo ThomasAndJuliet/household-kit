@@ -791,6 +791,22 @@ fn what_is_scrolled_to_is_built() {
     }
 }
 
+// Far down a long list, among trees of odd lengths most of which were never laid out,
+// the view is drawn again and again with nothing changed. The list does not creep.
+#[test]
+fn a_view_that_changes_nothing_moves_nothing() {
+    let app = App::new(3000, 40, |at| (100.0, 10.3 + (at * 37 % 90) as f32 * 0.7));
+    let mut window = Window::new(with_all_controls(app));
+    for to in [30_000.0, 100_000.0, 61_234.0] {
+        window.scroll_to(to);
+        let top = window.top();
+        for _ in 0..10 {
+            window.frame();
+            assert_eq!(window.top(), top, "scrolled to {to}");
+        }
+    }
+}
+
 // The trees at the end are far longer than those that were laid out, or shorter.
 // The scroller is let go at the very bottom, and the last tree is seen, whole, at
 // the bottom of the view. More trees come after it, and what is read stays.
@@ -1306,7 +1322,7 @@ fn the_item_that_has_the_focus_stays_built() {
 #[test]
 fn a_list_with_rows_in_two_columns_is_a_mistake() {
     let state = ListState::new();
-    let trees = ["pine", "willow"].map(|tree| Vector::unit(tree));
+    let trees = ["pine", "willow"].map(Vector::unit);
     for is_whole in [false, true] {
         let woods = ["hill", "shore"]
             .into_iter()

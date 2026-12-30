@@ -89,7 +89,13 @@ pub(super) fn held<'a, Message: 'a>(
         .height(Length::Fill);
     let scrollable: Element<'a, Message> = match keeps.list {
         Some(list) => {
-            let boxes = listed::boxes(scroller.content(), level, inner, *placed, list.items.clone());
+            let boxes = listed::boxes(
+                scroller.content(),
+                level,
+                inner,
+                *placed,
+                list.items.clone(),
+            );
             Listed::new(scrollable, list.clone(), boxes).into()
         }
         None => scrollable.into(),

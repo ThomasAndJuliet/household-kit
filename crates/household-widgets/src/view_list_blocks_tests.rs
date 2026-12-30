@@ -275,6 +275,31 @@ fn a_very_small_vector_changed_in_place_is_seen() {
     assert!(items.has(&"letter-9".into()) && !items.has(&"letter-2".into()));
 }
 
+// A key is given to two items, one by one or a whole leaf of them, and then the first of
+// the two goes. The other is found.
+#[test]
+fn a_key_given_twice_is_found_where_it_is_left() {
+    let trees: Vector<_> = (0..256).map(|at| tree(at, 0)).collect();
+    let mut one_more = trees.clone();
+    one_more.push_back(trees[0].clone());
+    let mut all_again = trees.clone();
+    all_again.append(trees.clone());
+    for (twice, count, left_from) in [(one_more, 1, 1), (all_again, 256, 256)] {
+        let mut list = List::default();
+        list.view(&trees, 0);
+        list.view(&twice, 0);
+        assert_eq!(list.items.given_twice().len(), count);
+        assert_eq!(list.items.number(&"tree-0".into()), Some(0));
+        let left = twice.clone().split_off(left_from);
+        list.view(&left, 0);
+        assert_eq!(list.items.given_twice(), []);
+        for (at, tree) in left.iter().enumerate() {
+            let name = tree.name.to_string().into();
+            assert_eq!(list.items.number(&name), Some(at), "{name:?}");
+        }
+    }
+}
+
 // The same vector, asked for its keys or its filter by another function, is asked anew.
 #[test]
 fn another_function_is_asked() {

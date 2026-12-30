@@ -288,3 +288,17 @@ fn a_group_that_cannot_come_to_the_top_is_being_read() {
     reader.moved_to(0.0);
     assert_eq!(reader.groups_read(0.0), ["hill".into()]);
 }
+
+// Far down a list a tree's two ends are large numbers, and their difference is not quite
+// its length. The one that is remembered is the length.
+#[test]
+fn a_length_is_remembered_as_it_was_far_down() {
+    let mut boxes = Boxes::of(items(&TREES, &TREES));
+    boxes.column(0.0..100.0);
+    boxes.group("hill".into(), 0.0..200_000.0);
+    boxes.item(3, 100_000.0, 10.3);
+    assert_ne!(100_000.0_f32 + 10.3 - 100_000.0, 10.3);
+    let mut reader = Reader::default();
+    reader.laid_out(boxes.into(), 100.0, 10_000.0);
+    assert_eq!(reader.boxes.items.length(3), 10.3);
+}

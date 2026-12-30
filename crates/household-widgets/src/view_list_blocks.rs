@@ -157,15 +157,12 @@ where
         let same_filter = before.as_ref().is_some_and(|kept| {
             std::ptr::fn_addr_eq(kept.how.shown, self.how.shown) && kept.by == *self.by
         });
-        if let Some(kept) = &before
-            && same_filter
-            && kept.of.ptr_eq(self.of)
-        {
-            return (
-                kept.blocks.clone(),
-                before.map_or(Box::new(()), |kept| kept),
-            );
-        }
+        let before = match before {
+            Some(kept) if same_filter && kept.of.ptr_eq(self.of) => {
+                return (kept.blocks.clone(), kept);
+            }
+            before => before,
+        };
         let old = before.as_ref().map(|kept| {
             let leaves = kept.of.leaves().map(<[T]>::as_ptr_range);
             leaves.zip(&kept.blocks).collect::<HashMap<_, _>>()
