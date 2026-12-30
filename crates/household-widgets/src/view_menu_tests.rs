@@ -725,7 +725,8 @@ impl<'a> Leaf<'a, Message> for Writes {
 // An application answers a menu's row by showing a box to write in and giving it
 // the focus; or it gives a box the focus while a menu is open, which closes
 // later. The box has the focus after: not what opened the menu, where a key
-// closed it, and not what had the focus before, where a press did.
+// closed it, and not what had the focus before, where a press did. Tab and F6 go
+// on from it.
 #[test]
 fn a_menu_that_closes_leaves_the_focus_where_the_application_put_it() {
     let page = || {
@@ -782,6 +783,23 @@ fn a_menu_that_closes_leaves_the_focus_where_the_application_put_it() {
         }
         assert_eq!(window.open_menu(), None);
         assert_eq!(window.focused(&view), Some(name), "while open, {by_key}");
+    }
+    // A key that leaves the menu goes on from the box, as it does where no menu
+    // was opened
+    for key in [Named::Tab, Named::F6] {
+        let [with_a_menu, without] = [true, false].map(|has_a_menu| {
+            let mut window = window(&view, ROOM);
+            window.press(&view, composer.center(), LEFT);
+            if has_a_menu {
+                window.press(&view, title.center(), RIGHT);
+                assert!(window.open_menu().is_some());
+            }
+            give(&mut window);
+            window.key(&view, key);
+            assert_eq!(window.open_menu(), None);
+            window.focused(&view)
+        });
+        assert_eq!(with_a_menu, without, "{key:?}");
     }
 }
 

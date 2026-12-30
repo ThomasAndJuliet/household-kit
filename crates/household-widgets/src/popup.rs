@@ -445,6 +445,11 @@ impl<'a, Message: 'a> Host<'a, Message> {
             && let Some(base) = tree.children.first_mut()
         {
             let target = |shown: &FocusProbe| {
+                // What the application has given the focus to since keeps it, as
+                // in `overlay`, and the move starts there
+                if shown.focused.is_some() {
+                    return (Loan::None, None);
+                }
                 let opener = state.opener(state.active_source.as_ref(), shown, &self.anchors);
                 (Loan::GivenBack, opener)
             };
@@ -735,7 +740,8 @@ struct ChainState {
 enum Act {
     /// It chose a row or closed a menu
     Key,
-    /// Tab or F6 left the chain. The focus moves on from what opened it, and
+    /// Tab or F6 left the chain. The focus moves on from what opened it, or
+    /// from what the application has given it to since, and
     /// is not given to it once more when the chain has closed.
     Left,
 }
