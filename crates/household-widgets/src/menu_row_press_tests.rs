@@ -162,3 +162,39 @@ fn an_open_folders_row_answers_the_pointer_and_says_that_it_is_open() {
     assert_ne!(of(&resting), of(&under_the_pointer));
     assert_ne!(of(&resting), of(&pressed));
 }
+
+/// Assistive technology opens a folder while another is open, and the menu that
+/// takes the other's place is entered by the keyboard: Enter chooses its first
+/// row
+#[cfg(feature = "a11y")]
+#[test]
+fn a_folder_opened_in_place_of_another_is_entered() {
+    use iced_accessibility::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let view = || -> Element<'static, &'static str> {
+        let inside = |label: &'static str| Menu::new().item(MenuItem::new(label, label));
+        let menu = Menu::new()
+            .folder("Trees", inside("Oak"))
+            .folder("Mosses", inside("Fern moss"));
+        let thing = cosmic::iced::widget::space().width(40).height(12);
+        crate::window::context_menu("thing", menu, thing)
+    };
+    let mut window = Mounted::new(Size::new(500.0, 300.0));
+    window.press(&view, Point::new(5.0, 5.0), mouse::Button::Right);
+    let namespace = format!("declared-{:?}", window.open_menu().expect("a menu"));
+    let ask = |window: &mut Mounted, label: &str, action| {
+        let key = crate::menu_surface::row_key(label, true, 0);
+        let row = crate::menu_surface::row_id(&namespace, &[], key);
+        let request = ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: NodeId(0),
+            data: None,
+        };
+        window.send(&view, &[Event::A11y(row, request)]);
+        window.drawn(&view);
+        window.drawn(&view);
+    };
+    ask(&mut window, "Trees", Action::Click);
+    ask(&mut window, "Mosses", Action::Click);
+    assert_eq!(window.key(&view, Named::Enter), ["Fern moss"]);
+}

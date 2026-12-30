@@ -1822,11 +1822,17 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 self.state.keyboard_entry = None;
             }
             let shown = self.levels.get(shows.clone()).unwrap_or_default();
-            let mut targets = shown.iter().flat_map(|level| &level.panel.targets);
+            let opens = |level: &Level<'_, '_, Message>, id: &Id| {
+                let mut targets = level.panel.targets.iter();
+                targets.any(|target| &target.id == id && target.open.is_some())
+            };
+            // The submenu takes the place after the level its row is in. That is
+            // not after the last level: another submenu may be open, which this
+            // one replaces
             if let Some(id) = opened_from(event, before.focused.as_ref())
-                && targets.any(|target| &target.id == id && target.open.is_some())
+                && let Some(level) = shown.iter().position(|level| opens(level, id))
             {
-                self.state.keyboard_entry = Some(count);
+                self.state.keyboard_entry = Some(depth + level + 1);
             }
             let Some(level) = self.levels.get_mut(depth) else {
                 continue;
@@ -2162,12 +2168,6 @@ pub(crate) struct RevealTarget {
     found: Option<Rectangle>,
     subtree: Option<Rectangle>,
 }
-impl RevealTarget {
-    pub(crate) fn new(target: Id) -> Self {
-        Self {
-            target,
-            found: None,
-            subtree: None,
 /// What a [`RevealTarget`] reveals
 enum Target {
     /// The control of this name, wherever it is
@@ -2175,8 +2175,8 @@ enum Target {
     /// What is at this place of the one scroller that is asked
     At(Rectangle),
 }
-        }
-    }
+impl RevealTarget {
+    pub(crate) fn new(target: Id) -> Self {
         Self::of(Target::Named(target))
     }
     /// For what is no stop now, and so is not found by its name: its place in the
@@ -2185,6 +2185,12 @@ enum Target {
         Self::of(Target::At(place))
     }
     fn of(target: Target) -> Self {
+        Self {
+            target,
+            found: None,
+            subtree: None,
+        }
+    }
 }
 impl Operation for RevealTarget {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
@@ -2267,7 +2273,11 @@ fn is_opening_event(event: &Event) -> bool {
 fn opened_from<'e>(event: &'e Event, focused: Option<&'e Id>) -> Option<&'e Id> {
     match event {
         #[cfg(feature = "a11y")]
-        Event::A11y(clicked, _) => Some(clicked),
+        Event::A11y(clicked, request)
+            if request.action == iced_accessibility::accesskit::Action::Click =>
+        {
+            Some(clicked)
+        }
         _ => focused.filter(|_| is_opening_event(event)),
     }
 }
