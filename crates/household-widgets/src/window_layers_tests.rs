@@ -32,6 +32,7 @@ enum Message {
     Chose,
     /// Escape came to the page or the dialog, and nothing in it had taken it
     Escape(&'static str),
+    Toast(crate::toasts::ToastEvent),
 }
 use Message::{Answered, Ask, Chose, Escape, Pressed};
 
@@ -182,11 +183,14 @@ impl App {
     /// The application does what it is sent
     fn hear(&mut self, sent: Vec<Message>) -> Vec<Message> {
         for message in &sent {
+            if let Message::Toast(event) = message {
+                let _ = self.window.toasts.update(event.clone());
+            }
             let mut scene = self.scene.borrow_mut();
             match message {
                 Ask => scene.dialog = Some("rename"),
                 Answered(_) | Chose | Escape("dialog") => scene.dialog = None,
-                Pressed | Escape(_) => {}
+                Pressed | Escape(_) | Message::Toast(_) => {}
             }
         }
         sent
@@ -692,17 +696,20 @@ impl Widget<Message, Theme, Renderer> for NamelessControl {
     }
 }
 
+/// A dialog of three controls, the second without a name
+fn with_a_nameless_one() -> Option<Layer<'static, Message>> {
+    let nameless = Element::new(NamelessControl);
+    let content = vec![button("first", Chose), nameless, button("last", Chose)];
+    let content = page("dialog", &Log::default(), content);
+    let begins_at = Id::new("first");
+    Some(Layer::dialog(Id::new("elms"), content, begins_at))
+}
+
 /// Tab goes on past a control without a name, as it does on a page
 #[test]
 fn a_control_without_a_name_can_have_the_focus_in_a_dialog() {
     let view = || page("page", &Log::default(), Vec::new());
-    let mut window = Mounted::new(ROOM).covered_by(|| {
-        let nameless = Element::new(NamelessControl);
-        let content = vec![button("first", Chose), nameless, button("last", Chose)];
-        let content = page("dialog", &Log::default(), content);
-        let begins_at = Id::new("first");
-        Some(Layer::dialog(Id::new("elms"), content, begins_at))
-    });
+    let mut window = Mounted::new(ROOM).covered_by(with_a_nameless_one);
     window.frame(&view, Instant::now());
     for at in [1.0, 2.0, 0.0] {
         let focused = window.tab(&view, false).expect("one has the focus");
@@ -851,4 +858,59 @@ fn an_operation_goes_through_what_a_dialog_covers_and_not_for_the_focus() {
     *is_open.borrow_mut() = false;
     window.frame(&view, Instant::now());
     assert_eq!(list(&mut window), 150.0, "it is where it was put");
+}
+
+/// Enter that undid something is held on. What has the focus back is not given it
+#[test]
+fn a_key_held_on_a_toast_is_not_for_what_has_the_focus_back() {
+    let mut app = App::new();
+    app.window = app.window.toasting(Message::Toast);
+    app.window.toasts.done("Felled the elm", Some("elm"));
+    app.frame();
+    app.focus("more");
+    app.window.tab(&app.view(), false);
+    assert!(!app.has_focus("more"));
+    let sent = app.down(Named::Enter, false);
+    assert!(matches!(sent[..], [Message::Toast(_)]), "{sent:?}");
+    assert!(app.has_focus("more"));
+    let mut held = key_down(Named::Enter);
+    if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut held {
+        *repeat = true;
+    }
+    assert_eq!(app.hears(held), [""; 0]);
+    app.up(Named::Enter);
+    assert_eq!(app.hears(key_down(Named::Enter)), ["page"]);
+}
+
+/// An application that says its toasts only where there are some: a dialog that is open as
+/// the first comes is the same dialog
+#[test]
+fn a_dialog_stays_as_it_is_where_toasts_come_under_it() {
+    let view = || page("page", &Log::default(), Vec::new());
+    let mut window = Mounted::new(ROOM).covered_by(with_a_nameless_one);
+    window.frame(&view, Instant::now());
+    // What has a name keeps what it knows wherever its tree is. This one has none
+    window.tab(&view, false);
+    let mut window = window.toasting(Message::Toast);
+    window.toasts.done("Felled the elm", Some("elm"));
+    window.frame(&view, Instant::now());
+    let mut probe = FocusProbe::default();
+    window.operate(&view, &mut probe);
+    let focused = probe.focused_bounds().expect("it has the focus still");
+    assert_eq!(focused.y, CONTROL.height);
+}
+
+#[test]
+fn a_layer_said_twice_is_there_once() {
+    let toasts = |name| Layer::toasts(button(name, Pressed));
+    let root = host(button("view", Pressed));
+    let root = root
+        .over(Some(toasts("first")))
+        .over(Some(toasts("second")));
+    assert_eq!(root.layers.len(), 2);
+    let content = root
+        .layers
+        .last()
+        .map(|layer| layer.content.as_widget().id());
+    assert_eq!(content.flatten(), Some(Id::new("second")));
 }

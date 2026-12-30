@@ -77,6 +77,13 @@ fn view(thicken: bool) -> Element<'static, Message> {
   window is told at each view which is open,
   `WindowUi::mount(..).dialog(self.question.as_ref().map(Question::dialog))`, and
   sees itself to the focus, to Escape and to what is under it.
+- `toasts::Toasts` is a window's few words about what was done
+  (`toasts.done("Felled the elm", Some(undo))`) and the end of what a person asked
+  for (`toasts.ended(key, Meaning::Failure, words).details(report)`), which stays until
+  it is closed. The window shows them,
+  `WindowUi::mount(..).toasts(&self.toasts, Message::Toast)`, and counts their time
+  itself; `Toasts::update` gives back the Undo that was pressed, once. What a person
+  must act on is not said in a toast alone.
 - `.tooltip("...")` gives any part a tip, shown on the window's one information
   card. For that the app mounts the window's view through
   `window::WindowUi::mount`, as it does for menus. A one-line label that is

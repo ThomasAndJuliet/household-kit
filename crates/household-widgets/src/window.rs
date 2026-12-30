@@ -677,6 +677,40 @@ impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R
         let lift = self.lift.clone();
         self.over(dialog.map(|dialog| dialog.layer().map(move |message| lift(message))))
     }
+    /// The window's `toasts` stand over the view, at the top of its content, the newest
+    /// first; a dialog is over them. What becomes of them goes to the application as
+    /// `event`, for [`Toasts::update`](crate::toasts::Toasts::update).
+    ///
+    /// There is no time to pass in and no timer to set: the window counts how long each
+    /// has been seen. The time stands still while the pointer or the keyboard's focus is
+    /// on them, while a dialog is open and while the window is hidden. **That it is hidden
+    /// the window knows from [`WindowUi::read_suspension`] alone**: without it the time goes
+    /// on there, and a toast has gone before the person is back.
+    ///
+    /// While something is pressed on them, or the pointer or the focus is there, they keep
+    /// their places, and one that comes stands after the last.
+    ///
+    /// They never take the focus. Their buttons are the window's last stops for Tab, and
+    /// where one goes that has the focus, what had it before has it again. A press beside
+    /// them reaches the view.
+    ///
+    /// It is said at every view, whether or not there are any. Said twice, the second is in
+    /// place of the first.
+    ///
+    /// ```ignore
+    /// self.window
+    ///     .mount(self.view(), Vec::new(), Message::into_window)
+    ///     .toasts(&self.toasts, Message::Toast)
+    /// ```
+    pub fn toasts<Undo>(
+        self,
+        toasts: &'a crate::toasts::Toasts<Undo>,
+        event: impl Fn(crate::toasts::ToastEvent) -> V + 'a,
+    ) -> Self {
+        let lift = self.lift.clone();
+        let layer = crate::view::toasts::layer(toasts);
+        self.over(Some(layer.map(move |did| lift(event(did)))))
+    }
     /// While true, the root handles no key: Escape, Alt+H and keyboard
     /// openings all go to the protected input, such as an embedded browser
     /// page that receives keys only when the tree leaves them. An open chain
@@ -686,7 +720,7 @@ impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R
         self.host = self.host.protected_keys(protected);
         self
     }
-    /// `layer` stands over the view and covers it, where there is one
+    /// `layer` stands over the view, where there is one
     pub(crate) fn over(mut self, layer: Option<crate::window_layers::Layer<'a, M>>) -> Self {
         self.host = (self.host).over(layer.map(|layer| layer.map(UiEvent::Application)));
         self
@@ -734,8 +768,8 @@ pub(crate) struct Context {
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
-    /// What is being gone through has lent the focus ([`focus_is_lent`])
-    lent: Rc<Cell<bool>>,
+    /// To whom what is being gone through has lent the focus ([`focus_is_lent`])
+    lent: Rc<Cell<Lent>>,
     /// The keys that are down in the window
     keys: Rc<RefCell<crate::window_layers::Keys>>,
     /// What F10 opens: the first of the window's menu bar's menus, as the
@@ -743,6 +777,17 @@ pub(crate) struct Context {
     first_menu: Rc<RefCell<Option<FirstMenu>>>,
     /// Which frames the window draws (`crate::frames`)
     frames: Rc<crate::frames::Frames>,
+}
+
+/// To whom a layer of a window has lent the focus
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Lent {
+    /// It has it, or anything in the layers beside it can
+    #[default]
+    No,
+    ToAMenu,
+    /// A dialog covers it, which can have lent it on to a menu
+    ToADialog,
 }
 
 /// What F10 queues: the opening of the window's first top menu
@@ -805,7 +850,12 @@ pub(crate) fn is_open(id: &Id) -> bool {
 /// has gone away from the control it remembers. It is asked at each look and not kept,
 /// so that nothing goes on believing in a menu that has closed.
 pub(crate) fn focus_is_lent() -> bool {
-    current().is_some_and(|context| context.lent.get())
+    current().is_some_and(|context| context.lent.get() != Lent::No)
+}
+
+/// Whether a dialog covers what asks, in the current window
+pub(crate) fn is_covered() -> bool {
+    current().is_some_and(|context| context.lent.get() == Lent::ToADialog)
 }
 
 /// Open `root` in the current window unless it is the one open
@@ -923,8 +973,8 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     pub(crate) fn keys(&self) -> std::cell::RefMut<'_, crate::window_layers::Keys> {
         self.context.keys.borrow_mut()
     }
-    /// What is gone through next has lent the focus, or has not ([`focus_is_lent`])
-    pub(crate) fn lend(&self, lent: bool) {
+    /// To whom what is gone through next has lent the focus ([`focus_is_lent`])
+    pub(crate) fn lend(&self, lent: Lent) {
         self.context.lent.set(lent);
     }
     /// An event begins: no right press is claimed yet

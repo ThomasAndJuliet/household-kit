@@ -143,6 +143,7 @@ pub mod tabs;
 pub mod text_box;
 pub mod text_menu;
 mod text_style;
+pub mod toasts;
 mod tooltip;
 pub mod view;
 pub mod window;

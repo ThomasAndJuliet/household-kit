@@ -75,6 +75,7 @@ pub(crate) trait LeavesTheFocus: Operation + Sized {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
     }
+    fn container(&mut self, _: Option<&Id>, _: Rectangle) {}
     fn focusable(&mut self, _: Option<&Id>, _: Rectangle, _has_focus: bool) {}
     fn scrollable(
         &mut self,
@@ -99,6 +100,13 @@ macro_rules! leaves_the_focus {
                 operate: &mut dyn FnMut(&mut dyn cosmic::iced::advanced::widget::Operation),
             ) {
                 $crate::focus::LeavesTheFocus::traverse(self, operate);
+            }
+            fn container(
+                &mut self,
+                id: Option<&cosmic::iced::advanced::widget::Id>,
+                bounds: cosmic::iced::Rectangle,
+            ) {
+                $crate::focus::LeavesTheFocus::container(self, id, bounds);
             }
             fn focusable(
                 &mut self,

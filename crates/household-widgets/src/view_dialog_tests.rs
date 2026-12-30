@@ -417,7 +417,7 @@ fn assistive_technology_is_told_of_the_dialog_alone() {
             .node()
             .bounds()
             .expect("the dialog has a box");
-        assert_eq!(bounds.width(), f64::from(measures::DIALOG.pixels()));
+        assert_eq!(bounds.width(), f64::from(measures::SAID_OVER.pixels()));
         assert!(bounds.height() < f64::from(ROOM.height) / 2.0, "{bounds:?}");
         told(&tree)
     };

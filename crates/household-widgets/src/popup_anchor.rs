@@ -28,9 +28,9 @@ std::thread_local! {
     static FROZEN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// The time the information delay counts from: the wall clock, unless this
+/// The time the information delay and a toast count from: the wall clock, unless this
 /// thread holds a [`FrozenClock`]
-fn now() -> Instant {
+pub(crate) fn now() -> Instant {
     FROZEN
         .with(std::cell::Cell::get)
         .unwrap_or_else(Instant::now)
@@ -39,7 +39,7 @@ fn now() -> Instant {
 /// The time a redraw's own `at` counts as: itself, or on a stopped clock only
 /// how far ahead of now it is, since a stopped clock has no "now" to compare
 /// a past time with
-fn redraw_time(at: Instant) -> Instant {
+pub(crate) fn redraw_time(at: Instant) -> Instant {
     match FROZEN.with(std::cell::Cell::get) {
         Some(frozen) => frozen + at.saturating_duration_since(Instant::now()),
         None => at,

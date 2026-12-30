@@ -34,7 +34,9 @@ use cosmic::{Element, Renderer, Theme, widget};
 #[path = "popup_anchor.rs"]
 mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
-pub(crate) use anchor::{Answer, Ident, Told, is_escape, retained_source, source};
+pub(crate) use anchor::{
+    Answer, Ident, Told, is_escape, now, redraw_time, retained_source, source,
+};
 
 #[path = "popup_state.rs"]
 mod state;

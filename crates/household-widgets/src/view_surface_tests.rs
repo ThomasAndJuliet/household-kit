@@ -28,6 +28,7 @@ fn kinds() -> Vec<Kind> {
         Kind::Popup,
         Kind::Dialog,
         Kind::LowDialog,
+        Kind::Toast,
         Kind::DenseRow,
         Kind::ListRow,
         Kind::MenuRow,
@@ -56,6 +57,7 @@ fn kinds() -> Vec<Kind> {
             | Kind::Popup
             | Kind::Dialog
             | Kind::LowDialog
+            | Kind::Toast
             | Kind::DenseRow
             | Kind::ListRow
             | Kind::MenuRow

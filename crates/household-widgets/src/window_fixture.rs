@@ -20,7 +20,9 @@
 
 use super::*;
 use crate::popup::{FrozenClock, INFORMATION_DELAY};
+use crate::toasts::{ToastEvent, Toasts};
 use crate::window_layers::Layer;
+use cosmic::iced::advanced::clipboard;
 use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -105,8 +107,26 @@ pub(crate) struct Mounted {
     theme: Theme,
     /// What stands over the view, an [`Over`] of the view's messages
     over: Box<dyn Any>,
+    /// The window's toasts, and the view's message for what becomes of them, a function to
+    /// the type of the view's messages. There are none where that is another
+    pub(crate) toasts: Toasts<&'static str>,
+    heard: Box<dyn Any>,
+    /// What was put on the clipboard last, by an event that was sent by itself
+    pub(crate) copied: Clip,
     /// The view has an input that takes the keys that the window leaves
     is_protected: bool,
+}
+
+/// A clipboard that has what was written last
+#[derive(Default)]
+pub(crate) struct Clip(pub(crate) Option<String>);
+impl Clipboard for Clip {
+    fn read(&self, _: clipboard::Kind) -> Option<String> {
+        self.0.clone()
+    }
+    fn write(&mut self, _: clipboard::Kind, text: String) {
+        self.0 = Some(text);
+    }
 }
 
 /// Makes the layer that covers a view, where there is one
@@ -124,6 +144,9 @@ impl Mounted {
             room,
             theme: Theme::light(),
             over: Box::new(()),
+            toasts: Toasts::new(),
+            heard: Box::new(()),
+            copied: Clip::default(),
             is_protected: false,
         }
     }
@@ -136,6 +159,19 @@ impl Mounted {
     ) -> Self {
         let over: Over<M> = Box::new(over);
         self.over = Box::new(over);
+        self
+    }
+
+    /// A window that shows its toasts ([`Self::toasts`]). `heard` is what the view is sent
+    /// for what becomes of them
+    pub(crate) fn toasting<M: 'static>(mut self, heard: fn(ToastEvent) -> M) -> Self {
+        self.heard = Box::new(heard);
+        self
+    }
+
+    /// A window that is hidden from the moment that `reader` says so of an event
+    pub(crate) fn hidden_by(self, reader: crate::frames::SuspensionReader) -> Self {
+        self.window.read_suspension(reader);
         self
     }
 
@@ -179,6 +215,10 @@ impl Mounted {
             let over = self.over.downcast_ref::<Over<M>>();
             let root = root.over(over.and_then(|over| over()));
             let root = root.protected_keys(self.is_protected);
+            let root = match self.heard.downcast_ref::<fn(ToastEvent) -> M>() {
+                Some(heard) => root.toasts(&self.toasts, *heard),
+                None => root,
+            };
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
             let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);
@@ -203,18 +243,43 @@ impl Mounted {
         view: &dyn Fn() -> Element<'static, M>,
         events: &[Event],
     ) -> Vec<M> {
-        self.mounted(view, |ui, renderer, cursor, published| {
+        let mut clip = std::mem::take(&mut self.copied);
+        let sent = self.mounted(view, |ui, renderer, cursor, published| {
             for event in events {
-                let _ = ui.update(
-                    std::slice::from_ref(event),
-                    cursor,
-                    renderer,
-                    &mut cosmic::iced::advanced::clipboard::Null,
-                    published,
-                );
+                let event = std::slice::from_ref(event);
+                let _ = ui.update(event, cursor, renderer, &mut clip, published);
             }
-        })
-        .1
+        });
+        self.copied = clip;
+        sent.1
+    }
+
+    /// Let `time` go by on the window's clock. What waits for it is told by the next event.
+    pub(crate) fn pass(&self, time: std::time::Duration) {
+        self.clock.pass(time);
+    }
+
+    /// A frame now: how long from now the window asks to be drawn again, where it does.
+    pub(crate) fn asks_for_a_frame_in<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+    ) -> Option<std::time::Duration> {
+        let now = crate::popup::now();
+        let asked = self.mounted(view, |ui, renderer, cursor, published| {
+            let frame = Event::Window(native_window::Event::RedrawRequested(Instant::now()));
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            match ui
+                .update(&[frame], cursor, renderer, clipboard, published)
+                .0
+            {
+                user_interface::State::Updated { redraw_request, .. } => redraw_request,
+                user_interface::State::Outdated => panic!("the view is laid out"),
+            }
+        });
+        match asked.0 {
+            native_window::RedrawRequest::At(at) => Some(at.saturating_duration_since(now)),
+            _ => None,
+        }
     }
 
     /// Whether nobody in the window took `event`, so that it goes on to the application

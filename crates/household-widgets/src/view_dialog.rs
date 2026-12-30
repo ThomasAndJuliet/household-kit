@@ -191,7 +191,7 @@ impl<'a, Message: Clone + 'a> Dialog<'a, Message> {
         let content = view(title.clone(), body.clone(), actions);
         // No wider than a dialog, and as high as what it shows
         let content = cosmic::widget::container(Element::from(content.instance(&name)))
-            .max_width(measures::DIALOG.pixels())
+            .max_width(measures::SAID_OVER.pixels())
             .height(Length::Shrink);
         let shadow = shadow_padding();
         let content = cosmic::widget::container(content)
@@ -390,7 +390,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
 
 /// A text says nothing by itself, where the toolkit has each announced
 #[cfg(feature = "a11y")]
-fn is_silent(node: &mut iced_accessibility::A11yNode) {
+pub(super) fn is_silent(node: &mut iced_accessibility::A11yNode) {
     let node = node.node_mut();
     if node.role() == iced_accessibility::accesskit::Role::Paragraph {
         node.clear_live();

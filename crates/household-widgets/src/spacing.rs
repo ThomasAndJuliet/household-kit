@@ -52,6 +52,7 @@
 //! | [`Popup`](Kind::Popup) | `SPACE_XXXS` above and below, the surface's 1 px border at the sides | none between rows |
 //! | [`Dialog`](Kind::Dialog) | `SPACE_S` | `SPACE_XS` |
 //! | [`LowDialog`](Kind::LowDialog) | `SPACE_XXS` | `SPACE_XXS` |
+//! | [`Toast`](Kind::Toast) | `SPACE_XXS` above and below, `SPACE_S` at the sides | `SPACE_XXS` |
 //! | [`DenseRow`](Kind::DenseRow) | `SPACE_XXXS` / `SPACE_XXS` | `SPACE_XXS` |
 //! | [`ListRow`](Kind::ListRow) | `SPACE_XXS` / `SPACE_XS` | `SPACE_XXS` |
 //! | [`MenuRow`](Kind::MenuRow) | half a control's room about its line above and below (6); `SPACE_XXS` at the sides | `SPACE_XXS` |
@@ -219,6 +220,9 @@ pub enum Kind {
     Dialog,
     /// A dialog in a window that is too low for the room a [`Kind::Dialog`] has
     LowDialog,
+    /// A toast: its words and what can be done with it (`crate::toasts`). Its surface is
+    /// not the kind's, as it can have a meaning
+    Toast,
     /// A row in a sidebar
     DenseRow,
     /// A row in a content list
@@ -305,6 +309,7 @@ impl Kind {
             Self::Card | Self::Dialog => Padding::new(SPACE_S),
             Self::InputCard | Self::Header | Self::Panel => Padding::new(SPACE_XS),
             Self::InformationCard => Padding::from([SPACE_XS, SPACE_S]),
+            Self::Toast => Padding::from([SPACE_XXS, SPACE_S]),
             Self::Popup => Padding::from([SPACE_XXXS, Raised::POPUP.border]),
             Self::Toolbar | Self::LowDialog => Padding::new(SPACE_XXS),
             Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
@@ -337,6 +342,7 @@ impl Kind {
             | Self::SettingUnder
             | Self::PanelSettingUnder => SPACE_XXXS,
             Self::LowDialog
+            | Self::Toast
             | Self::DenseRow
             | Self::ListRow
             | Self::Sample
@@ -393,6 +399,7 @@ impl Kind {
             Self::Popup | Self::Dialog | Self::LowDialog => Some(Surface::POPUP),
             Self::InputCard
             | Self::InformationCard
+            | Self::Toast
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
@@ -440,6 +447,7 @@ impl Kind {
             | Self::Popup
             | Self::Dialog
             | Self::LowDialog
+            | Self::Toast
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow

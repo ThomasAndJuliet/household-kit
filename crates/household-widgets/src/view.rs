@@ -219,6 +219,8 @@ mod slider;
 pub use slider::Slider;
 #[path = "view_switch.rs"]
 mod switch;
+#[path = "view_toasts.rs"]
+pub(crate) mod toasts;
 pub use crate::layout::Level;
 pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};

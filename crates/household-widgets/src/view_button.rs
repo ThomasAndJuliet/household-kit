@@ -299,6 +299,8 @@ pub struct IconButton<Message> {
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
     reason: Reason,
+    /// What the keyboard's focus is given to it by, where a component does that
+    id: Unmeasured<Option<Id>>,
 }
 
 impl<Message> IconButton<Message> {
@@ -315,7 +317,14 @@ impl<Message> IconButton<Message> {
             name: name.into(),
             press: On::message(message),
             reason: Reason::default(),
+            id: Unmeasured(None),
         }
+    }
+
+    /// The control that `id` is
+    pub(super) fn known_as(mut self, id: Id) -> Self {
+        self.id = Unmeasured(Some(id));
+        self
     }
 
     /// With `mark` on its icon, or with none.
@@ -338,12 +347,16 @@ impl<Message> IconButton<Message> {
     {
         let press = self.press.get().filter(|_| !self.reason.disables());
         let look = ButtonLook::Icon;
-        Button::new(look, self.name.clone())
+        let button = Button::new(look, self.name.clone())
             // There is no room for a count beside it
             .leading(self.icon.draw(action_icon(look), Level::Strong))
             .called(self.icon.names(&self.name))
             .on_press_maybe(press)
-            .reason(beside.unsaid(self.reason.words()))
+            .reason(beside.unsaid(self.reason.words()));
+        match &self.id.0 {
+            Some(id) => button.id(id.clone()),
+            None => button,
+        }
     }
 
     /// Its tip, where the view `said` something or nothing

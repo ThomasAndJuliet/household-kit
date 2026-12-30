@@ -865,6 +865,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Popup => "Popup",
         Kind::Dialog => "Dialog",
         Kind::LowDialog => "LowDialog",
+        Kind::Toast => "Toast",
         Kind::DenseRow => "DenseRow",
         Kind::ListRow => "ListRow",
         Kind::MenuRow => "MenuRow",
