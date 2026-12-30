@@ -17,8 +17,9 @@ use cosmic::widget::icon;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Did {
     AddFolder,
-    /// Takes out the folder at this place.
-    RemoveFolder(usize),
+    /// Takes out the folder of this path. It says which, and not where: a second
+    /// press that comes before the next view is the same one again.
+    RemoveFolder(String),
     ShowSizes(bool),
     Size(usize),
     SizeOf(&'static str, usize),
@@ -60,18 +61,21 @@ impl Harbour {
     }
 
     pub(crate) fn update(&mut self, did: &Did) {
-        match *did {
-            Did::AddFolder => self.folders.push("/charts/elm".to_owned()),
-            Did::RemoveFolder(at) => {
-                self.folders.remove(at);
+        match did {
+            Did::AddFolder => {
+                let path = "/charts/elm".to_owned();
+                if !self.folders.contains(&path) {
+                    self.folders.push(path);
+                }
             }
-            Did::ShowSizes(shown) => self.sizes_shown = shown,
-            Did::Size(size) => self.size = size,
-            Did::SizeOf("notes", size) => self.notes = size,
-            Did::SizeOf(_, size) => self.captions = size,
-            Did::Strength(strength) => self.strength = strength,
-            Did::Scheme(scheme) => self.scheme = scheme,
-            Did::Side(side) => self.side = side,
+            Did::RemoveFolder(gone) => self.folders.retain(|path| path != gone),
+            Did::ShowSizes(shown) => self.sizes_shown = *shown,
+            Did::Size(size) => self.size = *size,
+            Did::SizeOf("notes", size) => self.notes = *size,
+            Did::SizeOf(_, size) => self.captions = *size,
+            Did::Strength(strength) => self.strength = *strength,
+            Did::Scheme(scheme) => self.scheme = *scheme,
+            Did::Side(side) => self.side = *side,
         }
     }
 
@@ -166,18 +170,19 @@ impl Harbour {
     /// The folders, one line each. A path that does not fit keeps its end, which
     /// is what tells paths apart.
     fn folders<'a, M: Clone + 'static>(&self, send: fn(Did) -> M) -> Part<'a, M> {
-        let line = |(at, path): (usize, &String)| {
+        let line = |path: &String| {
             let bin = icon::from_name("edit-delete-symbolic");
+            let gone = send(Did::RemoveFolder(path.clone()));
             let path = Label::new(path.clone()).keeps_its_end();
             row(
                 Kind::GroupRelated,
                 [
                     path.shrinks_to(Extent::characters(8)).grows(),
-                    IconButton::new(bin, "Remove folder", send(Did::RemoveFolder(at))).into(),
+                    IconButton::new(bin, "Remove folder", gone).into(),
                 ],
             )
         };
-        column(Kind::RowList, self.folders.iter().enumerate().map(line))
+        column(Kind::RowList, self.folders.iter().map(line))
     }
 
     /// The colours of the scheme that is chosen, on its background
@@ -260,8 +265,14 @@ fn the_folders_come_and_go_under_their_row() {
     assert_eq!(two, Some(2.0 * 32.0 + 4.0));
     harbour.update(&Did::AddFolder);
     assert_eq!(parts(&harbour), (label, control, Some(3.0 * 32.0 + 8.0)));
-    for _ in 0..3 {
-        harbour.update(&Did::RemoveFolder(0));
+    // Pressed twice before the next view, a button takes out its own alone
+    let last = harbour.folders[2].clone();
+    for _ in 0..2 {
+        harbour.update(&Did::RemoveFolder(last.clone()));
+    }
+    assert_eq!(parts(&harbour), (label, control, Some(2.0 * 32.0 + 4.0)));
+    for path in harbour.folders.clone() {
+        harbour.update(&Did::RemoveFolder(path));
     }
     assert_eq!(parts(&harbour), (label, control, None));
 }
