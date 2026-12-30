@@ -30,9 +30,10 @@
 //! text as a value's own icon is, sits `SPACE_XXXS` from the right edge.
 //! Its text is in the `Interface` style of the type scale ([`TextStyle`])
 //! and follows the interface size, and its icons with it. The face draws
-//! the text itself. It keeps the value's words and nothing of their type:
-//! it asks the style for the text and its width, and the control's height,
-//! each time it is laid out or drawn, and where its caller gives it no
+//! the text itself, as one line that ends in an ellipsis where the trigger is
+//! too narrow for it ([`OneLine`]). It keeps the value's words and nothing of
+//! their type: it asks the style for the text and its width, and the control's
+//! height, each time it is laid out, and where its caller gives it no
 //! width it asks what its widest choice needs then too. So nothing it
 //! measures outlasts a change of the interface size or a font that arrives
 //! (a style keeps its widths under what text is set in). A face that is kept across such a
@@ -55,14 +56,14 @@
 use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
-use crate::text_style::TextStyle;
+use crate::text_style::{OneLine, TextStyle};
 use crate::view::{IntoPart, Leaf, Level, Part, Value, leaf};
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
-use cosmic::iced::advanced::widget::Tree;
-use cosmic::iced::advanced::{Layout, Widget, image, layout, mouse, renderer, svg, text};
+use cosmic::iced::advanced::widget::{Tree, tree};
+use cosmic::iced::advanced::{Layout, Widget, image, layout, mouse, renderer, svg};
 use cosmic::iced::widget::pick_list::{Catalog, Status};
-use cosmic::iced::{Background, Length, Rectangle, Size, alignment};
+use cosmic::iced::{Background, Length, Rectangle, Size};
 use cosmic::widget::{self, icon};
 use cosmic::{Renderer, Theme};
 use std::rc::Rc;
@@ -412,10 +413,10 @@ fn trigger<'a, M: Clone + 'a>(face: Face, id: widget::Id, message: Option<M>) ->
         .width(width)
         .at_once()
         .on_press_maybe(message)
-        .said(said)
         // An open list is not a state of the trigger's look: it goes on
         // answering the pointer
         .shown_as(|own, _| own)
+        .said(said)
 }
 
 /// What the trigger draws round its face: the theme's paint of a pick list, as
@@ -535,28 +536,6 @@ impl Face {
         TEXT.width_of("MM…").ceil()
     }
 
-    /// The text as it is drawn in a box of `label`: the value's words in
-    /// the style, centred on the box's height, and cut with an ellipsis
-    /// where the box is narrower than the text or an icon stands before it
-    fn drawn(&self, label: Size) -> text::Text<String, cosmic::iced::Font> {
-        let (wrapping, ellipsize) = if self.leading.is_some() || label.width < self.label_width() {
-            (
-                text::Wrapping::None,
-                text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
-            )
-        } else {
-            (text::Wrapping::default(), text::Ellipsize::default())
-        };
-        text::Text {
-            bounds: label,
-            align_x: text::Alignment::Left,
-            align_y: alignment::Vertical::Center,
-            wrapping,
-            ellipsize,
-            ..TEXT.plain(self.label.clone())
-        }
-    }
-
     fn parts(&self, bounds: Rectangle) -> FaceParts {
         // Reserve a readable prefix and ellipsis before showing the caret.
         // The prefix is the same for every choice.
@@ -579,7 +558,7 @@ impl Face {
         FaceParts {
             label: Rectangle {
                 x: start + leading_width,
-                y: bounds.center_y(),
+                y: bounds.center_y() - TEXT.line() / 2.0,
                 width: (room - padding * inset_scale).max(0.0),
                 height: TEXT.line().min(bounds.height),
             },
@@ -600,13 +579,21 @@ impl Face {
 }
 
 impl<M> Widget<M, Theme, Renderer> for Face {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<OneLine>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(OneLine::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width(), Length::Shrink)
     }
 
     fn layout(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
@@ -621,12 +608,16 @@ impl<M> Widget<M, Theme, Renderer> for Face {
             _ => text + self.leading_width() + gap + icon_size() + 2.0 * inset,
         };
         let intrinsic = Size::new(own, control_height());
-        layout::Node::new(limits.resolve(width, Length::Shrink, intrinsic))
+        let size = limits.resolve(width, Length::Shrink, intrinsic);
+        let room = self.parts(Rectangle::with_size(size)).label.width;
+        let words = tree.state.downcast_mut::<OneLine>();
+        words.set(TEXT, &self.label, room);
+        layout::Node::new(size)
     }
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         style: &renderer::Style,
@@ -636,7 +627,6 @@ impl<M> Widget<M, Theme, Renderer> for Face {
     ) {
         use cosmic::iced::advanced::image::Renderer as _;
         use cosmic::iced::advanced::svg::Renderer as _;
-        use cosmic::iced::advanced::text::Renderer as _;
         let bounds = layout.bounds();
         let color = style.text_color;
         let FaceParts {
@@ -667,7 +657,8 @@ impl<M> Widget<M, Theme, Renderer> for Face {
         if label.width <= 0.0 || label.height <= 0.0 {
             return;
         }
-        renderer.fill_text(self.drawn(label.size()), label.position(), color, *viewport);
+        let words = tree.state.downcast_ref::<OneLine>();
+        words.draw(renderer, label.position(), color, *viewport);
     }
 }
 

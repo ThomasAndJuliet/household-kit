@@ -739,7 +739,7 @@ fn a_narrow_icon_face_gives_the_label_room_and_keeps_the_caret_inside() {
         false,
     );
     let prefix_width = Face::prefix_width();
-    let mut tree = Tree::empty();
+    let mut tree = Tree::new(&face as &dyn Widget<Toggle, Theme, Renderer>);
     let mut layout_at = |width| {
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, 100.0));
         let node = Widget::<Toggle, _, _>::layout(&mut face, &mut tree, &app.renderer, &limits);
@@ -998,9 +998,10 @@ fn pin_trigger_geometry() {
         FaceWidth::Given(Length::Shrink),
         false,
     );
+    let mut tree = Tree::new(&face as &dyn Widget<Toggle, Theme, Renderer>);
     let node = Widget::<Toggle, _, _>::layout(
         &mut face,
-        &mut Tree::empty(),
+        &mut tree,
         &renderer,
         &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
     );
@@ -1024,9 +1025,10 @@ fn the_trigger_is_a_control_high_at_every_interface_size() {
             FaceWidth::Given(Length::Shrink),
             false,
         );
+        let mut tree = Tree::new(&face as &dyn Widget<Toggle, Theme, Renderer>);
         let node = Widget::<Toggle, _, _>::layout(
             &mut face,
-            &mut Tree::empty(),
+            &mut tree,
             &renderer,
             &Limits::new(Size::ZERO, Size::new(500.0, 500.0)),
         );
@@ -1055,9 +1057,6 @@ fn a_face_kept_across_a_change_keeps_no_measurement() {
     assert_eq!(face.label_width(), TEXT.width_of("Medium"));
     let parts = face.parts(Rectangle::with_size(Size::new(200.0, 36.0)));
     assert_eq!(parts.label.height, TEXT.line());
-    let drawn = face.drawn(parts.label.size());
-    assert_eq!(drawn.size.0, 18.0);
-    assert_eq!(f32::from(drawn.line_height.to_absolute(drawn.size)), 24.0);
 }
 
 // The same of a dropdown's own width. A dropdown that is given no width is
@@ -1089,44 +1088,50 @@ fn a_dropdown_kept_across_a_change_is_as_wide_as_its_choices_need_then() {
     assert_eq!(node.size().width, wanted);
 }
 
-// What the face draws, without pixels: the value's words in the Interface
-// style (size, line, font, shaping) at each interface size, centred on its
-// box, whole where it has its room and cut with an ellipsis where it has
-// not or an icon stands before it.
+/// A value that has too little room ends in an ellipsis, and nothing of it is
+/// drawn beyond its room: where a tall letter would stand at the end of the room
+/// there are dots on the baseline
 #[test]
-fn the_face_draws_its_value_in_the_interface_style() {
-    use crate::text_style::tests::WithInterfaceSize;
-    use cosmic::iced::advanced::text::{Alignment, Ellipsize, Wrapping};
-    for size in crate::view::InterfaceSize::ALL {
-        let _size = WithInterfaceSize::set(size);
-        let face = Face::new(
-            "Medium".into(),
-            None,
-            FaceWidth::Given(Length::Shrink),
-            false,
+fn a_value_without_its_room_ends_in_an_ellipsis() {
+    use cosmic::iced::advanced::renderer::Headless as _;
+    use cosmic::iced::{Color, Element};
+    let mut renderer = renderer();
+    let size = Size::new(100, 32);
+    let bounds = Rectangle::with_size(Size::new(100.0, 32.0));
+    let width = || FaceWidth::Given(Length::Fill);
+    let face = || Face::new("HHHHHHHHHHHHHHHHHHHH".into(), None, width(), false);
+    let label = face().parts(bounds).label;
+    assert!(face().label_width() > label.width);
+    let element: Element<'_, (), Theme, Renderer> = Element::new(face());
+    let mut ui = UserInterface::build(element, bounds.size(), Default::default(), &mut renderer);
+    let style = renderer::Style {
+        text_color: Color::WHITE,
+        ..renderer::Style::default()
+    };
+    ui.draw(
+        &mut renderer,
+        &Theme::light(),
+        &style,
+        mouse::Cursor::Unavailable,
+    );
+    let pixels = renderer.screenshot(size, 1.0, Color::BLACK);
+    let inked = |from: Point, to: Point| {
+        let (across, down) = (
+            from.x as usize..to.x as usize,
+            from.y as usize..to.y as usize,
         );
-        let room = Size::new(face.label_width(), TEXT.line());
-        let drawn = face.drawn(room);
-        assert_eq!(drawn.content, "Medium");
-        assert_eq!(drawn.size.0, TEXT.size(), "{size:?}");
-        assert_eq!(drawn.line_height, TEXT.line_height(), "{size:?}");
-        assert_eq!(drawn.font, TEXT.font(), "{size:?}");
-        assert_eq!(drawn.shaping, TEXT.shaping());
-        assert_eq!(drawn.bounds, room);
-        assert_eq!(drawn.align_x, Alignment::Left);
-        assert_eq!(drawn.align_y, alignment::Vertical::Center);
-        assert_eq!(drawn.ellipsize, Ellipsize::default(), "whole in its room");
-        let narrow = face.drawn(Size::new(face.label_width() - 1.0, TEXT.line()));
-        assert_ne!(narrow.ellipsize, Ellipsize::default(), "cut when narrower");
-        assert_eq!(narrow.wrapping, Wrapping::None);
-        let with_icon = Face::new(
-            "Medium".into(),
-            Some(icon("view-list-symbolic")),
-            FaceWidth::Given(Length::Shrink),
-            false,
-        );
-        assert_ne!(with_icon.drawn(room).ellipsize, Ellipsize::default());
-    }
+        down.flat_map(|y| across.clone().map(move |x| (y * 100 + x) * 4))
+            .any(|at| pixels[at] > 0)
+    };
+    // The room's last pixels hold the dots, which are low in the line
+    let (end, middle) = (label.x + label.width, label.y + label.height / 2.0);
+    let dots = end - TEXT.width_of("\u{2026}");
+    assert!(inked(
+        Point::new(label.x, label.y),
+        Point::new(dots, middle)
+    ));
+    assert!(!inked(Point::new(dots, 0.0), Point::new(end, middle)));
+    assert!(inked(Point::new(dots - 4.0, middle), Point::new(end, 32.0)));
 }
 
 /// The words a view has laid out, each with where
@@ -1514,6 +1519,9 @@ fn assistive_technology_is_told_the_value_and_can_open_the_list() {
                 &Rectangle::INFINITE,
             );
             assert_eq!(sent.len(), usize::from(opens && is_its_own));
+        }
+    }
+}
 
 /// The trigger answers the pointer as it does at any other time while its list is
 /// open, and while a press stands on it: a pick list has no look for either
@@ -1532,7 +1540,4 @@ fn an_open_dropdown_goes_on_answering_the_pointer() {
     assert_eq!(app.drawn_under(over, edge), hovered);
     let theme = Theme::light();
     assert_eq!(paint(State::Pressed, &theme), paint(State::Hovered, &theme));
-}
-        }
-    }
 }

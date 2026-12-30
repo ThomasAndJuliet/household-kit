@@ -607,3 +607,54 @@ fn an_underlined_text_has_a_line_under_it() {
         assert!(rows_inked_across(style.underlined(words.into()).into(), across) >= 1);
     }
 }
+
+/// One line that a widget draws itself is the toolkit's own text of the style, to
+/// the pixel, at each interface size: whole in its room, and with an ellipsis
+/// where it has not enough
+#[test]
+fn one_line_is_drawn_as_the_toolkits_own_text_is() {
+    use cosmic::iced::advanced::renderer::Headless;
+    use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
+    use cosmic::iced::advanced::widget::Tree;
+    use cosmic::iced::advanced::{Layout, Renderer as _, layout, renderer::Style};
+    use cosmic::iced::{Color, Point, Rectangle, mouse};
+    let mut renderer = renderer();
+    let page = Size::new(240, 48);
+    let words = "Heather and bracken";
+    let whole = Rectangle::with_size(Size::new(240.0, 48.0));
+    for size in InterfaceSize::ALL {
+        let _size = WithInterfaceSize::set(size);
+        let style = TextStyle::InterfaceEmphasised;
+        let mut line = OneLine::default();
+        for room in [240.0, style.width_of(words), 80.0] {
+            line.set(style, words, room);
+            renderer.reset(whole);
+            line.draw(&mut renderer, Point::ORIGIN, Color::WHITE, whole);
+            let own = renderer.screenshot(page, 1.0, Color::BLACK);
+            let mut text: Element<'_, ()> = style
+                .text(words)
+                .wrapping(Wrapping::None)
+                .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+                .into();
+            let mut tree = Tree::new(text.as_widget());
+            let limits = layout::Limits::new(Size::ZERO, Size::new(room, 48.0));
+            let node = (text.as_widget_mut()).layout(&mut tree, &renderer, &limits);
+            let inherited = Style {
+                text_color: Color::WHITE,
+                ..Style::default()
+            };
+            renderer.reset(whole);
+            text.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &cosmic::Theme::default(),
+                &inherited,
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &whole,
+            );
+            let toolkits = renderer.screenshot(page, 1.0, Color::BLACK);
+            assert!(own == toolkits, "{size:?} in {room}");
+        }
+    }
+}

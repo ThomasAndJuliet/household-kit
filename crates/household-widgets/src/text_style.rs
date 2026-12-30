@@ -665,6 +665,61 @@ pub(crate) fn interface_font() -> Font {
 
 /// The monospace font: what the toolkit sets code and figures in. Like the
 /// interface font it is read from the toolkit's configuration, which
+/// One line of text in a style, for a widget that draws its words itself and
+/// gives them a room of its own reckoning: the closed dropdown, a part of the
+/// segmented control. Words that are wider than their room end in an ellipsis.
+///
+/// The widget keeps it in its tree. It sets the words as it is laid out, when it
+/// knows their room, and draws them from there. They are set once and not at
+/// each frame, and set anew when they, their style, their room or what text is
+/// set in ([`in_force`]) has changed.
+///
+/// It is not [`fill_text`](text::Renderer::fill_text), which takes the words at
+/// each frame and would be the plainer way for one line. The toolkit keeps what that
+/// draws by its words and its room, and has no place in that for the ellipsis:
+/// such words are drawn whole, out of their room.
+#[derive(Default)]
+pub(crate) struct OneLine {
+    line: text::paragraph::Plain<<cosmic::Renderer as text::Renderer>::Paragraph>,
+    /// What text was set in when this was set
+    under: u64,
+}
+
+impl OneLine {
+    /// Sets `words` in `style` in a room so wide. What is wider by less than a
+    /// hundredth of a pixel fits, since a room that was reckoned from the words'
+    /// own width comes out so
+    pub(crate) fn set(&mut self, style: TextStyle, words: &str, room: f32) {
+        let under = in_force();
+        if self.under != under {
+            *self = Self {
+                under,
+                ..Self::default()
+            };
+        }
+        let whole = style.width_of(words) <= room + 0.01;
+        let width = if whole { f32::INFINITY } else { room.max(0.0) };
+        self.line.update(text::Text {
+            bounds: Size::new(width, f32::INFINITY),
+            ellipsize: text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
+            ..style.plain(words)
+        });
+    }
+
+    /// Draws the words with their line's top left at `at`, a line high, and
+    /// nothing of them outside `visible`
+    pub(crate) fn draw(
+        &self,
+        renderer: &mut cosmic::Renderer,
+        at: cosmic::iced::Point,
+        colour: cosmic::iced::Color,
+        visible: cosmic::iced::Rectangle,
+    ) {
+        use text::Renderer as _;
+        renderer.fill_paragraph(self.line.raw(), at, colour, visible);
+    }
+}
+
 /// changes while an app runs. The test fonts are put in place here as in
 /// [`interface_font`].
 pub(crate) fn monospace_font() -> Font {
