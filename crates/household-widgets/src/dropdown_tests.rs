@@ -1541,3 +1541,23 @@ fn an_open_dropdown_goes_on_answering_the_pointer() {
     let theme = Theme::light();
     assert_eq!(paint(State::Pressed, &theme), paint(State::Hovered, &theme));
 }
+
+/// Two dropdowns that share a row by portions have their shares of it
+#[test]
+fn a_dropdown_given_a_portion_has_its_share() {
+    let face = |portion| {
+        let width = FaceWidth::Given(Length::FillPortion(portion));
+        let face = Face::new("Oak".into(), None, width, false);
+        Element::<()>::new(trigger(face, widget::Id::unique(), Some(())))
+    };
+    let mut row = widget::row::with_children(vec![face(1), face(3)]).width(400.0);
+    let mut tree = Tree::new(&row as &dyn Widget<(), Theme, Renderer>);
+    let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, 100.0));
+    let node = row.layout(&mut tree, &renderer(), &limits);
+    let widths: Vec<_> = node
+        .children()
+        .iter()
+        .map(|node| node.size().width)
+        .collect();
+    assert_eq!(widths, [100.0, 300.0]);
+}

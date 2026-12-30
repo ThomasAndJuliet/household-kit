@@ -405,8 +405,8 @@ fn trigger<'a, M: Clone + 'a>(face: Face, id: widget::Id, message: Option<M>) ->
     };
     // As wide as the face says when it is laid out, or as its box is
     let width = match face.width() {
-        Length::Fill => Length::Fill,
-        _ => Length::Shrink,
+        width @ (Length::Fill | Length::FillPortion(_)) => width,
+        Length::Shrink | Length::Fixed(_) => Length::Shrink,
     };
     Pressable::new(Element::new(face), paint)
         .id(id)
