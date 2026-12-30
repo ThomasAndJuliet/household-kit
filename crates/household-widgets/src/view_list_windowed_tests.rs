@@ -523,16 +523,16 @@ impl Window {
         self.settle();
     }
 
-    /// Press Tab as a person does: where no widget keeps it for itself, the
-    /// application's window goes on to the next control.
-    fn tab(&mut self, forward: bool) -> Option<String> {
+    /// The key Tab goes down, and nothing is drawn yet. The answer is whether a widget
+    /// kept it for itself.
+    fn tab_key(&mut self, forward: bool) -> event::Status {
         let key = keyboard::Key::Named(keyboard::key::Named::Tab);
         let modifiers = if forward {
             keyboard::Modifiers::empty()
         } else {
             keyboard::Modifiers::SHIFT
         };
-        let (_, status) = self.send(Event::Keyboard(keyboard::Event::KeyPressed {
+        self.send(Event::Keyboard(keyboard::Event::KeyPressed {
             modified_key: key.clone(),
             key,
             modifiers,
@@ -540,7 +540,14 @@ impl Window {
             location: keyboard::Location::Standard,
             text: None,
             repeat: false,
-        }));
+        }))
+        .1
+    }
+
+    /// Press Tab as a person does: where no widget keeps it for itself, the
+    /// application's window goes on to the next control.
+    fn tab(&mut self, forward: bool) -> Option<String> {
+        let status = self.tab_key(forward);
         if status == event::Status::Ignored {
             let step: Box<dyn Operation> = if forward {
                 Box::new(focusable::focus_next())
@@ -1046,6 +1053,24 @@ fn tab_goes_past_items_with_no_control_and_back() {
     for next in back {
         assert_eq!(window.tab(false).as_deref(), Some(next));
     }
+}
+
+// Tab looks for the next control far down, which takes many frames. Meanwhile another
+// is pressed. It has the focus and keeps it, and Tab goes on from there.
+#[test]
+fn a_press_while_tab_is_looking_keeps_the_focus() {
+    let mut window = with_controls(&[1, 3, 390]);
+    window.focus("tree-3");
+    assert_eq!(window.tab_key(true), event::Status::Captured);
+    window.frame();
+    assert_eq!(
+        window.focused().as_deref(),
+        Some("tree-3"),
+        "it still looks"
+    );
+    window.press("tree-1", true);
+    assert_eq!(window.tab(true).as_deref(), Some("tree-3"));
+    assert_eq!(window.tab(true).as_deref(), Some("tree-390"));
 }
 
 // The trees after the last control, and before the first, were never built, so

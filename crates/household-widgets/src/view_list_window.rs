@@ -286,7 +286,10 @@ impl Reader {
     }
 
     /// `controls` were found in the list as it was laid out last: note which has
-    /// the focus, and say whether it is another than when this was asked last.
+    /// the focus, and say whether it is another than when this was asked last. Tab
+    /// that is still looking for the next control began at the one noted before. Where
+    /// another has the focus now, or none, somebody moved it meanwhile, and the search
+    /// is let go of: it would take the focus away again.
     pub(crate) fn focus_moved(&mut self, controls: &Controls) -> bool {
         let focused = controls.focused.and_then(|at| {
             let room = self.boxes.room_at(controls.boxes.get(at)?.center());
@@ -296,11 +299,11 @@ impl Reader {
                 room: room.of,
             })
         });
-        if focused.is_none() {
+        if focused.is_none() || focused != self.focused {
             self.search = None;
-            if self.is_borrowed {
-                return false;
-            }
+        }
+        if focused.is_none() && self.is_borrowed {
+            return false;
         }
         self.is_borrowed = false;
         let has_moved = focused.is_some() && focused != self.focused;
