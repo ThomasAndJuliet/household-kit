@@ -410,7 +410,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         operation: &mut dyn Operation,
     ) {
         let focus = &mut tree.state.downcast_mut::<State>().focus;
-        operation.custom(Some(&self.id), layout.bounds(), &mut IsControl);
+        let mut is = IsControl::that(self.is_enabled());
+        operation.custom(Some(&self.id), layout.bounds(), &mut is);
         if self.is_enabled() || focus.is_focused() {
             operation.focusable(Some(&self.id), layout.bounds(), focus);
         }

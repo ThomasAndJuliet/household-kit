@@ -11,7 +11,7 @@ use super::*;
 use crate::button::{ButtonLook, paint};
 use crate::test_renderer::renderer;
 use crate::window::fixture::Mounted;
-use cosmic::iced::{Size, mouse};
+use cosmic::iced::{Event, Point, Size, mouse};
 use std::time::Instant;
 
 fn press<M>(message: M) -> Pressed<'static, M> {
@@ -71,32 +71,43 @@ enum Sent {
     Control,
 }
 
+/// A button, a switch and a slider, which cannot be used where there is a `reason`
+fn controls(reason: Option<&'static str>) -> [Part<'static, Sent>; 3] {
+    let button = ActionButton::secondary("Remove", Sent::Control).disabled(reason);
+    let switch = Switch::new(true, |_| Sent::Control).disabled(reason);
+    // Pressed in the middle, it is to have another value
+    let slider = Slider::new(0..=10, 1, 0, |_| Sent::Control).disabled(reason);
+    [button.into(), switch.called("Lamp"), slider.called("Depth")]
+}
+
+const CLOSED: Option<&str> = Some("The harbour is closed");
+const ROOM: Size = Size::new(400.0, 200.0);
+
+/// A row that is pressed, with a name and the control `at` in it, each of the two
+/// with the reason why it cannot be used, or none
+fn a_row(
+    at: usize,
+    of_the_control: Option<&'static str>,
+    of_the_row: Option<&'static str>,
+) -> Part<'static, Sent> {
+    let control = controls(of_the_control).into_iter().nth(at);
+    let control = control.map(|control| control.named("control"));
+    let name = block(60.0, 12.0).named("name");
+    let parts = row(Kind::GroupRelated, [name].into_iter().chain(control));
+    pressed(parts, Kind::DenseRow, press(Sent::Row).disabled(of_the_row)).named("row")
+}
+
 // What is pressed is the control under the pointer or the row, and never both. A
 // control that cannot be used does nothing, and the row does nothing for it. Nor
 // does a row that cannot be pressed keep a control in it from being used.
 #[test]
 fn a_control_in_a_press_does_not_set_it_off() {
-    let controls = |reason: Option<&'static str>| -> [Part<'static, Sent>; 3] {
-        let button = ActionButton::secondary("Remove", Sent::Control).disabled(reason);
-        let switch = Switch::new(true, |_| Sent::Control).disabled(reason);
-        // Pressed in the middle, it is to have another value
-        let slider = Slider::new(0..=10, 1, 0, |_| Sent::Control).disabled(reason);
-        [button.into(), switch.called("Lamp"), slider.called("Depth")]
-    };
-    const CLOSED: Option<&str> = Some("The harbour is closed");
     for (reason, of_the_row) in [(None, None), (CLOSED, None), (None, CLOSED)] {
         for at in 0..3 {
-            let row = move || {
-                let control = controls(reason).into_iter().nth(at);
-                let control = control.map(|control| control.named("control"));
-                let name = block(60.0, 12.0).named("name");
-                let parts = row(Kind::GroupRelated, [name].into_iter().chain(control));
-                pressed(parts, Kind::DenseRow, press(Sent::Row).disabled(of_the_row)).named("row")
-            };
-            let room = Size::new(400.0, 200.0);
-            let boxes = alone(row()).shown(&renderer(), room).boxes();
+            let row = move || a_row(at, reason, of_the_row);
+            let boxes = alone(row()).shown(&renderer(), ROOM).boxes();
             let view = move || alone(row()).into();
-            let mut window = Mounted::new(room);
+            let mut window = Mounted::new(ROOM);
             window.frame(&view, Instant::now());
             let mut press =
                 |part: &str| window.press(&view, named(&boxes, part).center(), mouse::Button::Left);
@@ -107,6 +118,47 @@ fn a_control_in_a_press_does_not_set_it_off() {
             let of_the_control = sends(reason, Sent::Control);
             assert_eq!(press("row/control"), of_the_control, "{at}, {reason:?}");
             assert_eq!(press("row/name"), sends(of_the_row, Sent::Row), "{at}");
+        }
+    }
+}
+
+// The shape of the pointer says what a press there would do: over a control it is
+// the control's own, in a row that cannot be pressed too, and over one that cannot
+// be used it is the plain one. There the row is not lit either.
+#[test]
+fn the_pointer_over_a_control_in_a_press_is_the_controls() {
+    use mouse::Interaction::{Grab, Grabbing, None as Plain, Pointer};
+    for (reason, of_the_row) in [(None, None), (CLOSED, None), (None, CLOSED)] {
+        for (at, own) in [Pointer, Pointer, Grab].into_iter().enumerate() {
+            let what = format!("control {at}, {reason:?}, the row {of_the_row:?}");
+            let row = move || a_row(at, reason, of_the_row);
+            let boxes = alone(row()).shown(&renderer(), ROOM).boxes();
+            let [control, name] = ["row/control", "row/name"].map(|part| named(&boxes, part));
+            let view = move || alone(row()).into();
+            let mut window = Mounted::new(ROOM);
+            window.frame(&view, Instant::now());
+            let or_plain = |shape, why_not: Option<&str>| match why_not {
+                None => shape,
+                Some(_) => Plain,
+            };
+            let of_the_name = or_plain(Pointer, of_the_row);
+            assert_eq!(window.shape_at(&view, name.center()), of_the_name, "{what}");
+            let lit = window.drawn(&view);
+            let of_the_control = or_plain(own, reason);
+            let over = window.shape_at(&view, control.center());
+            assert_eq!(over, of_the_control, "{what}");
+            if reason.is_some() {
+                let over = window.drawn(&view);
+                window.point(&view, Point::new(ROOM.width - 1.0, ROOM.height - 1.0));
+                let at_rest = window.drawn(&view);
+                assert!(lit != at_rest, "the row is lit over its name, {what}");
+                assert!(over == at_rest, "and not over the control, {what}");
+            } else if own == Grab {
+                let down = mouse::Event::ButtonPressed(mouse::Button::Left);
+                window.send(&view, &[Event::Mouse(down)]);
+                let held = window.shape_at(&view, name.center());
+                assert_eq!(held, Grabbing, "{what}");
+            }
         }
     }
 }

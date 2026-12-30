@@ -225,6 +225,29 @@ impl Mounted {
         )
     }
 
+    /// Move the pointer to `at`: the shape that the view gives it there.
+    pub(crate) fn shape_at<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        at: Point,
+    ) -> mouse::Interaction {
+        self.cursor = mouse::Cursor::Available(at);
+        self.mounted(view, |ui, renderer, cursor, published| {
+            let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            match ui
+                .update(&[moved], cursor, renderer, clipboard, published)
+                .0
+            {
+                user_interface::State::Updated {
+                    mouse_interaction, ..
+                } => mouse_interaction,
+                user_interface::State::Outdated => panic!("the view is laid out"),
+            }
+        })
+        .0
+    }
+
     /// Press the left button where the pointer is and, after the view is
     /// built again, release it.
     pub(crate) fn click<M: Clone + 'static>(

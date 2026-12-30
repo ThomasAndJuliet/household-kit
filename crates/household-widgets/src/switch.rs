@@ -83,7 +83,7 @@ use household_tones::{Srgb, Srgba, muted_accent, on_muted, over};
 
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Can, Heard, Press};
+use crate::press::{Can, Heard, IsControl, Press};
 use crate::spacing::{SPACE_XS, toggle_height};
 use crate::text_style::TextStyle;
 
@@ -448,7 +448,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         operation: &mut dyn Operation,
     ) {
         let press = &mut tree.state.downcast_mut::<State>().press;
-        press.operate(self.is_enabled(), &self.id, layout.bounds(), operation);
+        let works = self.is_enabled();
+        let is = IsControl::that(works);
+        press.operate(is, works, &self.id, layout.bounds(), operation);
         if let (Some(label), Some(tree), Some(layout)) = (
             &mut self.label,
             tree.children.first_mut(),

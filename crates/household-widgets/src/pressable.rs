@@ -33,7 +33,8 @@
 //! The content hears an event first, and what it takes is not the button's to
 //! act on. Nor is a press on a control in the content that takes nothing, because it
 //! is disabled: a person who presses a row's Remove while it cannot be used does not
-//! mean to open the row. Then [`Press`] says whether the button acts, and to act is to
+//! mean to open the row. So the button is not lit there either, and the shape of the
+//! pointer over a control is the control's. Then [`Press`] says whether the button acts, and to act is to
 //! publish the message. That is as the pointer comes up on it, or for one that
 //! acts [at once](Pressable::at_once) as the mouse goes down. An entry that
 //! can be dragged may have another message for the moment the pointer goes down
@@ -80,6 +81,7 @@ use cosmic::iced::{Alignment, Background, Border, Color, Event, Length, Padding}
 use cosmic::iced::{Point, Rectangle, Size, Vector, window};
 use cosmic::{Element, Renderer, Theme};
 
+use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
@@ -381,14 +383,17 @@ impl<'a, M> Pressable<'a, M> {
         self.can() != Can::Nothing
     }
 
-    /// The state it is in while the pointer is `over` it or is not
-    fn state_now(&self, press: &Press, over: bool) -> State {
+    /// The state it is in while the pointer is `over` it or is not. Over a control
+    /// in it that is disabled it is at rest, as a press there does nothing
+    fn state_now(&self, kept: &Kept, over: bool) -> State {
         if !self.is_enabled() {
             State::Disabled
         } else if !over {
             State::Rest
-        } else if press.is_down() {
+        } else if kept.press.is_down() {
             State::Pressed
+        } else if kept.control == Some(IsControl::Disabled) {
+            State::Rest
         } else {
             State::Hovered
         }
@@ -408,6 +413,9 @@ impl<'a, M> Pressable<'a, M> {
 struct Kept {
     press: Press,
     menu: MenuOpen,
+    /// The control in it that the pointer was over at the last event: only an
+    /// operation finds it, and what is drawn is asked where none can be made
+    control: Option<IsControl>,
     /// Its state at the last event: only to know when that changes, and a
     /// frame is due. What is drawn goes by what is so then
     shown: State,
@@ -484,19 +492,21 @@ fn content_in(layout: Layout<'_>) -> Option<Layout<'_>> {
     Some(content.with_virtual_offset(layout.virtual_offset()))
 }
 
-/// Looks for a control at a point ([`IsControl`])
+/// Looks for a control at a point ([`IsControl`]): the innermost there, which is the
+/// last to say so
 struct ControlAt {
     point: Point,
-    found: bool,
+    found: Option<IsControl>,
 }
 
-impl Operation for ControlAt {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-
+leaves_the_focus!(ControlAt);
+impl LeavesTheFocus for ControlAt {
     fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
-        self.found |= state.is::<IsControl>() && bounds.contains(self.point);
+        if let Some(is) = state.downcast_ref::<IsControl>()
+            && bounds.contains(self.point)
+        {
+            self.found = Some(*is);
+        }
     }
 }
 
@@ -520,26 +530,17 @@ fn without_words(mut told: iced_accessibility::A11yTree) -> iced_accessibility::
 }
 
 impl<M: Clone> Pressable<'_, M> {
-    /// Whether the pointer goes down in `event` on a control in the content
-    fn is_for_the_content(
+    /// The control in the content that the pointer is over, disabled or not
+    fn control_under(
         &mut self,
         tree: &mut Tree,
-        event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
-    ) -> bool {
-        let (Some(_), Some(point), Some(inside)) = (
-            Pointer::down(event),
-            cursor.position_over(layout.bounds()),
-            content_in(layout),
-        ) else {
-            return false;
-        };
-        let mut control = ControlAt {
-            point,
-            found: false,
-        };
+    ) -> Option<IsControl> {
+        let point = cursor.position_over(layout.bounds())?;
+        let inside = content_in(layout)?;
+        let mut control = ControlAt { point, found: None };
         let content = self.content.as_widget_mut();
         content.operate_in(&mut tree.children, inside, renderer, &mut control);
         control.found
@@ -562,10 +563,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        let press = Press::default();
-        let shown = self.state_now(&press, false);
-        let menu = MenuOpen::default();
-        tree::State::new(Kept { press, menu, shown })
+        let shown = match self.is_enabled() {
+            true => State::Rest,
+            false => State::Disabled,
+        };
+        tree::State::new(Kept {
+            press: Press::default(),
+            menu: MenuOpen::default(),
+            control: None,
+            shown,
+        })
     }
 
     fn diff(&mut self, tree: &mut Tree) {
@@ -617,7 +624,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let bounds = layout.bounds();
         operation.custom(Some(&self.id), bounds, &mut kept.menu);
         let stop = self.is_enabled() || self.always_a_stop || kept.menu.0 == Some(true);
-        kept.press.operate(stop, &self.id, bounds, operation);
+        let is = IsControl::that(self.is_enabled());
+        kept.press.operate(is, stop, &self.id, bounds, operation);
         if let Some(inside) = content_in(layout) {
             operation.traverse(&mut |operation| {
                 let content = self.content.as_widget_mut();
@@ -649,9 +657,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 viewport,
             );
         }
-        let free = !shell.is_event_captured()
-            && !self.is_for_the_content(tree, event, layout, cursor, renderer);
+        let control = self.control_under(tree, layout, cursor, renderer);
+        let is_for_the_control = control.is_some() && Pointer::down(event).is_some();
+        let free = !shell.is_event_captured() && !is_for_the_control;
         let kept = tree.state.downcast_mut::<Kept>();
+        kept.control = control;
         let bounds = layout.bounds();
         let heard = (kept.press).hear(event, bounds, cursor, self.can(), free, &self.id);
         let message = match heard {
@@ -666,7 +676,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             shell.capture_event();
         }
 
-        let now = self.state_now(&kept.press, cursor.is_over(bounds));
+        let now = self.state_now(kept, cursor.is_over(bounds));
         let new_state = std::mem::replace(&mut kept.shown, now) != now;
         let new_outline = kept.press.outline_changed();
         // What changed in a frame is drawn in that frame
@@ -679,14 +689,27 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-        _renderer: &Renderer,
+        viewport: &Rectangle,
+        renderer: &Renderer,
     ) -> mouse::Interaction {
-        // One that is only taken hold of keeps the ordinary pointer
-        if self.can().acts() && cursor.is_over(layout.bounds()) {
+        // What is in it first, also where the pointer is outside by now: a slider
+        // that is held goes on being held
+        let content = self.content.as_widget();
+        let of_the_content = content_in(layout).map(|inside| {
+            content.mouse_interaction_in(&tree.children, inside, cursor, viewport, renderer)
+        });
+        if let Some(shape) = of_the_content
+            && !matches!(shape, mouse::Interaction::None | mouse::Interaction::Idle)
+        {
+            return shape;
+        }
+        // One that is only taken hold of keeps the ordinary pointer, and so does what
+        // is over a control that has no shape for it
+        let on_a_control = tree.state.downcast_ref::<Kept>().control.is_some();
+        if self.can().acts() && !on_a_control && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -707,8 +730,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let Some(visible) = viewport.intersection(&bounds) else {
             return;
         };
-        let Kept { press, menu, .. } = tree.state.downcast_ref::<Kept>();
-        let own = self.state_now(press, cursor.is_over(bounds));
+        let kept = tree.state.downcast_ref::<Kept>();
+        let Kept { press, menu, .. } = kept;
+        let own = self.state_now(kept, cursor.is_over(bounds));
         let paint = (self.look)(self.drawn_in(own, menu), theme);
         let radius = paint.corners.into();
         for colour in [paint.background, paint.overlay].into_iter().flatten() {
