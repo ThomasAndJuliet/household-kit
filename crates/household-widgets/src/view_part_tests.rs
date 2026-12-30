@@ -3529,7 +3529,11 @@ fn a_control_with_no_name_is_a_mistake() {
             count
         );
         assert_eq!(
-            no_name(ActionButton::primary(name, ()).icon(icon()).into()),
+            no_name(
+                ActionButton::primary(name, ())
+                    .icon(Icon::silent(icon()))
+                    .into()
+            ),
             count
         );
         assert_eq!(no_name(NavigationEntry::new(name, ()).into()), count);

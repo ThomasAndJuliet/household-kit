@@ -183,6 +183,9 @@ use cosmic::iced::Padding;
 /// one scale"): the gap under a label's text, a popup's room above and
 /// below its rows
 pub const SPACE_XXXS: f32 = 4.0;
+/// What parts an icon from the mark beside it: less than any step, so that the
+/// two are seen as one thing. No container has it
+pub(crate) const HAIRLINE: f32 = 2.0;
 /// The step between an icon and its text, and between the parts of a row
 pub const SPACE_XXS: f32 = 8.0;
 /// The step between actions that belong together, and round a panel

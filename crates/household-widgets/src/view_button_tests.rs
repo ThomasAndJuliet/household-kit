@@ -60,7 +60,10 @@ fn a_button_has_one_size_in_every_state() {
             assert_eq!(size_of(copied), expected, "{look:?}");
             let disabled = copy().disabled("Nothing is selected");
             assert_eq!(size_of(disabled.clone()), expected, "{look:?}");
-            assert_eq!(check::<u8, _>(&copy().icon(pin()), &renderer()), []);
+            assert_eq!(
+                check::<u8, _>(&copy().icon(Icon::silent(pin())), &renderer()),
+                []
+            );
             assert_eq!(check::<u8, _>(&disabled, &renderer()), []);
         }
         let button = IconButton::new(pin(), "Pin", 1_u8);
@@ -80,7 +83,10 @@ fn a_button_has_one_size_in_every_state() {
 fn copy(reason: Option<&'static str>) -> View<'static, u8> {
     let copy = || {
         let copy = ActionButton::secondary("Copy the whole sheet", 1_u8);
-        let copy = copy.icon(pin()).disabled(reason).named("copy");
+        let copy = copy
+            .icon(Icon::silent(pin()))
+            .disabled(reason)
+            .named("copy");
         column(Kind::GroupSeparate, [copy])
     };
     stages([copy()], copy().at(Level::Strong))

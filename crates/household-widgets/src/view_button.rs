@@ -7,8 +7,8 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, unnamed};
-use crate::button::{Button, ButtonLook, label_width};
+use super::{Beside, Icon, Leaf, Mark, Mistake, On, Reason, TipText, Value, unnamed};
+use crate::button::{Button, ButtonLook, action_icon, label_width};
 use crate::layout::Level;
 use crate::spacing::toggle_height;
 use cosmic::Element;
@@ -22,12 +22,13 @@ use cosmic::widget::{self, icon};
 ///
 /// **It is fixed**, never squeezed and never widened. **With an icon it has a
 /// second, smaller form**, the icon alone in a square a control high. No view asks for that form: a stage at a lower level has
-/// it ([`Part::at`](super::Part::at)), and the engine chooses the stage.
+/// it ([`Part::at`](super::Part::at)), and the engine chooses the stage. A count
+/// that its icon marks is cut into the icon before that ([`Icon`]).
 ///
 /// **Its tip** is what the view says of it
 /// ([`IntoPart::tooltip`](super::IntoPart::tooltip)), with the label on a line
-/// before that where the label is not shown whole, and the reason it cannot be
-/// pressed, where it cannot, on one after it.
+/// before that where the label is not shown whole, what its icon says, and the
+/// reason it cannot be pressed, where it cannot, on one after it.
 ///
 /// ```
 /// use household_widgets::view::{ActionButton, Part};
@@ -49,7 +50,7 @@ pub struct ActionButton<Message> {
     look: ButtonLook,
     label: String,
     other_labels: Vec<String>,
-    icon: Option<icon::Handle>,
+    icon: Option<Icon>,
     /// A ▾ after the label: the press opens a menu
     /// ([`MenuButton`](super::MenuButton)).
     opens_a_menu: bool,
@@ -98,9 +99,11 @@ impl<Message> ActionButton<Message> {
         Self::new(ButtonLook::TertiaryDestructive, label, message)
     }
 
-    /// With `icon` before the label, and alone in the smaller form.
-    pub fn icon(mut self, icon: impl Into<icon::Handle>) -> Self {
-        self.icon = Some(icon.into());
+    /// With `icon` before the label, and alone in the smaller form. The label
+    /// says what the button does, so the icon is a silent one unless it says more
+    /// than that.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -135,7 +138,7 @@ impl<Message> ActionButton<Message> {
     fn hides_the_label(&self, form: Level, width: f32) -> bool {
         // The icon before it, as large as the letters of a button
         let icon = self.icon.as_ref();
-        let icon = icon.map(|_| TextStyle::InterfaceEmphasised.letter_sized().into());
+        let icon = icon.map(|icon| icon.width(action_icon(self.look), form));
         let needs = label_width(self.look, &[&self.label], icon, self.opens_a_menu);
         self.is_the_icon_alone(form) || is_cut(needs, width)
     }
@@ -153,8 +156,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
             .compact(self.is_the_icon_alone(form))
             .on_press_maybe(press)
             .reason(beside.unsaid(self.reason.words()));
-        if let Some(icon) = self.icon.clone() {
-            button = button.leading_icon(icon);
+        if let Some(icon) = &self.icon {
+            button = button
+                .leading(icon.draw(action_icon(self.look), form))
+                .called(icon.names(&self.label));
         }
         if self.opens_a_menu {
             button = button.trailing_icon(icon::from_name("pan-down-symbolic"));
@@ -169,6 +174,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
         let label = self.hides_the_label(form, width);
         Some(TipText::lines([
             label.then_some(self.label.as_str()),
+            self.icon.as_ref().and_then(Icon::says).as_deref(),
             said.as_ref().and_then(TipText::words),
             self.reason.words(),
         ]))
@@ -177,11 +183,13 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.label));
         mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.icon.as_ref().and_then(Icon::mistake));
         mistakes
     }
 
     fn forms(&self) -> &'static [Level] {
-        match self.icon {
+        match &self.icon {
+            Some(icon) if icon.forms().len() > 1 => &[Level::Preferred, Level::Mild, Level::Strong],
             Some(_) => &[Level::Preferred, Level::Strong],
             None => &[Level::Preferred],
         }
@@ -194,6 +202,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 /// assistive technology reads it, and it is the button's tip, unless the view
 /// says something else of it ([`IntoPart::tooltip`](super::IntoPart::tooltip)).
 /// Where the button cannot be pressed the tip says why, on a line after that.
+/// What the icon marks ([`mark`](Self::mark)) is said with the name.
 ///
 /// ```
 /// use cosmic::widget::icon;
@@ -212,7 +221,8 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 /// ```
 #[derive(Clone, Debug, Value)]
 pub struct IconButton<Message> {
-    icon: icon::Handle,
+    /// Silent: the button's name says what it is
+    icon: Icon,
     name: String,
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
@@ -223,12 +233,23 @@ impl<Message> IconButton<Message> {
     /// A button that shows `icon`, is called `name` and sends `message` when
     /// it is pressed.
     pub fn new(icon: impl Into<icon::Handle>, name: impl Into<String>, message: Message) -> Self {
+        Self::showing(Icon::silent(icon), name, message)
+    }
+
+    /// A button that shows `icon`, which may say more than the button's `name`.
+    pub(super) fn showing(icon: Icon, name: impl Into<String>, message: Message) -> Self {
         Self {
-            icon: icon.into(),
+            icon,
             name: name.into(),
             press: On::message(message),
             reason: Reason::default(),
         }
+    }
+
+    /// With `mark` on its icon, or with none.
+    pub fn mark(mut self, mark: impl Into<Option<Mark>>) -> Self {
+        self.icon = self.icon.mark(mark);
+        self
     }
 
     /// It cannot be pressed now, for `reason`, as an
@@ -244,8 +265,11 @@ impl<Message> IconButton<Message> {
         Message: Clone + 'a,
     {
         let press = self.press.get().filter(|_| !self.reason.disables());
-        Button::new(ButtonLook::Icon, self.name.clone())
-            .leading_icon(self.icon.clone())
+        let look = ButtonLook::Icon;
+        Button::new(look, self.name.clone())
+            // There is no room for a count beside it
+            .leading(self.icon.draw(action_icon(look), Level::Strong))
+            .called(self.icon.names(&self.name))
             .on_press_maybe(press)
             .reason(beside.unsaid(self.reason.words()))
     }
@@ -253,7 +277,11 @@ impl<Message> IconButton<Message> {
     /// Its tip, where the view `said` something or nothing
     fn says(&self, said: Option<&TipText>) -> TipText {
         let said = said.and_then(TipText::words);
-        TipText::lines([said.or(Some(&self.name)), self.reason.words()])
+        TipText::lines([
+            said.or(Some(&self.name)),
+            self.icon.says().as_deref(),
+            self.reason.words(),
+        ])
     }
 }
 
@@ -273,6 +301,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.name));
         mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.icon.mistake());
         mistakes
     }
 }

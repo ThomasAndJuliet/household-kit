@@ -143,7 +143,7 @@ use std::rc::Rc;
 /// button, in the style a label of `look` is in, so 16 at an interface
 /// size of 14 and 2 more than the text at every size. An icon button's is
 /// the same, as its icon is an action's with the label left out.
-fn action_icon(look: ButtonLook) -> u16 {
+pub(crate) fn action_icon(look: ButtonLook) -> u16 {
     label_style(look).letter_sized()
 }
 /// Secondary's border, drawn inside its box (15 Oct)
@@ -469,6 +469,8 @@ fn on_disabled_fill(fill: Color) -> Color {
 pub struct Button<'a, M> {
     look: ButtonLook,
     label: String,
+    /// What assistive technology calls it, where that is more than the label
+    called: Option<String>,
     other_labels: Vec<String>,
     content: Option<Element<'a, M>>,
     other_contents: Vec<Element<'a, M>>,
@@ -501,6 +503,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         Self {
             look,
             label: label.into(),
+            called: None,
             other_labels: Vec::new(),
             content: None,
             other_contents: Vec::new(),
@@ -700,6 +703,13 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// What assistive technology calls it, in place of the label: the label and
+    /// what its icon marks
+    pub(crate) fn called(mut self, name: String) -> Self {
+        self.called = Some(name);
+        self
+    }
+
     /// Why it cannot be pressed, for assistive technology alone: what shows the
     /// button shows the reason
     pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
@@ -845,7 +855,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             .on_press_maybe(self.on_press)
             .joined(self.joined)
             .said(Said {
-                name: Some(self.label),
+                name: Some(self.called.unwrap_or(self.label)),
                 standing,
                 reason: self.reason,
             });

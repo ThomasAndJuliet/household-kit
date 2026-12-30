@@ -160,6 +160,11 @@ pub use choice::Choice;
 #[path = "view_disclosure.rs"]
 mod disclosure;
 pub use disclosure::{Disclosure, DisclosureWords, chevron};
+#[path = "view_icon.rs"]
+mod icon;
+pub use crate::mark::Mark;
+pub use household_tones::Meaning;
+pub use icon::Icon;
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,

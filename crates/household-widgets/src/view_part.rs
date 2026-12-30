@@ -1453,6 +1453,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// that lacks its words ([`Mistake::ChoiceWithNoWords`]);
     /// what cannot be used and does not say why
     /// ([`Mistake::DisabledWithNoReason`]);
+    /// an icon, or a mark on one, whose words have nothing in them
+    /// ([`Mistake::IconWithNoWords`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
