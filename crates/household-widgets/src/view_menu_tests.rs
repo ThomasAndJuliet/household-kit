@@ -16,7 +16,7 @@ use crate::test_renderer::renderer;
 use crate::window::fixture::{Mounted, key_down};
 use cosmic::iced::advanced::widget::{Id, operation};
 use cosmic::iced::keyboard::key::Named;
-use cosmic::iced::{Point, Rectangle, Size, mouse};
+use cosmic::iced::{Point, Rectangle, Size, mouse, touch};
 use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -783,4 +783,90 @@ fn a_menu_that_closes_leaves_the_focus_where_the_application_put_it() {
         assert_eq!(window.open_menu(), None);
         assert_eq!(window.focused(&view), Some(name), "while open, {by_key}");
     }
+}
+
+/// A page that scrolls, longer than its room: a dropdown, and a switch under it.
+fn long_page() -> View<'static, Message> {
+    let paper = Dropdown::new(numbered(PAPERS), &0, |at| Message::Paper(String::new(), at));
+    let switch = Switch::new(false, |on| Message::Chose("Switch", on.to_string()));
+    let parts = [
+        paper.called("Paper").named("paper"),
+        block(100.0, 200.0).into(),
+        switch.called("Ring").named("ring").fixed(),
+        block(100.0, 3000.0).into(),
+    ];
+    stages(
+        [] as [Part<'_, Message>; 0],
+        scroller(column(Kind::GroupSeparate, parts)).into_part(),
+    )
+}
+
+/// A window with [`long_page`], whose dropdown a finger has opened, the boxes of
+/// the dropdown and the switch.
+fn opened_by_a_finger() -> (Mounted, [Rectangle; 2]) {
+    let view = || -> Element<'static, Message> { long_page().into() };
+    let boxes = long_page().shown(&renderer(), ROOM).boxes();
+    let [paper, ring] = ["paper", "ring"].map(|path| named(&boxes, path));
+    let mut window = window(&view, ROOM);
+    let (id, position) = (touch::Finger(1), paper.center());
+    window.finger(&view, touch::Event::FingerPressed { id, position });
+    window.finger(&view, touch::Event::FingerLifted { id, position });
+    window.frame(&view, Instant::now());
+    assert!(window.open_menu().is_some(), "a tap opens the list");
+    (window, [paper, ring])
+}
+
+// A tap outside an open list closes it and does no more, as a press of the mouse
+// there does: the switch under the finger stays as it is. The next tap turns it.
+#[test]
+fn a_tap_outside_a_menu_closes_it_and_works_nothing() {
+    let view = || -> Element<'static, Message> { long_page().into() };
+    let (mut window, [paper, ring]) = opened_by_a_finger();
+    let id = touch::Finger(2);
+    let tap = |window: &mut Mounted, position| {
+        let mut sent = window.finger(&view, touch::Event::FingerPressed { id, position });
+        sent.extend(window.finger(&view, touch::Event::FingerLifted { id, position }));
+        sent
+    };
+    assert_eq!(tap(&mut window, ring.center()), []);
+    assert_eq!(window.open_menu(), None);
+    let turned = Message::Chose("Switch", "true".into());
+    assert_eq!(tap(&mut window, ring.center()), [turned]);
+    // And a tap on what opened the list closes it, and opens it no more
+    let (mut window, _) = opened_by_a_finger();
+    assert_eq!(tap(&mut window, paper.center()), []);
+    assert_eq!(window.open_menu(), None);
+}
+
+// A finger that goes down outside an open list closes it, and is no finger of the
+// page's: it scrolls nothing until it goes down again.
+#[test]
+fn a_finger_that_closed_a_menu_does_not_scroll_the_page() {
+    let view = || -> Element<'static, Message> { long_page().into() };
+    let (mut window, _) = opened_by_a_finger();
+    let top = |window: &mut Mounted| {
+        let mut read = Offsets {
+            to: Vec::new(),
+            found: Vec::new(),
+        };
+        window.operate(&view, &mut read);
+        read.found[0]
+    };
+    let id = touch::Finger(2);
+    let draw = |window: &mut Mounted| {
+        let mut position = Point::new(50.0, 450.0);
+        let mut sent = window.finger(&view, touch::Event::FingerPressed { id, position });
+        for _ in 0..10 {
+            position.y -= 20.0;
+            let moved = touch::Event::FingerMoved { id, position };
+            sent.extend(window.finger(&view, moved));
+        }
+        sent.extend(window.finger(&view, touch::Event::FingerLifted { id, position }));
+        assert_eq!(sent, []);
+    };
+    draw(&mut window);
+    assert_eq!(top(&mut window), 0.0);
+    assert_eq!(window.open_menu(), None);
+    draw(&mut window);
+    assert!(top(&mut window) > 100.0, "the next one scrolls it");
 }

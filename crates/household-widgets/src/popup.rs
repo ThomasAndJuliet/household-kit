@@ -1951,7 +1951,16 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             self.dismiss(shell);
             return;
         }
-        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) && top.is_none() {
+        // A finger is taken as it goes down, as a button of the mouse is. That is
+        // all of it: the toolkit scrolls a page by a finger that the page was told
+        // went down on it, and works a control by no other, so what this one does
+        // until it is lifted is nothing to what is under the menu
+        let goes_down = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(_))
+                | Event::Touch(cosmic::iced::touch::Event::FingerPressed { .. })
+        );
+        if goes_down && top.is_none() {
             if cursor.position().is_some_and(|point| {
                 self.anchors.trigger_at(
                     point,
