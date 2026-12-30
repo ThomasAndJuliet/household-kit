@@ -58,7 +58,7 @@ fn trees(state: &ListState, has_rows: bool) -> Element<'static, Message> {
     };
     let trees = list.groups([wood]);
     let trees = trees.in_one_column(ColumnWidth::between(LEAST, TREES));
-    let parts: [Part<'_, Message>; 2] = [trees.grows().into(), Note("outside".into()).into()];
+    let parts: [Part<'_, Message>; 2] = [trees.grows(), Note("outside".into()).into()];
     let all = column(Kind::GroupSeparate, parts);
     stages([] as [Part<'_, Message>; 0], all).into()
 }
