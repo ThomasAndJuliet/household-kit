@@ -415,6 +415,11 @@ mod tests {
         assert_eq!(gives(&mut follow, Loan::None), Look::No);
         assert_eq!(follow.heard(&press), Look::Note);
         assert_eq!(follow.heard(&frame()), Look::No, "it is under the pointer");
+        // Looking for a reason of its own takes no move from what is to be shown
+        assert_eq!(follow.now(), Look::Note);
+        assert_eq!(gives(&mut follow, Loan::None), Look::No);
+        assert_eq!(follow.now(), Look::Show);
+        assert_eq!(follow.heard(&frame()), Look::No, "it is shown already");
     }
 
     /// A control is known again by its id where both have one, however many come
