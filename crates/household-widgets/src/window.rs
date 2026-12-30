@@ -802,11 +802,11 @@ pub(crate) fn take_right_press_claim() -> bool {
     current().is_some_and(|context| context.claimed.replace(false))
 }
 
-/// A deliberate keyboard navigation moved the keyboard's target to `id`:
-/// its information follows after the usual delay. Lists and other widgets
-/// with their own keyboard target call this when they move it; outside a
-/// window root it does nothing.
-pub fn keyboard_target(id: &Id) {
+/// A key has moved the focus to `id`, whose information follows after the usual
+/// delay. The window sees that by itself for a key that moves it at once: it compares
+/// before and after. This is for a list, which moves the focus in a later frame, once
+/// the item it goes to is built. Outside a window root it does nothing.
+pub(crate) fn keyboard_target(id: &Id) {
     if let Some(context) = current() {
         context.anchors.keyboard_target(id);
     }

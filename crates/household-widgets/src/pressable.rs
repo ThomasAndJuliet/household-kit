@@ -401,10 +401,15 @@ pub(crate) struct MenuOpen(pub(crate) Option<bool>);
 
 /// What is kept of the button in `tree`, the tree of an element that holds one
 fn kept(tree: &Tree) -> Option<&Kept> {
-    if tree.tag == tree::Tag::of::<Kept>() {
-        return Some(tree.state.downcast_ref::<Kept>());
+    if tree.tag != tree::Tag::of::<Kept>() {
+        return tree.children.iter().find_map(kept);
     }
-    tree.children.iter().find_map(kept)
+    // While the toolkit compares the trees with a new view, what a widget with a name
+    // keeps is not in its tree until it has met that widget again
+    match &tree.state {
+        tree::State::Some(state) => state.downcast_ref(),
+        tree::State::None => None,
+    }
 }
 
 /// Whether the button in `tree` shows the keyboard's outline
@@ -419,29 +424,25 @@ pub(crate) fn is_held(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.is_held())
 }
 
-/// Keeps the keyboard's place in a row of buttons of which only the first
-/// `count` are to be left: where one that goes has the focus, the last that is
-/// left has it instead. `trees` are the trees of the row, a button in each.
-///
-/// What holds a row that is one stop (a bar of choices, a set of radio buttons)
-/// calls this before it compares its trees with its new parts, since the focus
-/// is in the tree of the part that has it and goes with that. Without it the
-/// next key would go nowhere, and Tab would begin at the top of the window
-pub(crate) fn keep_the_place(trees: &mut [Tree], count: usize) {
+/// Whether the button in `tree` has the keyboard's focus, shown or not
+pub(crate) fn has_focus(tree: &Tree) -> bool {
+    kept(tree).is_some_and(|kept| kept.press.has_focus())
+}
+
+/// The button in `tree` has the keyboard's focus from now on. What had it is to have
+/// lost it: this is for what holds several buttons ([`crate::one_stop`])
+pub(crate) fn take_focus(tree: &mut Tree) {
     fn kept_mut(tree: &mut Tree) -> Option<&mut Kept> {
-        if tree.tag == tree::Tag::of::<Kept>() {
-            return Some(tree.state.downcast_mut::<Kept>());
+        if tree.tag != tree::Tag::of::<Kept>() {
+            return tree.children.iter_mut().find_map(kept_mut);
         }
-        tree.children.iter_mut().find_map(kept_mut)
+        match &mut tree.state {
+            tree::State::Some(state) => state.downcast_mut(),
+            tree::State::None => None,
+        }
     }
-    let Some((left, gone)) = trees.split_at_mut_checked(count) else {
-        return;
-    };
-    let had_focus = |tree: &Tree| kept(tree).is_some_and(|kept| kept.press.has_focus());
-    if gone.iter().any(had_focus)
-        && let Some(last) = left.last_mut().and_then(kept_mut)
-    {
-        last.press.take_focus();
+    if let Some(kept) = kept_mut(tree) {
+        kept.press.take_focus();
     }
 }
 

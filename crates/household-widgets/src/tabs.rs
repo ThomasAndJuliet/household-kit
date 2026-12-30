@@ -16,7 +16,7 @@
 //! its icon, the current one with its label too, and the others say their names
 //! in a tip at the pointer.
 //!
-//! **The keyboard.** The bar is one stop: Tab comes to the current tab and goes
+//! **The keyboard.** The bar is one stop ([`OneStop`]): Tab comes to the current tab and goes
 //! on past the others. Left, Right, Home and End move the focus among the tabs,
 //! and Enter or Space goes to the one that has it. A bar that scrolls brings the
 //! tab that gets the focus into view, and the current tab when that changes. A menu
@@ -26,14 +26,15 @@
 //! style's size, line and font.
 
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
 
-use crate::focus::{FocusProbe, Loan, RevealTarget, Wanted};
+use crate::focus::{FocusProbe, Loan, RevealTarget};
 use crate::layout::{Child, Level, child};
 use crate::list_navigation::Axis;
+use crate::one_stop::{OneStop, Parts};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::scroll::{SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 use crate::spacing::{Kind, SPACE_S};
@@ -186,7 +187,6 @@ fn bar<'a, Message: Clone + 'static>(
     });
     Element::new(Bar {
         tabs: tabs.collect(),
-        ids: &model.ids,
         current: model.selected,
         height: f32::from(model.button_height),
     })
@@ -240,42 +240,17 @@ pub fn strip<'a, Message: Clone + 'static>(
 /// keyboard
 struct Bar<'a, Message> {
     tabs: Vec<Element<'a, Message>>,
-    ids: &'a [Id],
     current: usize,
     height: f32,
 }
 
-impl<'a, Message> Bar<'a, Message> {
-    /// Each tab with its tree and its place
-    fn held<'b, 'l>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'l>,
-    ) -> impl Iterator<Item = ((&'b mut Element<'a, Message>, &'b mut Tree), Layout<'l>)>
-    where
-        Self: 'b,
-    {
-        let offset = layout.virtual_offset();
-        let places = layout.children();
-        (self.tabs.iter_mut())
-            .zip(&mut tree.children)
-            .zip(places.map(move |place| place.with_virtual_offset(offset)))
-    }
-
-    /// The tab that has the focus
-    fn focused(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-    ) -> Option<usize> {
-        let mut probe = FocusProbe::default();
-        for ((tab, tree), layout) in self.held(tree, layout) {
-            let tab = tab.as_widget_mut();
-            tab.operate(tree, layout, renderer, &mut probe);
+impl<Message> Bar<'_, Message> {
+    /// How the keyboard goes along the bar
+    fn one_stop(&self) -> OneStop {
+        OneStop {
+            along: Axis::Horizontal,
+            chosen: Some(self.current),
         }
-        let focused = probe.focused?;
-        self.ids.iter().position(|id| *id == focused)
     }
 }
 
@@ -284,7 +259,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         self.tabs.iter().map(Tree::new).collect()
     }
     fn diff(&mut self, tree: &mut Tree) {
-        tree.diff_children(&mut self.tabs);
+        OneStop::diff(tree, &mut self.tabs);
     }
     fn size(&self) -> Size<Length> {
         Size::new(Length::Shrink, Length::Fixed(self.height))
@@ -301,9 +276,6 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         }
         layout::Node::with_children(Size::new(width, self.height), places)
     }
-    /// One stop: the tab that has the focus, and while none has it the current
-    /// one. An operation that gives the focus to a tab by its name is handed them
-    /// all ([`Wanted`])
     fn operate(
         &mut self,
         tree: &mut Tree,
@@ -312,18 +284,15 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds());
-        let focused = self.focused(tree, layout, renderer);
-        let stop = focused.unwrap_or(self.current);
-        let mut wanted = Wanted::default();
-        operation.custom(None, layout.bounds(), &mut wanted);
-        let wanted = wanted.0.is_some_and(|id| self.ids.contains(&id));
+        let one_stop = self.one_stop();
         operation.traverse(&mut |operation| {
-            for (n, ((tab, tree), layout)) in self.held(tree, layout).enumerate() {
-                if wanted || n == stop {
-                    let tab = tab.as_widget_mut();
-                    tab.operate(tree, layout, renderer, operation);
-                }
-            }
+            let parts = Parts {
+                elements: &mut self.tabs,
+                trees: &mut tree.children,
+                layout,
+                renderer,
+            };
+            one_stop.operate(parts, |_| true, operation);
         });
     }
     fn update(
@@ -337,29 +306,22 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        for ((tab, tree), layout) in self.held(tree, layout) {
+        let offset = layout.virtual_offset();
+        let tabs = self.tabs.iter_mut().zip(&mut tree.children);
+        for ((tab, tree), place) in tabs.zip(layout.children()) {
+            let place = place.with_virtual_offset(offset);
             tab.as_widget_mut().update(
-                tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+                tree, event, place, cursor, renderer, clipboard, shell, viewport,
             );
         }
-        let Some(direction) = Axis::Horizontal.direction(event) else {
-            return;
+        let one_stop = self.one_stop();
+        let parts = Parts {
+            elements: &mut self.tabs,
+            trees: &mut tree.children,
+            layout,
+            renderer,
         };
-        if shell.is_event_captured() {
-            return;
-        }
-        let Some(focused) = self.focused(tree, layout, renderer) else {
-            return;
-        };
-        shell.capture_event();
-        if let Some(id) = self.ids.get(direction.step(focused, self.ids.len())) {
-            let mut focus = operation::focusable::focus::<()>(id.clone());
-            for ((tab, tree), layout) in self.held(tree, layout) {
-                let tab = tab.as_widget_mut();
-                tab.operate(tree, layout, renderer, &mut focus);
-            }
-            crate::frames::redraw(shell, crate::frames::Kind::Change);
-        }
+        one_stop.update(parts, event, shell);
     }
     fn mouse_interaction(
         &self,

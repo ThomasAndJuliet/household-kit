@@ -3,6 +3,7 @@
 //! model, and the strip itself under a window through the native runtime.
 
 use super::*;
+use crate::focus::FocusProbe;
 use crate::menu::MenuItem;
 use crate::menu_surface::{row_id, row_key};
 use crate::popup::{FrozenClock, INFORMATION_DELAY, Panel};
