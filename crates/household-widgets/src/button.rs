@@ -1027,25 +1027,74 @@ fn label_forms<'a, M: 'a>(
 }
 
 /// A label of `look`, in its style ([`label_style`]), on one line. Tertiary's
-/// is underlined ([`TextStyle::underlined`]). `cut` makes the label fill the
-/// room it is given and end in an ellipsis if that is too little
+/// is underlined ([`Underlined`]). Where `cut`, the label ends in an ellipsis if
+/// the room it is given is too little for it
 fn label<'a, M: 'a>(look: ButtonLook, cut: bool, text: String) -> Element<'a, M> {
     use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
-    let ellipsis = Ellipsize::End(EllipsizeHeightLimit::Lines(1));
     let style = label_style(look);
-    if look.tertiary() {
-        let rich = style.underlined(text).wrapping(Wrapping::None);
-        return if cut {
-            rich.ellipsize(ellipsis).width(Length::Fill).into()
-        } else {
-            rich.into()
-        };
-    }
-    let text = style.text(text).wrapping(Wrapping::None);
+    let mut text = style.text(text).wrapping(Wrapping::None);
     if cut {
-        text.ellipsize(ellipsis).width(Length::Fill).into()
+        text = text.ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+    }
+    if look.tertiary() {
+        let content = text.into();
+        Element::new(Underlined { content, style })
     } else {
         text.into()
+    }
+}
+
+/// A label on one line with a line under it, as wide as the words that are drawn:
+/// in a label that is cut it ends with the ellipsis.
+///
+/// The toolkit can say an underline of a span of a text and not of a text, and
+/// it never cuts a text in spans with an ellipsis. So the label is a text like
+/// any other button's, and its line is drawn here, where the toolkit draws a
+/// span's (`rich.rs`): a pixel high, and above the text's baseline as reckoned
+/// there by 0.08 of its size.
+struct Underlined<'a, M> {
+    content: Element<'a, M>,
+    style: TextStyle,
+}
+
+impl<M> Widget<M, Theme, Renderer> for Underlined<'_, M> {
+    forward_widget!(M, Theme, Renderer; children, diff, size, layout, operate, a11y_nodes);
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use cosmic::iced::advanced::Renderer as _;
+        let bounds = layout.bounds();
+        let size = self.style.size();
+        let baseline = size + (self.style.line() - size) / 2.0;
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: Rectangle {
+                    y: bounds.y + baseline - size * 0.08,
+                    height: 1.0,
+                    ..bounds
+                },
+                ..renderer::Quad::default()
+            },
+            style.text_color,
+        );
+        let content = self.content.as_widget();
+        content.draw_in(
+            &tree.children,
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 }
 
@@ -1188,20 +1237,9 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
             _ => self.labels.first().zip(tree.children.first()),
         };
         if let Some((label, state)) = shown {
-            if self.is_cut.get() {
-                // A cut label's underline is measured on the whole label and
-                // would run on past the ellipsis: clip it to the room given
-                use cosmic::iced::advanced::Renderer as _;
-                renderer.with_layer(layout.bounds(), |renderer| {
-                    label
-                        .as_widget()
-                        .draw(state, renderer, theme, style, layout, cursor, viewport);
-                });
-            } else {
-                label
-                    .as_widget()
-                    .draw(state, renderer, theme, style, layout, cursor, viewport);
-            }
+            label
+                .as_widget()
+                .draw(state, renderer, theme, style, layout, cursor, viewport);
         }
     }
 

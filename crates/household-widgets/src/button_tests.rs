@@ -289,6 +289,15 @@ fn outside(pixels: &[[u8; 4]], bounds: Rectangle) -> usize {
         .count()
 }
 
+/// The pixels of a 96-wide picture inside `bounds`
+fn within(pixels: &[[u8; 4]], bounds: Rectangle) -> Vec<[u8; 4]> {
+    let inside = pixels.iter().enumerate().filter(|(n, _)| {
+        let (x, y) = ((n % 96) as f32 + 0.5, (n / 96) as f32 + 0.5);
+        bounds.contains(Point::new(x, y))
+    });
+    inside.map(|(_, pixel)| *pixel).collect()
+}
+
 #[test]
 fn washes_are_drawn_inside_the_buttons_box() {
     let renderer = renderer();
@@ -801,6 +810,46 @@ fn a_cut_label_is_drawn_inside_its_box() {
             size,
         );
         assert_eq!(outside(&pixels, bounds), 0, "{look:?}");
+    }
+}
+
+/// A label that is cut ends in an ellipsis on every look, Tertiary's underlined
+/// one too: what is cut away is not seen, so two labels that differ there alone
+/// are the same picture, and the end of the room holds dots on the baseline and
+/// no tall letter
+#[test]
+fn a_cut_label_ends_in_an_ellipsis() {
+    for look in [
+        ButtonLook::Tertiary,
+        ButtonLook::Secondary,
+        ButtonLook::Plain,
+    ] {
+        let style = label_style(look);
+        let width = 80.0;
+        let build = |letter: &str| -> Element<'static, ()> {
+            Button::new(look, letter.repeat(30))
+                .width(Length::Fixed(width))
+                .on_press(())
+                .into()
+        };
+        let (tall, low) = (build("H"), build("."));
+        let (tall, low) = (
+            drawn(tall, Point::new(1.0, 1.0), false),
+            drawn(low, Point::new(1.0, 1.0), false),
+        );
+        // The label's room ends an inset before the button's end, and the
+        // ellipsis at the last place a letter leaves for it before that
+        let start = (96.0 - width) / 2.0 + look.inset();
+        let room = width - 2.0 * look.inset();
+        let ellipsis = style.width_of("\u{2026}");
+        let letters = ((room - ellipsis) / style.width_of("H")).floor();
+        let dots = start + letters * style.width_of("H") + 1.0;
+        let upper = Rectangle::new(
+            Point::new(dots, (48.0 - style.line()) / 2.0),
+            Size::new(start + room - dots, style.line() / 2.0),
+        );
+        // Dots alone have nothing in the line's upper half
+        assert_eq!(within(&tall, upper), within(&low, upper), "{look:?}");
     }
 }
 

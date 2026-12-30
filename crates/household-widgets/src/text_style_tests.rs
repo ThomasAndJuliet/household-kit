@@ -596,8 +596,8 @@ fn rows_inked_across(element: Element<'static, ()>, across: f32) -> usize {
 }
 
 /// A text of a style, underlined, has a line under it as wide as its
-/// words, and the same text not underlined has none: the label of a
-/// Tertiary action and a menu's "Show more" are told from other text by it
+/// words, and the same text not underlined has none: a menu's "Show more" is
+/// told from other text by it
 #[test]
 fn an_underlined_text_has_a_line_under_it() {
     let words = "Learn more";

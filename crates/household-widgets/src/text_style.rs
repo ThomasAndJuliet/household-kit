@@ -79,8 +79,8 @@
 //! which is a little wider or narrower. Left to the default, a text would
 //! be as wide as the build made it, and a width measured here
 //! ([`TextStyle::width_of`]) would differ from the width of a text the
-//! toolkit always shapes in full, as it does a text in several spans (the
-//! underlined label of a button). So the style says it, a text and its
+//! toolkit always shapes in full, as it does a text in several spans (a
+//! menu's underlined "Show more"). So the style says it, a text and its
 //! measurement are shaped alike in every build, and a component that draws
 //! its text itself asks the style.
 //!
@@ -285,11 +285,12 @@
 //! and pads itself. A box's own leading or trailing element
 //! (`Field::leading_icon`, `Field::trailing_icon`) is its caller's.
 //!
-//! **A line that is the toolkit's.** The underline of an underlined text
-//! ([`TextStyle::underlined`]) is drawn by the toolkit's text in spans,
-//! where the toolkit puts it and as thick as it draws it: below the
+//! **A line that is the toolkit's.** The underline of an underlined text that
+//! may wrap ([`TextStyle::underlined`]) is drawn by the toolkit's text in
+//! spans, where the toolkit puts it and as thick as it draws it: below the
 //! baseline by a part of the size that is not a whole pixel, so it may
-//! fall between two rows of pixels. The kit draws no line of its own.
+//! fall between two rows of pixels. The label of a Tertiary button is one line
+//! and draws its own (`button.rs`), in the same place.
 //!
 //! **Measurements kept under something else:**
 //!
@@ -444,8 +445,9 @@ impl TextStyle {
             .wrapping(WRAPPING)
     }
 
-    /// A text in this style, underlined: the label of a Tertiary action (a
-    /// button of that look, a menu's "Show more"). The toolkit can say an
+    /// A text in this style, underlined, which wraps as any other: a menu's
+    /// "Show more". A text in spans is never cut with an ellipsis, so the label
+    /// of a button is not made here. The toolkit can say an
     /// underline of a span of a text and not of a text, so this is a text
     /// of one span with the style's size, line and font; a text in spans is
     /// always shaped in full, as the style's is. It has no links: `()` is
@@ -663,8 +665,6 @@ pub(crate) fn interface_font() -> Font {
     cosmic::font::default()
 }
 
-/// The monospace font: what the toolkit sets code and figures in. Like the
-/// interface font it is read from the toolkit's configuration, which
 /// One line of text in a style, for a widget that draws its words itself and
 /// gives them a room of its own reckoning: the closed dropdown, a part of the
 /// segmented control. Words that are wider than their room end in an ellipsis.
@@ -720,6 +720,8 @@ impl OneLine {
     }
 }
 
+/// The monospace font: what the toolkit sets code and figures in. Like the
+/// interface font it is read from the toolkit's configuration, which
 /// changes while an app runs. The test fonts are put in place here as in
 /// [`interface_font`].
 pub(crate) fn monospace_font() -> Font {
