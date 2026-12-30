@@ -35,12 +35,12 @@
 //! it, so that nobody who works by the keyboard loses their place; it is a stop
 //! until the focus has left it.
 //!
-//! **What it is held by** ([`Pointer`]) is the rule every control of the kit's
-//! is pressed by. `press.rs`, which is to say it once, is on a branch this one
-//! does not have; it is here in the one type, to be exchanged for that one.
+//! **What it is held by** ([`Pointer`]) is the mouse or one finger, by the rule
+//! that every control of the kit's is pressed by (`press.rs`).
 
 use crate::frames::{self, Kind};
 use crate::keyboard_target::{self, TargetState};
+use crate::press::Pointer;
 use crate::spacing::{control_height, toggle_height};
 use crate::view::measures;
 use cosmic::iced::advanced::widget::operation::Focusable as _;
@@ -50,7 +50,7 @@ use cosmic::iced::advanced::{
 };
 use cosmic::iced::keyboard::{self, key::Named};
 use cosmic::iced::widget::slider::{Catalog, HandleShape, Status};
-use cosmic::iced::{Background, Border, Event, Length, Point, Rectangle, Size, touch};
+use cosmic::iced::{Background, Border, Event, Length, Point, Rectangle, Size};
 use cosmic::{Element, Renderer, Theme};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -153,54 +153,6 @@ impl Steps {
             Named::End => self.last(),
             _ => return None,
         })
-    }
-}
-
-/// What holds a slider: the mouse, or one finger. It is let go by what took
-/// hold, and by nothing else that goes down or comes up; the same one going
-/// down again has come up (`press.rs`, the module's documentation).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pointer {
-    /// The mouse's left button
-    Mouse,
-    Finger(touch::Finger),
-}
-
-impl Pointer {
-    /// The pointer that goes down in `event`, wherever it is
-    fn down(event: &Event) -> Option<Self> {
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Self::Mouse),
-            Event::Touch(touch::Event::FingerPressed { id, .. }) => Some(Self::Finger(*id)),
-            _ => None,
-        }
-    }
-
-    /// Whether this one comes up in `event`
-    fn comes_up(self, event: &Event) -> bool {
-        match event {
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => self == Self::Mouse,
-            Event::Touch(touch::Event::FingerLifted { id, .. }) => self == Self::Finger(*id),
-            _ => false,
-        }
-    }
-
-    /// Whether this one is gone in `event` without coming up
-    fn is_lost(self, event: &Event) -> bool {
-        match event {
-            Event::Mouse(mouse::Event::CursorLeft) => self == Self::Mouse,
-            Event::Touch(touch::Event::FingerLost { id, .. }) => self == Self::Finger(*id),
-            _ => false,
-        }
-    }
-
-    /// Whether this one moves in `event`
-    fn moves(self, event: &Event) -> bool {
-        match event {
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => self == Self::Mouse,
-            Event::Touch(touch::Event::FingerMoved { id, .. }) => self == Self::Finger(*id),
-            _ => false,
-        }
     }
 }
 
@@ -426,7 +378,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             }
         } else if let Some(held) = state.held {
             let gives_up = free && key_of(event) == Some(Named::Escape);
-            if held.by.comes_up(event) {
+            if Pointer::up(event) == Some(held.by) {
                 state.held = None;
                 shell.capture_event();
             } else if gives_up || held.by.is_lost(event) {

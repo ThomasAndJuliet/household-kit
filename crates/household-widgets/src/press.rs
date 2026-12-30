@@ -2,7 +2,8 @@
 
 //! What a press of a control is: said once, for every control that is pressed
 //! (the [`switch`](crate::switch), and [`Pressable`](crate::pressable), which
-//! is every button).
+//! is every button). A slider is not pressed but held, by the same mouse or
+//! finger ([`Pointer`]).
 //!
 //! A person presses a control with the mouse, with a finger, with a key while
 //! the control has the keyboard's focus, or through assistive technology.
@@ -253,7 +254,7 @@ impl Press {
 /// press by another pointer, wherever it is, leaves the earlier press as it
 /// is and begins none of its own while that one stands
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Pointer {
+pub(crate) enum Pointer {
     /// The mouse's left button
     Mouse,
     Finger(touch::Finger),
@@ -261,7 +262,7 @@ enum Pointer {
 
 impl Pointer {
     /// The pointer that goes down in `event`, wherever it is
-    fn down(event: &Event) -> Option<Self> {
+    pub(crate) fn down(event: &Event) -> Option<Self> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Self::Mouse),
             Event::Touch(touch::Event::FingerPressed { id, .. }) => Some(Self::Finger(*id)),
@@ -270,7 +271,7 @@ impl Pointer {
     }
 
     /// The pointer that comes up in `event`
-    fn up(event: &Event) -> Option<Self> {
+    pub(crate) fn up(event: &Event) -> Option<Self> {
         match event {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Self::Mouse),
             Event::Touch(touch::Event::FingerLifted { id, .. }) => Some(Self::Finger(*id)),
@@ -279,10 +280,19 @@ impl Pointer {
     }
 
     /// Whether `event` says this pointer is gone without coming up
-    fn is_lost(self, event: &Event) -> bool {
+    pub(crate) fn is_lost(self, event: &Event) -> bool {
         match event {
             Event::Mouse(mouse::Event::CursorLeft) => true,
             Event::Touch(touch::Event::FingerLost { id, .. }) => self == Self::Finger(*id),
+            _ => false,
+        }
+    }
+
+    /// Whether this pointer moves in `event`
+    pub(crate) fn moves(self, event: &Event) -> bool {
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => self == Self::Mouse,
+            Event::Touch(touch::Event::FingerMoved { id, .. }) => self == Self::Finger(*id),
             _ => false,
         }
     }

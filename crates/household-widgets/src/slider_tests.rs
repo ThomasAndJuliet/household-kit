@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::window::fixture::Mounted;
+use cosmic::iced::touch;
 use cosmic::iced::{Length, mouse::ScrollDelta, window};
 use cosmic::widget;
 use std::cell::{Cell, RefCell};
@@ -338,6 +339,11 @@ fn a_press_that_is_lost_gives_the_first_value_back() {
         position: at(0.8),
     };
     assert_eq!(app.send(Event::Touch(lost)), [5]);
+
+    // The mouse that leaves the window ends a finger's hold too, as it ends a
+    // finger's press of any control
+    assert_eq!(app.send(finger(at(0.8))), [8]);
+    assert_eq!(app.send(Event::Mouse(mouse::Event::CursorLeft)), [5]);
 }
 
 // Several events can come before the application's next view. The slider goes on
