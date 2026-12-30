@@ -22,7 +22,7 @@ use crate::layout::{
     choose_attached_avoiding, choose_attached_chain, commit_attached_retaining_avoiding,
     isolate_named_state, with_named_states,
 };
-use crate::list_navigation::{Axis, Direction, EndPolicy, Navigation};
+use crate::list_navigation::{Axis, EndPolicy, Navigation};
 use crate::window::SourceRegion;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -1980,14 +1980,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         let Some(deepest) = count.checked_sub(1) else {
             return;
         };
-        let direction = match key {
-            Named::ArrowDown => Some(Direction::Next),
-            Named::ArrowUp => Some(Direction::Previous),
-            Named::Home => Some(Direction::First),
-            Named::End => Some(Direction::Last),
-            _ => None,
-        };
-        if let Some(direction) = direction {
+        if let Some(direction) = Axis::Vertical.direction(event) {
             let Some(last) = self.levels.get_mut(deepest) else {
                 return;
             };

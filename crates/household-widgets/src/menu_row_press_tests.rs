@@ -69,6 +69,20 @@ fn the_arrows_go_on_from_a_row_that_was_pressed() {
     assert!(window.menu_row("Ash").is_none(), "the menu has closed");
 }
 
+/// An arrow with Shift is another key and no menu's: it goes on, and Enter
+/// chooses the row that the arrow alone went to
+#[test]
+fn an_arrow_with_a_modifier_moves_nothing_in_a_menu() {
+    use crate::switch_tests::key;
+    use cosmic::iced::keyboard::{Key, Modifiers};
+    let mut window = open();
+    window.key(&view, Named::Home);
+    for modifier in [Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT] {
+        window.send(&view, &[key(Key::Named(Named::End), modifier, false)]);
+    }
+    assert_eq!(window.key(&view, Named::Enter), ["Oak"]);
+}
+
 /// Assistive technology chooses a row as a press does, and one that cannot be
 /// chosen it does not
 #[cfg(feature = "a11y")]
