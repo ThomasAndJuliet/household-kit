@@ -44,3 +44,33 @@ fn it_is_one_size_and_sends_the_message_of_a_segment() {
         }
     }
 }
+
+// The one that is chosen is drawn as chosen and no other is; and where the choice
+// is none, or one that is not there, none is.
+#[test]
+fn it_shows_which_is_chosen() {
+    let drawn = |selected| {
+        let view = move || {
+            let side = side(selected).fixed();
+            stages(Vec::<Part<'static, usize>>::new(), side).into()
+        };
+        Mounted::new(Size::new(600.0, 60.0)).drawn(&view)
+    };
+    let part: Part<'static, usize> = side(None).fixed().named("side");
+    let shown = named(&boxes_in(&part, 600.0, 60.0), "side");
+    let none = drawn(None);
+    // Over the words, in the middle of each
+    let colour = |picture: &[u8], index: u8| {
+        let x = shown.x + shown.width * (f32::from(index) + 0.5) / 3.0;
+        let at = ((shown.y as usize + 3) * 600 + x as usize) * 4;
+        picture[at..at + 4].to_vec()
+    };
+    for chosen in 0..3_u8 {
+        let picture = drawn(Some(usize::from(chosen)));
+        for index in 0..3 {
+            let is_as_none = colour(&picture, index) == colour(&none, index);
+            assert_eq!(is_as_none, index != chosen, "{index} with {chosen}");
+        }
+    }
+    assert!(drawn(Some(3)) == none);
+}

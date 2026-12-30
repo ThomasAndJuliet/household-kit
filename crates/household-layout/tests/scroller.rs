@@ -1616,6 +1616,25 @@ fn a_strip_has_room_for_the_bar_where_it_scrolls() {
     assert_eq!(measured.preferred, Size::new(300.0, 40.0));
 }
 
+// A strip that grows has nothing to grow into where it is measured: it is at its
+// floor there, and scrolls. So it measures as it is planned in unbounded width,
+// with the room of its bar; and a height it is fixed at holds the bar in a room
+// that shows a part of it.
+#[test]
+fn a_strip_that_grows_is_measured_as_it_is_planned_in_no_width() {
+    let strip = || barred(Way::Sideways).grow(1.0);
+    let measured = strip().query(Level::Preferred, &());
+    let planned = strip()
+        .plan_width(Level::Preferred, &(), INF, 900.0)
+        .expect("there is room for it");
+    assert_eq!(planned.size(), Size::new(100.0, 50.0));
+    assert_eq!(measured.preferred, planned.size());
+    assert_eq!(measured.minimum.height, planned.minimum_height());
+    assert_eq!(in_a_room(&strip(), 300.0, 900.0).0.height, 40.0);
+    let fixed = strip().fixed_dimensions(None, Some(20.0));
+    assert_eq!(in_a_room(&fixed, 200.0, 900.0).0.height, 50.0);
+}
+
 // In a column, what is under it stands under the bar.
 #[test]
 fn what_is_under_a_strip_stands_under_its_bar() {

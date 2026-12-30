@@ -122,6 +122,9 @@ struct Shape {
     second: Option<&'static str>,
     /// This section is given no item.
     empty: Option<&'static str>,
+    /// In this section every setting after the first belongs to the first,
+    /// which is closed.
+    closed: Option<&'static str>,
 }
 
 impl Default for Shape {
@@ -132,6 +135,7 @@ impl Default for Shape {
             sections: PAGE.len(),
             second: Some(SECOND),
             empty: None,
+            closed: None,
         }
     }
 }
@@ -181,7 +185,12 @@ impl Application for App {
             if self.shape.empty == Some(id) {
                 return section;
             }
-            let section = section.rows(rows.iter().copied().map(row));
+            let mut rows = rows.iter().copied().map(row);
+            let section = if self.shape.closed == Some(id) {
+                section.rows(rows.next()).inner(false, rows)
+            } else {
+                section.rows(rows)
+            };
             if id == "s5" {
                 section.part("e2", ["Ledger"], block(80.0, 20.0)).part(
                     "e3",
@@ -1112,6 +1121,36 @@ fn a_link_opened_before_the_page_was_shown_goes_to_its_setting() {
         window.frame();
         assert!(window.down("s2").abs() < 1.0, "{room:?}");
         assert_eq!(window.app.state.opened_at, None, "{room:?}");
+    }
+}
+
+// A link to a setting of a setting that is closed: the page has it, highlighted
+// and under the setting it belongs to, and no other of them. It goes as the
+// reader goes to a section. In every stage.
+#[test]
+fn a_link_to_a_setting_that_is_not_disclosed_shows_that_one() {
+    let without = |hidden: &[&str]| -> Vec<&str> {
+        let mut items = every_item();
+        items.retain(|id| !hidden.contains(id));
+        items
+    };
+    for room in ROOMS {
+        let mut window = Window::new(
+            App::shaped(Shape {
+                closed: Some("s2"),
+                ..Shape::default()
+            }),
+            room,
+        );
+        assert_eq!(window.items(), without(&["b2", "b3"]), "{room:?}");
+        window.app.state.open_at("b2");
+        window.frame();
+        assert_eq!(window.items(), without(&["b3"]), "{room:?}");
+        assert!(window.down("b2").abs() < 1.0, "{room:?}");
+        assert!(window.highlights("b2"), "{room:?}");
+        window.app.state.open_section("s1");
+        window.frame();
+        assert_eq!(window.items(), without(&["b2", "b3"]), "{room:?}");
     }
 }
 
