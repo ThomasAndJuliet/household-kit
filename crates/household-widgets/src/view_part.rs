@@ -1761,7 +1761,12 @@ pub enum ShownInstead {
 }
 
 /// What is wrong ([`Problem`]).
+///
+/// More are found as the kit learns to look for them, so a `match` on one has an
+/// arm for the rest. A test asks that there is none, or compares with one that it
+/// names.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Mistake {
     /// A scroller that is left at its floor along the way it ranges, the
     /// least length it can have, with part of what it scrolls out of
