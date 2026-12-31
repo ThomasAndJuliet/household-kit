@@ -266,6 +266,17 @@ impl<M> MenuItem<M> {
         self.detail = Some(detail.into());
         self
     }
+    /// The same row with `icon` in its icon column.
+    pub fn icon(mut self, icon: impl Into<icon::Handle>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+    /// Marks this row as destructive: drawn in the failure tone and placed in
+    /// the tail group, set apart by a divider (M3).
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
 }
 
 /// One row of a [`Menu`].

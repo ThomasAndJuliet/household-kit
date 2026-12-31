@@ -208,12 +208,15 @@ mod pressed;
 mod preview;
 #[path = "view_radio.rs"]
 mod radio;
+#[path = "view_row_action.rs"]
+mod row_action;
 pub use crate::press::RowSelect;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
 pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use preview::{Ground, Swatches, on_ground};
 pub use radio::Radio;
+pub use row_action::{RowAction, RowToggle};
 
 #[path = "view_search_box.rs"]
 mod search_box;
