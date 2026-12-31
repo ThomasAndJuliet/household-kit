@@ -168,9 +168,12 @@ mod gauge;
 pub use gauge::Gauge;
 #[path = "view_icon.rs"]
 mod icon;
+#[path = "view_information_button.rs"]
+mod information_button;
 pub use crate::mark::Mark;
 pub use household_tones::{Meaning, Share, ShareTone};
 pub use icon::Icon;
+pub use information_button::{InformationButton, ReadOnly};
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,

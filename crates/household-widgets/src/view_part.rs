@@ -1088,6 +1088,21 @@ pub(super) fn decorated<'a, Message: 'a>(
     Part::holding(child, Made::Frame(kind), inside)
 }
 
+/// [`decorated`] with an explicit inset and optional least height, for a
+/// control whose height is a toggle's (`toggle_height`) rather than a named
+/// container kind's.
+pub(super) fn decorated_sized<'a, Message: 'a>(
+    padding: cosmic::iced::Padding,
+    least_height: Option<f32>,
+    part: Part<'a, Message>,
+    decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let inset = layout::inset_child(part.into_child(), padding, least_height, None);
+    let child = layout::framed_child(inset, 0.0, decorate);
+    Part::holding(child, Made::Component, inside)
+}
+
 /// [`decorated`] for a row's primary target: `decorate` is told whether the
 /// row stands inside a `.one_stop()` list (`layout::framed_row_stop`).
 pub(super) fn decorated_row_stop<'a, Message: 'a>(

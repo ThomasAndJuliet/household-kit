@@ -115,6 +115,25 @@ impl<'a> Label<'a> {
         self.words = Unmeasured(words.clone());
         self
     }
+
+    /// Plain words for assistive technology when this label stands inside a
+    /// read-only button ([`InformationButton`](super::InformationButton)).
+    pub(crate) fn a11y_words(&self) -> String {
+        let mut parts = Vec::with_capacity(3);
+        let head = match &self.icon {
+            Some(icon) => icon.names(&self.text),
+            None => self.text.to_string(),
+        };
+        if !head.trim().is_empty() {
+            parts.push(head);
+        }
+        if let Some(description) = &self.description
+            && !description.trim().is_empty()
+        {
+            parts.push(description.to_string());
+        }
+        parts.join(", ")
+    }
 }
 
 /// The style that a label's icon stands beside
