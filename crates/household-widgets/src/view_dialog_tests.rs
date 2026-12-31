@@ -383,6 +383,7 @@ fn mounted<'a>(
 #[test]
 fn a_dialog_answers_as_the_view_does() {
     let window = WindowUi::new(icon);
+    window.set_focused_for_tests(true);
     let mut renderer = crate::test_renderer::renderer();
     let root = mounted(&window, asks(1, fell(1)));
     let mut ui = UserInterface::build(root, ROOM, Cache::default(), &mut renderer);

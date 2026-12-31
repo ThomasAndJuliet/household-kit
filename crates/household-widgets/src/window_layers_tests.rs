@@ -914,3 +914,179 @@ fn a_layer_said_twice_is_there_once() {
         .map(|layer| layer.content.as_widget().id());
     assert_eq!(content.flatten(), Some(Id::new("second")));
 }
+
+/// A window behind another holds back `KeyPressed` (buttons, Menu key, Escape,
+/// and open overlays) and draws no focus outline, while letting input-method
+/// commits and preedits pass and keeping `Keys::passed` in step. A freshly
+/// opened window starts behind until `Focused` arrives, matching `Presence`.
+#[test]
+fn a_window_behind_hears_no_keyboard_input() {
+    let mut app = App::new();
+    let log = app.log.clone();
+    let with_context = move || {
+        let ctx_menu = Menu::new().item(MenuItem::new("Go on", Ask));
+        let content = vec![
+            button("button", Pressed),
+            crate::window::context_menu(Id::new("ctx"), ctx_menu, button("ctx-btn", Pressed)),
+            menu("more", Ask),
+        ];
+        page("page", &log, content)
+    };
+    app.window.frame(&with_context, Instant::now());
+    let focus = |window: &mut Mounted, name: &'static str| {
+        let mut op = operation::focusable::focus::<()>(Id::new(name));
+        window.operate(&with_context, &mut op);
+    };
+    focus(&mut app.window, "ctx-btn");
+    app.window.send(
+        &with_context,
+        &[Event::Window(native_window::Event::Unfocused)],
+    );
+    let behind_drawn = app.window.drawn(&with_context);
+    let behind_enter = app.window.send(&with_context, &[key_down(Named::Enter)]);
+    let behind_escape = app.window.send(&with_context, &[key_down(Named::Escape)]);
+    let _ = app
+        .window
+        .send(&with_context, &[key_down(Named::ContextMenu)]);
+    app.window.frame(&with_context, Instant::now());
+    let behind_menu_opened = app.window.open_menu().is_some();
+    assert_eq!(
+        (behind_enter, behind_escape, behind_menu_opened),
+        (Vec::new(), Vec::new(), false),
+        "Enter, Escape and Menu key must all be held back while behind"
+    );
+    // Input-method text already composed passes even while the window is behind.
+    let commit = Event::InputMethod(input_method::Event::Commit("oak".into()));
+    let preedit = Event::InputMethod(input_method::Event::Preedit("o".into(), None));
+    for ime in [commit, preedit] {
+        app.log.borrow_mut().clear();
+        app.window.send(&with_context, std::slice::from_ref(&ime));
+        assert!(
+            app.log.borrow().iter().any(|(_, e)| *e == ime),
+            "IME event should pass while behind: {ime:?}"
+        );
+    }
+
+    // Back in front: outline returns, and Enter, Menu key and Escape all act
+    // (proving each check above fails without the gate).
+    app.window.send(
+        &with_context,
+        &[Event::Window(native_window::Event::Focused)],
+    );
+    assert_ne!(
+        behind_drawn,
+        app.window.drawn(&with_context),
+        "outline returns when window regains keyboard"
+    );
+    assert_eq!(
+        app.window.send(&with_context, &[key_down(Named::Enter)]),
+        [Pressed]
+    );
+    assert_eq!(
+        app.window.send(&with_context, &[key_down(Named::Escape)]),
+        [Escape("page")]
+    );
+    app.window
+        .send(&with_context, &[key_down(Named::ContextMenu)]);
+    app.window.frame(&with_context, Instant::now());
+    assert!(
+        app.window.open_menu().is_some(),
+        "Menu key opens context menu when in front"
+    );
+
+    // With an overlay (open menu) present, a key pressed BEFORE Unfocused in
+    // one batch was pressed while in front and must not be dropped at the root.
+    let f5 = key_down(Named::F5);
+    app.log.borrow_mut().clear();
+    let _ = app.window.send_at_once(
+        &with_context,
+        &[f5.clone(), Event::Window(native_window::Event::Unfocused)],
+    );
+    assert!(
+        app.log.borrow().iter().any(|(_, e)| *e == f5),
+        "key pressed before Unfocused in one batch must reach the root"
+    );
+    app.window.frame(&with_context, Instant::now());
+    assert!(app.window.open_menu().is_none());
+    app.window.send(
+        &with_context,
+        &[Event::Window(native_window::Event::Focused)],
+    );
+    app.window.frame(&with_context, Instant::now());
+    focus(&mut app.window, "ctx-btn");
+    app.window
+        .send(&with_context, &[key_down(Named::ContextMenu)]);
+    app.window.frame(&with_context, Instant::now());
+    assert!(app.window.open_menu().is_some());
+
+    // With an overlay (open menu) present, Unfocused followed by keys in one
+    // batch must neither activate the overlay nor desync `Keys::passed`.
+    let batch = [
+        Event::Window(native_window::Event::Unfocused),
+        key_down(Named::F5),
+        key_down(Named::Enter),
+    ];
+    assert_eq!(app.window.send_at_once(&with_context, &batch), []);
+    app.window.frame(&with_context, Instant::now());
+    assert!(app.window.open_menu().is_none());
+    app.window.send(
+        &with_context,
+        &[Event::Window(native_window::Event::Focused)],
+    );
+    app.window.frame(&with_context, Instant::now());
+    focus(&mut app.window, "button");
+    assert_eq!(
+        app.window.send(&with_context, &[key_down(Named::Enter)]),
+        [Pressed]
+    );
+
+    // A brand-new WindowUi (never sent Focused) starts behind, matching Presence.
+    let fresh = crate::window::WindowUi::<crate::window::fixture::NoMenus>::new(
+        crate::window::fixture::icon,
+    );
+    let mut renderer = crate::test_renderer::renderer();
+    let mut cache = Some(cosmic::iced::runtime::user_interface::Cache::default());
+    {
+        let root = fresh.mount(button("b", Pressed), Vec::new(), |m| m);
+        let mut ui = cosmic::iced::runtime::UserInterface::build(
+            root,
+            ROOM,
+            cache.take().unwrap_or_default(),
+            &mut renderer,
+        );
+        let mut focus_b = operation::focusable::focus::<()>(Id::new("b"));
+        ui.operate(&renderer, &mut focus_b);
+        cache = Some(ui.into_cache());
+    }
+    let mut step = |events: &[Event]| -> Vec<Message> {
+        let root = fresh.mount(button("b", Pressed), Vec::new(), |m| m);
+        let mut ui = cosmic::iced::runtime::UserInterface::build(
+            root,
+            ROOM,
+            cache.take().unwrap_or_default(),
+            &mut renderer,
+        );
+        let mut sent = Vec::new();
+        let _ = ui.update(
+            events,
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut cosmic::iced::advanced::clipboard::Null,
+            &mut sent,
+        );
+        cache = Some(ui.into_cache());
+        sent.into_iter()
+            .filter_map(|e| match e {
+                crate::window::UiEvent::Application(m) => Some(m),
+                crate::window::UiEvent::Internal(_) => None,
+            })
+            .collect()
+    };
+    assert_eq!(step(&[key_down(Named::Enter)]), [], "starts behind");
+    assert_eq!(step(&[Event::Window(native_window::Event::Focused)]), []);
+    assert_eq!(
+        step(&[key_down(Named::Enter)]),
+        [Pressed],
+        "hears keys once Focused"
+    );
+}

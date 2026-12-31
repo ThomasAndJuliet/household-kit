@@ -247,6 +247,7 @@ fn drawn_focused(element: Element<'static, u8>, part: usize) -> Vec<[u8; 4]> {
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     let mut renderer = renderer();
     let window = WindowUi::<u8>::new(crate::window::fixture::icon);
+    window.set_focused_for_tests(true);
     let element: Element<'_, UiEvent<u8, u8>> =
         window.mount(element, Vec::new(), |message| message).into();
     let mut ui = UserInterface::build(
@@ -769,9 +770,11 @@ mod chain {
 
     impl App {
         fn new() -> Self {
+            let window = WindowUi::new(crate::window::fixture::icon);
+            window.set_focused_for_tests(true);
             let mut app = Self {
                 _clock: FrozenClock::new(),
-                window: WindowUi::new(crate::window::fixture::icon),
+                window,
                 renderer: renderer(),
                 cache: None,
                 cursor: mouse::Cursor::Unavailable,

@@ -389,13 +389,19 @@ impl Keys {
         }
     }
     /// Who is to hear `event`, which comes to an overlay of the window's. The uppermost
-    /// is given it first
+    /// is given it first. While `!window_has_keyboard`, `KeyPressed` is held back here
+    /// before overlays and root so `passed` stays in step.
     #[must_use]
-    pub(crate) fn over(&mut self, event: &Event, is_uppermost: bool) -> Heard {
+    pub(crate) fn over(
+        &mut self,
+        event: &Event,
+        is_uppermost: bool,
+        window_has_keyboard: bool,
+    ) -> Heard {
         match &self.now {
             Some(now) if !is_uppermost => now.clone(),
             _ => {
-                let now = self.note(event);
+                let now = self.note(event, window_has_keyboard);
                 self.now.insert(now).clone()
             }
         }
@@ -414,9 +420,11 @@ impl Keys {
     }
     /// Who is to hear `event`, which comes to the root
     #[must_use]
-    fn root(&mut self, event: &Event) -> Heard {
+    fn root(&mut self, event: &Event, window_has_keyboard: bool) -> Heard {
         let passed = is_noted(event).then(|| self.passed.pop_front());
-        let heard = passed.flatten().unwrap_or_else(|| self.note(event));
+        let heard = passed
+            .flatten()
+            .unwrap_or_else(|| self.note(event, window_has_keyboard));
         if let Event::Keyboard(keyboard::Event::KeyPressed { physical_key, .. }) = event
             && heard == Heard::ByAll
         {
@@ -432,8 +440,11 @@ impl Keys {
         }
         heard
     }
-    fn note(&mut self, event: &Event) -> Heard {
+    fn note(&mut self, event: &Event, window_has_keyboard: bool) -> Heard {
         match event {
+            Event::Keyboard(keyboard::Event::KeyPressed { .. }) if !window_has_keyboard => {
+                Heard::ByNoOne
+            }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 physical_key,
                 repeat,
@@ -1379,22 +1390,26 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         viewport: &Rectangle,
     ) {
         let _window = self.enter();
-        if let Some(window) = self.window.as_ref() {
-            window.observe_modifiers(event);
-        }
-        let heard = self.window.as_ref().map(|window| window.keys().root(event));
-        let heard = heard.unwrap_or_default();
-        if heard == Heard::ByNoOne {
-            shell.capture_event();
-            return;
-        }
         // A window's root applies its frame policy to all the frames its
         // event asks for (`crate::frames`)
         let frames = self.window.as_ref().map(crate::window::Binding::frames);
         // The window's focus and suspension, as iced tells the window
-        // itself (`crate::frames`)
+        // itself (`crate::frames`), recorded before `Keys` checks whether the
+        // window has the keyboard.
         if let Some(frames) = &frames {
             frames.observe(event);
+        }
+        if let Some(window) = self.window.as_ref() {
+            window.observe_modifiers(event);
+        }
+        let heard = self.window.as_ref().map(|window| {
+            let has_keyboard = window.window_has_keyboard();
+            window.keys().root(event, has_keyboard)
+        });
+        let heard = heard.unwrap_or_default();
+        if heard == Heard::ByNoOne {
+            shell.capture_event();
+            return;
         }
         let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
         self.update_window(

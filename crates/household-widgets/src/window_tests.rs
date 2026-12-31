@@ -238,9 +238,11 @@ struct App {
 impl App {
     fn new() -> Self {
         let renderer = renderer();
+        let window = WindowUi::new(crate::window::fixture::icon);
+        window.set_focused_for_tests(true);
         let mut app = Self {
             clock: FrozenClock::new(),
-            window: WindowUi::new(crate::window::fixture::icon),
+            window,
             scene: Scene::new(),
             renderer,
             cache: None,

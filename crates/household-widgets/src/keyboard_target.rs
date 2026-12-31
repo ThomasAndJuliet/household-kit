@@ -55,13 +55,14 @@ pub(crate) struct TargetState {
     redraw: bool,
 }
 
-/// Without the focus, in a window that has the keyboard: iced tells a window
-/// when it loses it, and tells a control that is made later nothing
+/// Without the focus, matching whether the current window has the keyboard:
+/// iced tells a window when it loses it, and tells a control that is made later
+/// nothing, so a control inside a `WindowUi` asks the window itself.
 impl Default for TargetState {
     fn default() -> Self {
         Self {
             focused: false,
-            window_has_keyboard: true,
+            window_has_keyboard: crate::window::window_has_keyboard().unwrap_or(true),
             redraw: false,
         }
     }
@@ -70,7 +71,7 @@ impl Default for TargetState {
 impl TargetState {
     /// Whether the outline is drawn
     pub(crate) fn shows(&self) -> bool {
-        self.focused && self.window_has_keyboard
+        self.focused && crate::window::window_has_keyboard().unwrap_or(self.window_has_keyboard)
     }
 
     /// Hears `event`, any event, for the window's losing the keyboard and
@@ -85,10 +86,10 @@ impl TargetState {
 
     /// Every change of the two facts: a frame is owed if what shows changes
     fn set(&mut self, focused: bool, window_has_keyboard: bool) {
-        let shown = self.shows();
+        let was_shown = self.focused && self.window_has_keyboard;
         self.focused = focused;
         self.window_has_keyboard = window_has_keyboard;
-        self.redraw |= self.shows() != shown;
+        self.redraw |= (self.focused && self.window_has_keyboard) != was_shown;
     }
 
     /// Whether a frame is owed for a change of what shows; it is no longer
@@ -103,7 +104,8 @@ impl operation::Focusable for TargetState {
         self.focused
     }
     fn focus(&mut self) {
-        self.set(true, self.window_has_keyboard);
+        let has_keyboard = crate::window::window_has_keyboard().unwrap_or(self.window_has_keyboard);
+        self.set(true, has_keyboard);
     }
     fn unfocus(&mut self) {
         self.set(false, self.window_has_keyboard);

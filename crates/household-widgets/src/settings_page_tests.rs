@@ -266,13 +266,15 @@ impl<A: Application> Window<A> {
 
     /// A window that nothing was shown in yet.
     fn unshown(app: A, room: Size) -> Self {
+        let owner = WindowUi::new(crate::window::fixture::icon);
+        owner.set_focused_for_tests(true);
         Self {
             app,
             room,
             in_a_dialog: false,
             theme: Theme::light(),
             clock: FrozenClock::new(),
-            owner: WindowUi::new(crate::window::fixture::icon),
+            owner,
             renderer: renderer(),
             cache: None,
             pointer: mouse::Cursor::Unavailable,

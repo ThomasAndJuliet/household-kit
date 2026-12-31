@@ -181,6 +181,14 @@ impl Presence {
         self.0.window.load(Ordering::Relaxed) || self.0.popups.load(Ordering::Relaxed) > 0
     }
 
+    /// Whether the window itself (and not merely one of its own popups) has
+    /// the keyboard. A new window starts without it until the compositor says
+    /// `Focused`, matching [`Self::focused`]: a window opened in the background
+    /// gets no `Unfocused` event.
+    pub(crate) fn window_has_keyboard(&self) -> bool {
+        self.0.window.load(Ordering::Relaxed)
+    }
+
     /// Whether the window is hidden or minimised
     pub fn suspended(&self) -> bool {
         self.0.suspended.load(Ordering::Relaxed)

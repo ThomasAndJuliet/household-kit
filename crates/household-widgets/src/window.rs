@@ -848,6 +848,12 @@ pub(crate) fn modifiers() -> keyboard::Modifiers {
     })
 }
 
+/// Whether the window being traversed itself has the keyboard, from its
+/// [`Presence`](crate::frames::Presence), or `None` outside a window root.
+pub(crate) fn window_has_keyboard() -> Option<bool> {
+    current().map(|context| context.frames.presence().window_has_keyboard())
+}
+
 /// Whether a menu is open that hangs from the source `id` of the current
 /// window, or that the control `id` asked for
 pub(crate) fn is_open(id: &Id) -> bool {
@@ -997,6 +1003,10 @@ impl<'a, Message: 'a> Binding<'a, Message> {
             _ => {}
         }
     }
+    /// Whether this window itself has the keyboard (`Presence`).
+    pub(crate) fn window_has_keyboard(&self) -> bool {
+        self.context.frames.presence().window_has_keyboard()
+    }
     /// To whom what is gone through next has lent the focus ([`focus_is_lent`])
     pub(crate) fn lend(&self, lent: Lent) {
         self.context.lent.set(lent);
@@ -1124,7 +1134,9 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         shell: &mut Shell<'_, Message>,
     ) {
         let _scope = self.context.enter();
-        let heard = (self.context.keys.borrow_mut()).over(event, !self.is_covered);
+        self.context.frames.observe(event);
+        let has_keyboard = self.context.frames.presence().window_has_keyboard();
+        let heard = (self.context.keys.borrow_mut()).over(event, !self.is_covered, has_keyboard);
         if heard == Heard::ByNoOne {
             shell.capture_event();
         }
