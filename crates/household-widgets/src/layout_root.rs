@@ -441,6 +441,10 @@ impl<'a, Message: 'a> Root<'a, Message> {
         } = chosen;
         let (position, planned_in) = (Point::new(position.x, position.y), toolkit_size(planned_in));
         let key = self.key(tree);
+        let view = key.as_deref().map(|key| OfAView {
+            key,
+            stage: stage_index,
+        });
         // Borrowed from the two lists and not from the whole widget, whose
         // content is replaced below.
         let stage = stage_of(&self.earlier, &self.last, stage_index);
@@ -468,14 +472,9 @@ impl<'a, Message: 'a> Root<'a, Message> {
             // The scrollable is as large as the view's room, and along
             // a way the room has no bound, as long as what it scrolls.
             let scrolls = bounded(planned_in, geometry.size);
-            let stage = stage.content.render_in(
-                level,
-                &geometry,
-                position,
-                scrolls,
-                &faults,
-                key.as_deref(),
-            );
+            let stage = stage
+                .content
+                .render_in(level, &geometry, position, scrolls, &faults, view);
             (in_a_scrollable(stage), bounded(room, scrolls))
         } else {
             // The placing widget reaches as far as the stage does from
@@ -484,14 +483,9 @@ impl<'a, Message: 'a> Root<'a, Message> {
                 position.x + geometry.size.width,
                 position.y + geometry.size.height,
             );
-            let stage = stage.content.render_in(
-                level,
-                &geometry,
-                position,
-                reaches,
-                &faults,
-                key.as_deref(),
-            );
+            let stage = stage
+                .content
+                .render_in(level, &geometry, position, reaches, &faults, view);
             (stage, reaches)
         };
         self.content = content;

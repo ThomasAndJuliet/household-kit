@@ -34,10 +34,9 @@
 //! this is among the views of its window (`root::Root`), then `/`, then
 //! the part's name path from the stage's root. So the same part in
 //! another stage has the same key, and the same view shown twice has
-//! two. Two parts of one view that are given the same name path would
-//! be given one state between them; a view's names are told apart by
-//! their holders' names, so that is two siblings of one name, which is
-//! a mistake in the view.
+//! two. Two parts of one view that were given the same name path are
+//! known by where they stand instead, and have no state between them
+//! (`alike`).
 use super::*;
 use crate::forward::InChild;
 

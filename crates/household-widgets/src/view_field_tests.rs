@@ -26,6 +26,8 @@ enum Sent {
     Typed(Action),
     Rings(bool),
     Warns(u8),
+    /// What was done in the box of that number
+    Into(usize, Action),
     Came,
     Went,
 }
@@ -268,6 +270,102 @@ fn the_focus_is_told_once_over_every_arrangement() {
     sent.extend(window.frame(&view, Instant::now()));
     sent.retain(|sent| matches!(sent, Sent::Came | Sent::Went));
     assert_eq!(sent, [Sent::Came, Sent::Went]);
+}
+
+/// A window with a form of so many fields that are all called "Password", and which of them
+/// it has now
+struct Alike {
+    window: Mounted,
+    has: Rc<RefCell<Vec<usize>>>,
+}
+
+impl Alike {
+    fn new(fields: usize) -> Self {
+        let mut alike = Self {
+            window: Mounted::new(Size::new(400.0, 300.0)),
+            has: Rc::new(RefCell::new((0..fields).collect())),
+        };
+        alike.frame();
+        alike
+    }
+
+    fn view(&self) -> impl Fn() -> Element<'static, Sent> + 'static {
+        let has = self.has.clone();
+        move || {
+            let field = |&number: &usize| {
+                let does = move |action| Sent::Into(number, action);
+                let typed = kept(ShortTextBox::new());
+                Field::new("Password", TextEntry::new(typed, does))
+            };
+            let form = fields(has.borrow().iter().map(field).collect::<Vec<_>>());
+            stages([] as [Part<'_, Sent>; 0], form).into()
+        }
+    }
+
+    fn frame(&mut self) {
+        self.window.frame(&self.view(), Instant::now());
+    }
+
+    /// Press in the box that is so far down
+    fn press(&mut self, at: usize) {
+        let down = at as f32 * (control_height() + SPACE_M) + 16.0;
+        let at = Point::new(390.0, down);
+        self.window.press(&self.view(), at, mouse::Button::Left);
+    }
+
+    /// The boxes that a letter goes into, typed twice, with a frame after each
+    fn types(&mut self) -> Vec<usize> {
+        let mut into = Vec::new();
+        for letter in ['a', 'b'] {
+            for sent in self.window.send(&self.view(), &[typing(letter)]) {
+                let Sent::Into(number, _) = sent else {
+                    panic!("{sent:?}");
+                };
+                into.push(number);
+            }
+            self.frame();
+        }
+        into
+    }
+}
+
+// In a release build the state of one of two fields of one name never reaches the other: a
+// person types into either, and where the one that they type into goes, or anything else about
+// the two changes, what they type goes into no other.
+#[test]
+fn what_is_typed_into_one_of_two_alike_reaches_no_other() {
+    crate::layout::alike::expect();
+    for fields in [2, 3] {
+        for at in 0..fields {
+            let mut form = Alike::new(fields);
+            form.press(at);
+            assert_eq!(form.types(), [at, at], "{fields}");
+            form.has.borrow_mut().remove(at);
+            form.frame();
+            assert_eq!(form.types(), [0; 0], "{at} of {fields} went");
+        }
+        // Another comes before them all
+        let mut form = Alike::new(fields);
+        form.press(1);
+        form.has.borrow_mut().insert(0, 9);
+        form.frame();
+        assert_eq!(form.types(), [0; 0], "{fields}");
+        // They are arranged the other way
+        let mut form = Alike::new(fields);
+        form.press(1);
+        form.window.resize(Size::new(200.0, 300.0));
+        form.frame();
+        assert_eq!(form.types(), [0; 0], "{fields}");
+    }
+}
+
+// A development build says which name it is, when the form is shown. Asking what is wrong with
+// it does not stop at it.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "2 parts are named \"Password\" in one holder")]
+fn a_development_build_stops_at_two_alike() {
+    Alike::new(2);
 }
 
 // Two fields of one name would be taken for each other, and are reported; a name tells them

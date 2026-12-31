@@ -58,7 +58,7 @@ use crate::said::InAField;
 /// where the labels move above the controls. A label that changes, "Folder on pine" and then
 /// "Folder on elm", would have the person who types lose the caret and the focus: such a
 /// field is given a name that stays ([`Field::named`]). So are two fields of one form with
-/// the same label.
+/// the same label, of which neither would keep anything by it.
 ///
 /// The other way round, a field with the same label is the same field, whatever it is for.
 /// Where the form for pine becomes the form for elm in one view, who types goes on in

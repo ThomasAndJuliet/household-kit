@@ -265,7 +265,8 @@ fn came<'a, Message: 'a>(
     tried: Tried<'_>,
 ) -> Came {
     let faults = Faults::showing();
-    let mut content = part.render_in(level, plan, Point::ORIGIN, plan.size, &faults, key);
+    let view = key.map(|key| OfAView { key, stage: 0 });
+    let mut content = part.render_in(level, plan, Point::ORIGIN, plan.size, &faults, view);
     let mut tree = Tree::new(content.as_widget());
     let limits = layout::Limits::with_compression(
         Size::ZERO,
@@ -3052,18 +3053,16 @@ fn a_part_of_no_height_is_left_out_by_chrome_made_of_the_toolkits_column() {
     }
 }
 
-// Two neighbours of one name are a mistake that is reported, and have one key between them;
-// what is in each has that and its own name. A part in a strip that has the name, and one in
+// A key is the names on the way down. A part in a strip that has the name, and one in
 // a strip with none, are known as the names of their path say.
 #[test]
 fn a_key_is_the_names_on_the_way_down() {
     let named = |child: Child<'static, ()>, name: &'static str| child.named(name.into());
-    let twin = || named(column_child(vec![named(ok(1), "in"), ok(2)], 4.0), "twin");
+    let holder = named(column_child(vec![named(ok(1), "in"), ok(2)], 4.0), "holder");
     let strip = |child| Child::scroller(child, Way::Down, |_, _, _| 10.0);
     let part = column_child(
         vec![
-            twin(),
-            twin(),
+            holder,
             named(strip(ok(3)), "strip"),
             strip(named(ok(4), "alone")),
             named(strip(strip(ok(5))), "two"),
@@ -3077,12 +3076,10 @@ fn a_key_is_the_names_on_the_way_down() {
     let kept = keys_by_path(&part, Level::Preferred, &plan, "view");
     let expected = [
         "view/alone",
+        "view/holder",
+        "view/holder/in",
         "view/strip",
         "view/strip:round",
-        "view/twin",
-        "view/twin",
-        "view/twin/in",
-        "view/twin/in",
         "view/two",
         "view/two:round",
     ];
@@ -3097,4 +3094,59 @@ fn a_key_is_the_names_on_the_way_down() {
         1,
         &mut tally,
     );
+}
+
+// A name that two parts of one holder have is neither's, whether they are neighbours or stand
+// in two rows with no name: each is known by where it stands, and so is what is in it. A part
+// of that name in another holder is another, and one that has no room is not there.
+#[test]
+fn a_name_that_two_parts_have_is_neithers() {
+    let named = |child: Child<'static, ()>, name: &'static str| child.named(name.into());
+    let twin = || named(column_child(vec![named(ok(1), "in"), ok(2)], 4.0), "twin");
+    let kept = |parts: Vec<Child<'static, ()>>, stage| {
+        let part = column_child(parts, 4.0);
+        let renderer = renderer();
+        let plan = part
+            .query_at(Level::Preferred, &renderer, Size::new(300.0, 300.0))
+            .expect("a plan");
+        let faults = Faults::showing();
+        let view = Some(OfAView { key: "view", stage });
+        let level = Level::Preferred;
+        let content = part.render_in(level, &plan, Point::ORIGIN, plan.size, &faults, view);
+        let mut content = content;
+        let mut tree = Tree::new(content.as_widget());
+        let most = layout::Limits::new(Size::ZERO, plan.size);
+        content.as_widget_mut().layout(&mut tree, &renderer, &most);
+        let mut kept = Vec::new();
+        kept_by_name(&tree, &mut kept);
+        kept.sort();
+        kept
+    };
+    let one = |key: &str| [key.to_owned(), format!("{key}/in")];
+    assert_eq!(kept(vec![twin()], 0), one("view/twin"));
+    let apart = named(column_child(vec![twin()], 4.0), "apart");
+    let hidden = twin().hidden_when(|_| true);
+    let others = ["view/apart", "view/apart/twin", "view/apart/twin/in"];
+    let alone = [&others.map(String::from)[..], &one("view/twin")].concat();
+    assert_eq!(kept(vec![twin(), apart, hidden], 0), alone);
+    alike::expect();
+    let is_neithers = |keys: &[String]| {
+        assert!(keys.iter().all(|key| !one("view/twin").contains(key)));
+        let mut each = keys.to_vec();
+        each.dedup();
+        assert_eq!((keys.len(), each.len()), (4, 4), "{keys:?}");
+    };
+    let neighbours = kept(vec![twin(), twin()], 0);
+    is_neithers(&neighbours);
+    let rows = [(), ()].map(|()| row_child(vec![twin()], 4.0));
+    is_neithers(&kept(rows.into(), 0));
+    // They are the same ones only where nothing round them is otherwise
+    assert_eq!(kept(vec![twin(), twin()], 0), neighbours);
+    for others in [
+        kept(vec![twin(), twin()], 1),
+        kept(vec![twin(), twin(), twin()], 0),
+        kept(vec![ok(3), twin(), twin()], 0),
+    ] {
+        assert!(others.iter().all(|key| !neighbours.contains(key)));
+    }
 }

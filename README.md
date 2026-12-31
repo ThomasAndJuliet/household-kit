@@ -183,6 +183,7 @@ Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the sa
 | `scroll_list.rs`, `leading` and `items` | adds a leading child after the items, or two runs of items (debug) | the list's redesign |
 | `tabs.rs`, `Model::new`, `select` and `strip` | gives no tabs, selects one past the last, or gives a least viewport that is negative or not finite | the tab strip's rebuild |
 | `tab_strip.rs`, `close_control`; `new` | gives a width that is not finite and above 0; gives tabs that are not the model's, in its order (debug) | the tab strip's rebuild |
+| `layout_alike.rs`, `Alike::in_holder` | shows a view in which two parts of one holder have one name (debug): a release build knows neither by it | none: that a development build stops is what is wanted |
 | `window.rs`, `mount` and `queue` | provides panels with no chain open, puts a trigger outside every window root or under a root of another type (debug) | the menus' rebuild as attached surfaces |
 | `household-settings`, `Store::get` and `source` | asks for a name that is no shared key (debug) | none yet |
 | `household-wait`, `Debounce::poke` and `Coalesce::push` | waits for a time within a millisecond of the last the clock can tell | the wait crate's own fix, with what becomes of a wait's processes |

@@ -114,8 +114,9 @@
 //! A part with no name is matched by its place in what holds it.
 //!
 //! A name path is one part's in a stage, and [`View::problems`] reports
-//! one that two parts have ([`Mistake::NamePathUsedTwice`]): the second of them
-//! would keep nothing.
+//! one that two parts have ([`Mistake::NamePathUsedTwice`]). It is then neither's:
+//! each keeps what is in it only while nothing about them changes, and never takes
+//! what the other left. A development build stops when it shows such a view.
 //!
 //! In a pop-up of the [`layout`](crate::layout) module names keep nothing: what is in it
 //! is matched by its place, and a menu or a [`Dropdown`](super::Dropdown) in it is not

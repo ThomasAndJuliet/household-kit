@@ -193,9 +193,9 @@ pub enum Mistake {
     /// Two parts or more of one stage have this name path. A name path is
     /// how the specification's test finds a part, how a named scroller's
     /// reading position is kept and how an item of a list keeps what is
-    /// in it, so each must be one part's: two scrollers of one name path
-    /// have one position between them, and two items of one name in one
-    /// holder one state. Name the holders differently, or the parts
+    /// in it, so each must be one part's. One that is not is nobody's: its
+    /// parts keep what is in them only while nothing about them changes, and
+    /// a development build stops when it shows them. Name the holders differently, or the parts
     /// (`row-1`, `row-2`).
     NamePathUsedTwice {
         /// How many parts have it.

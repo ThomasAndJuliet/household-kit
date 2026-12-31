@@ -155,12 +155,15 @@ macro_rules! forward_through_child_node {
     };
 }
 
+#[path = "layout_alike.rs"]
+pub(crate) mod alike;
 #[path = "layout_frame.rs"]
 mod frame;
 // The placing widget: every part that is rendered is held by one
 // (`Child::render_in`, `Commit::held`).
 #[path = "layout_placing.rs"]
 mod placing;
+use alike::Alike;
 use placing::{Held, Placing, Published, Whose};
 #[path = "layout_information.rs"]
 mod information;
@@ -528,6 +531,15 @@ struct Rendering<'r> {
     beside: f32,
 }
 
+/// The stage of a view that is rendered.
+#[derive(Clone, Copy)]
+struct OfAView<'r> {
+    /// The view's key (`root::Root`).
+    key: &'r str,
+    /// The stage's number in the view.
+    stage: usize,
+}
+
 /// What the parts of a view are known by in the window: each named one keeps its state
 /// under its key, and its menus are known by it. The key goes down with the rendering, so
 /// that a part adds its own name to what it is given and nothing is looked for.
@@ -536,6 +548,9 @@ struct Rendering<'r> {
 /// `/`, and the part's name path as `Child::names_at` reads it. So a part of the same name
 /// path in another stage of the view, or at another place among its neighbours, has the
 /// same key, and is given the state this one had.
+///
+/// A name that two parts of one holder have is neither's: each is known by where it stands
+/// (`alike::Alike`).
 ///
 /// An item of a list is the same item in whichever column, group and stage it stands, and
 /// its name path has all three in it. So its key is which list and which item it is
@@ -547,6 +562,11 @@ struct Keys<'r> {
     /// What the part round this one is itself known by, if by anything.
     holder: Option<&'r str>,
     stands: Stands,
+    /// The number of the view's stage that is rendered.
+    stage: usize,
+    /// The names that several parts have in the nearest named part round the part, or in the
+    /// view.
+    alike: &'r [Alike<'r>],
 }
 
 /// How a part stands in the one round it, as far as what it is known by goes.
@@ -566,25 +586,45 @@ enum Stands {
 
 impl<'r> Keys<'r> {
     /// The keys of a view that is known by `view`, at the root of a stage.
-    fn of_a_view(view: &'r str) -> Self {
+    fn of_a_view(view: OfAView<'r>, alike: &'r [Alike<'r>]) -> Self {
         Self {
-            round: view,
+            round: view.key,
             holder: None,
             stands: Stands::ByItself,
+            stage: view.stage,
+            alike,
         }
     }
 
-    /// What the part with this `note` is known by. This is where a key is made.
-    fn of<Message>(self, note: &Note<'_, Message>) -> Option<Cow<'r, str>> {
+    /// What the part with this `note`, which stands `at` that place, is known by. This is
+    /// where a key is made, and it is asked for once for each part, in their order.
+    fn of<Message>(self, note: &Note<'_, Message>, at: &Path) -> Option<Cow<'r, str>> {
         if self.stands == Stands::AsTheForm {
             return self.holder.map(Cow::Borrowed);
         }
         match (&note.in_list, &note.name) {
             (Some(InList::Item(item, _)), _) => Some(item.kept_under().into()),
-            (_, Some(name)) => Some(format!("{}/{}", self.round, name.as_str()).into()),
+            (_, Some(name)) => {
+                let name = name.as_str();
+                let alike = self.alike.iter().find(|alike| alike.is(name));
+                Some(match alike {
+                    Some(alike) => alike.next(self.round, self.stage, at).into(),
+                    None => format!("{}/{name}", self.round).into(),
+                })
+            }
             _ if self.stands == Stands::Alone => self.holder.map(Cow::Borrowed),
             _ => None,
         }
+    }
+
+    /// The names that several parts have in the part with this `note`, where it is a holder
+    /// of names: where it has one itself. `read` reads them.
+    fn alike_in<'p, Message>(
+        self,
+        note: &Note<'_, Message>,
+        read: impl FnOnce() -> Vec<Alike<'p>>,
+    ) -> Option<Vec<Alike<'p>>> {
+        (self.stands != Stands::AsTheForm && note.name.is_some()).then(read)
     }
 
     /// What a part of this `structure` and `note`, which is `known` by that, keeps
@@ -606,8 +646,9 @@ impl<'r> Keys<'r> {
         Some(known.to_owned())
     }
 
-    /// These, for what is in a part that is `known` by that.
-    fn within<'p>(self, known: Option<&'p str>) -> Keys<'p>
+    /// These, for what is in a part that is `known` by that, and in which the names `alike`
+    /// are several parts', where it is a holder of names (`alike_in`).
+    fn within<'p>(self, known: Option<&'p str>, alike: Option<&'p [Alike<'p>]>) -> Keys<'p>
     where
         'r: 'p,
     {
@@ -616,6 +657,8 @@ impl<'r> Keys<'r> {
             // What a form shows alone has no name of the family's: the family keeps it
             holder: known.filter(|_| self.stands != Stands::AsTheForm),
             stands: Stands::ByItself,
+            stage: self.stage,
+            alike: alike.unwrap_or(self.alike),
         }
     }
 }
@@ -629,19 +672,20 @@ impl Rendering<'_> {
 
 impl<'r> Rendering<'r> {
     /// This, for what is in a part with this `note`, which is `known` by that
-    /// (`Keys::of`): what stands beside its control is what it says, or what a part
-    /// round it said.
+    /// (`Keys::of`) and has those names `alike` in it (`Keys::alike_in`): what stands beside
+    /// its control is what it says, or what a part round it said.
     fn of_a_part<'p, Message>(
         &'p self,
         note: &'p Note<'_, Message>,
         known: Option<&'p str>,
+        alike: Option<&'p [Alike<'p>]>,
     ) -> Rendering<'p>
     where
         'r: 'p,
     {
         Rendering {
             faults: self.faults,
-            keys: self.keys.map(|keys| keys.within(known)),
+            keys: self.keys.map(|keys| keys.within(known, alike)),
             #[cfg(feature = "a11y")]
             items: (self.keys).and(note.list.as_ref().map(|list| &list.items).or(self.items)),
             called: note.called.as_ref().or(self.called),
@@ -1889,7 +1933,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// ([`Fault`]). A plan that is not this child's renders nothing in
     /// that box, and that is recorded.
     ///
-    /// `key` is a view's, as for `render`.
+    /// `view` is the view whose stage this is, where it is one's.
     fn render_in(
         &self,
         level: Level,
@@ -1897,11 +1941,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
         position: cosmic::iced::Point,
         size: Size,
         faults: &Faults,
-        key: Option<&str>,
+        view: Option<OfAView<'_>>,
     ) -> Element<'a, Message> {
+        let alike = view.map(|view| Alike::in_view(&self.part, level, plan, view.key));
+        let alike = alike.as_deref().unwrap_or_default();
         let rendering = Rendering {
             faults,
-            keys: key.map(Keys::of_a_view),
+            keys: view.map(|view| Keys::of_a_view(view, alike)),
             #[cfg(feature = "a11y")]
             items: None,
             called: None,
@@ -2180,10 +2226,6 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         let note = self.note();
         #[cfg(feature = "a11y")]
         let items = rendering.items;
-        let known = rendering.keys.and_then(|keys| keys.of(note));
-        let known = known.as_deref();
-        let key = (rendering.keys).and_then(|keys| keys.kept_under(self.structure(), note, known));
-        let rendering = &rendering.of_a_part(note, known);
         // 1. The plan is not the part's.
         let bound = plan
             .bindings
@@ -2202,6 +2244,14 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 at.clone(),
             ));
         }
+        let keys = rendering.keys;
+        let known = keys.and_then(|keys| keys.of(note, at));
+        let known = known.as_deref();
+        let key = keys.and_then(|keys| keys.kept_under(self.structure(), note, known));
+        let alike = keys.zip(known).and_then(|(keys, known)| {
+            keys.alike_in(note, || Alike::in_holder(self, level, plan, known))
+        });
+        let rendering = &rendering.of_a_part(note, known, alike.as_deref());
         // 3. By structure. Inside a decoration the thing stands at the
         // corner, and the decoration stands at the position.
         let within = match note.decorator {
