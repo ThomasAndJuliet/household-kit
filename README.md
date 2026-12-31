@@ -164,7 +164,9 @@ a read-only token. Neither job needs secrets.
 
 ## No panic paths
 
-These are applications that people use, so they never panic. The code an app runs has no path that panics: a number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on. Tests may panic, since a panic there is a failing test.
+These are applications that people use, and a panic takes the whole window away from them. So the code an app runs has no path that panics but one that is listed here with its reason and shown, by a type or a test, to be out of reach. A number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on.
+
+A mistake in a program is not hidden for that. What can happen in a program without mistakes (a file, the network, what a person types) is an error, returned and handled. What only a mistake can cause is made impossible with types where that is reasonable, and is otherwise a `debug_assert!`, which stops a build in development. It is never turned into an error, a default or a result that nobody reads. Tests may panic, since a panic there is a failing test.
 
 Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the same in each: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `indexing_slicing` and `string_slice`. They cannot be said once for the workspace in `Cargo.toml`: Clippy's settings that leave tests out do not cover `unreachable`, `todo` or `string_slice`, nor a helper function in `tests/`. **A new crate copies the attribute**, and `household-widgets/tests/lints.rs` fails while a crate is without it, or has another list or another condition.
 
