@@ -189,9 +189,11 @@ const SIZE: Size = Size::new(500.0, 500.0);
 impl App {
     fn new() -> Self {
         let renderer = renderer();
+        let window = WindowUi::new(crate::window::fixture::icon);
+        window.set_focused_for_tests(true);
         let mut app = Self {
             _clock: FrozenClock::new(),
-            window: WindowUi::new(crate::window::fixture::icon),
+            window,
             selected: 0,
             picker: Picker::default(),
             renderer,

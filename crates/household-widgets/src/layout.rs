@@ -183,7 +183,7 @@ mod told;
 #[path = "layout_unseen.rs"]
 mod unseen;
 pub use frame::framed_child;
-pub(crate) use frame::inset_child;
+pub(crate) use frame::{framed_row_stop, inset_child};
 pub use navigation::*;
 pub use older::*;
 #[path = "layout_presentation.rs"]
@@ -508,6 +508,7 @@ impl GeometryPlan {
 /// What a part is rendered with, beside its plan: where its widgets record
 /// what is not as planned; in a view, the key that a named part is kept under
 /// (`Keys`); and what stands beside the control in it (`view::Beside`).
+#[derive(Clone, Copy)]
 struct Rendering<'r> {
     faults: &'r Faults,
     /// None outside a view: a list of the layout module, a pop-up and a
@@ -517,6 +518,11 @@ struct Rendering<'r> {
     /// The items of the list that the part is in, the innermost where one is in another.
     #[cfg(feature = "a11y")]
     items: Option<&'r Rc<crate::list_state::Items>>,
+    /// The reader of the enclosing `.one_stop()` list, if any.
+    one_stop: Option<&'r Rc<std::cell::RefCell<crate::list_state::Reader>>>,
+    /// Whether the current item's primary row pressable should always be a
+    /// keyboard stop (`framed_row_stop`). Cleared once consumed by that pressable.
+    row_is_stop: bool,
     /// What a part round this one said that the control in it is called
     /// (`Child::called`), the innermost that did.
     called: Option<&'r Rc<str>>,
@@ -683,15 +689,35 @@ impl<'r> Rendering<'r> {
     where
         'r: 'p,
     {
+        let one_stop = match &note.list {
+            Some(list) if list.one_stop => Some(&list.reader),
+            Some(_) => None,
+            None => self.one_stop,
+        };
+        let row_is_stop = match &note.in_list {
+            Some(InList::Item(..)) => one_stop.is_some(),
+            _ => self.row_is_stop,
+        };
         Rendering {
             faults: self.faults,
             keys: self.keys.map(|keys| keys.within(known, alike)),
             #[cfg(feature = "a11y")]
             items: (self.keys).and(note.list.as_ref().map(|list| &list.items).or(self.items)),
+            one_stop,
+            row_is_stop,
             called: note.called.as_ref().or(self.called),
             says: note.says.as_ref().or(self.says),
             field: note.field.as_ref().or(self.field),
             beside: self.beside,
+        }
+    }
+
+    /// This, with `row_is_stop` cleared (once consumed by the row's primary
+    /// target, so inner controls keep their own focusability).
+    fn without_row_stop(self) -> Self {
+        Self {
+            row_is_stop: false,
+            ..self
         }
     }
 
@@ -1406,7 +1432,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 }
                 Structure::Frame(frame) => {
                     match frame.chrome() {
-                        frame::Chrome::Native(_) => found[0] += 1,
+                        frame::Chrome::Native(_) | frame::Chrome::RowStop(_) => found[0] += 1,
                         frame::Chrome::None => found[1] += 1,
                     }
                     count(frame.content(), level, found);
@@ -1962,6 +1988,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
             keys: view.map(|view| Keys::of_a_view(view, alike)),
             #[cfg(feature = "a11y")]
             items: None,
+            one_stop: None,
+            row_is_stop: false,
             called: None,
             says: None,
             field: None,
@@ -2249,6 +2277,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         let note = self.note();
         #[cfg(feature = "a11y")]
         let items = rendering.items;
+        let one_stop = rendering.one_stop;
         // 1. The plan is not the part's.
         let bound = plan
             .bindings
@@ -2415,6 +2444,16 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 }
                 _ => held,
             });
+        // In a `.one_stop()` list, wrap each built row outside its menu
+        // declarer and inside `ToldAsAnItem`/`KeepsState` so clicks and right
+        // presses set the row in hand before the menu opens, and focus
+        // operations see only the row in hand.
+        let held = match &note.in_list {
+            Some(InList::Item(item, _)) if let Some(reader) = one_stop => {
+                held.listed_item(item.list, item.key.clone(), reader.clone())
+            }
+            _ => held,
+        };
         // An item of a list says to assistive technology that it is one, and
         // which. It is round all that is in the item, and inside what may
         // be unseen, of which nothing is told.

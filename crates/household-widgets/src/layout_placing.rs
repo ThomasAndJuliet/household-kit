@@ -291,6 +291,26 @@ impl<'a, Message> Held<'a, Message> {
         self
     }
 
+    /// This thing as a built row of a `.one_stop()` list (`listed::ListedItem`).
+    /// Nothing of how it is laid out changes.
+    pub(super) fn listed_item(
+        mut self,
+        list: u64,
+        key: crate::said::Name,
+        reader: Rc<std::cell::RefCell<crate::list_state::Reader>>,
+    ) -> Self
+    where
+        Message: 'a,
+    {
+        self.element = Element::new(super::listed::ListedItem::new(
+            self.element,
+            list,
+            key,
+            reader,
+        ));
+        self
+    }
+
     /// This thing told to assistive technology as the item of this `number` of a
     /// list's `items` (`told::ToldAsAnItem`). Nothing of how it is laid out changes.
     #[cfg(feature = "a11y")]

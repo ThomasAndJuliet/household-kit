@@ -47,6 +47,40 @@ impl Axis {
             _ => None,
         }
     }
+
+    /// Where the key of `event` steps in a scrollable list along this axis:
+    /// the arrows and Home/End of [`Axis::direction`], plus Page Up and Page
+    /// Down along a vertical list. None with any modifier or for other events.
+    pub(crate) fn list_step(self, event: &Event) -> Option<ListStep> {
+        if let Some(direction) = self.direction(event) {
+            return Some(ListStep::Direction(direction));
+        }
+        use keyboard::key::Named;
+        let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(key),
+            modifiers,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        if !modifiers.is_empty() || self != Self::Vertical {
+            return None;
+        }
+        match key {
+            Named::PageUp => Some(ListStep::PageUp),
+            Named::PageDown => Some(ListStep::PageDown),
+            _ => None,
+        }
+    }
+}
+
+/// One keyboard step in a scrollable list: [`Direction`], or a page up/down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListStep {
+    Direction(Direction),
+    PageUp,
+    PageDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +248,24 @@ mod tests {
                 let other = pressed(key, modifier);
                 assert_eq!(Axis::Horizontal.direction(&other), None, "{key:?}");
             }
+        }
+        for (key, vertical) in [
+            (Named::PageUp, Some(ListStep::PageUp)),
+            (Named::PageDown, Some(ListStep::PageDown)),
+            (
+                Named::ArrowUp,
+                Some(ListStep::Direction(Direction::Previous)),
+            ),
+            (Named::Home, Some(ListStep::Direction(Direction::First))),
+            (Named::Tab, None),
+        ] {
+            let alone = pressed(key, keyboard::Modifiers::empty());
+            assert_eq!(Axis::Vertical.list_step(&alone), vertical, "{key:?}");
+            if matches!(key, Named::PageUp | Named::PageDown) {
+                assert_eq!(Axis::Horizontal.list_step(&alone), None, "{key:?}");
+            }
+            let shifted = pressed(key, keyboard::Modifiers::SHIFT);
+            assert_eq!(Axis::Vertical.list_step(&shifted), None, "{key:?}");
         }
     }
     #[test]

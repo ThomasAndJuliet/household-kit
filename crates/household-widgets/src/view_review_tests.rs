@@ -3982,9 +3982,11 @@ mod kit_menu {
 
     impl App {
         pub(super) fn new(room: Size) -> Self {
+            let window = WindowUi::new(crate::window::fixture::icon);
+            window.set_focused_for_tests(true);
             let mut app = Self {
                 _clock: FrozenClock::new(),
-                window: WindowUi::new(crate::window::fixture::icon),
+                window,
                 room,
                 renderer: renderer(),
                 cache: None,

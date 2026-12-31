@@ -1069,6 +1069,19 @@ pub(super) fn decorated<'a, Message: 'a>(
     Part::holding(child, Made::Frame(kind), inside)
 }
 
+/// [`decorated`] for a row's primary target: `decorate` is told whether the
+/// row stands inside a `.one_stop()` list (`layout::framed_row_stop`).
+pub(super) fn decorated_row_stop<'a, Message: 'a>(
+    kind: Kind,
+    part: Part<'a, Message>,
+    decorate: impl Fn(Element<'a, Message>, bool) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    let framed = frame(kind, part);
+    let inside = framed.inside();
+    let child = layout::framed_row_stop(framed.into_child(), 0.0, decorate);
+    Part::holding(child, Made::Frame(kind), inside)
+}
+
 /// `part` at least `width` wide (raising its preferred offer to `width` when
 /// its content is narrower) and `height` tall, centred vertically when its own
 /// content is lower, and growing taller when its content wraps past `height`:

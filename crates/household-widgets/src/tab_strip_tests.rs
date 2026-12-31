@@ -314,9 +314,11 @@ struct App {
 impl App {
     fn new(tabs: u64, width: f32) -> Self {
         let renderer = renderer();
+        let window = WindowUi::new(crate::window::fixture::icon);
+        window.set_focused_for_tests(true);
         let mut app = Self {
             clock: FrozenClock::new(),
-            window: WindowUi::new(crate::window::fixture::icon),
+            window,
             model: TabStripModel::new(ids(tabs), Some(TabId(0))),
             size: Size::new(width, 600.0),
             renderer,

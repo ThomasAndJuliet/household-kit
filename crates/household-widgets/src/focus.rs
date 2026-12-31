@@ -87,6 +87,7 @@ pub(crate) trait LeavesTheFocus: Operation + Sized {
     ) {
     }
     fn text(&mut self, _: Option<&Id>, _: Rectangle, _: &str) {}
+    fn text_input(&mut self, _: Option<&Id>, _: Rectangle) {}
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, _: &mut dyn Any) {}
     fn pre_operation(&mut self, _: Option<&Id>) {}
 }
@@ -141,6 +142,14 @@ macro_rules! leaves_the_focus {
                 text: &str,
             ) {
                 $crate::focus::LeavesTheFocus::text(self, id, bounds, text);
+            }
+            fn text_input(
+                &mut self,
+                id: Option<&cosmic::iced::advanced::widget::Id>,
+                bounds: cosmic::iced::Rectangle,
+                _: &mut dyn cosmic::iced::advanced::widget::operation::TextInput,
+            ) {
+                $crate::focus::LeavesTheFocus::text_input(self, id, bounds);
             }
             fn custom(
                 &mut self,
@@ -215,6 +224,143 @@ impl PartialEq for Held {
             (Some(one), Some(other)) => one == other,
             _ => self.number == other.number,
         }
+    }
+}
+
+/// Marker asked of an operation by `Listed::operate` to learn that a window-wide
+/// focus operation just mutated focus (`Host::operate`).
+#[derive(Default)]
+pub(crate) struct FocusChangedNotice(pub(crate) bool);
+
+/// Sent across active layers by `Host::operate` right after a focus-mutating
+/// operation finishes, so `.one_stop()` lists (even empty ones or ones waiting
+/// `OnItsWay`) learn immediately that focus moved outside them.
+#[derive(Default)]
+pub(crate) struct NotifyFocusChanged;
+
+leaves_the_focus!(NotifyFocusChanged);
+impl LeavesTheFocus for NotifyFocusChanged {
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
+        if let Some(notice) = state.downcast_mut::<FocusChangedNotice>() {
+            notice.0 = true;
+        }
+    }
+}
+
+/// Marker asked of an operation by `ListedItem::operate` to check whether the
+/// operation is an outside-focus cleanup that must leave the rows of `list`
+/// untouched (while still unfocusing headings, page controls and other lists).
+pub(crate) struct SkipListRows {
+    pub(crate) list: u64,
+    pub(crate) skip: bool,
+}
+
+/// Unfocuses every control outside the rows of `.one_stop()` list `keep`, so a
+/// list never shares keyboard focus with a heading, page control, outside
+/// widget, or another list.
+pub(crate) struct UnfocusOutsideRows {
+    pub(crate) keep: u64,
+}
+
+impl Operation for UnfocusOutsideRows {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
+        if let Some(skip) = state.downcast_mut::<SkipListRows>()
+            && skip.list == self.keep
+        {
+            skip.skip = true;
+        }
+    }
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn operation::Focusable) {
+        state.unfocus();
+    }
+}
+
+/// Wraps an `Operation` to detect whether it called `focus()` or `unfocus()` on
+/// any widget, distinguishing real focus operations from probes or `scroll_to`.
+pub(crate) struct TrackFocusMutated<'o> {
+    pub(crate) inner: &'o mut dyn Operation,
+    pub(crate) mutated: bool,
+}
+
+struct WatchFocusable<'f> {
+    inner: &'f mut dyn operation::Focusable,
+    mutated: &'f mut bool,
+}
+
+impl operation::Focusable for WatchFocusable<'_> {
+    fn is_focused(&self) -> bool {
+        self.inner.is_focused()
+    }
+    fn focus(&mut self) {
+        *self.mutated = true;
+        self.inner.focus();
+    }
+    fn unfocus(&mut self) {
+        *self.mutated = true;
+        self.inner.unfocus();
+    }
+}
+
+impl Operation for TrackFocusMutated<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let mutated = &mut self.mutated;
+        self.inner.traverse(&mut |inner| {
+            let mut watch = TrackFocusMutated {
+                inner,
+                mutated: false,
+            };
+            operate(&mut watch);
+            *mutated |= watch.mutated;
+        });
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.inner.container(id, bounds);
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let mut watch = WatchFocusable {
+            inner: state,
+            mutated: &mut self.mutated,
+        };
+        self.inner.focusable(id, bounds, &mut watch);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        self.inner
+            .scrollable(id, bounds, content, translation, state);
+    }
+    fn text_input(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::TextInput,
+    ) {
+        self.inner.text_input(id, bounds, state);
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.inner.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
+        self.inner.custom(id, bounds, state);
+    }
+    fn set_window_id(&mut self, id: window::Id) {
+        self.inner.set_window_id(id);
+    }
+    fn pre_operation(&mut self, id: Option<&Id>) {
+        self.inner.pre_operation(id);
     }
 }
 

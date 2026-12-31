@@ -234,9 +234,11 @@ fn redraw() -> Event {
 
 impl App {
     fn new() -> Self {
+        let window = WindowUi::new(fixture::icon);
+        window.set_focused_for_tests(true);
         let mut app = Self {
             _clock: FrozenClock::new(),
-            window: WindowUi::new(fixture::icon),
+            window,
             shown: Shown::new(),
             disables: false,
             renderer: crate::test_renderer::renderer(),

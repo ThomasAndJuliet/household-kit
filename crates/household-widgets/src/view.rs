@@ -250,11 +250,13 @@ mod wait_line;
 pub use crate::layout::Level;
 pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};
-pub use crate::list_state::{ListAction, ListState, Reveal, Rows};
+pub use crate::list_state::{ListAction, ListState, Reveal, RowFocus, Rows};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
-pub use list::{ColumnWidth, Columns, Group, List, NewList, list};
+pub use list::{
+    AnyColumns, ColumnWidth, Columns, Group, List, NewList, OneColumn, PageColumns, list,
+};
 pub(crate) use part::line;
 pub use part::{
     IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
@@ -612,6 +614,9 @@ pub(crate) mod example_tests;
 #[cfg(test)]
 #[path = "view_kept_tests.rs"]
 mod kept_tests;
+#[cfg(test)]
+#[path = "view_list_one_stop_tests.rs"]
+mod list_one_stop_tests;
 #[cfg(test)]
 #[path = "view_list_tests.rs"]
 mod list_tests;

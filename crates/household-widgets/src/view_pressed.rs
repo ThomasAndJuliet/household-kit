@@ -13,7 +13,7 @@
 //! on one that is disabled does nothing. The keyboard comes to the whole, and then to
 //! each control in it.
 
-use super::part::{announced, decorated};
+use super::part::{announced, decorated, decorated_row_stop};
 use super::{Kind, Part, Reason, RowSelect, TipText, unnamed};
 use crate::pressable::{Paint, Pressable, RevealOnRow, Said, Standing, State};
 use cosmic::{Element, Theme};
@@ -32,6 +32,7 @@ pub(crate) struct Pressed<'a, M> {
     reason: Reason,
     standing: Standing,
     reveals: bool,
+    row_stop: bool,
     look: Look<'a>,
 }
 
@@ -51,6 +52,7 @@ impl<'a, M> Pressed<'a, M> {
             reason: Reason::default(),
             standing: Standing::Plain,
             reveals: false,
+            row_stop: false,
             look: Rc::new(look),
         }
     }
@@ -69,6 +71,7 @@ impl<'a, M> Pressed<'a, M> {
             reason: Reason::default(),
             standing: Standing::Plain,
             reveals: false,
+            row_stop: false,
             look: Rc::new(look),
         }
     }
@@ -100,6 +103,14 @@ impl<'a, M> Pressed<'a, M> {
         self.reveals = true;
         self
     }
+
+    /// Marks this as the primary focus stop of a row inside a `.one_stop()`
+    /// list, so it becomes `always_a_stop` when built inside one (including
+    /// when disabled or passive) without affecting controls inside it.
+    pub(crate) fn row_stop(mut self) -> Self {
+        self.row_stop = true;
+        self
+    }
 }
 
 /// `part` in `kind`'s inset, pressed as a whole
@@ -109,8 +120,9 @@ pub(crate) fn pressed<'a, M: Clone + 'a>(
     press: Pressed<'a, M>,
 ) -> Part<'a, M> {
     let reason = press.reason.clone();
+    let is_row_stop = press.row_stop;
     let mistake = unnamed(Some(&press.name)).pop().or(reason.mistake());
-    let decorate = move |content: Element<'a, M>| {
+    let build = move |content: Element<'a, M>, always_stop: bool| {
         let press = press.clone();
         let look = press.look;
         let disabled = press.reason.disables();
@@ -137,9 +149,17 @@ pub(crate) fn pressed<'a, M: Clone + 'a>(
         if press.reveals {
             widget = widget.reveals();
         }
+        if always_stop {
+            widget = widget.always_a_stop();
+        }
         widget.into()
     };
-    decorated(kind, part.into(), decorate)
+    let wrapped = if is_row_stop {
+        decorated_row_stop(kind, part.into(), build)
+    } else {
+        decorated(kind, part.into(), move |content| build(content, false))
+    };
+    wrapped
         .telling(move |said| {
             let said = said.as_ref().and_then(TipText::words);
             Some(TipText::lines([said, reason.words()]))

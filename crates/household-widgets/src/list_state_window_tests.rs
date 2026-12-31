@@ -191,3 +191,127 @@ fn the_next_stop_passes_over_items_with_no_control() {
     reader.seek_no_more();
     assert_eq!(reader.next_stop(&at(0), true), first);
 }
+
+// Stepping over 5,000 rows of varying heights with Up, Down, Home, End, PageUp
+// and PageDown skips hidden rows and rows with no stop, clamps at ends, and
+// keeps the row in hand built wherever the viewport stands.
+#[test]
+fn stepping_in_hand_moves_across_rows_of_varying_heights() {
+    use super::super::keyboard::{FocusedRow, KeyboardInput, StepCandidate, StepDirection};
+    let hidden = [1usize, 2, 4998];
+    let mut all = items(5000, &hidden);
+    let mut reader = Reader::default();
+    reader.reconcile_in_hand(&Items::default(), &all.items);
+    assert_eq!(reader.in_hand(), Some(&Name::from("tree-0")));
+    settle(&mut reader, &mut all, 25.0);
+    let effects = reader.apply_keyboard(KeyboardInput::FocusOperation(Some(FocusedRow {
+        row: "tree-0".into(),
+        is_text_input: false,
+    })));
+    assert!(!effects.unfocus_rows);
+    let step = |reader: &mut Reader, step: ListStep, has_stop: fn(&Name) -> bool| {
+        let cand = reader.step_candidate(step, has_stop);
+        let effects = reader.apply_keyboard(KeyboardInput::Step(cand.clone()));
+        assert!(effects.capture_event);
+        cand
+    };
+    let all_have_stops = |_: &Name| true;
+
+    // Down from 0 skips hidden 1 and 2, landing on 3.
+    assert_eq!(
+        step(
+            &mut reader,
+            ListStep::Direction(Direction::Next),
+            all_have_stops
+        ),
+        StepCandidate::BuiltWithStop("tree-3".into())
+    );
+    // Up from 3 skips hidden 2 and 1, back to 0.
+    assert_eq!(
+        step(
+            &mut reader,
+            ListStep::Direction(Direction::Previous),
+            all_have_stops
+        ),
+        StepCandidate::BuiltWithStop("tree-0".into())
+    );
+    // Down skipping a built row with no stop ("tree-3") lands on "tree-4".
+    assert_eq!(
+        step(&mut reader, ListStep::Direction(Direction::Next), |k| {
+            k.as_str() != "tree-3"
+        }),
+        StepCandidate::BuiltWithStop("tree-4".into())
+    );
+    // Up from 4 skipping "tree-3" returns to "tree-0".
+    assert_eq!(
+        step(&mut reader, ListStep::Direction(Direction::Previous), |k| {
+            k.as_str() != "tree-3"
+        }),
+        StepCandidate::BuiltWithStop("tree-0".into())
+    );
+    // Up at 0 clamps without moving and still queues a reveal jump.
+    assert_eq!(
+        step(
+            &mut reader,
+            ListStep::Direction(Direction::Previous),
+            all_have_stops
+        ),
+        StepCandidate::NoneInDirection
+    );
+    assert!(reader.has_pending_jump());
+
+    // End targets unbuilt 4999; once settled, Up skips hidden 4998 to 4997.
+    assert_eq!(
+        step(
+            &mut reader,
+            ListStep::Direction(Direction::Last),
+            all_have_stops
+        ),
+        StepCandidate::Unbuilt {
+            key: "tree-4999".into(),
+            direction: StepDirection::Backward,
+        }
+    );
+    settle(&mut reader, &mut all, 25.0);
+    assert!(reader.in_hand_is_built());
+    assert_eq!(
+        step(
+            &mut reader,
+            ListStep::Direction(Direction::Previous),
+            all_have_stops
+        ),
+        StepCandidate::BuiltWithStop("tree-4997".into())
+    );
+
+    // Home returns to 0; PageDown moves ~1 page (100px / 25px = 4 rows),
+    // skipping hidden 1 and 2.
+    assert_eq!(
+        step(
+            &mut reader,
+            ListStep::Direction(Direction::First),
+            all_have_stops
+        ),
+        StepCandidate::Unbuilt {
+            key: "tree-0".into(),
+            direction: StepDirection::Forward,
+        }
+    );
+    settle(&mut reader, &mut all, 25.0);
+    let after_page = match step(&mut reader, ListStep::PageDown, all_have_stops) {
+        StepCandidate::BuiltWithStop(k) | StepCandidate::Unbuilt { key: k, .. } => k,
+        StepCandidate::NoneInDirection => panic!("expected page down target"),
+    };
+    assert_ne!(after_page, Name::from("tree-0"));
+    assert_ne!(after_page, Name::from("tree-1"));
+    assert_ne!(after_page, Name::from("tree-2"));
+    assert_eq!(
+        step(&mut reader, ListStep::PageUp, all_have_stops),
+        StepCandidate::BuiltWithStop("tree-0".into())
+    );
+
+    // Scroll far away: in_hand ("tree-0") is still built by choose().
+    reader.go_to(Jump::Item("tree-4000".into(), Reveal::Start));
+    settle(&mut reader, &mut all, 25.0);
+    choose(&reader, &mut all);
+    assert!(built(&all).contains(&0), "row in hand stays built");
+}

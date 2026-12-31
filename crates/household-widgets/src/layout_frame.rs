@@ -28,6 +28,11 @@ use household_layout::Edge;
 pub(super) enum Chrome<'a, Message> {
     /// A native widget, which this builds round the content it is given.
     Native(ViewMap<'a, Message>),
+    /// A row-level native widget (such as a `ListRow`'s `Pressable`), told
+    /// whether it is the stop of an item in a `.one_stop()` list so it becomes
+    /// focusable even when passive or disabled, without turning controls inside
+    /// it into always-stops.
+    RowStop(Rc<dyn Fn(Element<'a, Message>, bool) -> Element<'a, Message> + 'a>),
     /// Nothing: the frame is a placing widget of its own box.
     None,
 }
@@ -38,6 +43,7 @@ impl<Message> Clone for Chrome<'_, Message> {
     fn clone(&self) -> Self {
         match self {
             Self::Native(decorate) => Self::Native(decorate.clone()),
+            Self::RowStop(decorate) => Self::RowStop(decorate.clone()),
             Self::None => Self::None,
         }
     }
@@ -62,6 +68,24 @@ pub fn framed_child<'a, Message: 'a>(
         content.part,
         core_padding(padding),
         Chrome::Native(decorate),
+        Edge::Seen,
+    ))
+}
+
+/// [`framed_child`] for a row's primary target: `decorate` is told whether this
+/// row stands inside a `.one_stop()` list (propagated down `Rendering` when the
+/// view is built), and clears that flag for parts inside the row.
+pub(crate) fn framed_row_stop<'a, Message: 'a>(
+    content: Child<'a, Message>,
+    padding: impl Into<Padding>,
+    decorate: impl Fn(Element<'a, Message>, bool) -> Element<'a, Message> + 'a,
+) -> Child<'a, Message> {
+    let padding = padding.into();
+    let decorate = Rc::new(decorate);
+    Child::from_part(Part::frame(
+        content.part,
+        core_padding(padding),
+        Chrome::RowStop(decorate),
         Edge::Seen,
     ))
 }
@@ -197,8 +221,9 @@ pub(super) fn held<'a, Message: 'a>(
     };
     let inside = at.below(*index);
     let rendering = &rendering.with_beside(beside(frame, plan, rendering.beside));
-    let decorate = match frame.chrome() {
-        Chrome::Native(decorate) => decorate,
+    let (row_stop, child_rendering) = match frame.chrome() {
+        Chrome::Native(_) => (None, *rendering),
+        Chrome::RowStop(_) => (Some(rendering.row_is_stop), rendering.without_row_stop()),
         Chrome::None => {
             let content = frame
                 .content()
@@ -225,7 +250,7 @@ pub(super) fn held<'a, Message: 'a>(
     let within = cosmic::iced::Point::new(placed.x - padding.left, placed.y - padding.top);
     let content = frame
         .content()
-        .held(level, inner, within, &inside, rendering);
+        .held(level, inner, within, &inside, &child_rendering);
     let inside_padding = plan.size.width - padding.x();
     let hangs_over = !inner.over.is_none();
     let (size, whose) = if hangs_over || has_room(inside_padding - inner.size.width) {
@@ -237,10 +262,10 @@ pub(super) fn held<'a, Message: 'a>(
         (inner.size, Whose::Part(inside))
     };
     let placing = Placing::whose(size, whose, [content], rendering.faults());
-    Ok(Held::native(
-        decorate(placing.into()),
-        position,
-        plan.size,
-        at.clone(),
-    ))
+    let decorated = match (frame.chrome(), row_stop) {
+        (Chrome::Native(decorate), _) => decorate(placing.into()),
+        (Chrome::RowStop(decorate), Some(is_stop)) => decorate(placing.into(), is_stop),
+        _ => return Err(at.clone()),
+    };
+    Ok(Held::native(decorated, position, plan.size, at.clone()))
 }

@@ -566,9 +566,11 @@ impl App {
 
     /// The app before its first view
     fn unbuilt(rows: Rows) -> Self {
+        let window = WindowUi::new(crate::window::fixture::icon);
+        window.set_focused_for_tests(true);
         Self {
             _clock: FrozenClock::new(),
-            window: WindowUi::new(crate::window::fixture::icon),
+            window,
             rows,
             list: ListState::new(),
             renderer: renderer(),

@@ -706,6 +706,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
             };
             let mut press = Pressed::new(a11y_label.clone(), msg, look)
                 .standing(Standing::Chosen(selected))
+                .row_stop()
                 .disabled(self.reason.clone());
             if let Some(selects) = self.selects.clone() {
                 press = press.selects(move |s| selects(s));
@@ -821,13 +822,16 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
             row_paint(selected, false, RowContour::Rounded, state, theme)
         };
         let mut press = match self.target {
-            Target::Opens(message) => {
-                Pressed::new(a11y_label, message, look).standing(Standing::Chosen(selected))
-            }
-            Target::Expands { open, message } => {
-                Pressed::new(a11y_label, message, look).standing(Standing::Opens(open))
-            }
-            Target::Starts(_) | Target::Shows => {
+            Target::Opens(message) => Pressed::new(a11y_label, message, look)
+                .standing(Standing::Chosen(selected))
+                .row_stop(),
+            Target::Expands { open, message } => Pressed::new(a11y_label, message, look)
+                .standing(Standing::Opens(open))
+                .row_stop(),
+            Target::Shows => Pressed::passive(a11y_label, look)
+                .standing(Standing::Chosen(selected))
+                .row_stop(),
+            Target::Starts(_) => {
                 Pressed::passive(a11y_label, look).standing(Standing::Chosen(selected))
             }
         }
