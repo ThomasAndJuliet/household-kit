@@ -249,7 +249,6 @@ pub(super) fn is_cut(needs: f32, width: f32) -> bool {
 
 /// Colour tone for a [`Lines`] leaf.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 pub(crate) enum TextTone {
     /// Inherits the enclosing surface or `Pressable` text colour (used for row
     /// names and disabled text so `row_paint`'s accent and 50 % fade apply).
@@ -261,11 +260,9 @@ pub(crate) enum TextTone {
     Accent,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 impl TextTone {
     /// The text style class for this tone (one place for muted body grey and
     /// accent text across `Lines`, `Figures` and `Tally`).
-    #[expect(dead_code, reason = "used by ListRow in commit 3")]
     pub(crate) fn class(self) -> cosmic::theme::Text {
         match self {
             Self::Inherit => cosmic::theme::Text::Default,
@@ -299,7 +296,6 @@ impl TextTone {
 /// allowed line is drawn as one ordinary single-line ellipsized text starting
 /// at its first letter. Shared by `ListRow` and `ConversationRow`.
 #[derive(Clone, Debug, Value)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 pub(crate) struct Lines<'a> {
     text: Cow<'a, str>,
     style: TextStyle,
@@ -310,7 +306,6 @@ pub(crate) struct Lines<'a> {
     tells_when_cut: bool,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 impl<'a> Lines<'a> {
     /// `text` drawn and measured in `style`, clamped to one line.
     pub(crate) fn new(text: impl Into<Cow<'a, str>>, style: TextStyle) -> Self {
@@ -396,7 +391,6 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Lines<'a> {
 /// Draws each pre-broken line via [`crate::text_style::OneLine`]: lines before
 /// a cut are drawn whole at `x = bounds.x`, and a cut last line is drawn as
 /// one ordinary single-line ellipsized text starting at its first letter.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 struct LinesWidget<'a> {
     text: Cow<'a, str>,
     style: TextStyle,
@@ -411,7 +405,6 @@ struct LinesWidget<'a> {
 }
 
 #[derive(Default)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 struct LinesState {
     lines: Vec<crate::text_style::OneLine>,
 }

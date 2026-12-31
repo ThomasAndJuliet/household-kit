@@ -81,7 +81,6 @@ impl<Message> RowToggle<Message> {
     }
 
     /// Whether the toggle is currently on (always shown on the row).
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
     pub(crate) fn is_on(&self) -> bool {
         self.on
     }
@@ -108,7 +107,6 @@ impl<Message> RowToggle<Message> {
 
     /// The toggle as a part of a row, reusing [`IconToggle`] with the
     /// click-action wording as its tooltip.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
     pub(crate) fn into_part<'a>(self) -> Part<'a, Message>
     where
         Message: Clone + 'a,
@@ -229,7 +227,6 @@ impl<Message> RowAction<Message> {
     }
 
     /// Whether this action stays on the row in the narrow stage.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
     pub(crate) fn stays_when_narrow(&self) -> bool {
         !self.or_in_menu
     }
@@ -256,7 +253,6 @@ impl<Message> RowAction<Message> {
 
     /// The action as a part of a row, reusing [`IconButton`] or
     /// [`ActionButton::tertiary`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
     pub(crate) fn into_part<'a>(self) -> Part<'a, Message>
     where
         Message: Clone + 'a,
@@ -279,7 +275,6 @@ impl<Message> RowAction<Message> {
 /// appearing once with its icon and disabled reason (M2). Destructive actions
 /// move to the tail group set apart by a divider via `menu::ordered` (M3).
 /// Returns an empty [`Menu`] when the row has no menu items at all.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 pub(crate) fn complete_menu<Message: Clone>(
     base: Option<Menu<Message>>,
     toggle: Option<&RowToggle<Message>>,

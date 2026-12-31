@@ -383,6 +383,15 @@ impl<'a, Message: 'a> Part<'a, Message> {
         self
     }
 
+    /// Like [`Self::telling`], with the form and laid-out width of this part.
+    pub(super) fn telling_in(
+        mut self,
+        tells: impl Fn(Level, f32, Option<TipText>) -> Option<TipText> + 'a,
+    ) -> Self {
+        self.child = self.child.telling(tells);
+        self
+    }
+
     /// This part, beside whose control `words` are read on the screen: the
     /// control says them no more, by its tip or to assistive technology, where
     /// they are the reason it cannot be used.
@@ -972,7 +981,6 @@ pub(crate) fn line<'a, Message: 'a>(
 /// As [`line`], with each part aligned to the top of the line rather than
 /// centred (used when a list row's name wraps across two lines so its leading
 /// icon aligns with the first line).
-#[expect(dead_code, reason = "used by ListRow in commit 3")]
 pub(crate) fn line_top_aligned<'a, Message: 'a>(
     kind: Kind,
     parts: impl IntoIterator<Item = Part<'a, Message>>,
@@ -1098,7 +1106,6 @@ pub(super) fn announced<'a, Message: 'a>(
 /// `control_height()` tall, name + detail is 46 px, and a two-line name +
 /// detail is 66 px (`spacing::Kind::DenseRow`). Shared by `ListRow` and
 /// `ConversationRow`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 pub(super) fn row_text_block<'a, Message: 'a>(
     lines: impl IntoIterator<Item = Part<'a, Message>>,
 ) -> Part<'a, Message> {

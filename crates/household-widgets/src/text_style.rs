@@ -314,7 +314,6 @@ pub(crate) fn is_cut(needs: f32, width: f32) -> bool {
 /// Visual lines produced by breaking a string in a style without ellipsis
 /// ([`TextStyle::broken_lines`]).
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
 pub(crate) struct BrokenLines<'a> {
     /// Text for each visual line to draw (at most `max_lines`). When `cut` is
     /// true, the last entry holds the remaining text starting at that line's
@@ -534,7 +533,6 @@ impl TextStyle {
     /// true and the last returned line is the remaining text starting at that
     /// line's first non-blank character, ready for an ordinary single-line
     /// ellipsis (`OneLine`).
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
     pub(crate) fn broken_lines<'a>(
         self,
         text: &'a str,
@@ -653,7 +651,6 @@ impl TextStyle {
 
     /// Whether `text` set in this style is cut when clamped to `max_lines` in
     /// a box `width` wide.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
     pub(crate) fn is_cut_in(self, text: &str, width: f32, max_lines: u16) -> bool {
         self.broken_lines(text, width, max_lines).cut
     }

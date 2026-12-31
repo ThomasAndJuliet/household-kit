@@ -936,6 +936,9 @@ struct Note<'a, Message> {
     /// Whether the part is a box that is typed into, of which a field has one
     /// (`Child::component_mistakes`).
     is_an_entry: bool,
+    /// Whether the view said a menu for the part where it had one already. It
+    /// is read for the mistakes of a view alone (`Child::menu_mistakes`).
+    menu_already: bool,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
     /// read for the mistakes of a view alone (`Child::menu_mistakes`).
@@ -999,6 +1002,7 @@ impl<Message> Default for Note<'_, Message> {
             says: None,
             field: None,
             is_an_entry: false,
+            menu_already: false,
             opens_already: false,
             asks: false,
             mistake: None,
@@ -1032,6 +1036,7 @@ impl<Message> Clone for Note<'_, Message> {
             says: self.says.clone(),
             field: self.field.clone(),
             is_an_entry: self.is_an_entry,
+            menu_already: self.menu_already,
             opens_already: self.opens_already,
             asks: self.asks,
             mistake: self.mistake,
@@ -1241,9 +1246,13 @@ impl<'a, Message: 'a> Child<'a, Message> {
 
     /// Give this part a menu of its own (`view::IntoPart::menu`). Like a tip,
     /// it is kept in the part's note and read by nothing in measuring or
-    /// planning. Rendering reads it (`held`).
+    /// planning. Rendering reads it (`held`). A part has one menu: what it has
+    /// already it keeps, and that it was told another is a mistake of the view
+    /// (`Self::menu_mistakes`).
     pub(crate) fn menu(mut self, source: MenuSource<'a, Message>) -> Self {
-        self.part.note_mut().menu = Some(source);
+        let note = self.part.note_mut();
+        note.menu_already = note.menu.is_some();
+        note.menu.get_or_insert(source);
         self
     }
 
@@ -1648,6 +1657,9 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     mistaken(Mistake::MenuOfItsHoldersName);
                 }
                 above.push(part);
+            }
+            if note.menu_already {
+                mistaken(Mistake::MenuAlready);
             }
             if note.opens_already {
                 mistaken(Mistake::OpensAlready);
