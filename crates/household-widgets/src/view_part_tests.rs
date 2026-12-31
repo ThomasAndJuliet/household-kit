@@ -265,7 +265,7 @@ fn a_container_takes_its_space_from_its_kind() {
         Kind::Toolbar,
         Kind::Panel,
         Kind::Card,
-        Kind::ListRow,
+        Kind::Sample,
         Kind::Page,
     ] {
         let (inset, gap) = (kind.inset(), kind.gap());
@@ -329,8 +329,8 @@ fn a_container_takes_its_space_from_its_kind() {
     let card: Part<'static, ()> = frame(
         Kind::Card,
         column(
-            Kind::ListRow,
-            [row(Kind::ListRow, [block(50.0, 20.0).named("label")])],
+            Kind::Sample,
+            [row(Kind::Sample, [block(50.0, 20.0).named("label")])],
         ),
     )
     .named("card");
@@ -494,15 +494,15 @@ fn a_container_of_a_kind_with_a_least_height_is_at_least_that_high() {
             };
             assert_eq!(
                 across(Kind::SettingRow),
-                across(Kind::ListRow),
+                across(Kind::Sample),
                 "{what} in {inside}"
             );
         }
     }
     // No other kind says a least height: a list row is as high as its
     // parts and its inset.
-    let found = boxes(&row(Kind::ListRow, pair()).named("holder"), 400.0);
-    let down = Kind::ListRow.inset().top + Kind::ListRow.inset().bottom;
+    let found = boxes(&row(Kind::Sample, pair()).named("holder"), 400.0);
+    let down = Kind::Sample.inset().top + Kind::Sample.inset().bottom;
     assert_eq!(named(&found, "holder").height, 26.0 + down);
 }
 
@@ -1426,7 +1426,7 @@ fn offsets_over(
 // the card of the two rows.
 #[test]
 fn an_empty_part_of_a_kind_with_a_least_height_is_hidden() {
-    for kind in [Kind::ListRow, Kind::SettingRow, Kind::PanelSettingRow] {
+    for kind in [Kind::Sample, Kind::SettingRow, Kind::PanelSettingRow] {
         let item = |name: &'static str| -> Part<'static, ()> {
             row(kind, [block(50.0, 40.0).grows()]).named(name)
         };
@@ -1474,7 +1474,7 @@ fn an_empty_stage_of_a_kind_with_a_least_height_is_told_of() {
         );
         problems_in(&view, Size::new(500.0, 500.0))
     };
-    let of_a_list_row = found(Kind::ListRow);
+    let of_a_list_row = found(Kind::Sample);
     let empty = (
         0,
         "page/chips".to_owned(),
@@ -2852,8 +2852,8 @@ fn the_words_a_part_was_given_are_one_value() {
     let one = || [block(50.0, 10.0).into()];
     let made = |arranged, kind| Made::Container { arranged, kind };
     assert_eq!(
-        words_of(row(Kind::ListRow, one())).made,
-        made(Arranged::Row, Kind::ListRow)
+        words_of(row(Kind::Sample, one())).made,
+        made(Arranged::Row, Kind::Sample)
     );
     assert_eq!(
         words_of(row_top_aligned(Kind::GroupSeparate, one())).made,
@@ -2960,22 +2960,22 @@ fn the_words_say_what_was_written_and_what_the_part_does() {
     let fixed = || [block(50.0, 10.0).into()];
 
     // Told nothing: it follows its parts.
-    let follows = words_of(row(Kind::ListRow, grower()));
+    let follows = words_of(row(Kind::Sample, grower()));
     assert_eq!(follows.width, None);
     assert_eq!((follows.inside.grows, follows.grows()), (true, true));
-    let still = words_of(row(Kind::ListRow, fixed()));
+    let still = words_of(row(Kind::Sample, fixed()));
     assert_eq!(still.width, None);
     assert_eq!((still.inside.grows, still.grows()), (false, false));
     // Told: the word decides, and what its parts do is still said.
-    let stopped = words_of(row(Kind::ListRow, grower()).fixed());
+    let stopped = words_of(row(Kind::Sample, grower()).fixed());
     assert_eq!(stopped.width, Some(Width::Fixed));
     assert_eq!((stopped.inside.grows, stopped.grows()), (true, false));
-    let told = words_of(row(Kind::ListRow, fixed()).grows());
+    let told = words_of(row(Kind::Sample, fixed()).grows());
     assert_eq!(told.width, Some(Width::Grows));
     assert_eq!((told.inside.grows, told.grows()), (false, true));
     // A floor leaves growing as it was, and writes that down.
     assert_eq!(
-        words_of(row(Kind::ListRow, grower()).shrinks_to(measure::LABEL)).width,
+        words_of(row(Kind::Sample, grower()).shrinks_to(measure::LABEL)).width,
         Some(Width::Shrinks {
             floor: Extent::measure(measure::LABEL),
             grows: true
@@ -2983,16 +2983,10 @@ fn the_words_say_what_was_written_and_what_the_part_does() {
     );
     // It goes up through every holder: a frame, a scroller, an own root.
     for holder in [
-        frame(Kind::Card, row(Kind::ListRow, grower())),
-        scroller(row(Kind::ListRow, grower())).into(),
-        own_root(
-            [row(Kind::ListRow, grower())],
-            column(Kind::ListRow, fixed()),
-        ),
-        column(
-            Kind::Page,
-            [frame(Kind::Card, row(Kind::ListRow, grower()))],
-        ),
+        frame(Kind::Card, row(Kind::Sample, grower())),
+        scroller(row(Kind::Sample, grower())).into(),
+        own_root([row(Kind::Sample, grower())], column(Kind::Sample, fixed())),
+        column(Kind::Page, [frame(Kind::Card, row(Kind::Sample, grower()))]),
     ] {
         let words = words_of(holder);
         assert_eq!((words.width, words.grows()), (None, true), "{words:?}");
@@ -3000,7 +2994,7 @@ fn the_words_say_what_was_written_and_what_the_part_does() {
 
     // In height. A scroller told no upper end takes the height it is
     // given; told one, it is as high as its content between its ends.
-    let list = || scroller(column(Kind::ListRow, fixed()));
+    let list = || scroller(column(Kind::Sample, fixed()));
     assert!(words_of(list().into()).takes_height());
     assert!(!words_of(list().up_to(Extent::lines(12)).into()).takes_height());
     // A holder takes height where a part in it does.
@@ -3055,7 +3049,7 @@ fn the_parts_inside_a_scroller_have_their_words() {
         Vec::<Part<'static, ()>>::new(),
         scroller(
             column(
-                Kind::ListRow,
+                Kind::Sample,
                 [
                     block(50.0, 10.0).grows().named("first"),
                     sideways(row(Kind::Toolbar, [block(400.0, 10.0).named("tool")])).named("strip"),
@@ -3086,7 +3080,7 @@ fn the_parts_inside_a_scroller_have_their_words() {
                 "list/rows".to_owned(),
                 Made::Container {
                     arranged: Arranged::Column,
-                    kind: Kind::ListRow
+                    kind: Kind::Sample
                 },
                 None
             ),
@@ -3126,7 +3120,7 @@ fn the_parts_inside_a_scroller_have_their_words() {
 fn reading() -> Part<'static, ()> {
     own_root(
         [
-            row(Kind::ListRow, [block(300.0, 10.0).named("wide")]),
+            row(Kind::Sample, [block(300.0, 10.0).named("wide")]),
             column(Kind::Toolbar, [block(200.0, 10.0).named("middle")]),
         ],
         frame(Kind::Card, block(20.0, 10.0).named("narrow")),
@@ -3254,7 +3248,7 @@ fn an_own_root_shows_the_stage_it_is_in() {
     let (in_a_row, in_a_column, in_a_frame) = (
         Made::Container {
             arranged: Arranged::Row,
-            kind: Kind::ListRow,
+            kind: Kind::Sample,
         },
         Made::Container {
             arranged: Arranged::Column,
@@ -3278,7 +3272,7 @@ fn an_own_root_shows_the_stage_it_is_in() {
     }
     // A row shows itself.
     assert_eq!(
-        shows_in(row(Kind::ListRow, [block(20.0, 10.0).into()]), 900.0),
+        shows_in(row(Kind::Sample, [block(20.0, 10.0).into()]), 900.0),
         [("it".to_owned(), in_a_row, in_a_row)]
     );
     // An own root whose stage is an own root shows what that one shows:
@@ -3302,7 +3296,7 @@ fn an_own_root_shows_the_stage_it_is_in() {
     // other: nothing of the layout module stands between the two.
     let centred = own_root(
         Vec::<Part<'static, ()>>::new(),
-        row(Kind::ListRow, [block(20.0, 10.0).into()]).centred(),
+        row(Kind::Sample, [block(20.0, 10.0).into()]).centred(),
     );
     assert_eq!(shows_in(centred, 900.0)[0].2, in_a_row);
 }
@@ -3365,7 +3359,7 @@ fn a_scroller_shows_what_it_scrolls() {
             900.0,
             Made::Container {
                 arranged: Arranged::Row,
-                kind: Kind::ListRow,
+                kind: Kind::Sample,
             },
         ),
         (
@@ -3431,13 +3425,13 @@ fn a_scroller_shows_what_it_scrolls() {
 fn a_part_is_declared_as_its_words_say() {
     type Make = Box<dyn Fn() -> Part<'static, ()>>;
     let fixed = |width: f32| -> Part<'static, ()> { block(width, 10.0).into() };
-    let list = || scroller(column(Kind::ListRow, [block(50.0, 10.0).grows()]));
+    let list = || scroller(column(Kind::Sample, [block(50.0, 10.0).grows()]));
     let made: Vec<Make> = vec![
         Box::new(|| block(50.0, 10.0).into()),
         Box::new(|| Label::new(LONG).into()),
         Box::new(|| Label::new(LONG).one_line().into()),
-        Box::new(|| row(Kind::ListRow, [block(50.0, 10.0).into()])),
-        Box::new(|| row(Kind::ListRow, [block(50.0, 10.0).grows()])),
+        Box::new(|| row(Kind::Sample, [block(50.0, 10.0).into()])),
+        Box::new(|| row(Kind::Sample, [block(50.0, 10.0).grows()])),
         Box::new(|| row_top_aligned(Kind::GroupSeparate, [scroller(block(50.0, 10.0)).into()])),
         Box::new(move || column(Kind::Page, [list().into()])),
         Box::new(move || column(Kind::Page, [list().up_to(Extent::lines(12)).into()])),

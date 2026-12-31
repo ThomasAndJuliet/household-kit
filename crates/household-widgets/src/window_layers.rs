@@ -1379,6 +1379,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         viewport: &Rectangle,
     ) {
         let _window = self.enter();
+        if let Some(window) = self.window.as_ref() {
+            window.observe_modifiers(event);
+        }
         let heard = self.window.as_ref().map(|window| window.keys().root(event));
         let heard = heard.unwrap_or_default();
         if heard == Heard::ByNoOne {

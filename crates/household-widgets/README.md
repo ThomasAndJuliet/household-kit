@@ -58,7 +58,7 @@ fn view(thicken: bool) -> Element<'static, Message> {
 
 - The controls are `ActionButton`, `IconButton`, `IconToggle`, `MenuButton`,
   `Disclosure`, `Switch`, `Tickbox`, `Radio`, `Slider`, `Dropdown`, `Segments`,
-  `TextEntry`, `SearchBox`, `NavigationEntry`, `Notice` and (behind the `wait`
+  `TextEntry`, `SearchBox`, `NavigationEntry`, `ListRow`, `Notice` and (behind the `wait`
   feature) `WaitLine`. A control that changes a value is given the value now and a
   function of the new one, `Switch::new(on, Message::Thicken)`. The choices of a
   `Dropdown` and of `Segments` carry their values, `Choice::new(value, words)`,
@@ -140,7 +140,7 @@ fn sheet<'a>(key: u64, title: &'a str, size: &Size) -> Part<'a, Message> {
     let sizes = [Choice::new(Size::Small, "Small"), Choice::new(Size::Large, "Large")];
     let size = Dropdown::new(sizes, size, move |size| Message::Size(key, size));
     row(
-        Kind::ListRow,
+        Kind::DenseRow,
         [
             Label::new(title).named("title"),
             size.called("Size").named("size"),

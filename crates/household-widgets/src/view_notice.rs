@@ -12,19 +12,19 @@
 //!
 //! Its tones are chosen on the window's ground (`theme.current_container().base`).
 
+use super::figures::MeaningLine;
 use super::part::{announced, decorated};
 use super::{
-    ActionButton, Icon, IntoPart, Kind, Leaf, Level, Meaning, Mistake, Part, TextStyle, Value,
-    Width, column, frame, leaf, own_root, row,
+    ActionButton, IntoPart, Kind, Meaning, Mistake, Part, TextStyle, column, frame, leaf, own_root,
+    row,
 };
-use crate::forward::{InChild, untold};
+use crate::forward::InChild;
 use crate::meaning;
-use crate::spacing::SPACE_XXS;
 use crate::surface;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Alignment, Event, Length, Rectangle, Size, Vector};
-use cosmic::{Element, Renderer, Theme, widget};
+use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
+use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
 
 /// A status notice: a [`Meaning`] and its words, subtle or
@@ -117,11 +117,12 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for Notice<'a, Message> {
             .is_empty()
             .then_some(Mistake::StatusWithNoWords);
         let said = format!("{}: {words}", meaning::name(meaning));
-        let body: Part<'a, Message> = leaf(Body {
-            meaning,
-            words,
-            emphasised,
-        });
+        let style = match emphasised {
+            true => TextStyle::InterfaceEmphasised,
+            false => TextStyle::Interface,
+        };
+        let body = MeaningLine::wrapping(meaning, words, style);
+        let body: Part<'a, Message> = leaf(if emphasised { body } else { body.tinted() });
         let inner = match action {
             None => body,
             Some((label, message)) => {
@@ -160,42 +161,6 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for Notice<'a, Message> {
 impl<'a, Message: Clone + 'a> From<Notice<'a, Message>> for Part<'a, Message> {
     fn from(notice: Notice<'a, Message>) -> Self {
         notice.into_part()
-    }
-}
-
-/// The meaning's icon beside its wrapping words. In an emphasised notice the
-/// banner's surface hands down the meaning's text and icon colours; in a subtle
-/// notice [`meaning::tinted`] derives them on the window's ground.
-#[derive(Clone, Debug, Value)]
-struct Body<'a> {
-    meaning: Meaning,
-    words: Cow<'a, str>,
-    emphasised: bool,
-}
-
-impl<'a, Message: 'a> Leaf<'a, Message> for Body<'a> {
-    fn view(&self, form: Level) -> Element<'a, Message> {
-        let style = match self.emphasised {
-            true => TextStyle::InterfaceEmphasised,
-            false => TextStyle::Interface,
-        };
-        let sign = Icon::meaning(self.meaning, meaning::name(self.meaning));
-        let icon = widget::container(sign.draw(style.letter_sized(), form))
-            .height(Length::Fixed(style.line()))
-            .align_y(Alignment::Center);
-        let content: Element<'a, Message> = widget::row::with_capacity(2)
-            .push(icon)
-            .push(untold(style.text(self.words.clone())))
-            .spacing(SPACE_XXS)
-            .into();
-        match self.emphasised {
-            true => content,
-            false => meaning::tinted(self.meaning, meaning::window_ground, content),
-        }
-    }
-
-    fn width(&self) -> Width {
-        Width::wrapping_text()
     }
 }
 
@@ -307,9 +272,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Banner<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::super::part_tests::{boxes_in, named};
-    use super::super::{check, stages};
+    use super::super::{Level, check, stages};
     use super::*;
-    use crate::spacing::SPACE_S;
+    use crate::spacing::{SPACE_S, SPACE_XXS};
     use crate::test_renderer::renderer;
     use crate::window::fixture::Mounted;
     use cosmic::iced::Point;
@@ -321,11 +286,14 @@ mod tests {
         let renderer = renderer();
         for meaning in Meaning::ALL {
             for emphasised in [false, true] {
-                let body = Body {
-                    meaning,
-                    words: Cow::Borrowed("This scheme is missing two colours"),
-                    emphasised,
+                let style = if emphasised {
+                    TextStyle::InterfaceEmphasised
+                } else {
+                    TextStyle::Interface
                 };
+                let body =
+                    MeaningLine::wrapping(meaning, "This scheme is missing two colours", style);
+                let body = if emphasised { body } else { body.tinted() };
                 assert_eq!(
                     check::<(), _>(&body, &renderer),
                     [],

@@ -65,7 +65,7 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
         menu_of(name)
     };
     let beside = row(
-        Kind::ListRow,
+        Kind::Sample,
         [
             title().fixed(),
             block(200.0, 10.0).into(),
@@ -75,7 +75,7 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
         ],
     );
     let under = column(
-        Kind::ListRow,
+        Kind::Sample,
         [title(), row(Kind::GroupRelated, [more(), mark(), paper()])],
     );
     let sheet = own_root([beside], under).menu(menu);
@@ -448,7 +448,7 @@ fn a_menu_stays_at_its_control_when_another_menu_is_the_controls_by_now() {
         let sort = MenuButton::more("Sort").opens(own).named("sort");
         let more = MenuButton::more("More").named("more");
         let parts = [sort, block(200.0, 10.0).into(), more];
-        let sheet = row(Kind::ListRow, parts)
+        let sheet = row(Kind::Sample, parts)
             .named("sheet")
             .menu(menu_of("Kelp"));
         stages([] as [Part<'_, Message>; 0], sheet)
@@ -488,7 +488,7 @@ fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
             .called("Paper")
             .opens(menu_of("Kelp"))
     };
-    let sheet = || row(Kind::ListRow, [paper().named("paper")]).named("sheet");
+    let sheet = || row(Kind::Sample, [paper().named("paper")]).named("sheet");
     let already = " was told what it opens, and has that already: it keeps what it had";
     let reported = "stage 0: `sheet/paper` in `sheet`".to_owned() + already;
     assert_eq!(said(sheet()), [reported]);
@@ -502,13 +502,13 @@ fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
     assert_eq!(sent, [Message::Paper("Kelp".into(), 1)]);
     let sort = MenuButton::more("Sort").opens(menu_of("Kelp"));
     let sort = sort.opens(menu_of("Dunes")).named("sort");
-    assert_eq!(said(row(Kind::ListRow, [sort]).named("sheet")).len(), 1);
+    assert_eq!(said(row(Kind::Sample, [sort]).named("sheet")).len(), 1);
     // A menu of its own beside its list is another word, and no mistake
     let on = |at| Message::Paper("Kelp".to_owned(), at);
     let both = Dropdown::new(numbered(PAPERS), &0, on)
         .called("Paper")
         .menu(menu_of("Kelp"));
-    let both = row(Kind::ListRow, [both.named("paper")]).named("sheet");
+    let both = row(Kind::Sample, [both.named("paper")]).named("sheet");
     assert_eq!(said(both), Vec::<String>::new());
 }
 
@@ -517,12 +517,12 @@ fn a_control_told_what_it_opens_twice_keeps_the_first_and_is_reported() {
 /// menus, and is reported.
 #[test]
 fn a_menu_on_a_part_and_on_what_holds_it_under_one_name_is_reported() {
-    let inner = || row(Kind::ListRow, [block(30.0, 30.0).named("mark")]);
+    let inner = || row(Kind::Sample, [block(30.0, 30.0).named("mark")]);
     let menu = || menu_of("Kelp");
     let both = " has a menu, and so has what holds it, by whose name both are known: a part \
                 with no name of its own is known by its holder's";
     let reported = "stage 0: a part with no name in `sheet/list`".to_owned() + both;
-    let held = |part: Part<'static, Message>| said(row(Kind::ListRow, [part]).named("sheet"));
+    let held = |part: Part<'static, Message>| said(row(Kind::Sample, [part]).named("sheet"));
     let strip = sideways(inner().menu(menu())).named("list").menu(menu());
     assert_eq!(held(strip), [reported.as_str()]);
     let root = own_root([] as [Part<'_, Message>; 0], inner().menu(menu()))
@@ -545,21 +545,21 @@ fn a_menu_on_a_part_and_on_what_holds_it_under_one_name_is_reported() {
 #[test]
 fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
     let more = || MenuButton::more("More");
-    let held = |part: Part<'static, Message>| row(Kind::ListRow, [part]).named("sheet");
+    let held = |part: Part<'static, Message>| row(Kind::Sample, [part]).named("sheet");
     let no_name = " has a menu, which never opens: a menu is known by the name of its part";
     let nothing = " opens a menu, and neither it nor anything round it has one";
     // No name: of a part with a menu, of a control that opens one, and of a
     // dropdown. The ⋮ in the part is not said to open nothing.
     let unnamed = "stage 0: a part with no name in `sheet`".to_owned() + no_name;
     let unnamed = unnamed.as_str();
-    let inner = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
+    let inner = row(Kind::Sample, [more().into()]).menu(menu_of("Kelp"));
     assert_eq!(said(held(inner)), [unnamed]);
     assert_eq!(said(held(more().opens(menu_of("Kelp")))), [unnamed]);
     let paper = Dropdown::new(numbered(PAPERS), None::<&usize>, |at| {
         Message::Paper(String::new(), at)
     });
     assert_eq!(said(held(paper.called("Paper"))), [unnamed]);
-    let root = row(Kind::ListRow, [more().into()]).menu(menu_of("Kelp"));
+    let root = row(Kind::Sample, [more().into()]).menu(menu_of("Kelp"));
     assert_eq!(said(root), ["stage 0: the stage".to_owned() + no_name]);
     // Nothing that answers
     assert_eq!(
@@ -575,7 +575,7 @@ fn a_menu_with_no_name_and_a_button_with_no_menu_are_reported() {
         block(30.0, 30.0).menu(menu_of("Kelp")).named("mark"),
         more().named("more"),
     ];
-    assert_eq!(said(row(Kind::ListRow, beside).named("sheet")).len(), 1);
+    assert_eq!(said(row(Kind::Sample, beside).named("sheet")).len(), 1);
     // What a named strip shows is known by the strip's name, and what a frame
     // or a row holds is not
     let paper = || {

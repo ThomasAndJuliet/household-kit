@@ -868,7 +868,6 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Toast => "Toast",
         Kind::Notice => "Notice",
         Kind::DenseRow => "DenseRow",
-        Kind::ListRow => "ListRow",
         Kind::MenuRow => "MenuRow",
         Kind::GroupRelated => "GroupRelated",
         Kind::GroupSeparate => "GroupSeparate",

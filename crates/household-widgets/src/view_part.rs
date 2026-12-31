@@ -25,7 +25,7 @@
 //! fn card<'a, Message: 'a>(title: &'a str, note: &'a str) -> Part<'a, Message> {
 //!     let heading = Label::new(title).one_line().named("heading");
 //!     let body = Label::new(note).shrinks_to(measure::LABEL).grows();
-//!     frame(Kind::Card, column(Kind::Card, [heading, row(Kind::ListRow, [body])])).named("card")
+//!     frame(Kind::Card, column(Kind::Card, [heading, row(Kind::DenseRow, [body])])).named("card")
 //! }
 //! ```
 //!
@@ -225,7 +225,7 @@
 //!     let paper = Dropdown::new(papers, &sheet.paper, move |paper| Message::Paper(key, paper));
 //!     let more = MenuButton::more(format!("More about {}", sheet.title));
 //!     row(
-//!         Kind::ListRow,
+//!         Kind::DenseRow,
 //!         [
 //!             Label::new(sheet.title.clone()).named("title"),
 //!             paper.called("Paper").named("paper"),
@@ -314,8 +314,8 @@
 //!     let label = Label::new(label).named("label");
 //!     let value = Label::new(value).one_line().named("value");
 //!     own_root(
-//!         [row(Kind::ListRow, [label.clone(), value.clone()])],
-//!         column(Kind::ListRow, [label, value]).at(Level::Mild),
+//!         [row(Kind::DenseRow, [label.clone(), value.clone()])],
+//!         column(Kind::DenseRow, [label, value]).at(Level::Mild),
 //!     )
 //!     .named("reading")
 //! }
@@ -380,6 +380,15 @@ impl<'a, Message: 'a> Part<'a, Message> {
         tells: impl Fn(Option<TipText>) -> Option<TipText> + 'a,
     ) -> Self {
         self.child = self.child.telling(move |_, _, said| tells(said));
+        self
+    }
+
+    /// Like [`Self::telling`], with the form and laid-out width of this part.
+    pub(super) fn telling_in(
+        mut self,
+        tells: impl Fn(Level, f32, Option<TipText>) -> Option<TipText> + 'a,
+    ) -> Self {
+        self.child = self.child.telling(tells);
         self
     }
 
@@ -969,6 +978,25 @@ pub(crate) fn line<'a, Message: 'a>(
     )
 }
 
+/// As [`line`], with each part aligned to the top of the line rather than
+/// centred (used when a list row's name wraps across two lines so its leading
+/// icon aligns with the first line).
+pub(crate) fn line_top_aligned<'a, Message: 'a>(
+    kind: Kind,
+    parts: impl IntoIterator<Item = Part<'a, Message>>,
+) -> Part<'a, Message> {
+    let (children, inside) = children(parts);
+    let child = layout::arranged_child(Arranged::RowTopAligned, children, kind.gap(), None);
+    Part::holding(
+        child,
+        Made::Container {
+            arranged: Arranged::RowTopAligned,
+            kind,
+        },
+        inside,
+    )
+}
+
 /// Parts beside one another as [`row`] has them, each at the top of the
 /// line and not centred on it: "row, top aligned" in a tree of the
 /// specification. It is for parts that are columns of their own, such as
@@ -1071,6 +1099,32 @@ pub(super) fn announced<'a, Message: 'a>(
 ) -> Part<'a, Message> {
     part.child = part.child.map_view_unseen(wrap);
     part
+}
+
+/// A row's text block in [`Kind::DenseRow`]: `lines` stacked with no gap and
+/// `SPACE_XXXS` above and below (0 at the sides), so a one-line row stays
+/// `control_height()` tall, name + detail is 46 px, and a two-line name +
+/// detail is 66 px (`spacing::Kind::DenseRow`). Shared by `ListRow` and
+/// `ConversationRow`.
+pub(super) fn row_text_block<'a, Message: 'a>(
+    lines: impl IntoIterator<Item = Part<'a, Message>>,
+) -> Part<'a, Message> {
+    let (children, inside) = children(lines);
+    let stack = layout::arranged_child(Arranged::Column, children, 0.0, None);
+    let child = layout::inset_child(
+        stack,
+        cosmic::iced::Padding::from([crate::spacing::SPACE_XXXS, 0.0]),
+        None,
+        None,
+    );
+    Part::holding(
+        child,
+        Made::Container {
+            arranged: Arranged::Column,
+            kind: Kind::DenseRow,
+        },
+        inside,
+    )
 }
 
 /// A part that scrolls along `Axis`: down ([`scroller`], [`High`]) or

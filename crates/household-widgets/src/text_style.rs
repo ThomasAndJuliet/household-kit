@@ -291,15 +291,40 @@
 //! by the content boxes' shaping (`content.rs`), which does not ask this
 //! module before it measures.
 
-use cosmic::iced::advanced::graphics::text::font_system;
+use cosmic::iced::advanced::graphics::text::{cosmic_text, font_system, to_attributes};
 use cosmic::iced::advanced::text::{self, LineHeight, Paragraph as _};
 use cosmic::iced::font::Weight;
 use cosmic::iced::widget::text::IntoFragment;
 use cosmic::iced::{Font, Pixels, Size};
 use cosmic::widget;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+
+/// How much wider than its room a line must be to count as cut: less is
+/// the arithmetic of the layout, and the text widget draws the line whole.
+const CUT_BY: f32 = 0.01;
+
+/// Whether a line that `needs` this width is cut in a box `width` wide.
+pub(crate) fn is_cut(needs: f32, width: f32) -> bool {
+    needs > width + CUT_BY
+}
+
+/// Visual lines produced by breaking a string in a style without ellipsis
+/// ([`TextStyle::broken_lines`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BrokenLines<'a> {
+    /// Text for each visual line to draw (at most `max_lines`). When `cut` is
+    /// true, the last entry holds the remaining text starting at that line's
+    /// first non-blank character so it can be drawn as one ordinary
+    /// single-line ellipsized text.
+    pub(crate) lines: Vec<Cow<'a, str>>,
+    /// Whether the text exceeded `max_lines` (or overflowed a single line).
+    pub(crate) cut: bool,
+    /// Bounding box in the breaking style (`width` × `lines.len() * line()`).
+    pub(crate) size: Size,
+}
 
 /// A text style of the design library (Foundations, Typography). The names
 /// are the library's, and so is what each is for. The module's
@@ -502,6 +527,133 @@ impl TextStyle {
         });
         width
     }
+
+    /// Breaks `text` into at most `max_lines` visual lines in this style at
+    /// `width` without ellipsis. When the text exceeds `max_lines`, `cut` is
+    /// true and the last returned line is the remaining text starting at that
+    /// line's first non-blank character, ready for an ordinary single-line
+    /// ellipsis (`OneLine`).
+    pub(crate) fn broken_lines<'a>(
+        self,
+        text: &'a str,
+        width: f32,
+        max_lines: u16,
+    ) -> BrokenLines<'a> {
+        let limit = usize::from(max_lines.max(1));
+        let line_h = self.line();
+        if text.is_empty() {
+            return BrokenLines {
+                lines: vec![Cow::Borrowed("")],
+                cut: false,
+                size: Size::new(0.0, line_h),
+            };
+        }
+        if limit == 1 {
+            let full = self.width_of(text);
+            let cut = width.is_finite() && is_cut(full, width);
+            let used = if width.is_finite() {
+                full.min(width.max(0.0))
+            } else {
+                full
+            };
+            return BrokenLines {
+                lines: vec![Cow::Borrowed(text)],
+                cut,
+                size: Size::new(used, line_h),
+            };
+        }
+
+        // Paragraph byte offsets in `text` (cosmic-text splits on '\n').
+        let mut para_starts = vec![0_usize];
+        for (at, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                para_starts.push(at + 1);
+            }
+        }
+
+        #[cfg(any(test, feature = "spec"))]
+        crate::test_fonts::pin();
+        let mut fonts = font_system().write().unwrap_or_else(|p| p.into_inner());
+        let mut buffer =
+            cosmic_text::Buffer::new_empty(cosmic_text::Metrics::new(self.size(), line_h));
+        buffer.set_size(width.is_finite().then(|| width.max(0.0)), None);
+        buffer.set_wrap(cosmic_text::Wrap::WordOrGlyph);
+        let attrs = to_attributes(self.font());
+        buffer.set_rich_text(
+            [(text, attrs.clone())],
+            &attrs,
+            cosmic_text::Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(fonts.raw(), false);
+
+        let mut runs: Vec<(usize, usize, f32)> = Vec::new();
+        for run in buffer.layout_runs() {
+            let base = para_starts.get(run.line_i).copied().unwrap_or(0);
+            if let (Some(start), Some(end)) = (
+                run.glyphs.iter().map(|g| g.start).min(),
+                run.glyphs.iter().map(|g| g.end).max(),
+            ) {
+                runs.push((base + start, base + end, run.line_w));
+            } else {
+                runs.push((base, base, 0.0));
+            }
+        }
+        drop(fonts);
+
+        if runs.is_empty() {
+            return BrokenLines {
+                lines: vec![Cow::Borrowed(text)],
+                cut: false,
+                size: Size::new(0.0, line_h),
+            };
+        }
+
+        let cut = runs.len() > limit;
+        let shown = runs.len().min(limit);
+        let mut lines = Vec::with_capacity(shown);
+        let mut widest: f32 = 0.0;
+        for (i, &(start, end, run_w)) in runs.iter().take(shown).enumerate() {
+            if cut && i + 1 == shown {
+                let tail = text.get(start..).unwrap_or("").trim_start();
+                let tail = if tail.contains('\n') {
+                    Cow::Owned(tail.replace('\n', " "))
+                } else {
+                    Cow::Borrowed(tail)
+                };
+                lines.push(tail);
+                widest = if width.is_finite() {
+                    width.max(0.0)
+                } else {
+                    widest.max(run_w)
+                };
+            } else {
+                let raw = text.get(start..end).unwrap_or("");
+                let trimmed = raw.trim_end_matches(|c: char| c.is_whitespace());
+                let trimmed = if i > 0 {
+                    trimmed.trim_start_matches(' ')
+                } else {
+                    trimmed
+                };
+                lines.push(Cow::Borrowed(trimmed));
+                widest = widest.max(run_w);
+            }
+        }
+        if width.is_finite() {
+            widest = widest.min(width.max(0.0));
+        }
+        BrokenLines {
+            lines,
+            cut,
+            size: Size::new(widest, shown as f32 * line_h),
+        }
+    }
+
+    /// Whether `text` set in this style is cut when clamped to `max_lines` in
+    /// a box `width` wide.
+    pub(crate) fn is_cut_in(self, text: &str, width: f32, max_lines: u16) -> bool {
+        self.broken_lines(text, width, max_lines).cut
+    }
 }
 
 /// The widths [`TextStyle::width_of`] has measured, and what they were
@@ -673,7 +825,7 @@ impl OneLine {
                 ..Self::default()
             };
         }
-        let whole = style.width_of(words) <= room + 0.01;
+        let whole = !is_cut(style.width_of(words), room);
         let width = if whole { f32::INFINITY } else { room.max(0.0) };
         self.line.update(text::Text {
             bounds: Size::new(width, f32::INFINITY),

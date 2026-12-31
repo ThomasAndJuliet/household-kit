@@ -82,15 +82,27 @@
 
 use cosmic::iced::advanced::widget::operation::Focusable as _;
 use cosmic::iced::advanced::widget::{Id, Operation};
-use cosmic::iced::{Event, Rectangle, mouse, touch};
+use cosmic::iced::{Event, Rectangle, keyboard, mouse, touch};
 
 use crate::keyboard_target::{self, Activation, TargetState};
+
+/// How a modified click on a list row changes the selection: Ctrl+click
+/// toggles that row, and Shift+click selects a range up to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowSelect {
+    /// Ctrl+click: add or remove this row from the selection.
+    Toggle,
+    /// Shift+click: select the range from the anchor row to this one.
+    Range,
+}
 
 /// What a control remembers of being pressed, from one view to the next
 #[derive(Default)]
 pub(crate) struct Press {
     /// What went down on it and is not up
     pointer: Option<Pointer>,
+    /// Whether the current press began with Ctrl or Shift held
+    selected: Option<RowSelect>,
     /// The keyboard's focus, and whether it shows
     focus: TargetState,
 }
@@ -149,6 +161,23 @@ pub(crate) enum Heard {
     Taken,
     /// It is the control's, which takes it and acts
     Acted,
+    /// A pointer press with Ctrl or Shift completed on the control
+    Selected(RowSelect),
+}
+
+/// Which selection modifier `modifiers` asks for, if any (Shift wins over Ctrl
+/// when both are held, and Alt or Logo cancels selection).
+fn row_select(modifiers: keyboard::Modifiers) -> Option<RowSelect> {
+    if modifiers.alt() || modifiers.logo() {
+        return None;
+    }
+    if modifiers.shift() {
+        Some(RowSelect::Range)
+    } else if modifiers.control() {
+        Some(RowSelect::Toggle)
+    } else {
+        None
+    }
 }
 
 impl Press {
@@ -166,18 +195,41 @@ impl Press {
         free: bool,
         id: &Id,
     ) -> Heard {
+        self.hear_with_select(event, bounds, cursor, can, false, free, id)
+    }
+
+    /// As [`hear`](Self::hear), also turning a Ctrl+click or Shift+click into
+    /// [`Heard::Selected`] while `can_select` is true (even when `can` is
+    /// [`Can::Nothing`], as on a read-only row that still participates in
+    /// multi-selection).
+    #[expect(clippy::too_many_arguments, reason = "extends hear with can_select")]
+    pub(crate) fn hear_with_select(
+        &mut self,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        can: Can,
+        can_select: bool,
+        free: bool,
+        id: &Id,
+    ) -> Heard {
         self.focus.hear(event);
-        if can == Can::Nothing {
+        if can == Can::Nothing && !can_select {
             self.let_go();
         }
         let over = cursor.is_over(bounds);
         if let Some(pointer) = Pointer::down(event) {
             self.focus.unfocus();
-            if can != Can::Nothing && self.pointer.is_none_or(|earlier| earlier == pointer) {
+            let select = can_select
+                .then(|| row_select(crate::window::modifiers()))
+                .flatten();
+            let allowed = select.is_some() || can != Can::Nothing;
+            if allowed && self.pointer.is_none_or(|earlier| earlier == pointer) {
                 self.pointer = (over && free).then_some(pointer);
                 if self.is_down() {
-                    return match (can, pointer) {
-                        (Can::ActAtOnce, Pointer::Mouse) => Heard::Acted,
+                    self.selected = select;
+                    return match (select, can, pointer) {
+                        (None, Can::ActAtOnce, Pointer::Mouse) => Heard::Acted,
                         _ => Heard::Began,
                     };
                 }
@@ -185,8 +237,12 @@ impl Press {
         } else if let Some(pointer) = self.pointer
             && Pointer::up(event) == Some(pointer)
         {
+            let selected = self.selected.take();
             self.pointer = None;
             if over && free {
+                if let Some(select) = selected {
+                    return Heard::Selected(select);
+                }
                 return match (can, pointer) {
                     (Can::Act, _) | (Can::ActAtOnce, Pointer::Finger(_)) => Heard::Acted,
                     (Can::ActAtOnce, Pointer::Mouse) | (Can::TakeHold | Can::Nothing, _) => {
@@ -195,7 +251,7 @@ impl Press {
                 };
             }
         } else if self.pointer.is_some_and(|pointer| pointer.is_lost(event)) {
-            self.pointer = None;
+            self.let_go();
         } else if let Some(key) = keyboard_target::activation(event)
             && self.focus.is_focused()
             && free
@@ -268,6 +324,7 @@ impl Press {
     /// enabled again with no event between
     pub(crate) fn let_go(&mut self) {
         self.pointer = None;
+        self.selected = None;
     }
 }
 

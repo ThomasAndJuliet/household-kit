@@ -664,7 +664,7 @@ fn thing(change: Change) -> View<'static, ()> {
     let kind = if is(Change::RowDense) {
         Kind::DenseRow
     } else {
-        Kind::ListRow
+        Kind::Sample
     };
 
     let content = column(Kind::GroupSeparate, [block(50.0, 500.0).named("tall")]).named("content");
@@ -736,7 +736,7 @@ const ROOM: Size = Size::new(400.0, 300.0);
 /// What the frame says of each part of `thing`: its kind and its words.
 const SAID: [(&str, &str, &str); 11] = [
     ("thing", "Page", "height=ranges"),
-    ("thing/row", "ListRow", "share=grows"),
+    ("thing/row", "Sample", "share=grows"),
     (
         "thing/row/label",
         "-",
@@ -935,7 +935,7 @@ fn a_box_is_compared_to_half_a_pixel() {
 fn a_kind_is_compared_where_the_frame_gives_one() {
     assert_eq!(
         lines_but_boxes(Change::RowDense),
-        ["thing/row: kind: the spec says ListRow, the view shows DenseRow"]
+        ["thing/row: kind: the spec says Sample, the view shows DenseRow"]
     );
     // A part that has no space of a kind: the view's side says what it
     // is. And a kind the kit does not have is a difference like any other.
@@ -1223,12 +1223,12 @@ fn a_word_and_a_value_the_comparison_does_not_know_are_differences() {
 
 /// A component as its own frame draws it: an own root named `reading`, the
 /// one stage of a view. By the width it is given it is a row of the kind
-/// ListRow round a part 300 wide, a column of the kind Toolbar round one
+/// Sample round a part 300 wide, a column of the kind Toolbar round one
 /// 200 wide, or last that part alone, 20 wide.
 fn reading() -> View<'static, ()> {
     let own = own_root(
         [
-            row(Kind::ListRow, [block(300.0, 10.0).named("wide")]),
+            row(Kind::Sample, [block(300.0, 10.0).named("wide")]),
             column(Kind::Toolbar, [block(200.0, 10.0).named("middle")]),
         ],
         block(20.0, 10.0).named("narrow"),
@@ -1277,7 +1277,7 @@ fn a_frame_whose_path_is_an_own_root_is_compared_on_the_own_roots_stage() {
     // The view round the own root has one stage, in every room; the stage
     // the frame draws is the own root's, which changes with the width.
     let none: [&str; 0] = [];
-    assert_eq!(reading_differs(900.0, 1, "ListRow", "ownRoot=true"), none);
+    assert_eq!(reading_differs(900.0, 1, "Sample", "ownRoot=true"), none);
     assert_eq!(reading_differs(280.0, 2, "Toolbar", "ownRoot=true"), none);
     assert_eq!(reading_differs(100.0, 3, "-", "ownRoot=true"), none);
     assert_eq!(
@@ -1295,7 +1295,7 @@ fn a_frame_whose_path_is_an_own_root_is_compared_on_the_own_roots_stage() {
     let renderer = renderer();
     let holding = || {
         let own = own_root(
-            [row(Kind::ListRow, [block(300.0, 10.0).into()])],
+            [row(Kind::Sample, [block(300.0, 10.0).into()])],
             block(20.0, 10.0).into_part(),
         );
         let too_wide: Part<'static, ()> = block(5000.0, 20.0).into_part();
@@ -1331,7 +1331,7 @@ fn held_differs(width: f32, layout: &str) -> Vec<String> {
     let renderer = renderer();
     let own = own_root(
         [
-            row(Kind::ListRow, [block(300.0, 10.0).into()]),
+            row(Kind::Sample, [block(300.0, 10.0).into()]),
             column(Kind::Toolbar, [block(200.0, 10.0).into()]),
         ],
         block(20.0, 10.0).into_part(),
@@ -1420,12 +1420,12 @@ fn an_own_root_answers_with_the_kind_of_the_stage_it_shows() {
     // The frame of a component gives the kind of the stage it draws: the
     // own root has no space of its own, and the stage it shows has.
     assert_eq!(
-        reading_differs(280.0, 2, "ListRow", "ownRoot=true"),
-        ["reading: kind: the spec says ListRow, the view shows Toolbar"]
+        reading_differs(280.0, 2, "Sample", "ownRoot=true"),
+        ["reading: kind: the spec says Sample, the view shows Toolbar"]
     );
     assert_eq!(
         reading_differs(900.0, 1, "Toolbar", "ownRoot=true"),
-        ["reading: kind: the spec says Toolbar, the view shows ListRow"]
+        ["reading: kind: the spec says Toolbar, the view shows Sample"]
     );
     // The last stage is a component, which has no space of a kind: the
     // view's side says what the own root is and what it shows.
@@ -1473,8 +1473,8 @@ fn own_root_and_structure_are_words_the_comparison_knows() {
     // `structure` says how the part puts its parts: `row`, `column` or
     // `wrap`.
     let wrapping = text.replace(
-        "\tListRow\tshare=grows",
-        "\tListRow\tshare=grows;structure=wrap",
+        "\tSample\tshare=grows",
+        "\tSample\tshare=grows;structure=wrap",
     );
     assert_eq!(lines(Change::RowWraps, wrapping.clone()), none);
     assert_eq!(
@@ -1485,8 +1485,8 @@ fn own_root_and_structure_are_words_the_comparison_knows() {
         lines(
             Change::RowWraps,
             text.replace(
-                "\tListRow\tshare=grows",
-                "\tListRow\tshare=grows;structure=row"
+                "\tSample\tshare=grows",
+                "\tSample\tshare=grows;structure=row"
             )
         ),
         ["thing/row: structure: the spec says row, the view shows a wrap"]
@@ -1512,7 +1512,7 @@ fn own_root_and_structure_are_words_the_comparison_knows() {
         none
     );
     assert_eq!(
-        reading_differs(900.0, 1, "ListRow", "ownRoot=true;structure=column"),
+        reading_differs(900.0, 1, "Sample", "ownRoot=true;structure=column"),
         ["reading: structure: the spec says column, the view shows an own root, which shows a row"]
     );
 }

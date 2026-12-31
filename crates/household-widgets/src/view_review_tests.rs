@@ -55,7 +55,7 @@ fn a_column_of_lines_in_a_column_is_shown() {
         Kind::GroupRelated,
         Kind::GroupSeparate,
         Kind::Card,
-        Kind::ListRow,
+        Kind::Sample,
         Kind::Page,
         Kind::Toolbar,
         Kind::Panel,
@@ -1177,7 +1177,7 @@ fn a_long_last_stage_in_a_low_window_is_never_blank() {
         Kind::GroupRelated,
         Kind::GroupSeparate,
         Kind::Toolbar,
-        Kind::ListRow,
+        Kind::Sample,
         Kind::Card,
     ] {
         for lines in 1..=200_usize {
@@ -1199,7 +1199,7 @@ fn a_page_of_cards_in_a_low_window_is_never_blank() {
     for cards in 1..=20_usize {
         for rows in 1..=12_usize {
             let card = |_| -> Part<'static, ()> {
-                frame(Kind::Card, column(Kind::ListRow, (0..rows).map(line)))
+                frame(Kind::Card, column(Kind::Sample, (0..rows).map(line)))
             };
             let view = stages(
                 none(),
@@ -2051,7 +2051,7 @@ fn a_kind_with_a_least_height_is_no_size_round_a_part_that_is_none() {
             frame(kind, column(Kind::GroupRelated, [bad]))
         }),
     ];
-    for kind in [Kind::ListRow, Kind::SettingRow, Kind::PanelSettingRow] {
+    for kind in [Kind::Sample, Kind::SettingRow, Kind::PanelSettingRow] {
         for (what, round) in rounds {
             let view = || {
                 stages(

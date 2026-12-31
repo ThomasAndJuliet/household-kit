@@ -214,6 +214,11 @@ pub enum Mistake {
     /// thing, or [`IntoPart::opens`] on the control. A menu that is empty now
     /// is no mistake.
     OpensNothing,
+    /// The part has a menu of its own already, and [`IntoPart::menu`] was said
+    /// on it again: a [`ListRow`](crate::view::ListRow) with a toggle, buttons
+    /// or its own `.menu(..)` builds its menu itself, and a part told a menu
+    /// once keeps that one. The menu said last never opens.
+    MenuAlready,
     /// The control in the part has what it opens already, and
     /// [`IntoPart::opens`] was said on it: a [`Dropdown`](crate::view::Dropdown)
     /// opens its list, and a control that was told a menu once opens that one.
@@ -499,6 +504,10 @@ impl std::fmt::Display for Problem {
             Mistake::OpensNothing => write!(
                 formatter,
                 "{part} opens a menu, and neither it nor anything round it has one"
+            ),
+            Mistake::MenuAlready => write!(
+                formatter,
+                "{part} was told its menu, and has one already: it keeps what it had"
             ),
             Mistake::OpensAlready => write!(
                 formatter,

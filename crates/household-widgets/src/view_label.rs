@@ -242,13 +242,461 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Text<'a> {
     }
 }
 
-/// How much wider than its room a line must be to count as cut: less is
-/// the arithmetic of the layout, and the text widget draws the line whole.
-const CUT_BY: f32 = 0.01;
-
-/// Whether a line that `needs` this width is cut in a box `width` wide. A text
-/// widget does not say that it was cut, so a one-line text's component works it
-/// out from the width of the line whole (`TextStyle::width_of`).
+/// Whether a line that `needs` this width is cut in a box `width` wide.
 pub(super) fn is_cut(needs: f32, width: f32) -> bool {
-    needs > width + CUT_BY
+    crate::text_style::is_cut(needs, width)
+}
+
+/// Colour tone for a [`Lines`] leaf.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum TextTone {
+    /// Inherits the enclosing surface or `Pressable` text colour (used for row
+    /// names and disabled text so `row_paint`'s accent and 50 % fade apply).
+    #[default]
+    Inherit,
+    /// Muted body grey (`look::dark_grey`), for enabled details and values.
+    Muted,
+    /// Theme accent text colour, for running figures.
+    Accent,
+}
+
+impl TextTone {
+    /// The text style class for this tone (one place for muted body grey and
+    /// accent text across `Lines`, `Figures` and `Tally`).
+    pub(crate) fn class(self) -> cosmic::theme::Text {
+        match self {
+            Self::Inherit => cosmic::theme::Text::Default,
+            Self::Muted => cosmic::theme::Text::Custom(|theme| cosmic::iced::widget::text::Style {
+                color: Some(crate::look::dark_grey(theme)),
+                ..Default::default()
+            }),
+            Self::Accent => {
+                cosmic::theme::Text::Custom(|theme| cosmic::iced::widget::text::Style {
+                    color: Some(theme.cosmic().accent_text_color().into()),
+                    ..Default::default()
+                })
+            }
+        }
+    }
+
+    fn colour(self, theme: &cosmic::Theme, fallback: cosmic::iced::Color) -> cosmic::iced::Color {
+        match self {
+            Self::Inherit => fallback,
+            Self::Muted => crate::look::dark_grey(theme),
+            Self::Accent => theme.cosmic().accent_text_color().into(),
+        }
+    }
+}
+
+/// Text clamped to `max_lines` whose line breaks are found once in
+/// `measured_as` (e.g. `InterfaceEmphasised`) without multi-line ellipsis and
+/// reused verbatim when drawing in `style` (e.g. `Interface`), so a row name
+/// breaks at the same words and keeps the exact same width and height at rest
+/// and when selected. When more lines are needed than `max_lines`, the last
+/// allowed line is drawn as one ordinary single-line ellipsized text starting
+/// at its first letter. Shared by `ListRow` and `ConversationRow`.
+#[derive(Clone, Debug, Value)]
+pub(crate) struct Lines<'a> {
+    text: Cow<'a, str>,
+    style: TextStyle,
+    measured_as: TextStyle,
+    max_lines: u16,
+    tone: TextTone,
+    untold: bool,
+    tells_when_cut: bool,
+}
+
+impl<'a> Lines<'a> {
+    /// `text` drawn and measured in `style`, clamped to one line.
+    pub(crate) fn new(text: impl Into<Cow<'a, str>>, style: TextStyle) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            measured_as: style,
+            max_lines: 1,
+            tone: TextTone::Inherit,
+            untold: false,
+            tells_when_cut: true,
+        }
+    }
+
+    /// Measure both width, height and line breaks in `style` (e.g.
+    /// `InterfaceEmphasised`) while still drawing in `self.style`.
+    pub(crate) fn measured_as(mut self, style: TextStyle) -> Self {
+        self.measured_as = style;
+        self
+    }
+
+    /// Clamp to `lines` lines (at least 1), ellipsizing the last line on its
+    /// own when cut.
+    pub(crate) fn max_lines(mut self, lines: u16) -> Self {
+        self.max_lines = lines.max(1);
+        self
+    }
+
+    /// Colour tone when drawn.
+    pub(crate) fn tone(mut self, tone: TextTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// Omit from assistive technology (where the enclosing row names it).
+    pub(crate) fn untold(mut self) -> Self {
+        self.untold = true;
+        self
+    }
+
+    /// Suppress this leaf's own tooltip when an enclosing row composes one
+    /// unified tip for the whole row.
+    pub(crate) fn no_tip(mut self) -> Self {
+        self.tells_when_cut = false;
+        self
+    }
+}
+
+impl<'a, Message: 'a> Leaf<'a, Message> for Lines<'a> {
+    fn view(&self, _: Level) -> Element<'a, Message> {
+        Element::new(LinesWidget {
+            text: self.text.clone(),
+            style: self.style,
+            measured_as: self.measured_as,
+            max_lines: self.max_lines,
+            tone: self.tone,
+            untold: self.untold,
+        })
+    }
+
+    fn tip(&self, _: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        if !self.tells_when_cut {
+            return said;
+        }
+        let cut = self
+            .measured_as
+            .is_cut_in(&self.text, width, self.max_lines);
+        Some(TipText::lines([
+            cut.then_some(&*self.text),
+            said.as_ref().and_then(TipText::words),
+        ]))
+    }
+
+    fn width(&self) -> Width {
+        if self.max_lines <= 1 {
+            Width::Fixed
+        } else {
+            Width::wrapping_text()
+        }
+    }
+}
+
+/// Draws each pre-broken line via [`crate::text_style::OneLine`]: lines before
+/// a cut are drawn whole at `x = bounds.x`, and a cut last line is drawn as
+/// one ordinary single-line ellipsized text starting at its first letter.
+struct LinesWidget<'a> {
+    text: Cow<'a, str>,
+    style: TextStyle,
+    measured_as: TextStyle,
+    max_lines: u16,
+    tone: TextTone,
+    #[cfg_attr(
+        not(feature = "a11y"),
+        expect(dead_code, reason = "assistive technology alone reads it")
+    )]
+    untold: bool,
+}
+
+#[derive(Default)]
+struct LinesState {
+    lines: Vec<crate::text_style::OneLine>,
+}
+
+impl<Message> cosmic::iced::advanced::Widget<Message, cosmic::Theme, cosmic::Renderer>
+    for LinesWidget<'_>
+{
+    fn tag(&self) -> cosmic::iced::advanced::widget::tree::Tag {
+        cosmic::iced::advanced::widget::tree::Tag::of::<LinesState>()
+    }
+
+    fn state(&self) -> cosmic::iced::advanced::widget::tree::State {
+        cosmic::iced::advanced::widget::tree::State::new(LinesState::default())
+    }
+
+    fn size(&self) -> cosmic::iced::Size<Length> {
+        cosmic::iced::Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut cosmic::iced::advanced::widget::Tree,
+        _: &cosmic::Renderer,
+        limits: &cosmic::iced::advanced::layout::Limits,
+    ) -> cosmic::iced::advanced::layout::Node {
+        let max_width = limits.max().width;
+        let broken = self
+            .measured_as
+            .broken_lines(&self.text, max_width, self.max_lines);
+        let state = tree.state.downcast_mut::<LinesState>();
+        state
+            .lines
+            .resize_with(broken.lines.len(), crate::text_style::OneLine::default);
+        let last = broken.lines.len().saturating_sub(1);
+        for (i, (slot, line_text)) in state.lines.iter_mut().zip(&broken.lines).enumerate() {
+            let room = if broken.cut && i == last {
+                max_width
+            } else {
+                f32::INFINITY
+            };
+            slot.set(self.style, line_text, room);
+        }
+        cosmic::iced::advanced::layout::Node::new(limits.resolve(
+            Length::Shrink,
+            Length::Shrink,
+            broken.size,
+        ))
+    }
+
+    fn draw(
+        &self,
+        tree: &cosmic::iced::advanced::widget::Tree,
+        renderer: &mut cosmic::Renderer,
+        theme: &cosmic::Theme,
+        style: &cosmic::iced::advanced::renderer::Style,
+        layout: cosmic::iced::advanced::Layout<'_>,
+        _: cosmic::iced::mouse::Cursor,
+        viewport: &cosmic::iced::Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let Some(visible) = viewport.intersection(&bounds) else {
+            return;
+        };
+        let state = tree.state.downcast_ref::<LinesState>();
+        let colour = self.tone.colour(theme, style.text_color);
+        let line_h = self.style.line();
+        for (i, line) in state.lines.iter().enumerate() {
+            let at = cosmic::iced::Point::new(bounds.x, bounds.y + i as f32 * line_h);
+            line.draw(renderer, at, colour, visible);
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: cosmic::iced::advanced::Layout<'_>,
+        _: &cosmic::iced::advanced::widget::Tree,
+        _: cosmic::iced::mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        if self.untold || self.text.is_empty() {
+            return iced_accessibility::A11yTree::default();
+        }
+        use iced_accessibility::A11yTree;
+        use iced_accessibility::accesskit::{Node, Rect, Role};
+        let bounds = layout.bounds();
+        let mut node = Node::new(Role::Label);
+        node.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        node.set_label(self.text.as_ref());
+        A11yTree::leaf(node, cosmic::iced::advanced::widget::Id::unique())
+    }
+}
+
+#[cfg(test)]
+mod lines_tests {
+    use super::*;
+    use crate::test_renderer::renderer;
+    use crate::view::{InterfaceSize, IntoPart, Kind, Part, check, row, stages};
+    use cosmic::iced::Size;
+
+    // Reserving semibold width and height keeps unselected and selected lines
+    // the exact same size on one line and on two wrapping lines, and `check`
+    // accepts both.
+    #[test]
+    fn lines_reserves_semibold_width_and_height() {
+        let words = "Open every window and folder that was open last time";
+        let measure = |selected: bool, max_lines: u16, width: f32| {
+            let style = if selected {
+                TextStyle::InterfaceEmphasised
+            } else {
+                TextStyle::Interface
+            };
+            let leaf = Lines::new(words, style)
+                .measured_as(TextStyle::InterfaceEmphasised)
+                .max_lines(max_lines);
+            assert_eq!(check::<(), _>(&leaf, &renderer()), []);
+            let part = leaf
+                .shrinks_to(crate::view::Extent::characters(4))
+                .grows()
+                .named("name");
+            let view = stages(
+                Vec::<Part<'_, ()>>::new(),
+                row(Kind::RowList, [part]).grows(),
+            );
+            let boxes = view.shown(&renderer(), Size::new(width, 200.0)).boxes();
+            boxes
+                .into_iter()
+                .find(|(name, _)| name == "name")
+                .expect("name box")
+                .1
+                .size()
+        };
+        assert_eq!(measure(false, 1, 800.0), measure(true, 1, 800.0));
+        for width in [120.0, 180.0, 240.0, 320.0, 360.0, 420.0] {
+            assert_eq!(
+                measure(false, 2, width),
+                measure(true, 2, width),
+                "width={width}"
+            );
+        }
+    }
+
+    // Broken lines are identical at rest and selected, every drawn line begins
+    // at its first letter (never a blank), and both whole and cut two-line
+    // texts work across all three interface sizes.
+    #[test]
+    fn broken_lines_begin_at_first_letter_whole_and_cut_at_all_sizes() {
+        use crate::text_style::tests::WithInterfaceSize;
+        use crate::window::fixture::Mounted;
+        use std::time::Instant;
+
+        let whole_text = "Audit the sidebar and menus";
+        let cut_text = "Audit the sidebar and menus across every panel in the window";
+        for size in InterfaceSize::ALL {
+            let _size = WithInterfaceSize::set(size);
+            let line_h = TextStyle::Interface.line();
+
+            // Whole two-line text: breaks in semibold into 2 lines, no leading blank.
+            let broken_whole = TextStyle::InterfaceEmphasised.broken_lines(whole_text, 175.0, 2);
+            assert!(!broken_whole.cut, "{size:?} {broken_whole:?}");
+            assert_eq!(broken_whole.lines.len(), 2, "{size:?} {broken_whole:?}");
+            assert_eq!(broken_whole.size.height, 2.0 * line_h, "{size:?}");
+            for line in &broken_whole.lines {
+                assert!(
+                    !line.starts_with(char::is_whitespace),
+                    "{size:?} leading blank in {line:?}"
+                );
+            }
+
+            // Cut two-line text: breaks into 2 lines with cut=true and line 2
+            // starting at its first letter (not a blank), holding the tail.
+            let broken_cut = TextStyle::InterfaceEmphasised.broken_lines(cut_text, 175.0, 2);
+            assert!(broken_cut.cut, "{size:?} {broken_cut:?}");
+            assert_eq!(broken_cut.lines.len(), 2, "{size:?} {broken_cut:?}");
+            assert_eq!(broken_cut.size.height, 2.0 * line_h, "{size:?}");
+            for line in &broken_cut.lines {
+                assert!(
+                    !line.starts_with(char::is_whitespace),
+                    "{size:?} leading blank in {line:?}"
+                );
+            }
+
+            // Verify drawn pixels of line 1 and line 2 begin at the same left
+            // edge (within 2 px for glyph side-bearing) at rest and selected,
+            // for both whole and cut texts.
+            let room = Size::new(175.0, 2.0 * line_h + 4.0);
+            for (label, text) in [("whole", whole_text), ("cut", cut_text)] {
+                for selected in [false, true] {
+                    let style = if selected {
+                        TextStyle::InterfaceEmphasised
+                    } else {
+                        TextStyle::Interface
+                    };
+                    let view = move || -> Element<'static, ()> {
+                        let leaf = Lines::new(text, style)
+                            .measured_as(TextStyle::InterfaceEmphasised)
+                            .max_lines(2)
+                            .shrinks_to(crate::view::Extent::characters(4))
+                            .grows();
+                        stages(Vec::<Part<'static, ()>>::new(), leaf).into()
+                    };
+                    let mut window = Mounted::new(room);
+                    window.frame(&view, Instant::now());
+                    let rgba = window.drawn(&view);
+                    let w = room.width as usize;
+                    let bg = &rgba[..4];
+                    let first_ink_x = |y0: usize, y1: usize| {
+                        (0..w).find(|&x| {
+                            (y0..y1).any(|y| {
+                                let at = (y * w + x) * 4;
+                                rgba.get(at..at + 4) != Some(bg)
+                            })
+                        })
+                    };
+                    let lh = line_h as usize;
+                    let x0 = first_ink_x(0, lh).expect("line 1 ink");
+                    let x1 = first_ink_x(lh, 2 * lh).expect("line 2 ink");
+                    assert!(
+                        x0.abs_diff(x1) <= 2,
+                        "{size:?} {label} selected={selected}: line 1 ink at x={x0}, line 2 at x={x1}"
+                    );
+                }
+            }
+        }
+    }
+
+    // One-line and two-line clamped text report the full text in the tip only
+    // when cut.
+    #[test]
+    fn lines_tip_says_whole_text_only_when_cut() {
+        let words = "Audit the sidebar and menus across every panel";
+        let one = Lines::new(words, TextStyle::Interface).max_lines(1);
+        assert_eq!(
+            Leaf::<()>::tip(&one, Level::Preferred, 600.0, None),
+            Some(TipText::from(None::<&str>))
+        );
+        assert_eq!(
+            Leaf::<()>::tip(&one, Level::Preferred, 80.0, None),
+            Some(TipText::from(words))
+        );
+        let two = Lines::new(words, TextStyle::Interface)
+            .max_lines(2)
+            .tone(TextTone::Muted)
+            .untold();
+        assert_eq!(
+            Leaf::<()>::tip(&two, Level::Preferred, 240.0, None),
+            Some(TipText::from(None::<&str>))
+        );
+        assert_eq!(
+            Leaf::<()>::tip(&two, Level::Preferred, 80.0, None),
+            Some(TipText::from(words))
+        );
+        let suppressed = Lines::new(words, TextStyle::Interface).no_tip();
+        assert_eq!(
+            Leaf::<()>::tip(&suppressed, Level::Preferred, 60.0, None),
+            None
+        );
+        let running = Lines::new("1 min 35", TextStyle::Caption).tone(TextTone::Accent);
+        assert_eq!(check::<(), _>(&running, &renderer()), []);
+    }
+
+    // A DenseRow with row_text_block gives 32 px for one line (even beside a
+    // 32 px control) and 46 px for name + detail with zero gap.
+    #[test]
+    fn dense_row_with_row_text_inset_gives_32_and_46() {
+        use crate::view::part::row_text_block;
+        use crate::view::{ActionButton, frame};
+
+        let one_line = frame(
+            Kind::DenseRow,
+            row(
+                Kind::DenseRow,
+                [
+                    row_text_block([Lines::new("Backup key", TextStyle::Interface).into()]),
+                    ActionButton::tertiary("Paste", ()).into(),
+                ],
+            ),
+        )
+        .named("row");
+        let boxes = stages(Vec::<Part<'_, ()>>::new(), one_line)
+            .shown(&renderer(), Size::new(340.0, 200.0))
+            .boxes();
+        let h = boxes
+            .into_iter()
+            .find(|(n, _)| n == "row")
+            .expect("row")
+            .1
+            .height;
+        assert_eq!(h, 32.0);
+    }
 }

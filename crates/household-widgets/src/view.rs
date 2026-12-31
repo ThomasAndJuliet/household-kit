@@ -195,24 +195,29 @@ pub use notice::Notice;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;
+#[path = "view_list_row.rs"]
+mod list_row;
 #[path = "view_page_header.rs"]
 mod page_header;
+pub use list_row::{ListRow, RowDetail, RowName, RowValue};
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
-// Rows, headings that fold and information buttons are to be made with it
-#[cfg_attr(not(test), expect(dead_code, reason = "for the rows to come"))]
 #[path = "view_pressed.rs"]
 mod pressed;
 #[path = "view_preview.rs"]
 mod preview;
 #[path = "view_radio.rs"]
 mod radio;
+#[path = "view_row_action.rs"]
+mod row_action;
+pub use crate::press::RowSelect;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
 pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use preview::{Ground, Swatches, on_ground};
 pub use radio::Radio;
+pub use row_action::{RowAction, RowToggle};
 
 #[path = "view_search_box.rs"]
 mod search_box;
@@ -225,9 +230,12 @@ mod slider;
 pub use slider::Slider;
 #[path = "view_field.rs"]
 mod field;
+#[path = "view_figures.rs"]
+mod figures;
 #[path = "view_switch.rs"]
 mod switch;
 pub use field::{Field, fields};
+pub use figures::{Figures, Outcome, Tally};
 #[path = "view_text_entry.rs"]
 mod text_entry;
 pub use text_entry::{Plain, Secret, Status, TextEntry};
