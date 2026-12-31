@@ -805,7 +805,8 @@ fn assistive_technology_is_told_each_toast_once() {
             let node = node.node();
             let live = match node.live() {
                 Some(Live::Assertive) => " at once",
-                Some(_) => " politely",
+                Some(Live::Polite) => " politely",
+                Some(Live::Off) => " off",
                 None => "",
             };
             format!(
@@ -817,15 +818,15 @@ fn assistive_technology_is_told_each_toast_once() {
         .collect();
     // What scrolls the details, which is the toolkit's own
     // The page's have no name
-    lines.retain(|line| !line.starts_with("Scroll") && line != "Button \"\"");
+    lines.retain(|line| !line.starts_with("Scroll") && !line.starts_with("Button \"\""));
     lines.sort();
     let expected = [
         "Alert \"Failed: Not counted\" at once",
-        "Button \"Close\"",
-        "Button \"Copy details\"",
-        "Button \"Hide details\"",
-        "Button \"Undo\"",
-        "Paragraph \"A gull\"",
+        "Button \"Close\" off",
+        "Button \"Copy details\" off",
+        "Button \"Hide details\" off",
+        "Button \"Undo\" off",
+        "Paragraph \"A gull\" off",
         "Status \"Felled the elm\" politely",
     ];
     assert_eq!(lines, expected);

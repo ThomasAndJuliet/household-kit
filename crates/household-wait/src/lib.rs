@@ -135,7 +135,7 @@ impl Kind {
 }
 
 /// What the view shows for a wait now (rule 41)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tier {
     /// Its first 100 ms: nothing
     Instant,

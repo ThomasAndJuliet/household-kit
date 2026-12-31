@@ -145,6 +145,7 @@ pub mod text_box;
 mod text_entry;
 pub mod text_menu;
 mod text_style;
+mod ticked_row;
 pub mod toasts;
 mod tooltip;
 pub mod view;

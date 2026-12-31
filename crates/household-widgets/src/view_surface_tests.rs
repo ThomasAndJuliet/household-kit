@@ -29,6 +29,7 @@ fn kinds() -> Vec<Kind> {
         Kind::Dialog,
         Kind::LowDialog,
         Kind::Toast,
+        Kind::Notice,
         Kind::DenseRow,
         Kind::ListRow,
         Kind::MenuRow,
@@ -59,6 +60,7 @@ fn kinds() -> Vec<Kind> {
             | Kind::Dialog
             | Kind::LowDialog
             | Kind::Toast
+            | Kind::Notice
             | Kind::DenseRow
             | Kind::ListRow
             | Kind::MenuRow
@@ -225,28 +227,24 @@ fn six_kinds_have_a_surface_and_the_table_says_which() {
                 corners: Corners::Square,
                 lines: false,
                 raised: None,
-                contour: None,
             }),
             Kind::SettingsCard => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: true,
                 raised: None,
-                contour: None,
             }),
             Kind::Card => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: false,
                 raised: None,
-                contour: None,
             }),
             Kind::Popup | Kind::Dialog | Kind::LowDialog => Some(Surface {
                 fill: household_tones::Surface::Popup,
                 corners: Corners::Small,
                 lines: false,
                 raised: Some(Raised::POPUP),
-                contour: None,
             }),
             _ => None,
         };
@@ -660,4 +658,24 @@ fn a_row_of_a_card_reaches_the_cards_sides() {
     assert_eq!(named(&found, "card/first/label").x, inset.left);
     let handed = named(&found, "card/first/handed");
     assert_eq!(handed.x + handed.width, whole.width - inset.right);
+}
+
+// A meaning's surface (`surface::of_meaning`) derives fill, contour, text and
+// icon colour from one call of `meaning::tones(meaning, ground, theme)`.
+#[test]
+fn a_meaning_surface_comes_from_the_meanings_tones_on_its_ground() {
+    for theme in [cosmic::Theme::light(), cosmic::Theme::dark()] {
+        let ground = crate::surface::filled(household_tones::Surface::Card, &theme).fill;
+        for meaning in household_tones::Meaning::ALL {
+            let tones = crate::meaning::tones(meaning, ground, &theme);
+            let paint = crate::surface::of_meaning(meaning, ground, &theme);
+            assert_eq!(paint.fill, tones.fill);
+            assert_eq!(paint.border, Some((tones.contour, Raised::POPUP.border)));
+            assert_eq!(paint.radius, theme.cosmic().radius_s());
+            assert_eq!(paint.text, tones.text);
+            assert_eq!(paint.icon, tones.icon);
+            assert_eq!(paint.line, None);
+            assert_eq!(paint.shadow, Shadow::default());
+        }
+    }
 }

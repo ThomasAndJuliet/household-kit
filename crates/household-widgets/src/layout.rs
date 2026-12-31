@@ -1997,13 +1997,24 @@ impl<'a, Message: 'a> Child<'a, Message> {
         mut self,
         decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
     ) -> Self {
+        self = self.map_view_unseen(decorate);
+        self.with_a_seen_edge()
+    }
+
+    /// Decorate this component's rendered content without changing its geometry
+    /// or giving it a seen edge: for a wrapper that paints nothing and only
+    /// reports to assistive technology.
+    pub(crate) fn map_view_unseen(
+        mut self,
+        decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+    ) -> Self {
         let note = self.part.note_mut();
         note.decorator = Some(match note.decorator.take() {
             Some(previous) => Rc::new(move |content| decorate(previous(content))),
             None => Rc::new(decorate),
         });
         self.refresh_preparation();
-        self.with_a_seen_edge()
+        self
     }
 
     /// How readily this part gives width up in a shortage; zero protects

@@ -189,6 +189,9 @@ pub use menu_button::MenuButton;
 #[path = "view_navigation_entry.rs"]
 mod navigation_entry;
 pub use navigation_entry::NavigationEntry;
+#[path = "view_notice.rs"]
+mod notice;
+pub use notice::Notice;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;
@@ -203,10 +206,13 @@ mod part;
 mod pressed;
 #[path = "view_preview.rs"]
 mod preview;
+#[path = "view_radio.rs"]
+mod radio;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
 pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use preview::{Ground, Swatches, on_ground};
+pub use radio::Radio;
 
 #[path = "view_search_box.rs"]
 mod search_box;
@@ -225,8 +231,14 @@ pub use field::{Field, fields};
 #[path = "view_text_entry.rs"]
 mod text_entry;
 pub use text_entry::{Plain, Secret, Status, TextEntry};
+#[path = "view_tickbox.rs"]
+mod tickbox;
+pub use tickbox::Tickbox;
 #[path = "view_toasts.rs"]
 pub(crate) mod toasts;
+#[cfg(feature = "wait")]
+#[path = "view_wait_line.rs"]
+mod wait_line;
 pub use crate::layout::Level;
 pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};
@@ -240,6 +252,8 @@ pub use part::{
     IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
     scroller, sideways, stages, wrap,
 };
+#[cfg(feature = "wait")]
+pub use wait_line::WaitLine;
 
 /// A leaf: a value, and one function that draws it in a form.
 ///

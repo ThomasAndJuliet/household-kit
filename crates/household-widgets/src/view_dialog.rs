@@ -390,7 +390,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
 
 /// A text says nothing by itself, where the toolkit has each announced
 #[cfg(feature = "a11y")]
-pub(super) fn is_silent(node: &mut iced_accessibility::A11yNode) {
+fn is_silent(node: &mut iced_accessibility::A11yNode) {
     let node = node.node_mut();
     if node.role() == iced_accessibility::accesskit::Role::Paragraph {
         node.clear_live();

@@ -12,8 +12,8 @@
 //!
 //! **What a surface is.** [`Surface`] says the paint by its roles: which of
 //! the household's tones fills the box, which corners the box has, whether
-//! a line is drawn in each gap between the parts, whether the box is raised
-//! ([`Raised`]), and what its contour says, where it has one ([`Contour`]).
+//! a line is drawn in each gap between the parts, and whether the box is raised
+//! ([`Raised`]).
 //! [`Surface::paint`] reads a theme and gives the colours ([`Paint`]): the
 //! fill, the corners' radius, the lines' colour, the border and the shadow,
 //! and the colours of text and of icons, which
@@ -22,6 +22,13 @@
 //! surface in a box with its lines ([`draw`]); whatever shows a surface
 //! calls it (the placing widget of a view's part does), so a card looks
 //! the same wherever one is drawn.
+//!
+//! **A surface of a meaning.** A kind's [`Surface`] depends on the theme
+//! alone, so it lives in the table of kinds. A box that carries a
+//! [`Meaning`] (an emphasised notice, a toast) depends on its meaning and on
+//! the ground it lies on as well, so it has no kind's surface: [`of_meaning`]
+//! makes its [`Paint`] — fill, contour, corners, text and icon colour — from
+//! one call of `meaning::tones`, and [`draw`] draws it like any other.
 //!
 //! **What a surface is not.**
 //!
@@ -74,8 +81,6 @@ pub struct Surface {
     pub lines: bool,
     /// How it stands over what is behind it, where it does.
     pub raised: Option<Raised>,
-    /// What the line round it says, where it has one.
-    pub contour: Option<Contour>,
 }
 
 /// How a surface that is raised over the window is told from what is behind it:
@@ -111,19 +116,6 @@ impl Raised {
 
     /// How strongly the border is in the colour of the theme's text
     const BORDER_STRENGTH: f32 = 0.12;
-}
-
-/// A line round a surface, inside its edge, that says something: a request that
-/// waits, a thing that failed.
-///
-/// It always has a meaning. A line that answers the pointer, the keys or the
-/// focus belongs to a control and is no surface's. It takes no room, as no
-/// border does, and stands in place of the border of a surface that is raised.
-/// The kind's inset is at least its width.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Contour {
-    pub meaning: Meaning,
-    pub width: f32,
 }
 
 /// The corners of a surface's box.
@@ -189,6 +181,32 @@ pub(crate) fn shade(theme: &Theme) -> Color {
     theme.cosmic().shade.into()
 }
 
+/// The colours of a box that carries `meaning` on `ground` in `theme`: its
+/// tinted fill, its 1 px contour inside its edge, small corners, and the
+/// colours for text and for icons on it, all from one call to
+/// `meaning::tones(meaning, ground, theme)`.
+///
+/// Unlike [`Surface::paint`], which depends on `theme` alone, this depends on
+/// `meaning` and on the `ground` the box lies on. An emphasised notice draws
+/// this paint directly; a toast takes it on the pop-up's ground and keeps its
+/// own shadow and neutral body colour.
+pub fn of_meaning(meaning: Meaning, ground: Color, theme: &Theme) -> Paint {
+    let cosmic = theme.cosmic();
+    let tones = crate::meaning::tones(meaning, ground, theme);
+    let mut highlight: Color = cosmic.palette.neutral_5.into();
+    highlight.a = HIGHLIGHT;
+    Paint {
+        fill: tones.fill,
+        radius: cosmic.radius_s(),
+        line: None,
+        border: Some((tones.contour, Raised::POPUP.border)),
+        shadow: Shadow::default(),
+        highlight,
+        text: tones.text,
+        icon: tones.icon,
+    }
+}
+
 /// The fill of a household surface in `theme`, and what stands on it:
 /// `tone` is the household's tone for the surface's place, in the
 /// household's arrangement of tones ([`household_tones::Arrangement::A`]).
@@ -239,14 +257,7 @@ impl Surface {
         corners: Corners::Small,
         lines: false,
         raised: Some(Raised::POPUP),
-        contour: None,
     };
-
-    /// This surface with `contour` round it, or with none.
-    pub fn contoured(mut self, contour: Option<Contour>) -> Self {
-        self.contour = contour;
-        self
-    }
 
     /// This surface's colours in `theme`.
     ///
@@ -257,7 +268,6 @@ impl Surface {
     /// its own lists in. The wash over a highlighted part is a neutral grey
     /// of the theme's, as the wash of a current navigation entry is
     /// (`navigation_style`), so it is seen on a light card and on a dark one.
-    /// The contour is in the tone its meaning has on the fill (`meaning.rs`).
     /// The border of a surface that is raised is a little of the theme's text
     /// colour, and its shadow is the theme's shade.
     pub fn paint(self, theme: &Theme) -> Paint {
@@ -265,17 +275,11 @@ impl Surface {
         let Filled { fill, on } = filled(self.fill, theme);
         let mut highlight: Color = cosmic.palette.neutral_5.into();
         highlight.a = HIGHLIGHT;
-        let border = match (self.contour, self.raised) {
-            (Some(Contour { meaning, width }), _) => {
-                Some((crate::meaning::tones(meaning, fill, theme).contour, width))
-            }
-            (None, Some(raised)) => {
-                let text: Color = cosmic.on_bg_color().into();
-                let a = Raised::BORDER_STRENGTH;
-                Some((Color { a, ..text }, raised.border))
-            }
-            (None, None) => None,
-        };
+        let border = self.raised.map(|raised| {
+            let text: Color = cosmic.on_bg_color().into();
+            let a = Raised::BORDER_STRENGTH;
+            (Color { a, ..text }, raised.border)
+        });
         let shadow = self.raised.map(|raised| Shadow {
             color: shade(theme),
             offset: Vector::new(0.0, raised.down),

@@ -482,7 +482,7 @@ fn on_fill_on(on: Color, fill: Color) -> Color {
 
 /// A disabled item on the faded `fill` (rule 6): the faded fill's own on
 /// colour, dimmed towards it
-fn on_disabled_fill(fill: Color) -> Color {
+pub(crate) fn on_disabled_fill(fill: Color) -> Color {
     let on = household_tones::on_muted(srgb(fill));
     with_alpha(household_tones::dimmed_over(on, srgb(fill)), fill.a)
 }

@@ -53,6 +53,7 @@
 //! | [`Dialog`](Kind::Dialog) | `SPACE_S` | `SPACE_XS` |
 //! | [`LowDialog`](Kind::LowDialog) | `SPACE_XXS` | `SPACE_XXS` |
 //! | [`Toast`](Kind::Toast) | `SPACE_XXS` above and below, `SPACE_S` at the sides | `SPACE_XXS` |
+//! | [`Notice`](Kind::Notice) | `SPACE_XXS` above and below, `SPACE_XS` at the sides | `SPACE_XXS` |
 //! | [`DenseRow`](Kind::DenseRow) | `SPACE_XXXS` / `SPACE_XXS` | `SPACE_XXS` |
 //! | [`ListRow`](Kind::ListRow) | `SPACE_XXS` / `SPACE_XS` | `SPACE_XXS` |
 //! | [`MenuRow`](Kind::MenuRow) | half a control's room about its line above and below (6); `SPACE_XXS` at the sides | `SPACE_XXS` |
@@ -85,8 +86,8 @@
 //!
 //! A pop-up is raised: it has a border, and a shadow for which what places
 //! it keeps room ([`Raised`](crate::surface::Raised)). The others draw no
-//! border, unless one is given a contour, which says something
-//! ([`Contour`](crate::surface::Contour)). No other kind has a surface: what the other
+//! border; a box that carries a meaning has its tinted fill and contour from
+//! [`surface::of_meaning`](crate::surface::of_meaning). No other kind has a surface: what the other
 //! boxes paint changes with the pointer, the keys or the window's focus,
 //! and belongs to the component that has that state.
 //!
@@ -223,6 +224,11 @@ pub enum Kind {
     /// A toast: its words and what can be done with it (`crate::toasts`). Its surface is
     /// not the kind's, as it can have a meaning
     Toast,
+    /// An emphasised status notice banner ([`view::Notice`](crate::view::Notice)):
+    /// `SPACE_XXS` above and below, `SPACE_XS` at the sides. Its surface is not
+    /// the kind's, as it depends on its meaning and on the ground it lies on
+    /// ([`surface::of_meaning`](crate::surface::of_meaning))
+    Notice,
     /// A row in a sidebar
     DenseRow,
     /// A row in a content list
@@ -317,7 +323,7 @@ impl Kind {
             Self::Popup => Padding::from([SPACE_XXXS, Raised::POPUP.border]),
             Self::Toolbar | Self::LowDialog => Padding::new(SPACE_XXS),
             Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
-            Self::ListRow | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
+            Self::ListRow | Self::Notice | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
             Self::MenuRow => Padding::from([control_line_inset(), SPACE_XXS]),
             Self::GroupRelated
             | Self::GroupSeparate
@@ -348,6 +354,7 @@ impl Kind {
             | Self::PanelSettingUnder => SPACE_XXXS,
             Self::LowDialog
             | Self::Toast
+            | Self::Notice
             | Self::DenseRow
             | Self::ListRow
             | Self::Sample
@@ -386,26 +393,24 @@ impl Kind {
                 corners: Corners::Square,
                 lines: false,
                 raised: None,
-                contour: None,
             }),
             Self::SettingsCard => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: true,
                 raised: None,
-                contour: None,
             }),
             Self::Card => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: false,
                 raised: None,
-                contour: None,
             }),
             Self::Popup | Self::Dialog | Self::LowDialog => Some(Surface::POPUP),
             Self::InputCard
             | Self::InformationCard
             | Self::Toast
+            | Self::Notice
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
@@ -456,6 +461,7 @@ impl Kind {
             | Self::Dialog
             | Self::LowDialog
             | Self::Toast
+            | Self::Notice
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow

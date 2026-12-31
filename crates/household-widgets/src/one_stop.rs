@@ -26,13 +26,35 @@
 //! ([`crate::popup`]), so nothing of that is here.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation};
-use cosmic::iced::advanced::{Layout, Shell};
+use cosmic::iced::advanced::{Clipboard, Layout, Shell, mouse};
 use cosmic::iced::{Event, Rectangle, Vector, window};
 use cosmic::{Element, Renderer};
 
 use crate::focus::{LeavesTheFocus, Wanted, leaves_the_focus};
-use crate::list_navigation::Axis;
+use crate::list_navigation::{Axis, Direction};
 use crate::pressable;
+
+/// Which arrow keys move within a one-stop group
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keys {
+    /// Arrows along one axis (Left/Right or Up/Down), plus Home and End
+    Along(Axis),
+    /// Arrows along either axis (Up/Left previous, Down/Right next), plus Home
+    /// and End: used by radio groups
+    EitherWay,
+}
+
+impl Keys {
+    /// Where `event` moves within a group using these keys
+    pub(crate) fn direction(self, event: &Event) -> Option<Direction> {
+        match self {
+            Self::Along(axis) => axis.direction(event),
+            Self::EitherWay => Axis::Vertical
+                .direction(event)
+                .or_else(|| Axis::Horizontal.direction(event)),
+        }
+    }
+}
 
 /// The parts of a group, with their trees and their places, as what holds them has
 /// them in a call. The three are in one order; what is after the last part in the
@@ -95,8 +117,8 @@ impl LeavesTheFocus for Stop {
 /// How the keyboard goes among the parts of a group (see the module's
 /// documentation). It keeps nothing from one call to the next
 pub(crate) struct OneStop {
-    /// The way that the arrows go
-    pub(crate) along: Axis,
+    /// Which arrow keys move among the parts
+    pub(crate) keys: Keys,
     /// The part that Tab comes to: the chosen one, or the current one. If there is
     /// none, it is the first
     pub(crate) chosen: Option<usize>,
@@ -164,7 +186,7 @@ impl OneStop {
         event: &Event,
         shell: &mut Shell<'_, M>,
     ) -> Option<usize> {
-        let direction = self.along.direction(event)?;
+        let direction = self.keys.direction(event)?;
         if shell.is_event_captured() {
             return None;
         }
@@ -177,6 +199,131 @@ impl OneStop {
         parts.each(|_, part| part(&mut focus));
         crate::frames::redraw(shell, crate::frames::Kind::Change);
         Some(to)
+    }
+
+    /// Runs `operation` over every part in `elements` as one container whose
+    /// focus stop is chosen by this [`OneStop`].
+    pub(crate) fn operate_children<M>(
+        &self,
+        elements: &mut [Element<'_, M>],
+        trees: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        operation.container(None, layout.bounds());
+        operation.traverse(&mut |operation| {
+            let parts = Parts {
+                elements,
+                trees,
+                layout,
+                renderer,
+            };
+            self.operate(parts, |_| true, operation);
+        });
+    }
+
+    /// Delivers `event` to every part in `elements`, then takes any key that
+    /// moves focus within this [`OneStop`].
+    #[expect(clippy::too_many_arguments, reason = "the toolkit's own signature")]
+    pub(crate) fn update_children<M>(
+        &self,
+        elements: &mut [Element<'_, M>],
+        trees: &mut [Tree],
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) -> Option<usize> {
+        let offset = layout.virtual_offset();
+        for ((part, state), place) in elements.iter_mut().zip(&mut *trees).zip(layout.children()) {
+            let place = place.with_virtual_offset(offset);
+            part.as_widget_mut().update(
+                state, event, place, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
+        let parts = Parts {
+            elements,
+            trees,
+            layout,
+            renderer,
+        };
+        self.update(parts, event, shell)
+    }
+
+    /// The pointer interaction over `elements`.
+    pub(crate) fn mouse_interaction_children<M>(
+        elements: &[Element<'_, M>],
+        trees: &[Tree],
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let offset = layout.virtual_offset();
+        elements
+            .iter()
+            .zip(trees)
+            .zip(layout.children())
+            .map(|((part, state), place)| {
+                let place = place.with_virtual_offset(offset);
+                part.as_widget()
+                    .mouse_interaction(state, place, cursor, viewport, renderer)
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// A `Role::RadioGroup` accessibility tree with `size_of_set` on the group
+    /// and 0-based `position_in_set` on each `Role::RadioButton` inside it.
+    #[cfg(feature = "a11y")]
+    pub(crate) fn radio_group_a11y<M>(
+        id: &Id,
+        name: Option<&str>,
+        reason: Option<&str>,
+        elements: &[Element<'_, M>],
+        trees: &[Tree],
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{Node, Rect, Role};
+        use iced_accessibility::{A11yNode, A11yTree};
+        let bounds = layout.bounds();
+        let mut group = Node::new(Role::RadioGroup);
+        group.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+            group.set_label(name);
+        }
+        if let Some(reason) = reason {
+            group.set_description(reason);
+        }
+        group.set_size_of_set(elements.len());
+        let parts = elements
+            .iter()
+            .zip(trees)
+            .zip(layout.children())
+            .enumerate()
+            .map(|(at, ((part, state), place))| {
+                let mut told = part.as_widget().a11y_nodes(place, state, cursor);
+                let mark_place = |node: &mut A11yNode| {
+                    let node = node.node_mut();
+                    if node.role() == Role::RadioButton {
+                        node.set_position_in_set(at);
+                    }
+                };
+                told.root_mut().iter_mut().for_each(mark_place);
+                told.children_mut().iter_mut().for_each(mark_place);
+                told
+            });
+        A11yTree::node_with_child_tree(A11yNode::new(group, id.clone()), A11yTree::join(parts))
     }
 }
 

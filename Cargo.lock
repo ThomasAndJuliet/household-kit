@@ -1921,6 +1921,7 @@ dependencies = [
  "household-layout",
  "household-tones",
  "household-type",
+ "household-wait",
  "iced_accessibility",
  "imbl",
  "libcosmic",

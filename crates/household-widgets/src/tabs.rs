@@ -34,7 +34,7 @@ use cosmic::{Element, Renderer, Theme, widget};
 use crate::focus::RevealTarget;
 use crate::layout::{Child, Level, child};
 use crate::list_navigation::Axis;
-use crate::one_stop::{OneStop, Parts};
+use crate::one_stop::{Keys, OneStop};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::scroll::{Follows, SCROLLBAR_GAP, SCROLLBAR_WIDTH};
 use crate::spacing::{Kind, SPACE_S};
@@ -245,7 +245,7 @@ impl<Message> Bar<'_, Message> {
     /// How the keyboard goes along the bar
     fn one_stop(&self) -> OneStop {
         OneStop {
-            along: Axis::Horizontal,
+            keys: Keys::Along(Axis::Horizontal),
             chosen: Some(self.current),
         }
     }
@@ -280,17 +280,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.container(None, layout.bounds());
-        let one_stop = self.one_stop();
-        operation.traverse(&mut |operation| {
-            let parts = Parts {
-                elements: &mut self.tabs,
-                trees: &mut tree.children,
-                layout,
-                renderer,
-            };
-            one_stop.operate(parts, |_| true, operation);
-        });
+        self.one_stop().operate_children(
+            &mut self.tabs,
+            &mut tree.children,
+            layout,
+            renderer,
+            operation,
+        );
     }
     fn update(
         &mut self,
@@ -303,22 +299,17 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let offset = layout.virtual_offset();
-        let tabs = self.tabs.iter_mut().zip(&mut tree.children);
-        for ((tab, tree), place) in tabs.zip(layout.children()) {
-            let place = place.with_virtual_offset(offset);
-            tab.as_widget_mut().update(
-                tree, event, place, cursor, renderer, clipboard, shell, viewport,
-            );
-        }
-        let one_stop = self.one_stop();
-        let parts = Parts {
-            elements: &mut self.tabs,
-            trees: &mut tree.children,
+        self.one_stop().update_children(
+            &mut self.tabs,
+            &mut tree.children,
+            event,
             layout,
+            cursor,
             renderer,
-        };
-        one_stop.update(parts, event, shell);
+            clipboard,
+            shell,
+            viewport,
+        );
     }
     fn mouse_interaction(
         &self,
@@ -328,15 +319,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Bar<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let offset = layout.virtual_offset();
-        let tabs = self.tabs.iter().zip(&tree.children).zip(layout.children());
-        tabs.map(|((tab, tree), place)| {
-            let place = place.with_virtual_offset(offset);
-            let tab = tab.as_widget();
-            tab.mouse_interaction(tree, place, cursor, viewport, renderer)
-        })
-        .max()
-        .unwrap_or_default()
+        OneStop::mouse_interaction_children(
+            &self.tabs,
+            &tree.children,
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
     fn draw(
         &self,

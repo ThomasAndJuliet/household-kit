@@ -41,14 +41,14 @@ use crate::frames;
 use crate::popup::{now, redraw_time};
 use crate::press::Pointer;
 use crate::spacing::{SPACE_S, SPACE_XS, SPACE_XXS};
-use crate::surface::{Contour, Paint, Raised, Surface};
+use crate::surface::{Paint, Surface};
 use crate::toasts::{Did, Number, Says, Toast, ToastEvent, Toasts, Which};
 use crate::window_layers::Layer;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, touch, window};
 use cosmic::widget::icon;
-use cosmic::{Element, Renderer, Theme, theme};
+use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
@@ -173,23 +173,21 @@ impl<'a> One<'a> {
     #[cfg(feature = "a11y")]
     fn says(&self) -> String {
         match self.meaning {
-            Some(meaning) => format!("{}: {}", name_of(meaning), self.words),
+            Some(meaning) => format!("{}: {}", crate::meaning::name(meaning), self.words),
             None => self.words.to_owned(),
         }
     }
 
     fn paint(&self, theme: &Theme) -> Paint {
-        let width = Raised::POPUP.border;
-        let contour = self.meaning.map(|meaning| Contour { meaning, width });
-        let paint = Surface::POPUP.contoured(contour).paint(theme);
+        let paint = Surface::POPUP.paint(theme);
         let Some(meaning) = self.meaning else {
             return paint;
         };
-        let tones = crate::meaning::tones(meaning, paint.fill, theme);
+        let tinted = crate::surface::of_meaning(meaning, paint.fill, theme);
         Paint {
-            fill: tones.fill,
-            icon: tones.icon,
-            ..paint
+            shadow: paint.shadow,
+            text: paint.text,
+            ..tinted
         }
     }
 }
@@ -273,32 +271,16 @@ impl<'a> Leaf<'a, ToastEvent> for Words<'a> {
             Some(_) => TextStyle::InterfaceEmphasised,
             None => TextStyle::Interface,
         };
-        let text = style.text(self.words.clone());
-        untold(match self.meaning {
-            Some(meaning) => text.class(toned(meaning)),
+        let text = untold(style.text(self.words.clone()));
+        match self.meaning {
+            Some(meaning) => crate::meaning::tinted(meaning, crate::meaning::popup_ground, text),
             None => text,
-        })
+        }
     }
 
     fn width(&self) -> Width {
         Width::wrapping_text()
     }
-}
-
-/// The colour of words that mean something, on a toast
-fn toned(meaning: Meaning) -> theme::Text {
-    fn style(meaning: Meaning, theme: &Theme) -> cosmic::iced::widget::text::Style {
-        let ground = Surface::POPUP.paint(theme).fill;
-        cosmic::iced::widget::text::Style {
-            color: Some(crate::meaning::tones(meaning, ground, theme).text),
-            ..Default::default()
-        }
-    }
-    theme::Text::Custom(match meaning {
-        Meaning::Success => |theme| style(Meaning::Success, theme),
-        Meaning::Warning => |theme| style(Meaning::Warning, theme),
-        Meaning::Failure => |theme| style(Meaning::Failure, theme),
-    })
 }
 
 /// The sign of a meaning, whose name is its tip
@@ -308,20 +290,12 @@ struct Sign(Meaning);
 impl<'a> Leaf<'a, ToastEvent> for Sign {
     fn view(&self, form: Level) -> Element<'a, ToastEvent> {
         // The toast says it before its words
-        let sign = Icon::meaning(self.0, name_of(self.0));
+        let sign = Icon::meaning(self.0, crate::meaning::name(self.0));
         untold(sign.draw(crate::button::action_icon(crate::ButtonLook::Icon), form))
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
-        said.or_else(|| Some(name_of(self.0).into()))
-    }
-}
-
-fn name_of(meaning: Meaning) -> &'static str {
-    match meaning {
-        Meaning::Success => "Done",
-        Meaning::Warning => "Warning",
-        Meaning::Failure => "Failed",
+        said.or_else(|| Some(crate::meaning::name(self.0).into()))
     }
 }
 
@@ -896,13 +870,9 @@ impl Widget<ToastEvent, Theme, Renderer> for Stack<'_> {
             node.set_live(live);
             node.set_label(one.says());
             let mut told = one.content.as_widget().a11y_nodes(layout, tree, cursor);
-            // The details are read where the person goes to them
-            told.root_mut()
-                .iter_mut()
-                .for_each(super::dialog::is_silent);
-            told.children_mut()
-                .iter_mut()
-                .for_each(super::dialog::is_silent);
+            // Controls and open details inside a live toast do not inherit its
+            // live setting; they are read only when the person goes to them.
+            crate::forward::quiet_inside(&mut told);
             let id = Id::from(format!("toast/{}", one.which.number));
             A11yTree::node_with_child_tree(A11yNode::new(node, id), told)
         }))
