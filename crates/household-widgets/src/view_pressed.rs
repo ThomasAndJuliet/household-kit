@@ -13,22 +13,25 @@
 //! on one that is disabled does nothing. The keyboard comes to the whole, and then to
 //! each control in it.
 
-use super::part::decorated;
-use super::{Kind, Part, Reason, TipText, unnamed};
-use crate::pressable::{Paint, Pressable, Said, Standing, State};
+use super::part::{announced, decorated};
+use super::{Kind, Part, Reason, RowSelect, TipText, unnamed};
+use crate::pressable::{Paint, Pressable, RevealOnRow, Said, Standing, State};
 use cosmic::{Element, Theme};
 use std::rc::Rc;
 
 /// Shared, as the engine may build the part more than once
 type Look<'a> = Rc<dyn Fn(State, &Theme) -> Paint + 'a>;
+type Select<'a, M> = Rc<dyn Fn(RowSelect) -> M + 'a>;
 
 /// What a press of a part does, and how the part is drawn and told of
 #[derive(Clone)]
 pub(crate) struct Pressed<'a, M> {
     name: String,
-    message: M,
+    message: Option<M>,
+    on_select: Option<Select<'a, M>>,
     reason: Reason,
     standing: Standing,
+    reveals: bool,
     look: Look<'a>,
 }
 
@@ -43,9 +46,29 @@ impl<'a, M> Pressed<'a, M> {
     ) -> Self {
         Self {
             name: name.into(),
-            message,
+            message: Some(message),
+            on_select: None,
             reason: Reason::default(),
             standing: Standing::Plain,
+            reveals: false,
+            look: Rc::new(look),
+        }
+    }
+
+    /// A passive row shell that does not activate on plain click, still takes
+    /// Ctrl/Shift selection when [`selects`](Self::selects) is set, and
+    /// reveals [`reveal_on_row`] children on hover or focus inside it.
+    pub(crate) fn passive(
+        name: impl Into<String>,
+        look: impl Fn(State, &Theme) -> Paint + 'a,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            message: None,
+            on_select: None,
+            reason: Reason::default(),
+            standing: Standing::Plain,
+            reveals: false,
             look: Rc::new(look),
         }
     }
@@ -63,6 +86,20 @@ impl<'a, M> Pressed<'a, M> {
         self.standing = standing;
         self
     }
+
+    /// Takes Ctrl+click ([`RowSelect::Toggle`]) and Shift+click
+    /// ([`RowSelect::Range`]) on this box.
+    pub(crate) fn selects(mut self, on_select: impl Fn(RowSelect) -> M + 'a) -> Self {
+        self.on_select = Some(Rc::new(on_select));
+        self
+    }
+
+    /// Reveals [`reveal_on_row`] children while hovered or while keyboard
+    /// focus is on this box or any control inside it.
+    pub(crate) fn reveals(mut self) -> Self {
+        self.reveals = true;
+        self
+    }
 }
 
 /// `part` in `kind`'s inset, pressed as a whole
@@ -76,15 +113,31 @@ pub(crate) fn pressed<'a, M: Clone + 'a>(
     let decorate = move |content: Element<'a, M>| {
         let press = press.clone();
         let look = press.look;
-        Pressable::new(content, move |state, theme| look(state, theme))
-            .on_press_maybe((!press.reason.disables()).then_some(press.message))
+        let disabled = press.reason.disables();
+        let on_select = press
+            .on_select
+            .filter(|_| !disabled)
+            .map(|f| -> Box<dyn Fn(RowSelect) -> M + 'a> { Box::new(move |s| f(s)) });
+        let mut widget = Pressable::new(content, move |state, theme| look(state, theme))
+            .on_select_maybe(on_select)
             .said(Said {
                 name: Some(press.name),
                 standing: press.standing,
                 reason: press.reason.words().map(str::to_owned),
                 ..Said::default()
-            })
-            .into()
+            });
+        match press.message {
+            Some(message) => {
+                widget = widget.on_press_maybe((!disabled).then_some(message));
+            }
+            None => {
+                widget = widget.passive(disabled);
+            }
+        }
+        if press.reveals {
+            widget = widget.reveals();
+        }
+        widget.into()
     };
     decorated(kind, part.into(), decorate)
         .telling(move |said| {
@@ -92,6 +145,18 @@ pub(crate) fn pressed<'a, M: Clone + 'a>(
             Some(TipText::lines([said, reason.words()]))
         })
         .mistaken(mistake)
+}
+
+/// Keeps `part`'s layout room and keyboard Tab stop, while drawing and
+/// accepting input only when `always_shown` is true or the enclosing row
+/// ([`Pressed::reveals`]) is hovered or holds keyboard focus.
+pub(crate) fn reveal_on_row<'a, M: 'a>(
+    part: impl Into<Part<'a, M>>,
+    always_shown: bool,
+) -> Part<'a, M> {
+    announced(part.into(), move |content| {
+        Element::new(RevealOnRow::new(content, always_shown))
+    })
 }
 
 #[cfg(test)]

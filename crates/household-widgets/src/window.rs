@@ -33,7 +33,7 @@ use crate::popup::{Anchors, Ident, Panel, Told};
 use crate::window_layers::Heard;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, window};
 use cosmic::{Element, Renderer, Theme};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -772,6 +772,9 @@ pub(crate) struct Context {
     lent: Rc<Cell<Lent>>,
     /// The keys that are down in the window
     keys: Rc<RefCell<crate::window_layers::Keys>>,
+    /// The keyboard modifiers last reported for this window, cleared when the
+    /// window loses focus
+    modifiers: Rc<Cell<keyboard::Modifiers>>,
     /// What F10 opens: the first of the window's menu bar's menus, as the
     /// first menu bar traversed declares it
     first_menu: Rc<RefCell<Option<FirstMenu>>>,
@@ -835,6 +838,14 @@ fn window() -> Option<Context> {
 /// The current window's frame state, for `crate::frames`
 pub(crate) fn current_frames() -> Option<Rc<crate::frames::Frames>> {
     CURRENT.with(|stack| stack.borrow().last().map(|context| context.frames.clone()))
+}
+
+/// The keyboard modifiers currently held in the window being traversed, or
+/// empty outside a window root.
+pub(crate) fn modifiers() -> keyboard::Modifiers {
+    current().map_or_else(keyboard::Modifiers::empty, |context| {
+        context.modifiers.get()
+    })
 }
 
 /// Whether a menu is open that hangs from the source `id` of the current
@@ -972,6 +983,19 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     /// The keys that are down in the window
     pub(crate) fn keys(&self) -> std::cell::RefMut<'_, crate::window_layers::Keys> {
         self.context.keys.borrow_mut()
+    }
+    /// Records the window's current keyboard modifiers and clears them when
+    /// the window loses focus, so newly built controls read the same state.
+    pub(crate) fn observe_modifiers(&self, event: &Event) {
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                self.context.modifiers.set(*modifiers);
+            }
+            Event::Window(window::Event::Unfocused) => {
+                self.context.modifiers.set(keyboard::Modifiers::empty());
+            }
+            _ => {}
+        }
     }
     /// To whom what is gone through next has lent the focus ([`focus_is_lent`])
     pub(crate) fn lend(&self, lent: Lent) {

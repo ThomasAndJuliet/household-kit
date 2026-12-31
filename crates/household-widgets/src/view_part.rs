@@ -969,6 +969,26 @@ pub(crate) fn line<'a, Message: 'a>(
     )
 }
 
+/// As [`line`], with each part aligned to the top of the line rather than
+/// centred (used when a list row's name wraps across two lines so its leading
+/// icon aligns with the first line).
+#[expect(dead_code, reason = "used by ListRow in commit 3")]
+pub(crate) fn line_top_aligned<'a, Message: 'a>(
+    kind: Kind,
+    parts: impl IntoIterator<Item = Part<'a, Message>>,
+) -> Part<'a, Message> {
+    let (children, inside) = children(parts);
+    let child = layout::arranged_child(Arranged::RowTopAligned, children, kind.gap(), None);
+    Part::holding(
+        child,
+        Made::Container {
+            arranged: Arranged::RowTopAligned,
+            kind,
+        },
+        inside,
+    )
+}
+
 /// Parts beside one another as [`row`] has them, each at the top of the
 /// line and not centred on it: "row, top aligned" in a tree of the
 /// specification. It is for parts that are columns of their own, such as
@@ -1071,6 +1091,33 @@ pub(super) fn announced<'a, Message: 'a>(
 ) -> Part<'a, Message> {
     part.child = part.child.map_view_unseen(wrap);
     part
+}
+
+/// A row's text block in [`Kind::DenseRow`]: `lines` stacked with no gap and
+/// `SPACE_XXXS` above and below (0 at the sides), so a one-line row stays
+/// `control_height()` tall, name + detail is 46 px, and a two-line name +
+/// detail is 66 px (`spacing::Kind::DenseRow`). Shared by `ListRow` and
+/// `ConversationRow`.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by ListRow in commit 3"))]
+pub(super) fn row_text_block<'a, Message: 'a>(
+    lines: impl IntoIterator<Item = Part<'a, Message>>,
+) -> Part<'a, Message> {
+    let (children, inside) = children(lines);
+    let stack = layout::arranged_child(Arranged::Column, children, 0.0, None);
+    let child = layout::inset_child(
+        stack,
+        cosmic::iced::Padding::from([crate::spacing::SPACE_XXXS, 0.0]),
+        None,
+        None,
+    );
+    Part::holding(
+        child,
+        Made::Container {
+            arranged: Arranged::Column,
+            kind: Kind::DenseRow,
+        },
+        inside,
+    )
 }
 
 /// A part that scrolls along `Axis`: down ([`scroller`], [`High`]) or

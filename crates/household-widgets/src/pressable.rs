@@ -78,14 +78,15 @@ use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
 use cosmic::iced::advanced::{layout, mouse, overlay, renderer};
 use cosmic::iced::{Alignment, Background, Border, Color, Event, Length, Padding};
-use cosmic::iced::{Point, Rectangle, Size, Vector, window};
+use cosmic::iced::{Point, Rectangle, Size, Vector, touch, window};
 use cosmic::{Element, Renderer, Theme};
+use std::cell::Cell;
 
 use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Can, Heard, IsControl, Pointer, Press};
+use crate::press::{Can, Heard, IsControl, Pointer, Press, RowSelect};
 
 /// A button's state as its paint shows it. None of these changes its size
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -225,6 +226,15 @@ pub(crate) struct Pressable<'a, M> {
     /// What the pointer's going down on it publishes. With neither message
     /// it is disabled
     on_down: Option<M>,
+    /// What a Ctrl+click or Shift+click publishes
+    on_select: Option<Box<dyn Fn(RowSelect) -> M + 'a>>,
+    /// Passive row shell: no plain press and no Tab stop of its own, only
+    /// visually disabled when `passive_disabled` is set
+    passive: bool,
+    passive_disabled: bool,
+    /// Reveals [`RevealOnRow`] descendants while hovered or any descendant
+    /// holds keyboard focus
+    reveals: bool,
     /// The mouse's going down is the press, and publishes the message
     at_once: bool,
     /// The focus can come to it though it is disabled
@@ -251,6 +261,10 @@ impl<'a, M> Pressable<'a, M> {
             look: Box::new(look),
             message: None,
             on_down: None,
+            on_select: None,
+            passive: false,
+            passive_disabled: false,
+            reveals: false,
             at_once: false,
             always_a_stop: false,
             offered: None,
@@ -276,6 +290,31 @@ impl<'a, M> Pressable<'a, M> {
 
     pub(crate) fn on_press_down_maybe(mut self, message: Option<M>) -> Self {
         self.on_down = message;
+        self
+    }
+
+    /// Publishes what `select` makes of a Ctrl+click or Shift+click on this
+    /// box (even on a passive container whose plain click does nothing).
+    pub(crate) fn on_select_maybe(
+        mut self,
+        select: Option<Box<dyn Fn(RowSelect) -> M + 'a>>,
+    ) -> Self {
+        self.on_select = select;
+        self
+    }
+
+    /// Marks this as a passive row shell: plain clicks do nothing, it is not a
+    /// Tab stop, and it is drawn disabled only when `disabled` is true.
+    pub(crate) fn passive(mut self, disabled: bool) -> Self {
+        self.passive = true;
+        self.passive_disabled = disabled;
+        self
+    }
+
+    /// Reveals [`RevealOnRow`] descendants while the pointer is over this box
+    /// or keyboard focus sits on this box or any control inside it.
+    pub(crate) fn reveals(mut self) -> Self {
+        self.reveals = true;
         self
     }
 
@@ -355,12 +394,12 @@ impl<'a, M> Pressable<'a, M> {
 
     /// Whether a press of it means anything
     fn has_a_use(&self) -> bool {
-        self.message.is_some() || self.on_down.is_some()
+        self.message.is_some() || self.on_down.is_some() || self.on_select.is_some()
     }
 
     /// What there is to do with it now
     fn can(&self) -> Can {
-        if !self.offered.as_ref().is_none_or(|offered| offered()) {
+        if self.passive || !self.offered.as_ref().is_none_or(|offered| offered()) {
             Can::Nothing
         } else if self.message.is_some() {
             match self.at_once {
@@ -374,8 +413,18 @@ impl<'a, M> Pressable<'a, M> {
         }
     }
 
+    fn can_select(&self) -> bool {
+        self.on_select.is_some()
+            && !self.passive_disabled
+            && self.offered.as_ref().is_none_or(|offered| offered())
+    }
+
     fn is_enabled(&self) -> bool {
-        self.can() != Can::Nothing
+        if self.passive {
+            !self.passive_disabled
+        } else {
+            self.can() != Can::Nothing
+        }
     }
 
     /// The state it is in while the pointer is `over` it or is not. Over a control
@@ -383,7 +432,7 @@ impl<'a, M> Pressable<'a, M> {
     fn state_now(&self, kept: &Kept, over: bool) -> State {
         if !self.is_enabled() {
             State::Disabled
-        } else if !over {
+        } else if self.passive || !over {
             State::Rest
         } else if kept.press.is_down() {
             State::Pressed
@@ -414,6 +463,9 @@ struct Kept {
     /// Its state at the last event: only to know when that changes, and a
     /// frame is due. What is drawn goes by what is so then
     shown: State,
+    /// Whether hover/focus-revealed controls inside this row were visible at
+    /// the last event
+    revealed: bool,
 }
 
 /// Whether the menu a button opens is open, or `None` where it opens none. What
@@ -457,6 +509,248 @@ pub(crate) fn is_held(tree: &Tree) -> bool {
 /// Whether the button in `tree` has the keyboard's focus, shown or not
 pub(crate) fn has_focus(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.has_focus())
+}
+
+/// Whether this `tree` or any [`Pressable`] nested inside it holds the
+/// keyboard's focus.
+fn any_has_focus(tree: &Tree) -> bool {
+    let here = tree.tag == tree::Tag::of::<Kept>()
+        && match &tree.state {
+            tree::State::Some(state) => state
+                .downcast_ref::<Kept>()
+                .is_some_and(|kept| kept.press.has_focus()),
+            tree::State::None => false,
+        };
+    here || tree.children.iter().any(any_has_focus)
+}
+
+thread_local! {
+    /// Whether the enclosing row is currently hovered or contains keyboard focus,
+    /// read by [`RevealOnRow`] during `update`, `draw`, `mouse_interaction` and `overlay`.
+    static ROW_REVEALED: Cell<bool> = const { Cell::new(false) };
+}
+
+struct RevealGuard(bool);
+
+impl RevealGuard {
+    fn enter(revealed: bool) -> Self {
+        Self(ROW_REVEALED.with(|cell| cell.replace(revealed)))
+    }
+}
+
+impl Drop for RevealGuard {
+    fn drop(&mut self) {
+        ROW_REVEALED.with(|cell| cell.set(self.0));
+    }
+}
+
+fn row_is_revealed() -> bool {
+    ROW_REVEALED.with(Cell::get)
+}
+
+/// Keeps a child's layout room and keyboard Tab stop while drawing only when
+/// `always_shown` is true or the enclosing row has revealed it
+/// ([`Pressable::reveals`]).
+///
+/// One rule for events while hidden: the child still hears every event, but
+/// with `mouse::Cursor::Unavailable`, so an earlier press ends cleanly when
+/// released off the row, assistive-technology clicks still arrive, and neither
+/// a mouse nor a finger can start a new pointer press on an unseen control.
+pub(crate) struct RevealOnRow<'a, M> {
+    content: Element<'a, M>,
+    always_shown: bool,
+}
+
+impl<'a, M> RevealOnRow<'a, M> {
+    pub(crate) fn new(content: Element<'a, M>, always_shown: bool) -> Self {
+        Self {
+            content,
+            always_shown,
+        }
+    }
+
+    fn is_shown(&self) -> bool {
+        self.always_shown || row_is_revealed()
+    }
+}
+
+/// Forwards every operation except [`IsControl`] checks while a reveal slot is
+/// hidden, so a finger tap on an unseen toggle does not block the enclosing
+/// row while Tab and focus operations still find the toggle.
+struct HideControl<'o>(&'o mut dyn Operation);
+
+impl Operation for HideControl<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        self.0
+            .traverse(&mut |operation| operate(&mut HideControl(operation)));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.0.container(id, bounds);
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn cosmic::iced::advanced::widget::operation::Focusable,
+    ) {
+        self.0.focusable(id, bounds, state);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content_bounds: Rectangle,
+        translation: Vector,
+        state: &mut dyn cosmic::iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.0
+            .scrollable(id, bounds, content_bounds, translation, state);
+    }
+    fn text_input(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn cosmic::iced::advanced::widget::operation::TextInput,
+    ) {
+        self.0.text_input(id, bounds, state);
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if !state.is::<IsControl>() {
+            self.0.custom(id, bounds, state);
+        }
+    }
+    fn finish(&self) -> cosmic::iced::advanced::widget::operation::Outcome<()> {
+        self.0.finish()
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for RevealOnRow<'_, M> {
+    forward_widget!(M, Theme, Renderer; children, diff, size, size_hint, layout, drag_destinations);
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let shown = self.is_shown();
+        let content = self.content.as_widget_mut();
+        if shown {
+            content.operate_in(&mut tree.children, layout, renderer, operation);
+        } else {
+            let mut hidden = HideControl(operation);
+            content.operate_in(&mut tree.children, layout, renderer, &mut hidden);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        let effective = if self.is_shown() {
+            cursor
+        } else {
+            mouse::Cursor::Unavailable
+        };
+        self.content.as_widget_mut().update_in(
+            &mut tree.children,
+            event,
+            layout,
+            effective,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if self.is_shown() {
+            self.content.as_widget().draw_in(
+                &tree.children,
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if self.is_shown() {
+            self.content.as_widget().mouse_interaction_in(
+                &tree.children,
+                layout,
+                cursor,
+                viewport,
+                renderer,
+            )
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        if self.is_shown() {
+            self.content.as_widget_mut().overlay_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                viewport,
+                translation,
+            )
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        self.content
+            .as_widget()
+            .a11y_nodes_in(layout, &tree.children, cursor)
+    }
 }
 
 /// The button in `tree` has the keyboard's focus from now on. What had it is to have
@@ -567,6 +861,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             menu: MenuOpen::default(),
             control: None,
             shown,
+            revealed: false,
         })
     }
 
@@ -618,9 +913,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let kept = tree.state.downcast_mut::<Kept>();
         let bounds = layout.bounds();
         operation.custom(Some(&self.id), bounds, &mut kept.menu);
-        let stop = self.is_enabled() || self.always_a_stop || kept.menu.0 == Some(true);
-        let is = IsControl::that(self.is_enabled());
-        kept.press.operate(is, stop, &self.id, bounds, operation);
+        if !self.passive {
+            let stop = self.is_enabled() || self.always_a_stop || kept.menu.0 == Some(true);
+            let is = IsControl::that(self.is_enabled());
+            kept.press.operate(is, stop, &self.id, bounds, operation);
+        }
         if let Some(inside) = content_in(layout) {
             operation.traverse(&mut |operation| {
                 let content = self.content.as_widget_mut();
@@ -640,7 +937,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        let bounds = layout.bounds();
+        // Use what the row had revealed before this event (or focus already in
+        // the row), never this event's cursor alone, so a finger tap moving
+        // the cursor onto an unseen toggle cannot press it on the same tap.
+        let revealed_before =
+            self.reveals && (tree.state.downcast_ref::<Kept>().revealed || any_has_focus(tree));
         if let Some(inside) = content_in(layout) {
+            let _guard = self.reveals.then(|| RevealGuard::enter(revealed_before));
             self.content.as_widget_mut().update_in(
                 &mut tree.children,
                 event,
@@ -652,20 +956,31 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 viewport,
             );
         }
-        let control = self.control_under(tree, layout, cursor, renderer);
+        let control = {
+            let _guard = self.reveals.then(|| RevealGuard::enter(revealed_before));
+            self.control_under(tree, layout, cursor, renderer)
+        };
         let is_for_the_control = control.is_some() && Pointer::down(event).is_some();
         let free = !shell.is_event_captured() && !is_for_the_control;
         let kept = tree.state.downcast_mut::<Kept>();
         kept.control = control;
-        let bounds = layout.bounds();
-        let heard = (kept.press).hear(event, bounds, cursor, self.can(), free, &self.id);
+        let heard = (kept.press).hear_with_select(
+            event,
+            bounds,
+            cursor,
+            self.can(),
+            self.can_select(),
+            free,
+            &self.id,
+        );
         let message = match heard {
-            Heard::Began => self.on_down.as_ref(),
-            Heard::Acted => self.message.as_ref(),
+            Heard::Began => self.on_down.clone(),
+            Heard::Acted => self.message.clone(),
+            Heard::Selected(select) => self.on_select.as_ref().map(|f| f(select)),
             Heard::Passed | Heard::Taken => None,
         };
         if let Some(message) = message {
-            shell.publish(message.clone());
+            shell.publish(message);
         }
         if heard != Heard::Passed {
             shell.capture_event();
@@ -674,8 +989,21 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let now = self.state_now(kept, cursor.is_over(bounds));
         let new_state = std::mem::replace(&mut kept.shown, now) != now;
         let new_outline = kept.press.outline_changed();
+        let hovered_after = match event {
+            Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => {
+                false
+            }
+            Event::Touch(_) => tree.state.downcast_ref::<Kept>().revealed,
+            _ => cursor.is_over(bounds),
+        };
+        let revealed_after = self.reveals && (hovered_after || any_has_focus(tree));
+        let new_revealed = self.reveals
+            && std::mem::replace(
+                &mut tree.state.downcast_mut::<Kept>().revealed,
+                revealed_after,
+            ) != revealed_after;
         // What changed in a frame is drawn in that frame
-        if (new_state || new_outline)
+        if (new_state || new_outline || new_revealed)
             && !matches!(event, Event::Window(window::Event::RedrawRequested(_)))
         {
             frames::redraw(shell, Kind::Change);
@@ -693,9 +1021,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         // What is in it first, also where the pointer is outside by now: a slider
         // that is held goes on being held
         let content = self.content.as_widget();
-        let of_the_content = content_in(layout).map(|inside| {
-            content.mouse_interaction_in(&tree.children, inside, cursor, viewport, renderer)
-        });
+        let of_the_content = {
+            let revealed = tree.state.downcast_ref::<Kept>().revealed || any_has_focus(tree);
+            let _guard = self.reveals.then(|| RevealGuard::enter(revealed));
+            content_in(layout).map(|inside| {
+                content.mouse_interaction_in(&tree.children, inside, cursor, viewport, renderer)
+            })
+        };
         if let Some(shape) = of_the_content
             && !matches!(shape, mouse::Interaction::None | mouse::Interaction::Idle)
         {
@@ -751,6 +1083,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 ..*style
             };
             let content = self.content.as_widget();
+            let _guard = self
+                .reveals
+                .then(|| RevealGuard::enter(kept.revealed || any_has_focus(tree)));
             content.draw_in(
                 &tree.children,
                 renderer,
@@ -795,9 +1130,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        let revealed =
+            self.reveals && (any_has_focus(tree) || tree.state.downcast_ref::<Kept>().revealed);
+        let inside = content_in(layout)?;
+        let _guard = self.reveals.then(|| RevealGuard::enter(revealed));
         self.content.as_widget_mut().overlay_in(
             &mut tree.children,
-            content_in(layout)?,
+            inside,
             renderer,
             viewport,
             translation,
@@ -816,12 +1155,17 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         };
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
-        let mut node = Node::new(match self.said.standing {
-            Standing::Shows(_) => Role::ComboBox,
-            Standing::OneOf(_) => Role::RadioButton,
-            Standing::Ticked(_) => Role::CheckBox,
-            Standing::Plain | Standing::Chosen(_) | Standing::Current(_) | Standing::Opens(_) => {
-                Role::Button
+        let mut node = Node::new(if self.passive {
+            Role::ListItem
+        } else {
+            match self.said.standing {
+                Standing::Shows(_) => Role::ComboBox,
+                Standing::OneOf(_) => Role::RadioButton,
+                Standing::Ticked(_) => Role::CheckBox,
+                Standing::Plain
+                | Standing::Chosen(_)
+                | Standing::Current(_)
+                | Standing::Opens(_) => Role::Button,
             }
         });
         node.set_bounds(Rect::new(
@@ -836,6 +1180,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 node.set_has_popup(HasPopup::Listbox);
             }
             Standing::Plain => {}
+            Standing::Chosen(chosen) if self.passive => node.set_selected(chosen),
             Standing::Chosen(chosen) | Standing::OneOf(chosen) => node.set_toggled(chosen.into()),
             Standing::Ticked(ticks) => node.set_toggled(match ticks {
                 Ticks::Off => Toggled::False,

@@ -208,6 +208,7 @@ mod pressed;
 mod preview;
 #[path = "view_radio.rs"]
 mod radio;
+pub use crate::press::RowSelect;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
 pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};

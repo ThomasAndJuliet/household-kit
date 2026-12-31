@@ -54,7 +54,7 @@
 //! | [`LowDialog`](Kind::LowDialog) | `SPACE_XXS` | `SPACE_XXS` |
 //! | [`Toast`](Kind::Toast) | `SPACE_XXS` above and below, `SPACE_S` at the sides | `SPACE_XXS` |
 //! | [`Notice`](Kind::Notice) | `SPACE_XXS` above and below, `SPACE_XS` at the sides | `SPACE_XXS` |
-//! | [`DenseRow`](Kind::DenseRow) | `SPACE_XXXS` / `SPACE_XXS` | `SPACE_XXS` |
+//! | [`DenseRow`](Kind::DenseRow) | none above and below, `SPACE_XXS` at the sides; at least a control high (text keeps `SPACE_XXXS` above and below) | `SPACE_XXS` |
 //! | [`ListRow`](Kind::ListRow) | `SPACE_XXS` / `SPACE_XS` | `SPACE_XXS` |
 //! | [`MenuRow`](Kind::MenuRow) | half a control's room about its line above and below (6); `SPACE_XXS` at the sides | `SPACE_XXS` |
 //! | [`GroupRelated`](Kind::GroupRelated) | none | `SPACE_XS` |
@@ -229,7 +229,10 @@ pub enum Kind {
     /// the kind's, as it depends on its meaning and on the ground it lies on
     /// ([`surface::of_meaning`](crate::surface::of_meaning))
     Notice,
-    /// A row in a sidebar
+    /// A row in a panel or list: none above and below, `SPACE_XXS` at the
+    /// sides, and at least [`control_height`] high. A control `control_height`
+    /// tall fills the row's height from edge to edge; the row's text block
+    /// keeps `SPACE_XXXS` above and below itself
     DenseRow,
     /// A row in a content list
     ListRow,
@@ -322,7 +325,7 @@ impl Kind {
             Self::Toast => Padding::from([SPACE_XXS, SPACE_S]),
             Self::Popup => Padding::from([SPACE_XXXS, Raised::POPUP.border]),
             Self::Toolbar | Self::LowDialog => Padding::new(SPACE_XXS),
-            Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
+            Self::DenseRow => Padding::from([0.0, SPACE_XXS]),
             Self::ListRow | Self::Notice | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
             Self::MenuRow => Padding::from([control_line_inset(), SPACE_XXS]),
             Self::GroupRelated
@@ -452,7 +455,7 @@ impl Kind {
                 let inset = self.inset();
                 Some(inset.top + control_height() + inset.bottom)
             }
-            Self::Field => Some(control_height()),
+            Self::Field | Self::DenseRow => Some(control_height()),
             Self::Page
             | Self::Card
             | Self::InputCard
@@ -462,7 +465,6 @@ impl Kind {
             | Self::LowDialog
             | Self::Toast
             | Self::Notice
-            | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
             | Self::GroupRelated
@@ -585,8 +587,10 @@ mod tests {
             }
             // 12 above and below the control, where a row has 8
             assert_eq!(Kind::Header.least_height(), Some(least + 8.0));
+            assert_eq!(Kind::DenseRow.inset(), pad(0.0, 8.0, 0.0, 8.0));
+            assert_eq!(Kind::DenseRow.least_height(), Some(control_height()));
         }
-        for kind in [Kind::ListRow, Kind::DenseRow, Kind::MenuRow, Kind::Card] {
+        for kind in [Kind::ListRow, Kind::MenuRow, Kind::Card] {
             assert_eq!(kind.least_height(), None, "{kind:?}");
         }
         assert_eq!(Kind::SettingsCard.least_height(), None);
