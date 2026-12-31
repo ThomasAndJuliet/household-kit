@@ -173,11 +173,7 @@ pub(crate) struct Said {
 }
 
 /// How many of the things that a tickbox stands for are ticked
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(all(test, feature = "a11y")),
-    expect(dead_code, reason = "for the tickbox")
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ticks {
     Off,
     On,
@@ -211,7 +207,6 @@ pub(crate) enum Standing {
     OneOf(bool),
     /// It is ticked, or is not, or some of what it stands for is: a tickbox to
     /// assistive technology, and not a button
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the tickbox"))]
     Ticked(Ticks),
 }
 

@@ -228,6 +228,9 @@ pub use field::{Field, fields};
 #[path = "view_text_entry.rs"]
 mod text_entry;
 pub use text_entry::{Plain, Secret, Status, TextEntry};
+#[path = "view_tickbox.rs"]
+mod tickbox;
+pub use tickbox::Tickbox;
 #[path = "view_toasts.rs"]
 pub(crate) mod toasts;
 #[cfg(feature = "wait")]
