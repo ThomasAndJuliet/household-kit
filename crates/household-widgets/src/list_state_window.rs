@@ -38,7 +38,12 @@
 //! asked for without end.
 
 use super::blocks::Items;
+use super::keyboard::{
+    Keyboard, KeyboardEffects, KeyboardInput, RowFocus, StepCandidate, StepDirection, WayFact,
+    transition,
+};
 use super::place::{Jump, Place, Reader, Reveal, RoomOf};
+use crate::list_navigation::{Direction, ListStep};
 use crate::said::Name;
 use cosmic::iced::advanced::widget::operation::{self, Operation, Outcome, focusable};
 use cosmic::iced::runtime::{Action, task};
@@ -146,6 +151,13 @@ impl Control {
     }
 }
 
+/// Operations needed by [`Reader::settle_on_its_way`] to try focusing a built
+/// row or ask whether a built row has a focusable stop.
+pub(crate) trait SettleTarget {
+    fn focus_row(&mut self, key: &Name, target: &RowFocus) -> Option<bool>;
+    fn built_has_stop(&mut self, key: &Name) -> bool;
+}
+
 impl Reader {
     /// Which of `items`, a list's as its view is built now, are built. Those in
     /// `always` are, wherever the reader is.
@@ -186,6 +198,9 @@ impl Reader {
         let at = |key: &Name| items.number(key);
         let focused = self.focused.as_ref().and_then(Control::item);
         if let Some(at) = focused.and_then(at) {
+            wanted.push(at..at + 1);
+        }
+        if let Some(at) = self.one_stop.in_hand.as_ref().and_then(at) {
             wanted.push(at..at + 1);
         }
         if let Some(search) = &self.search
@@ -395,6 +410,346 @@ impl Reader {
     /// The search is over, whether a control was found or not.
     pub(crate) fn seek_no_more(&mut self) {
         self.search = None;
+    }
+
+    /// The key of the row in hand in a `.one_stop()` list, if any.
+    pub(crate) fn in_hand(&self) -> Option<&Name> {
+        self.one_stop.in_hand.as_ref()
+    }
+
+    /// Who holds the keyboard in a `.one_stop()` list.
+    pub(crate) fn keyboard(&self) -> &Keyboard {
+        &self.one_stop.keyboard
+    }
+
+    /// How many real layouts have completed so far.
+    pub(crate) fn layout_gen(&self) -> u64 {
+        self.layout_gen
+    }
+
+    /// Whether the item of `key` is currently present and shown in the last layout.
+    pub(crate) fn is_shown(&self, key: &Name) -> bool {
+        self.boxes
+            .items
+            .number(key)
+            .is_some_and(|at| self.boxes.items.is_shown(at))
+    }
+
+    /// Run one transition of the `.one_stop()` keyboard state machine, queueing
+    /// `Jump::Item(in_hand, Reveal::Nearest)` whenever `reveal_in_hand` is requested.
+    pub(crate) fn apply_keyboard(&mut self, input: KeyboardInput) -> KeyboardEffects {
+        let effects = transition(&mut self.one_stop, input);
+        if effects.reveal_in_hand
+            && let Some(key) = self.one_stop.in_hand.clone()
+        {
+            self.go_to(Jump::Item(key, Reveal::Nearest));
+        }
+        effects
+    }
+
+    /// Run a pre-widget transition (from `ListState`, `NewList::groups`, or a
+    /// fresh widget mount), carrying out `reveal_in_hand` immediately and
+    /// storing any widget-side effects in `self.deferred` for `Listed` to execute.
+    fn apply_keyboard_deferred(&mut self, input: KeyboardInput) {
+        let effects = self.apply_keyboard(input);
+        self.deferred.merge(KeyboardEffects {
+            reveal_in_hand: false,
+            ..effects
+        });
+    }
+
+    /// Take deferred effects produced before the widget's next traversal.
+    pub(crate) fn take_deferred(&mut self) -> KeyboardEffects {
+        std::mem::take(&mut self.deferred)
+    }
+
+    /// A list widget with no earlier layout was mounted: start `Elsewhere`
+    /// unless the application asked by `focus_in_hand`.
+    pub(crate) fn mounted(&mut self) {
+        self.apply_keyboard_deferred(KeyboardInput::Mounted);
+    }
+
+    /// Application request: put `key` in hand, bring it into view, and give the
+    /// keyboard to `target` once built and laid out (or once an open loan ends).
+    pub(crate) fn focus_in_hand(&mut self, key: Name, target: RowFocus) {
+        self.apply_keyboard_deferred(KeyboardInput::AppFocus { key, target });
+    }
+
+    /// Drive `Keyboard::OnItsWay` through `transition` until it lands, needs a
+    /// new view, or stops waiting. Shared by `Listed` and the property test so
+    /// both run the same settling loop.
+    pub(crate) fn settle_on_its_way(
+        &mut self,
+        leaves_out: bool,
+        mut laid_out_anew: bool,
+        target: &mut impl SettleTarget,
+    ) -> KeyboardEffects {
+        let mut accumulated = KeyboardEffects::default();
+        // Bounded loop: a hop to a built stop or back to `origin` settles in at
+        // most two iterations.
+        for _ in 0..4 {
+            let pending = match &self.one_stop.keyboard {
+                Keyboard::OnItsWay(pending) => pending.clone(),
+                _ => break,
+            };
+            let way = match self.one_stop.in_hand.clone() {
+                None => WayFact::Empty,
+                Some(_) if !self.in_hand_is_built() => WayFact::NotBuilt {
+                    leaves_out,
+                    laid_out_anew,
+                },
+                Some(key) => {
+                    if let Some(is_text_input) = target.focus_row(&key, &pending.target) {
+                        WayFact::Landed { is_text_input }
+                    } else {
+                        let dir = pending
+                            .step
+                            .as_ref()
+                            .map_or(StepDirection::Forward, |s| s.direction);
+                        let next =
+                            self.next_candidate_from(&key, dir, |k| target.built_has_stop(k));
+                        let origin_shown = pending
+                            .step
+                            .as_ref()
+                            .and_then(|s| s.origin.as_ref())
+                            .is_some_and(|o| self.is_shown(o));
+                        WayFact::NoStop {
+                            next,
+                            origin_shown,
+                            laid_out_anew,
+                        }
+                    }
+                }
+            };
+            let effects = self.apply_keyboard(KeyboardInput::Settle(way));
+            let again = effects.focus_in_hand;
+            accumulated.merge(KeyboardEffects {
+                focus_in_hand: false,
+                ..effects
+            });
+            laid_out_anew = false;
+            if !again {
+                break;
+            }
+        }
+        accumulated
+    }
+
+    /// Whether a [`Jump::Item`] is still waiting for its target to be built.
+    pub(crate) fn has_pending_jump(&self) -> bool {
+        self.jump.is_some()
+    }
+
+    /// Whether the row in hand is built in the last laid-out boxes.
+    pub(crate) fn in_hand_is_built(&self) -> bool {
+        self.one_stop
+            .in_hand
+            .as_ref()
+            .is_some_and(|key| self.boxes.is_built(key))
+    }
+
+    /// Whether the row in hand is built and completely inside a viewport
+    /// starting at `top`.
+    pub(crate) fn in_hand_in_view(&self, top: f32) -> bool {
+        let Some(key) = &self.one_stop.in_hand else {
+            return false;
+        };
+        if !self.boxes.is_built(key) {
+            return false;
+        }
+        let Some(reach) = self.boxes.reach(key) else {
+            return false;
+        };
+        reach.start >= top - 0.5 && reach.end <= top + self.page() + 0.5
+    }
+
+    /// Reconcile the row in hand from `old` items to `new` items (`.one_stop()`).
+    ///
+    /// - If the row in hand is still present and shown, it keeps it.
+    /// - If it disappeared or was hidden, the next shown row in `old`'s order
+    ///   takes its turn, or the previous shown row at the end.
+    /// - If no row is shown (filtered to nothing), it becomes `None`; when rows
+    ///   return, the first shown row takes it.
+    ///
+    /// Returns whether the row in hand changed.
+    pub(crate) fn reconcile_in_hand(&mut self, old: &Items, new: &Items) -> bool {
+        let is_shown =
+            |items: &Items, key: &Name| items.number(key).is_some_and(|at| items.is_shown(at));
+        let old_was_known = self
+            .one_stop
+            .in_hand
+            .as_ref()
+            .is_some_and(|key| old.number(key).is_some());
+        let next = match &self.one_stop.in_hand {
+            Some(key) if is_shown(new, key) => Some(key.clone()),
+            Some(key) => {
+                let survivor = old.number(key).and_then(|at| {
+                    let after = (at + 1..old.len())
+                        .find_map(|number| old.key(number).filter(|k| is_shown(new, k)));
+                    after.or_else(|| {
+                        (0..at)
+                            .rev()
+                            .find_map(|number| old.key(number).filter(|k| is_shown(new, k)))
+                    })
+                });
+                survivor.cloned().or_else(|| {
+                    new.first_shown(0..new.len())
+                        .and_then(|n| new.key(n).cloned())
+                })
+            }
+            None => new
+                .first_shown(0..new.len())
+                .and_then(|n| new.key(n).cloned()),
+        };
+        let changed = next != self.one_stop.in_hand;
+        self.apply_keyboard_deferred(KeyboardInput::Reconciled {
+            next_in_hand: next,
+            old_was_known,
+        });
+        changed
+    }
+
+    /// Scan `range` in `direction` over shown items, passing over any built row
+    /// for which `built_has_stop` is false.
+    fn scan_candidate(
+        &self,
+        range: Range<usize>,
+        direction: StepDirection,
+        built_has_stop: &mut impl FnMut(&Name) -> bool,
+    ) -> StepCandidate {
+        let items = &self.boxes.items;
+        let mut range = range;
+        while let Some(number) = match direction {
+            StepDirection::Forward => items.first_shown(range.clone()),
+            StepDirection::Backward => items.last_shown(range.clone()),
+        } {
+            if let Some(key) = items.key(number) {
+                if !self.boxes.is_built(key) {
+                    return StepCandidate::Unbuilt {
+                        key: key.clone(),
+                        direction,
+                    };
+                }
+                if built_has_stop(key) {
+                    return StepCandidate::BuiltWithStop(key.clone());
+                }
+            }
+            match direction {
+                StepDirection::Forward => range.start = number + 1,
+                StepDirection::Backward => range.end = number,
+            }
+        }
+        StepCandidate::NoneInDirection
+    }
+
+    /// The next candidate strictly in `direction` from `from`, passing over
+    /// built rows with no stop. Used when an unbuilt step target turns out to
+    /// have no stop.
+    pub(crate) fn next_candidate_from(
+        &self,
+        from: &Name,
+        direction: StepDirection,
+        mut built_has_stop: impl FnMut(&Name) -> bool,
+    ) -> StepCandidate {
+        let items = &self.boxes.items;
+        let Some(at) = items.number(from) else {
+            return StepCandidate::NoneInDirection;
+        };
+        let range = match direction {
+            StepDirection::Forward => at + 1..items.len(),
+            StepDirection::Backward => 0..at,
+        };
+        self.scan_candidate(range, direction, &mut built_has_stop)
+    }
+
+    /// Compute the [`StepCandidate`] for `step` from the current row in hand
+    /// across shown items (passing over group headings, hidden items, and built
+    /// rows with no stop).
+    pub(crate) fn step_candidate(
+        &self,
+        step: ListStep,
+        mut built_has_stop: impl FnMut(&Name) -> bool,
+    ) -> StepCandidate {
+        let items = &self.boxes.items;
+        let Some(current) = self
+            .one_stop
+            .in_hand
+            .as_ref()
+            .and_then(|key| items.number(key))
+            .filter(|number| items.is_shown(*number))
+            .or_else(|| items.first_shown(0..items.len()))
+        else {
+            return StepCandidate::NoneInDirection;
+        };
+        let page = self.page();
+        match step {
+            ListStep::Direction(Direction::Previous) => {
+                self.scan_candidate(0..current, StepDirection::Backward, &mut built_has_stop)
+            }
+            ListStep::Direction(Direction::Next) => self.scan_candidate(
+                current + 1..items.len(),
+                StepDirection::Forward,
+                &mut built_has_stop,
+            ),
+            ListStep::Direction(Direction::First) => {
+                self.scan_candidate(0..current, StepDirection::Forward, &mut built_has_stop)
+            }
+            ListStep::Direction(Direction::Last) => self.scan_candidate(
+                current + 1..items.len(),
+                StepDirection::Backward,
+                &mut built_has_stop,
+            ),
+            ListStep::PageDown => {
+                let mut at = current;
+                let mut moved = 0.0;
+                while let Some(next) = items.first_shown(at + 1..items.len()) {
+                    let step_height = items.length(at);
+                    if at != current && moved + step_height > page {
+                        break;
+                    }
+                    moved += step_height;
+                    at = next;
+                }
+                if at == current {
+                    return StepCandidate::NoneInDirection;
+                }
+                match self.scan_candidate(
+                    at..items.len(),
+                    StepDirection::Forward,
+                    &mut built_has_stop,
+                ) {
+                    StepCandidate::NoneInDirection => self.scan_candidate(
+                        current + 1..at,
+                        StepDirection::Backward,
+                        &mut built_has_stop,
+                    ),
+                    found => found,
+                }
+            }
+            ListStep::PageUp => {
+                let mut at = current;
+                let mut moved = 0.0;
+                while let Some(prev) = items.last_shown(0..at) {
+                    let step_height = items.length(prev);
+                    if at != current && moved + step_height > page {
+                        break;
+                    }
+                    moved += step_height;
+                    at = prev;
+                }
+                if at == current {
+                    return StepCandidate::NoneInDirection;
+                }
+                match self.scan_candidate(0..at + 1, StepDirection::Backward, &mut built_has_stop) {
+                    StepCandidate::NoneInDirection => self.scan_candidate(
+                        at + 1..current,
+                        StepDirection::Forward,
+                        &mut built_has_stop,
+                    ),
+                    found => found,
+                }
+            }
+        }
     }
 }
 

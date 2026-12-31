@@ -250,7 +250,7 @@ mod wait_line;
 pub use crate::layout::Level;
 pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};
-pub use crate::list_state::{ListAction, ListState, Reveal, Rows};
+pub use crate::list_state::{ListAction, ListState, Reveal, RowFocus, Rows};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};

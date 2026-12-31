@@ -41,6 +41,7 @@
 //! where the place says. All lengths are down from the top of what the scroller scrolls.
 
 use super::blocks::{Items, KeptOf};
+use super::keyboard::{KeyboardEffects, OneStop};
 use super::window::{Control, Search};
 use crate::focus::nearest;
 use crate::said::Name;
@@ -70,7 +71,7 @@ pub enum Reveal {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Boxes {
     /// Every item of the list as it was laid out, the hidden ones among them.
-    items: Rc<Items>,
+    pub(super) items: Rc<Items>,
     /// The boxes, in the list's order: the first column's and then the second's.
     pieces: Vec<Piece>,
     /// The groups shown, in the same order.
@@ -208,6 +209,20 @@ impl Boxes {
     /// Where the item of this key is.
     pub(super) fn reach(&self, key: &Name) -> Option<Range<f32>> {
         self.of_key(key).map(|item| item.reach())
+    }
+
+    /// Whether the item of this key is built (has its own laid-out piece rather
+    /// than standing inside an estimated `LeftOut` run).
+    pub(super) fn is_built(&self, key: &Name) -> bool {
+        let Some(number) = self.items.number(key) else {
+            return false;
+        };
+        let at = self
+            .pieces
+            .partition_point(|piece| piece.items.end <= number);
+        self.pieces
+            .get(at)
+            .is_some_and(|piece| piece.items.contains(&number) && piece.left_out.is_none())
     }
 
     /// Whether an item that reaches into `seen` is left out.
@@ -471,6 +486,12 @@ pub(crate) enum Jump {
     Control(RoomOf, Range<f32>),
 }
 
+/// How many layouts a [`Jump::Item`] may wait for an unbuilt target to be
+/// built before giving up: enough for a relayout before the next view arrives
+/// and the view that builds it, with a bound so a target that is never built
+/// cannot loop.
+const MAX_JUMP_WAITS: u8 = 3;
+
 /// The reader of a list: their place, and what it is read among. A list keeps
 /// it from one layout to the next.
 #[derive(Debug, Default)]
@@ -480,6 +501,9 @@ pub(crate) struct Reader {
     /// layout knows where anything stands. So it may be asked before the list
     /// was ever shown.
     pub(super) jump: Option<Jump>,
+    /// How many layouts a pending [`Jump::Item`] has waited for its target to
+    /// be built ([`MAX_JUMP_WAITS`]).
+    jump_waits: u8,
     /// Those of the last layout, shared with the widget it laid out.
     pub(super) boxes: Rc<Boxes>,
     /// How high the view was in the last layout. None before there was one.
@@ -497,12 +521,23 @@ pub(crate) struct Reader {
     pub(super) focused: Option<Control>,
     /// Tab looking for a control among items that are left out, while it does.
     pub(super) search: Option<Search>,
+    /// One-stop keyboard state: the row in hand (by key) and who has the
+    /// keyboard (`Elsewhere`, `InHand`, `Lent`, or `OnItsWay`).
+    pub(super) one_stop: OneStop,
+    /// Effects produced by pre-widget transitions (`focus_in_hand`,
+    /// `reconcile_in_hand`, `mounted`) that `Listed` carries out on its next
+    /// traversal so no `KeyboardEffects` is ever dropped.
+    pub(super) deferred: KeyboardEffects,
+    /// Counts committed layouts so `OnItsWay` wait limits count layouts rather
+    /// than pointer or key-release events within a single layout.
+    pub(super) layout_gen: u64,
 }
 
 impl Reader {
     /// Make this jump in the next layout.
     pub(crate) fn go_to(&mut self, jump: Jump) {
         self.jump = Some(jump);
+        self.jump_waits = 0;
     }
 
     /// The scroller was moved to `top` since the list was laid out: that is
@@ -551,6 +586,7 @@ impl Reader {
     /// is where it must begin: where the place stands now, or where a jump
     /// that waited goes.
     pub(crate) fn laid_out(&mut self, boxes: Rc<Boxes>, page: f32, most: f32) -> f32 {
+        self.layout_gen = self.layout_gen.wrapping_add(1);
         let built = boxes.pieces.iter().filter(|piece| piece.left_out.is_none());
         for piece in built {
             boxes.items.laid_out(piece.items.start, piece.length);
@@ -564,8 +600,30 @@ impl Reader {
             self.place = self.boxes.place_at(top);
         }
         // What is not in the list, or is hidden in it, cannot be brought into
-        // view, and the jump is over.
-        let target = (self.jump.take()).and_then(|jump| self.target_of(jump, top));
+        // view, and the jump is over. A `Jump::Item` whose target is shown but
+        // still `LeftOut` (estimated) stays pending up to `MAX_JUMP_WAITS`
+        // layouts so the next view builds it and snaps to its real height.
+        let pending = self.jump.take();
+        let keep_waiting = match &pending {
+            Some(Jump::Item(key, _)) => {
+                let is_shown = self
+                    .boxes
+                    .items
+                    .number(key)
+                    .is_some_and(|number| self.boxes.items.is_shown(number));
+                is_shown && !self.boxes.is_built(key) && self.jump_waits < MAX_JUMP_WAITS
+            }
+            _ => false,
+        };
+        let target = pending
+            .as_ref()
+            .and_then(|jump| self.target_of(jump.clone(), top));
+        if keep_waiting {
+            self.jump = pending;
+            self.jump_waits = self.jump_waits.saturating_add(1);
+        } else {
+            self.jump_waits = 0;
+        }
         let Some((reach, place, reveal)) = target else {
             return top;
         };

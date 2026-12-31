@@ -24,6 +24,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod blocks;
 pub use blocks::Rows;
 pub(crate) use blocks::{Block, Items, KeptOf};
+#[path = "list_state_keyboard.rs"]
+mod keyboard;
+pub use keyboard::RowFocus;
+pub(crate) use keyboard::{FocusedRow, Keyboard, KeyboardEffects, KeyboardInput};
 #[path = "list_state_place.rs"]
 mod place;
 use place::Jump;
@@ -31,7 +35,7 @@ pub use place::Reveal;
 pub(crate) use place::{Boxes, Reader};
 #[path = "list_state_window.rs"]
 mod window;
-pub(crate) use window::{Built, Controls, Stop};
+pub(crate) use window::{Built, Controls, SettleTarget, Stop};
 
 /// The next number to give a list ([`ListState::new`]).
 static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
@@ -91,6 +95,14 @@ impl ListState {
     /// no such item, or has it hidden, nothing moves.
     pub fn reveal(&mut self, key: impl Into<Name>, reveal: Reveal) {
         self.go_to(Jump::Item(key.into(), reveal));
+    }
+
+    /// Put the item of `key` in hand in a `.one_stop()` list, bring it into
+    /// view, and give the keyboard to `focus` (the row's own stop, or a named
+    /// control inside it). Works for an item added in the same update and not
+    /// built yet.
+    pub fn focus_in_hand(&mut self, key: impl Into<Name>, focus: RowFocus) {
+        self.reader.borrow_mut().focus_in_hand(key.into(), focus);
     }
 
     /// Bring the group of this id to the top of the view with its heading, as
@@ -215,6 +227,8 @@ pub(crate) struct ScrolledList<'a, Message> {
     pub(crate) is_whole: bool,
     /// How many items it was given that are no rows ([`Group::items`]).
     pub(crate) given_whole: usize,
+    /// Whether the list is one Tab stop over its rows ([`NewList::one_stop`]).
+    pub(crate) one_stop: bool,
     pub(crate) send: Rc<dyn Fn(ListAction) -> Message + 'a>,
 }
 
@@ -231,6 +245,7 @@ impl<Message> Clone for ScrolledList<'_, Message> {
             has_rows: self.has_rows,
             is_whole: self.is_whole,
             given_whole: self.given_whole,
+            one_stop: self.one_stop,
             send: self.send.clone(),
         }
     }
@@ -251,6 +266,7 @@ impl<'a, Message> ScrolledList<'a, Message> {
             has_rows: false,
             is_whole: false,
             given_whole: 0,
+            one_stop: false,
             send: Rc::new(send),
         }
     }

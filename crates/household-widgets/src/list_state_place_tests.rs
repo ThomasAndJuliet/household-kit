@@ -375,3 +375,61 @@ fn a_length_is_remembered_as_it_was_far_down() {
     reader.laid_out(boxes.into(), 100.0, 10_000.0);
     assert_eq!(reader.boxes.items.length(3), 10.3);
 }
+
+// A Jump::Item to an item that is still LeftOut waits for the build that has
+// it, snaps to its real box once built, ends at once if the item disappears,
+// and stops waiting after MAX_JUMP_WAITS layouts if it is never built.
+#[test]
+fn a_jump_to_a_left_out_item_waits_with_a_limit_and_ends_if_removed() {
+    let make_left_out = |all: &[&'static str]| {
+        let mut boxes = Boxes::of(items(all, all));
+        boxes.column(0.0..100.0);
+        boxes.group("wood".into(), 0.0..1000.0);
+        boxes.item(0, 0.0, 40.0);
+        boxes.left_out(1..all.len(), 0.0, 40.0, (all.len() - 1) as f32 * 40.0);
+        Rc::new(boxes)
+    };
+    // Waits while LeftOut, then resolves on the real height once built.
+    let mut reader = Reader::default();
+    reader.go_to(Jump::Item("alder".into(), Reveal::Nearest));
+    let _ = reader.laid_out(make_left_out(&TREES), 100.0, 1000.0);
+    assert!(reader.has_pending_jump(), "still waiting while LeftOut");
+    let mut built = Boxes::of(items(&TREES, &TREES));
+    built.column(0.0..100.0);
+    built.group("wood".into(), 0.0..800.0);
+    for (i, name) in TREES.iter().enumerate() {
+        let h = if i == 4 { 80.0 } else { 100.0 };
+        tell(&mut built, name, (i as f32 * 100.0)..(i as f32 * 100.0 + h));
+    }
+    let top = reader.laid_out(Rc::new(built), 100.0, 1000.0);
+    assert!(!reader.has_pending_jump(), "resolved once built");
+    assert_eq!(top, 380.0, "aligned to real bottom 480 - page 100");
+
+    // Removed while waiting: jump ends immediately.
+    let mut reader = Reader::default();
+    reader.go_to(Jump::Item("alder".into(), Reveal::Nearest));
+    let _ = reader.laid_out(make_left_out(&TREES), 100.0, 1000.0);
+    assert!(reader.has_pending_jump());
+    let _ = reader.laid_out(make_left_out(&TREES[..4]), 100.0, 1000.0);
+    assert!(!reader.has_pending_jump(), "ended when row was removed");
+
+    // Never built: waiting ends within a small number of layouts (without
+    // pinning the exact layout count).
+    let mut reader = Reader::default();
+    reader.go_to(Jump::Item("alder".into(), Reveal::Nearest));
+    let _ = reader.laid_out(make_left_out(&TREES), 100.0, 1000.0);
+    assert!(
+        reader.has_pending_jump(),
+        "waits at least once while LeftOut"
+    );
+    for _ in 0..20 {
+        if !reader.has_pending_jump() {
+            break;
+        }
+        let _ = reader.laid_out(make_left_out(&TREES), 100.0, 1000.0);
+    }
+    assert!(
+        !reader.has_pending_jump(),
+        "waiting ends for an unbuilt item"
+    );
+}
