@@ -467,9 +467,7 @@ impl Widget<Message, Theme, Renderer> for Claimer<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
         ) && cursor.is_over(layout.bounds())
         {
-            shell.publish(Message::Chose("marked".into()));
-            shell.capture_event();
-            crate::window::claim_right_press();
+            crate::window::take_right_press(shell, Message::Chose("marked".into()));
         }
     }
 }
