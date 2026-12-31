@@ -157,6 +157,20 @@ pub(crate) fn untold<'a, M: 'a>(
     cosmic::Element::new(Untold { content })
 }
 
+/// Marks every node in `tree` as [`Live::Off`](iced_accessibility::accesskit::Live::Off)
+/// so that controls and text inside a live region (a toast, a status notice) do
+/// not inherit the parent's live setting and get announced as news.
+#[cfg(feature = "a11y")]
+pub(crate) fn quiet_inside(tree: &mut iced_accessibility::A11yTree) {
+    use iced_accessibility::accesskit::Live;
+    for node in tree.root_mut() {
+        node.node_mut().set_live(Live::Off);
+    }
+    for node in tree.children_mut() {
+        node.node_mut().set_live(Live::Off);
+    }
+}
+
 /// Bring the first of a wrapper's `children` up to date with its `content`,
 /// and make it anew where it is missing: this is where the hooks of
 /// [`InChild`] get the tree they look for. For a wrapper that does more in

@@ -896,13 +896,9 @@ impl Widget<ToastEvent, Theme, Renderer> for Stack<'_> {
             node.set_live(live);
             node.set_label(one.says());
             let mut told = one.content.as_widget().a11y_nodes(layout, tree, cursor);
-            // The details are read where the person goes to them
-            told.root_mut()
-                .iter_mut()
-                .for_each(super::dialog::is_silent);
-            told.children_mut()
-                .iter_mut()
-                .for_each(super::dialog::is_silent);
+            // Controls and open details inside a live toast do not inherit its
+            // live setting; they are read only when the person goes to them.
+            crate::forward::quiet_inside(&mut told);
             let id = Id::from(format!("toast/{}", one.which.number));
             A11yTree::node_with_child_tree(A11yNode::new(node, id), told)
         }))
