@@ -37,6 +37,10 @@ const DASH_WIDTH_RATIO: f32 = 10.0 / 18.0;
 /// tall, with 1 px rounded ends).
 const DASH_HEIGHT: f32 = 2.0;
 
+/// The diameter of a chosen radio's inner dot as a fraction of the mark's side
+/// (`Tickbox & Radio` drawing: 6 × 6 dot inside an 18 × 18 circle).
+const DOT_RATIO: f32 = 6.0 / 18.0;
+
 /// The checkmark drawn inside a ticked box (`Tickbox & Radio` drawing: a
 /// 12 × 8 stroke with 2 px round caps and join, centred on an 18 × 18 canvas).
 const CHECK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><path d="M4.5 9.3L7.6 12.4L13.5 5.8" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
@@ -48,12 +52,15 @@ static CHECK_HANDLE: LazyLock<svg::Handle> = LazyLock::new(|| svg::Handle::from_
 pub(crate) enum Mark {
     /// A rounded square for a tickbox: off, on, or some.
     Box(Ticks),
+    /// A circle for a radio option: chosen or not.
+    Circle(bool),
 }
 
 impl Mark {
     fn is_active(self) -> bool {
         match self {
             Self::Box(ticks) => ticks != Ticks::Off,
+            Self::Circle(chosen) => chosen,
         }
     }
 }
@@ -141,9 +148,10 @@ impl<Message> Widget<Message, Theme, Renderer> for MarkWidget {
     ) {
         let bounds = layout.bounds();
         // Tickbox uses the theme's extra-small corner radius (4 px, matching
-        // the `Tickbox & Radio` drawing).
+        // the `Tickbox & Radio` drawing); radio is a full circle.
         let radius = match self.mark {
             Mark::Box(_) => theme.cosmic().corner_radii.radius_xs.into(),
+            Mark::Circle(_) => (bounds.width / 2.0).into(),
         };
         if !self.mark.is_active() {
             renderer.fill_quad(
@@ -225,7 +233,29 @@ impl<Message> Widget<Message, Theme, Renderer> for MarkWidget {
                     viewport,
                 );
             }
-            Mark::Box(Ticks::Off) => {}
+            Mark::Circle(true) => {
+                let dot_side = (bounds.width * DOT_RATIO).round();
+                let offset = ((bounds.width - dot_side) / 2.0).round();
+                let dot = Rectangle {
+                    x: bounds.x + offset,
+                    y: bounds.y + offset,
+                    width: dot_side,
+                    height: dot_side,
+                };
+                renderer.fill_quad(
+                    Quad {
+                        bounds: dot,
+                        border: Border {
+                            radius: (dot_side / 2.0).into(),
+                            ..Border::default()
+                        },
+                        snap: true,
+                        ..Quad::default()
+                    },
+                    Background::Color(glyph),
+                );
+            }
+            Mark::Box(Ticks::Off) | Mark::Circle(false) => {}
         }
     }
 }

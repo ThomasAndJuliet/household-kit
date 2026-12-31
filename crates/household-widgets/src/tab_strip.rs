@@ -58,7 +58,7 @@ use crate::forward::InChild;
 use crate::layout::{self as engine, AnchorCandidate, Child, Level};
 use crate::list_navigation::Axis;
 use crate::menu::{Menu, MenuItem};
-use crate::one_stop::{OneStop, Parts};
+use crate::one_stop::{Keys, OneStop, Parts};
 use crate::pressable::{self, Ink, Paint, Pressable, Said, Standing, State as PressState};
 use crate::spacing::Kind;
 use crate::text_style::TextStyle;
@@ -680,7 +680,7 @@ impl<'a, M> Strip<'a, M> {
     /// and is a stop then too
     fn one_stop(&self) -> OneStop {
         OneStop {
-            along: Axis::Horizontal,
+            keys: Keys::Along(Axis::Horizontal),
             chosen: self.selected,
         }
     }

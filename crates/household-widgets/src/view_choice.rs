@@ -43,6 +43,7 @@ use std::rc::Rc;
 pub struct Choice<T> {
     value: T,
     words: String,
+    description: Option<String>,
     icon: Option<icon::Handle>,
     reason: Reason,
 }
@@ -53,12 +54,23 @@ impl<T> Choice<T> {
         Self {
             value,
             words: words.into(),
+            description: None,
             icon: None,
             reason: Reason::default(),
         }
     }
 
-    /// With `icon` before its words.
+    /// With `description` under its words, where the control shows one
+    /// ([`Radio`](super::Radio)). An empty description is none.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        let description = description.into();
+        self.description = (!description.is_empty()).then_some(description);
+        self
+    }
+
+    /// With `icon` before its words, where the control shows one
+    /// ([`Dropdown`](super::Dropdown) and [`Segments`](super::Segments);
+    /// [`Radio`](super::Radio) shows no icon).
     pub fn icon(mut self, icon: impl Into<icon::Handle>) -> Self {
         self.icon = Some(icon.into());
         self
@@ -78,6 +90,7 @@ impl<T> Choice<T> {
 #[derive(Clone, Debug)]
 pub(crate) struct Offer<Message> {
     pub(crate) words: String,
+    pub(crate) description: Option<String>,
     pub(crate) icon: Option<icon::Handle>,
     /// Why it cannot be chosen, where it cannot
     pub(crate) reason: Reason,
@@ -109,6 +122,7 @@ impl<'a, Message> Offers<'a, Message> {
                 let message = message(choice.value.clone());
                 let offer = Offer {
                     words: choice.words,
+                    description: choice.description,
                     icon: choice.icon,
                     reason: choice.reason,
                     message,

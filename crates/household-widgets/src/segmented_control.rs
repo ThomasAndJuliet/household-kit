@@ -72,7 +72,7 @@ use crate::button::{fade, part_corners};
 use crate::hover_card;
 use crate::list_navigation::Axis;
 use crate::muted_colours;
-use crate::one_stop::{OneStop, Parts};
+use crate::one_stop::{Keys, OneStop};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
 use crate::text_style::{OneLine, TextStyle};
@@ -374,7 +374,7 @@ impl<'a, M: Clone + 'static> Bar<'a, M> {
     /// How the keyboard goes along the bar
     fn one_stop(&self) -> OneStop {
         OneStop {
-            along: Axis::Horizontal,
+            keys: Keys::Along(Axis::Horizontal),
             chosen: self.chosen,
         }
     }
@@ -445,17 +445,13 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.container(None, layout.bounds());
-        let one_stop = self.one_stop();
-        operation.traverse(&mut |operation| {
-            let parts = Parts {
-                elements: &mut self.parts,
-                trees: &mut tree.children,
-                layout,
-                renderer,
-            };
-            one_stop.operate(parts, |_| true, operation);
-        });
+        self.one_stop().operate_children(
+            &mut self.parts,
+            &mut tree.children,
+            layout,
+            renderer,
+            operation,
+        );
     }
 
     fn update(
@@ -469,20 +465,17 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        let parts = self.parts.iter_mut().zip(&mut tree.children);
-        for ((part, state), place) in parts.zip(layout.children()) {
-            part.as_widget_mut().update(
-                state, event, place, cursor, renderer, clipboard, shell, viewport,
-            );
-        }
-        let one_stop = self.one_stop();
-        let parts = Parts {
-            elements: &mut self.parts,
-            trees: &mut tree.children,
+        self.one_stop().update_children(
+            &mut self.parts,
+            &mut tree.children,
+            event,
             layout,
+            cursor,
             renderer,
-        };
-        one_stop.update(parts, event, shell);
+            clipboard,
+            shell,
+            viewport,
+        );
     }
 
     fn mouse_interaction(
@@ -493,14 +486,14 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let parts = self.parts.iter().zip(&tree.children);
-        parts
-            .zip(layout.children())
-            .map(|((part, state), place)| {
-                (part.as_widget()).mouse_interaction(state, place, cursor, viewport, renderer)
-            })
-            .max()
-            .unwrap_or_default()
+        OneStop::mouse_interaction_children(
+            &self.parts,
+            &tree.children,
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -585,8 +578,14 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        let parts = &mut self.parts;
-        overlay::from_children(parts, tree, layout, renderer, viewport, translation)
+        overlay::from_children(
+            &mut self.parts,
+            tree,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 
     #[cfg(feature = "a11y")]
@@ -596,26 +595,15 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Node, Rect, Role};
-        use iced_accessibility::{A11yNode, A11yTree};
-        let bounds = layout.bounds();
-        let mut group = Node::new(Role::RadioGroup);
-        group.set_bounds(Rect::new(
-            f64::from(bounds.x),
-            f64::from(bounds.y),
-            f64::from(bounds.x + bounds.width),
-            f64::from(bounds.y + bounds.height),
-        ));
-        if let Some(name) = &self.called {
-            group.set_label(&**name);
-        }
-        if let Some(reason) = &self.reason {
-            group.set_description(reason.clone());
-        }
-        let parts = self.parts.iter().zip(&tree.children);
-        let parts = (parts.zip(layout.children()))
-            .map(|((part, state), place)| part.as_widget().a11y_nodes(place, state, cursor));
-        A11yTree::node_with_child_tree(A11yNode::new(group, self.id.clone()), A11yTree::join(parts))
+        OneStop::radio_group_a11y(
+            &self.id,
+            self.called.as_deref(),
+            self.reason.as_deref(),
+            &self.parts,
+            &tree.children,
+            layout,
+            cursor,
+        )
     }
 }
 
