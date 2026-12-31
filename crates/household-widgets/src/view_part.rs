@@ -1062,6 +1062,17 @@ pub(super) fn at_least<'a, Message: 'a>(
     Part::holding(child, made, inside)
 }
 
+/// `part` with a widget of the toolkit's round it that paints nothing and
+/// takes no room (what assistive technology is told of a subtle notice): no
+/// frame is added and the part keeps its own edges.
+pub(super) fn announced<'a, Message: 'a>(
+    mut part: Part<'a, Message>,
+    wrap: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    part.child = part.child.map_view_unseen(wrap);
+    part
+}
+
 /// A part that scrolls along `Axis`: down ([`scroller`], [`High`]) or
 /// across ([`sideways`], [`Wide`]). Along that axis it ranges: it takes the
 /// length it is given, from its floor up, whatever its content needs, and

@@ -7,9 +7,12 @@
 //! The fill of a destructive button is no tone of meaning. It is the theme's
 //! own button colour, as the fill of a primary button is.
 
+use crate::forward::InChild;
 use crate::look::{opaque, srgb};
-use cosmic::iced::Color;
-use cosmic::{Theme, cosmic_theme::palette::Srgba};
+use cosmic::iced::advanced::widget::{Operation, Tree};
+use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
+use cosmic::iced::{Color, Event, Length, Rectangle, Size, Vector};
+use cosmic::{Element, Renderer, Theme, cosmic_theme::palette::Srgba};
 use household_tones::{InTheme, Meaning, ThemeColours};
 
 /// [`household_tones::Tones`] as the toolkit has colours
@@ -21,6 +24,16 @@ pub(crate) struct Tones {
     pub(crate) fill: Color,
 }
 
+/// The spoken name of `meaning` for assistive technology and icon tips: one
+/// wording across toasts and notices so a meaning is never called two things.
+pub(crate) fn name(meaning: Meaning) -> &'static str {
+    match meaning {
+        Meaning::Success => "Done",
+        Meaning::Warning => "Warning",
+        Meaning::Failure => "Failed",
+    }
+}
+
 /// The tones of `meaning` on `ground` in `theme`. Of a ground that lets what is
 /// behind the window through, the colour is taken as if it were opaque
 pub(crate) fn tones(meaning: Meaning, ground: Color, theme: &Theme) -> Tones {
@@ -30,6 +43,82 @@ pub(crate) fn tones(meaning: Meaning, ground: Color, theme: &Theme) -> Tones {
         icon: opaque(tones.icon),
         contour: opaque(tones.contour),
         fill: opaque(tones.fill),
+    }
+}
+
+/// The window's container ground: what subtle notices and text entry statuses
+/// choose their meaning tones against.
+pub(crate) fn window_ground(theme: &Theme) -> Color {
+    theme.current_container().base.into()
+}
+
+/// A pop-up's ground: what toasts choose their meaning tones against.
+pub(crate) fn popup_ground(theme: &Theme) -> Color {
+    crate::surface::Surface::POPUP.paint(theme).fill
+}
+
+/// Draws `content` with the theme's text and icon tones for `meaning` on
+/// `ground(theme)`: one place for notices, toasts and text entry statuses.
+pub(crate) fn tinted<'a, Message: 'a>(
+    meaning: Meaning,
+    ground: fn(&Theme) -> Color,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Tinted {
+        content: content.into(),
+        meaning,
+        ground,
+    })
+}
+
+struct Tinted<'a, Message> {
+    content: Element<'a, Message>,
+    meaning: Meaning,
+    ground: fn(&Theme) -> Color,
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Tinted<'_, Message> {
+    forward_widget!(
+        Message,
+        Theme,
+        Renderer;
+        children,
+        diff,
+        size,
+        layout,
+        operate,
+        update,
+        mouse_interaction,
+        overlay,
+        drag_destinations,
+        a11y_nodes
+    );
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let tones = tones(self.meaning, (self.ground)(theme), theme);
+        let tinted = renderer::Style {
+            icon_color: tones.icon,
+            text_color: tones.text,
+            scale_factor: style.scale_factor,
+        };
+        self.content.as_widget().draw_in(
+            &tree.children,
+            renderer,
+            theme,
+            &tinted,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 }
 

@@ -189,6 +189,9 @@ pub use menu_button::MenuButton;
 #[path = "view_navigation_entry.rs"]
 mod navigation_entry;
 pub use navigation_entry::NavigationEntry;
+#[path = "view_notice.rs"]
+mod notice;
+pub use notice::Notice;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;

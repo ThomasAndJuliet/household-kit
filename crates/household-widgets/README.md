@@ -58,7 +58,8 @@ fn view(thicken: bool) -> Element<'static, Message> {
 
 - The controls are `ActionButton`, `IconButton`, `IconToggle`, `MenuButton`,
   `Disclosure`, `Switch`, `Slider`, `Dropdown`, `Segments`, `TextEntry`,
-  `SearchBox`, `NavigationEntry` and (behind the `wait` feature) `WaitLine`. A control that changes a value is given the value now and a
+  `SearchBox`, `NavigationEntry`, `Notice` and (behind the `wait` feature)
+  `WaitLine`. A control that changes a value is given the value now and a
   function of the new one, `Switch::new(on, Message::Thicken)`. The choices of a
   `Dropdown` and of `Segments` carry their values, `Choice::new(value, words)`,
   and the chosen one is given by its value too. A control, or one choice, that

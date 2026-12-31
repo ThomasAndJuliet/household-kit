@@ -16,7 +16,6 @@ use crate::text_entry::{self, Secrecy};
 use crate::text_menu::{TextMenuWords, text_menu};
 use cosmic::Element;
 use cosmic::iced::advanced::widget::Id;
-use cosmic::theme;
 use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -341,35 +340,19 @@ impl Under {
 impl<'a, Message: 'a> Leaf<'a, Message> for Under {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let words = TextStyle::Caption.text(self.words.clone());
-        let words = match self.meaning {
-            Some(meaning) => words.class(toned(meaning)),
-            None => words,
-        };
-        match self.is_read {
+        let words: Element<'a, Message> = match self.is_read {
             true => words.into(),
             false => untold(words),
+        };
+        match self.meaning {
+            Some(meaning) => crate::meaning::tinted(meaning, crate::meaning::window_ground, words),
+            None => words,
         }
     }
 
     fn width(&self) -> Width {
         Width::wrapping_text()
     }
-}
-
-/// The colour of words that mean something, on what the box stands on
-fn toned(meaning: Meaning) -> theme::Text {
-    fn style(meaning: Meaning, theme: &cosmic::Theme) -> cosmic::iced::widget::text::Style {
-        let ground = theme.current_container().base.into();
-        cosmic::iced::widget::text::Style {
-            color: Some(crate::meaning::tones(meaning, ground, theme).text),
-            ..Default::default()
-        }
-    }
-    theme::Text::Custom(match meaning {
-        Meaning::Success => |theme| style(Meaning::Success, theme),
-        Meaning::Warning => |theme| style(Meaning::Warning, theme),
-        Meaning::Failure => |theme| style(Meaning::Failure, theme),
-    })
 }
 
 /// What makes the message for an action.
