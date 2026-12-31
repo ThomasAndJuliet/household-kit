@@ -171,6 +171,65 @@ pub(crate) fn quiet_inside(tree: &mut iced_accessibility::A11yTree) {
     }
 }
 
+/// Wraps `content` in a `Role::List` node with `size_of_set` for assistive
+/// technology (for non-virtualised lists such as [`view::PlanSteps`](crate::view::PlanSteps)).
+pub(crate) fn told_list<'a, M: 'a>(
+    size_of_set: usize,
+    content: impl Into<cosmic::Element<'a, M>>,
+) -> cosmic::Element<'a, M> {
+    #[cfg(feature = "a11y")]
+    {
+        cosmic::Element::new(ToldList {
+            id: cosmic::iced::advanced::widget::Id::unique(),
+            size_of_set,
+            content: content.into(),
+        })
+    }
+    #[cfg(not(feature = "a11y"))]
+    {
+        let _ = size_of_set;
+        content.into()
+    }
+}
+
+/// Wraps `content` (whose inner text should be [`untold`]) in a `Role::ListItem`
+/// node with 0-based `position_in_set` and `label` for assistive technology.
+pub(crate) fn told_list_item<'a, M: 'a>(
+    position_in_set: usize,
+    label: String,
+    content: impl Into<cosmic::Element<'a, M>>,
+) -> cosmic::Element<'a, M> {
+    #[cfg(feature = "a11y")]
+    {
+        cosmic::Element::new(ToldListItem {
+            id: cosmic::iced::advanced::widget::Id::unique(),
+            position_in_set,
+            label,
+            content: content.into(),
+        })
+    }
+    #[cfg(not(feature = "a11y"))]
+    {
+        let _ = (position_in_set, label);
+        content.into()
+    }
+}
+
+#[cfg(feature = "a11y")]
+struct ToldList<'a, M> {
+    id: cosmic::iced::advanced::widget::Id,
+    size_of_set: usize,
+    content: cosmic::Element<'a, M>,
+}
+
+#[cfg(feature = "a11y")]
+struct ToldListItem<'a, M> {
+    id: cosmic::iced::advanced::widget::Id,
+    position_in_set: usize,
+    label: String,
+    content: cosmic::Element<'a, M>,
+}
+
 /// Bring the first of a wrapper's `children` up to date with its `content`,
 /// and make it anew where it is missing: this is where the hooks of
 /// [`InChild`] get the tree they look for. For a wrapper that does more in
@@ -290,6 +349,76 @@ macro_rules! forward_widget {
 
 impl<M> Widget<M, cosmic::Theme, cosmic::Renderer> for Untold<'_, M> {
     forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, diff, size, layout, operate, update, draw, mouse_interaction, overlay, drag_destinations);
+}
+
+#[cfg(feature = "a11y")]
+impl<M> Widget<M, cosmic::Theme, cosmic::Renderer> for ToldList<'_, M> {
+    forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, diff, size, size_hint, layout, operate, update, draw, mouse_interaction, overlay, drag_destinations);
+
+    fn id(&self) -> Option<cosmic::iced::advanced::widget::Id> {
+        Some(self.id.clone())
+    }
+
+    fn set_id(&mut self, id: cosmic::iced::advanced::widget::Id) {
+        self.id = id;
+    }
+
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{Node, Rect, Role};
+        use iced_accessibility::{A11yNode, A11yTree};
+        let bounds = layout.bounds();
+        let mut node = Node::new(Role::List);
+        node.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        node.set_size_of_set(self.size_of_set);
+        let child = self
+            .content
+            .as_widget()
+            .a11y_nodes_in(layout, &tree.children, cursor);
+        A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), child)
+    }
+}
+
+#[cfg(feature = "a11y")]
+impl<M> Widget<M, cosmic::Theme, cosmic::Renderer> for ToldListItem<'_, M> {
+    forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, diff, size, size_hint, layout, operate, update, draw, mouse_interaction, overlay, drag_destinations);
+
+    fn id(&self) -> Option<cosmic::iced::advanced::widget::Id> {
+        Some(self.id.clone())
+    }
+
+    fn set_id(&mut self, id: cosmic::iced::advanced::widget::Id) {
+        self.id = id;
+    }
+
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        _tree: &Tree,
+        _cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{Node, Rect, Role};
+        let bounds = layout.bounds();
+        let mut node = Node::new(Role::ListItem);
+        node.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        node.set_position_in_set(self.position_in_set);
+        node.set_label(self.label.clone());
+        iced_accessibility::A11yTree::leaf(node, self.id.clone())
+    }
 }
 
 #[cfg(test)]
