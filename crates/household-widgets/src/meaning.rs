@@ -13,7 +13,7 @@ use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Color, Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, cosmic_theme::palette::Srgba};
-use household_tones::{InTheme, Meaning, ThemeColours};
+use household_tones::{InTheme, Meaning, ShareTone, ThemeColours};
 
 /// [`household_tones::Tones`] as the toolkit has colours
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +55,21 @@ pub(crate) fn window_ground(theme: &Theme) -> Color {
 /// A pop-up's ground: what toasts choose their meaning tones against.
 pub(crate) fn popup_ground(theme: &Theme) -> Color {
     crate::surface::Surface::POPUP.paint(theme).fill
+}
+
+/// The colour for a [`ShareTone`] on `ground` in `theme`: the theme's accent
+/// text colour below 75 %, warning from 75 %, failure from 95 %.
+pub(crate) fn share_colour(tone: ShareTone, ground: Color, theme: &Theme) -> Color {
+    match tone.meaning() {
+        Some(meaning) => tones(meaning, ground, theme).icon,
+        None => theme.cosmic().accent_text_color().into(),
+    }
+}
+
+/// Neutral faint track fill shared by horizontal bars (`Gauge::bar`) and
+/// pending plan steps (`PlanSteps`).
+pub(crate) fn track_colour(theme: &Theme) -> Color {
+    theme.cosmic().icon_button.pressed.into()
 }
 
 /// Draws `content` with the theme's text and icon tones for `meaning` on
