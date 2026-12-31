@@ -1148,6 +1148,12 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
+    /// Call this part `name`, unless it has a name (`named`).
+    pub(crate) fn named_if_not(mut self, name: crate::said::Name) -> Self {
+        self.part.note_mut().name.get_or_insert(name);
+        self
+    }
+
     /// Say what this part is in a list (`view::list`), kept in its note as a
     /// name is. An item of a list has its key for its name unless it was given
     /// another.

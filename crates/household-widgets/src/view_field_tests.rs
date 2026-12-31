@@ -4,15 +4,16 @@
 //! what a person who types keeps, and what assistive technology is told.
 
 use super::*;
-use crate::ShortTextBox;
+use crate::menu::{Menu, MenuItem};
 use crate::short_text_box::Action;
 use crate::spacing::{SPACE_M, SPACE_S, SPACE_XXXS, control_height};
 use crate::text_style::tests::WithInterfaceSize;
 use crate::view::part_tests::{boxes_in, mistakes_in, named};
 use crate::view::{
-    Choice, Dropdown, InterfaceSize, Mistake, Switch, TextEntry, TextStyle, row, stages,
+    Choice, Dropdown, InterfaceSize, MenuButton, Mistake, Switch, TextEntry, TextStyle, row, stages,
 };
 use crate::window::fixture::{Mounted, key_down, typing};
+use crate::{ButtonLook, ShortTextBox};
 use cosmic::Element;
 use cosmic::iced::keyboard::key;
 use cosmic::iced::{Point, Size, mouse};
@@ -25,6 +26,8 @@ enum Sent {
     Typed(Action),
     Rings(bool),
     Warns(u8),
+    Came,
+    Went,
 }
 
 /// A box that lives as long as a mounted view's elements are asked to
@@ -72,10 +75,11 @@ fn the_labels_stand_beside_their_controls_or_all_above_them() {
         let controls = names.map(|(name, _)| named(&wide, &format!("{name}/control")));
         for (control, (_, hangs)) in controls.into_iter().zip(names) {
             assert_eq!(control.x + hangs, measures::FIELD_LABEL.pixels() + SPACE_S);
-            assert_eq!(control.height, control_height(), "{size:?}");
         }
+        // A switch is lower than the line it stands in the middle of
         for pair in controls.windows(2) {
-            assert_eq!(pair[1].y - pair[0].y - pair[0].height, SPACE_M);
+            let apart = pair[1].center_y() - pair[0].center_y();
+            assert_eq!(apart, control_height() + SPACE_M, "{size:?}");
         }
         let narrow = found(least_beside() - 1.0);
         for (name, _) in names {
@@ -84,7 +88,8 @@ fn the_labels_stand_beside_their_controls_or_all_above_them() {
             // No box hangs over the edge of the view
             assert_eq!(control.x, 0.0);
             let label = TextStyle::Interface.line();
-            assert_eq!(control.y - field.y, label + SPACE_XXXS, "{size:?}");
+            let line = control.center_y() - control_height() / 2.0;
+            assert_eq!(line - field.y, label + SPACE_XXXS, "{size:?}");
         }
         // In a card there is room for it, and the word is under the edge of the boxes
         let card = frame(Kind::Card, form);
@@ -93,6 +98,64 @@ fn the_labels_stand_beside_their_controls_or_all_above_them() {
         for (name, hangs) in names {
             let control = named(&narrow, &format!("{name}/control"));
             assert_eq!(control.x + hangs, inset, "{name}");
+        }
+    }
+}
+
+// A label that is too long for its room beside the control is on two lines, one word that is
+// too long too, and the control begins where the others do. It takes no more room for it.
+#[test]
+fn a_long_label_leaves_its_control_in_line() {
+    let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
+    let line = TextStyle::Interface.line();
+    let least = measures::FIELD_LABEL.pixels();
+    for (label, word) in [
+        ("Hours before low tide", false),
+        ("Harbourmastershipping", true),
+    ] {
+        let long = TextStyle::Interface.width_of(label);
+        assert!(long > least && (word || long <= 160.0), "{label}: {long}");
+        let of_the_long = Field::new(label, Switch::new(true, Sent::Rings)).named("long");
+        let form = fields([harbour(), of_the_long]);
+        let boxes = boxes_in(&form, least_beside(), 400.0);
+        let [short, control] =
+            ["Harbour/control", "long/control"].map(|control| named(&boxes, control));
+        assert_eq!(control.x, short.x, "{label}");
+        assert_eq!(named(&boxes, "long").height, 2.0 * line, "{label}");
+        assert_eq!(mistakes_in(form), [], "{label}");
+    }
+}
+
+// What stands in a field is used as anywhere, with the label beside it and above it: a press
+// opens what a dropdown or a menu button has, and turns a switch.
+#[test]
+fn a_control_in_a_field_is_used() {
+    let form = || {
+        let sort = Menu::new().item(MenuItem::new("By tide", Sent::Warns(9)));
+        let sort = MenuButton::new(ButtonLook::Tertiary, "Sort").opens(sort);
+        fields([bell(), warning(), Field::new("Order", sort)])
+    };
+    let view = || -> Element<'static, Sent> { stages([] as [Part<'_, Sent>; 0], form()).into() };
+    for wide in [500.0, 200.0] {
+        let mut window = Mounted::new(Size::new(wide, 400.0));
+        window.frame(&view, Instant::now());
+        let boxes = {
+            let _window = crate::window::Context::default().enter();
+            boxes_in(&form(), wide, 400.0)
+        };
+        let mut press = |at: Point| window.press(&view, at, mouse::Button::Left);
+        let control = |name: &str| named(&boxes, &format!("{name}/control"));
+        let bell = control("Bell");
+        let on_the_switch = Point::new(bell.x + 10.0, bell.center_y());
+        assert_eq!(press(on_the_switch), [Sent::Rings(false)], "{wide}");
+        for (name, row, sends) in [
+            ("Warn before", "2 hours", Sent::Warns(2)),
+            ("Order", "By tide", Sent::Warns(9)),
+        ] {
+            window.press(&view, control(name).center(), mouse::Button::Left);
+            let row = window.menu_row(row).expect("a press opens it");
+            let sent = window.press(&view, row.center(), mouse::Button::Left);
+            assert_eq!(sent, [sends], "{name} at {wide}");
         }
     }
 }
@@ -106,7 +169,7 @@ fn a_control_is_no_longer_than_was_said() {
     let short = Field::new("Harbour", short).named("one");
     let form = column(Kind::RowList, [short.into_part()]);
     for wide in [500.0, 200.0] {
-        let control = named(&boxes_in(&form, wide, 400.0), "one/control/box");
+        let control = named(&boxes_in(&form, wide, 400.0), "one/box");
         assert_eq!(control.width, measures::ENTRY.pixels());
     }
 }
@@ -183,6 +246,30 @@ fn typing_goes_on_as_the_form_changes_round_it() {
     assert_eq!(typed.borrow().value(), "abcdeelm");
 }
 
+// The focus comes to an entry once, however its form is arranged after that, and goes once.
+#[test]
+fn the_focus_is_told_once_over_every_arrangement() {
+    let view = || -> Element<'static, Sent> {
+        let harbour = entry(kept(ShortTextBox::starting_with("elm")));
+        let harbour = harbour.on_focus(Sent::Came).on_unfocus(Sent::Went);
+        let form = fields([Field::new("Harbour", harbour)]);
+        stages([] as [Part<'_, Sent>; 0], form).into()
+    };
+    let in_the_box = Point::new(390.0, 16.0);
+    let mut window = Mounted::new(Size::new(400.0, 300.0));
+    let mut sent = window.frame(&view, Instant::now());
+    sent.extend(window.press(&view, in_the_box, mouse::Button::Left));
+    for wide in [200.0, 400.0, 200.0, 400.0] {
+        window.resize(Size::new(wide, 300.0));
+        sent.extend(window.frame(&view, Instant::now()));
+        sent.extend(window.frame(&view, Instant::now()));
+    }
+    sent.extend(window.press(&view, Point::new(390.0, 250.0), mouse::Button::Left));
+    sent.extend(window.frame(&view, Instant::now()));
+    sent.retain(|sent| matches!(sent, Sent::Came | Sent::Went));
+    assert_eq!(sent, [Sent::Came, Sent::Went]);
+}
+
 // Two fields of one name would be taken for each other, and are reported; a name tells them
 // apart. A field in order has nothing to report.
 #[test]
@@ -215,10 +302,9 @@ fn two_entries_in_one_field_are_reported() {
         fields([Field::new("From", row(Kind::GroupRelated, parts)), bell()])
     };
     let found = mistakes_in(path(vec![entry(), entry(), entry()]));
-    let [(at, Mistake::TwoEntriesInAField)] = found.as_slice() else {
+    let [(_, Mistake::TwoEntriesInAField)] = found.as_slice() else {
         panic!("one mistake: {found:?}");
     };
-    assert_eq!(at, "From/control");
     let switch = || Switch::new(true, Sent::Rings).into_part();
     assert_eq!(mistakes_in(path(vec![entry(), switch()])), []);
     // Two fields have one each

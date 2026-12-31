@@ -117,6 +117,10 @@
 //! one that two parts have ([`Mistake::NamePathUsedTwice`]): the second of them
 //! would keep nothing.
 //!
+//! In a pop-up of the [`layout`](crate::layout) module names keep nothing: what is in it
+//! is matched by its place, and a menu or a [`Dropdown`](super::Dropdown) in it is not
+//! declared and does not open.
+//!
 //! Measuring and planning read nothing of a name. A name written in the code
 //! (`&'static str`) is stored as it is, with no copy.
 //!
@@ -389,6 +393,12 @@ impl<'a, Message: 'a> Part<'a, Message> {
     /// This part, of whose control the field it is in says `field`.
     pub(super) fn in_a_field(mut self, field: InAField) -> Self {
         self.child = self.child.in_a_field(field);
+        self
+    }
+
+    /// This part, called `name` where it has no name of its own.
+    pub(super) fn named_if_not(mut self, name: impl Into<Name>) -> Self {
+        self.child = self.child.named_if_not(name.into());
         self
     }
 

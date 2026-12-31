@@ -2,14 +2,14 @@
 
 //! The fields of a form: each a label, its control, and one line under the control.
 
-// For the links of the documentation alone
 use super::text_entry::Under;
+// For the links of the documentation alone
+#[cfg(doc)]
+use super::{Dropdown, Mistake, TextEntry, View};
 use super::{
     IntoPart, Kind, Label, Name, Part, Status, column, frame, leaf, measures, own_root,
     row_top_aligned,
 };
-#[cfg(doc)]
-use super::{Mistake, TextEntry};
 use crate::said::InAField;
 
 /// One field of a form: `label`, the control it is for, and one line under the control that
@@ -59,6 +59,22 @@ use crate::said::InAField;
 /// "Folder on elm", would have the person who types lose the caret and the focus: such a
 /// field is given a name that stays ([`Field::named`]). So are two fields of one form with
 /// the same label.
+///
+/// The other way round, a field with the same label is the same field, whatever it is for.
+/// Where the form for pine becomes the form for elm in one view, who types goes on in
+/// elm's "Password", and neither entry says that the focus moved. So a field for another
+/// thing has another name ([`Field::named`]), or the form is another view
+/// ([`View::instance`]).
+///
+/// Nothing is kept in a pop-up of the [`layout`](crate::layout) module, which reads no
+/// names: a field there loses the focus where the form is arranged another way, and
+/// may be given that of a neighbour that went; and a [`Dropdown`] or a menu button in one
+/// does not open.
+///
+/// **When a problem is said.** No room is kept for a line that is not there, so a problem
+/// can move what is below it. An application says one when the action of the form is
+/// pressed, or while the person types in that field. It does not as the focus leaves the
+/// field: the press that took the focus away, on "Save", would then end beside its button.
 pub struct Field<'a, Message> {
     name: Name,
     label: String,
@@ -109,16 +125,17 @@ impl<'a, Message: 'a> Field<'a, Message> {
             line: line.as_ref().map(|line| line.words.as_str().into()),
             is_a_problem,
         };
-        let control = frame(Kind::Field, self.control);
+        // By its name the control keeps what is typed, the caret and the focus where the label
+        // moves above it, and a menu that it opens is known by it. Nothing round it has
+        // anything to keep.
+        let control = frame(Kind::Field, self.control.named_if_not("control"));
         let line = line.map(|line| leaf(line.read()));
-        // By this name it keeps what is typed, the caret and the focus where the label moves
-        // above it
         let control = column(Kind::RowList, [control].into_iter().chain(line))
             .mistaken(mistake)
             .in_a_field(says)
-            .called(self.label.clone())
-            .named("control");
-        let beside = frame(Kind::Field, label().into_part()).wide(measures::FIELD_LABEL);
+            .called(self.label.clone());
+        let beside = label().shrinks_to(measures::FIELD_LABEL);
+        let beside = frame(Kind::Field, beside).wide(measures::FIELD_LABEL);
         [
             row_top_aligned(Kind::Field, [beside, control.clone()]),
             column(Kind::RowList, [label().into_part(), control]),
