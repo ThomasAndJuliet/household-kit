@@ -302,7 +302,12 @@ impl<'a, Message: 'a> Root<'a, Message> {
             let widget: &dyn Widget<Message, Theme, Renderer> = &copy;
             Tree::new(widget)
         };
-        let (_, shown) = copy.lay_out(&mut tree, renderer, &layout::Limits::new(Size::ZERO, room));
+        let (node, mut shown) =
+            copy.lay_out(&mut tree, renderer, &layout::Limits::new(Size::ZERO, room));
+        if let Some(laid) = &mut shown.laid_out {
+            laid.no_stop_items =
+                listed::check_one_stop_rows(&mut copy, &mut tree, Layout::new(&node), renderer);
+        }
         shown
     }
 
@@ -521,6 +526,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
                 scrolled,
                 position,
                 faults: faults.all(),
+                no_stop_items: Vec::new(),
             }),
             refused: refused(gave_way),
         };

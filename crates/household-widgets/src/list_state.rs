@@ -141,6 +141,14 @@ impl ListState {
     pub fn groups_in_view(&self) -> &[Name] {
         &self.groups_in_view
     }
+
+    #[cfg(test)]
+    pub(crate) fn reader_in_hand_for_tests(&self) -> Option<String> {
+        self.reader
+            .borrow()
+            .in_hand()
+            .map(|name| name.as_str().to_owned())
+    }
 }
 
 /// What a list sends its application, for [`ListState::update`].

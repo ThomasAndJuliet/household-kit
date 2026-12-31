@@ -332,6 +332,11 @@ pub enum Mistake {
     /// and was asked for in two columns. There is one, as what is built of the rows is
     /// chosen down one column. Give the groups their items, or ask for one column.
     RowsInTwoColumns,
+    /// The item stands in a one-stop list
+    /// ([`NewList::one_stop`](crate::view::NewList::one_stop)) and holds nothing that
+    /// can take the keyboard's focus. Use a [`ListRow`](crate::view::ListRow) or put a
+    /// focusable control in it.
+    RowWithNoStop,
     /// The scroller shows a list that was given more items
     /// ([`Group::items`](crate::view::Group::items)) than can be built in every view without
     /// the person noticing ([`Mistake::MOST_ITEMS`]). Give a group that can become long
@@ -600,6 +605,10 @@ impl std::fmt::Display for Problem {
                 formatter,
                 "{} shows a list with rows, which has one column, in two",
                 the("scroller")
+            ),
+            Mistake::RowWithNoStop => write!(
+                formatter,
+                "{part} is in a one-stop list and has nothing that can take the keyboard's focus"
             ),
             Mistake::TooManyItems { items } => write!(
                 formatter,

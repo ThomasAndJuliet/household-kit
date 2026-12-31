@@ -47,7 +47,10 @@
 //!    not the dialog under it too; and Enter held on a row of a menu does not answer the
 //!    dialog that the row opened.
 
-use crate::focus::{FocusEffect, FocusProbe, LeavesTheFocus, Wanted, give_focus, leaves_the_focus};
+use crate::focus::{
+    FocusEffect, FocusProbe, LeavesTheFocus, NotifyFocusChanged, TrackFocusMutated,
+    UnfocusOutsideRows, Wanted, give_focus, leaves_the_focus,
+};
 use crate::popup::{
     Anchors, ChainState, Open, OpenChain, Panel, PanelState, is_escape, is_leaving_key,
     is_navigation_event, is_opening_event,
@@ -804,6 +807,23 @@ fn move_focus<Message>(
     }
 }
 
+/// Finishes a `.one_stop()` list's focus claim across `layers`: unfocuses
+/// every control outside that list's rows (headings, page controls, outside
+/// controls, other lists) and notifies every other list (including empty or
+/// waiting ones) that focus moved outside it.
+fn finish_claimed_list_focus<Message>(
+    layers: &mut [Laid<'_, '_, Message>],
+    renderer: &Renderer,
+    keep: u64,
+) {
+    for layer in layers.iter_mut() {
+        layer.operate(renderer, &mut UnfocusOutsideRows { keep });
+    }
+    for layer in layers {
+        layer.operate(renderer, &mut NotifyFocusChanged);
+    }
+}
+
 /// Tells what is gone through next to whom it has lent the focus: a layer that is
 /// covered to the dialog, and those that are not to the menus, where the window
 /// `has_menus` open. It is each layer's to be
@@ -1069,6 +1089,13 @@ impl<'a, Message: 'a> Host<'a, Message> {
                 }
             }
         }
+        if let Some(list) = self
+            .window
+            .as_ref()
+            .and_then(crate::window::Binding::take_claimed_list_focus)
+        {
+            finish_claimed_list_focus(active, renderer, list);
+        }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(_))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
@@ -1326,21 +1353,67 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         }
         lend(false);
         if !covered.is_empty() {
-            for layer in active {
-                layer.operate_and_keep_the_focus(renderer, operation);
+            let may_move = may_move_the_focus(operation, layout.bounds());
+            let mut mutated = false;
+            for layer in active.iter_mut() {
+                if may_move {
+                    let mut watch = TrackFocusMutated {
+                        inner: operation,
+                        mutated: false,
+                    };
+                    layer.operate_and_keep_the_focus(renderer, &mut watch);
+                    mutated |= watch.mutated;
+                } else {
+                    layer.operate_and_keep_the_focus(renderer, operation);
+                }
+            }
+            if mutated {
+                for layer in active {
+                    layer.operate(renderer, &mut NotifyFocusChanged);
+                }
             }
             return;
         }
+        let may_move = may_move_the_focus(operation, layout.bounds());
         let [view, toasts] = active else {
-            for layer in active {
-                layer.operate(renderer, operation);
+            let mut mutated = false;
+            for layer in active.iter_mut() {
+                if may_move {
+                    let mut watch = TrackFocusMutated {
+                        inner: operation,
+                        mutated: false,
+                    };
+                    layer.operate(renderer, &mut watch);
+                    mutated |= watch.mutated;
+                } else {
+                    layer.operate(renderer, operation);
+                }
+            }
+            if mutated {
+                for layer in active {
+                    layer.operate(renderer, &mut NotifyFocusChanged);
+                }
             }
             return;
         };
-        let may_move = may_move_the_focus(operation, layout.bounds());
         let before = may_move.then(|| view.probe(renderer).focused).flatten();
-        view.operate(renderer, operation);
-        toasts.operate(renderer, operation);
+        let mut mutated = false;
+        if may_move {
+            let mut watch = TrackFocusMutated {
+                inner: operation,
+                mutated: false,
+            };
+            view.operate(renderer, &mut watch);
+            toasts.operate(renderer, &mut watch);
+            mutated = watch.mutated;
+        } else {
+            view.operate(renderer, operation);
+            toasts.operate(renderer, operation);
+        }
+        if mutated {
+            view.operate(renderer, &mut NotifyFocusChanged);
+            toasts.operate(renderer, &mut NotifyFocusChanged);
+        }
         if may_move {
             let was_on_one = state.on_a_toast.take();
             let control = toasts.probe(renderer).focused;
@@ -1491,6 +1564,14 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             anchors.begin(opened.iter().cloned().chain(asked));
             let target = |shown: &Shown| state.places.settle(shown, &anchors);
             move_focus(&mut layers, renderer, viewport, translation, target);
+            if let Some(list) = self
+                .window
+                .as_ref()
+                .and_then(crate::window::Binding::take_claimed_list_focus)
+                && let Some(active) = layers.get_mut(covered..)
+            {
+                finish_claimed_list_focus(active, renderer, list);
+            }
         }
         // One that had the focus has gone, and nobody has gone away from what had it before
         if state.places.open.is_empty()
@@ -1510,6 +1591,14 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                 }
             };
             move_focus(&mut layers, renderer, viewport, translation, target);
+            if let Some(list) = self
+                .window
+                .as_ref()
+                .and_then(crate::window::Binding::take_claimed_list_focus)
+                && let Some(active) = layers.get_mut(covered..)
+            {
+                finish_claimed_list_focus(active, renderer, list);
+            }
         }
         if let Some(window) = &self.window {
             window.begin();

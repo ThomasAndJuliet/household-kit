@@ -42,7 +42,20 @@ impl<Message> Widget<Message, Theme, Renderer> for ToldAsAnItem<'_, Message> {
 
     fn a11y_nodes(&self, layout: Layout<'_>, tree: &Tree, cursor: mouse::Cursor) -> A11yTree {
         let content = self.content.as_widget();
-        let content = content.a11y_nodes_in(layout, &tree.children, cursor);
+        let mut content = content.a11y_nodes_in(layout, &tree.children, cursor);
+        // The first is 0 here, and is told to a person as 1.
+        let place = self.items.shown_before(self.number);
+        // Where the row's own root is a list item already (such as a passive
+        // ListRow), put its place on that node instead of wrapping it in a
+        // second Role::ListItem.
+        let roots = content.root_mut();
+        if roots.len() == 1
+            && let Some(only) = roots.first_mut()
+            && only.node().role() == Role::ListItem
+        {
+            only.node_mut().set_position_in_set(place);
+            return content;
+        }
         let bounds = layout.bounds();
         let mut node = Node::new(Role::ListItem);
         node.set_bounds(Rect::new(
@@ -51,8 +64,7 @@ impl<Message> Widget<Message, Theme, Renderer> for ToldAsAnItem<'_, Message> {
             f64::from(bounds.x + bounds.width),
             f64::from(bounds.y + bounds.height),
         ));
-        // The first is 0 here, and is told to a person as 1.
-        node.set_position_in_set(self.items.shown_before(self.number));
+        node.set_position_in_set(place);
         A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), content)
     }
 

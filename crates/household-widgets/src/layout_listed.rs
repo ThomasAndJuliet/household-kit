@@ -4,14 +4,22 @@
 //! from the plan; the widget of its scroller, which keeps the reader's place;
 //! and what the check of a view finds wrong in it.
 use super::*;
-use crate::focus::{Follow, LeavesTheFocus, Look, ScrollProbe, ScrollTo, leaves_the_focus};
-use crate::list_state::{Boxes, Controls, Items, ScrolledList, Stop};
+use crate::focus::{
+    FocusChangedNotice, FocusEffect, Follow, LeavesTheFocus, Look, ScrollProbe, ScrollTo,
+    SkipListRows, TrackFocusMutated, Wanted, leaves_the_focus,
+};
+use crate::list_navigation::Axis;
+use crate::list_state::{
+    Boxes, Controls, FocusedRow, Items, Keyboard, KeyboardEffects, KeyboardInput, Reader, RowFocus,
+    ScrolledList, Stop,
+};
 use crate::problem::Mistake;
 use crate::said::Name;
-use cosmic::iced::Point;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::widget::Scrollable;
 use cosmic::iced::widget::scrollable::AbsoluteOffset;
+use cosmic::iced::{Point, touch};
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 /// The boxes of the list of these `items` in `content`, which `plan` lays out at
@@ -131,6 +139,9 @@ struct LastLayout {
     follow: Follow,
     /// The groups in view that were sent last.
     sent: Option<Arc<[Name]>>,
+    /// The `Reader::layout_gen` last seen when settling `Keyboard::OnItsWay`,
+    /// so wait limits count layouts rather than events within one layout.
+    settled_layout_gen: u64,
 }
 
 /// How a scrollable stands.
@@ -238,10 +249,288 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         find.found
     }
 
+    /// The row currently holding keyboard focus in a `.one_stop()` list, and
+    /// whether the focused widget is a text input.
+    fn find_focused(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+    ) -> FindFocused {
+        use crate::forward::InChild;
+        let mut find = FindFocused {
+            list: self.list.number(),
+            ..FindFocused::default()
+        };
+        self.content
+            .as_widget_mut()
+            .operate_in(children, layout, renderer, &mut find);
+        find
+    }
+
+    /// Unfocus every focusable stop inside built rows of this list (never
+    /// headings or page controls outside rows).
+    fn unfocus_rows(&mut self, children: &mut [Tree], layout: Layout<'_>, renderer: &Renderer) {
+        use crate::forward::InChild;
+        let mut op = UnfocusRows {
+            list: self.list.number(),
+            in_row: false,
+        };
+        self.content
+            .as_widget_mut()
+            .operate_in(children, layout, renderer, &mut op);
+    }
+
+    /// Which built rows of this `.one_stop()` list contain at least one
+    /// focusable stop.
+    fn rows_with_stops(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+    ) -> HashSet<Name> {
+        rows_with_stops_in(
+            self.content.as_widget_mut(),
+            self.list.number(),
+            children,
+            layout,
+            renderer,
+        )
+    }
+
+    /// Which built row of this `.one_stop()` list contains `point`, if any.
+    fn row_at(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        point: Point,
+    ) -> Option<Name> {
+        use crate::forward::InChild;
+        let mut find = FindRowAt {
+            list: self.list.number(),
+            point,
+            found: None,
+        };
+        self.content
+            .as_widget_mut()
+            .operate_in(children, layout, renderer, &mut find);
+        find.found
+    }
+
+    /// Carry out `effects` returned by `Reader::apply_keyboard`, `take_deferred`,
+    /// or `settle_on_its_way`. Returns `(needs_a_view, captured)`.
+    fn carry_out(
+        &mut self,
+        effects: KeyboardEffects,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        mut shell: Option<&mut Shell<'_, Message>>,
+    ) -> (bool, bool) {
+        let mut needs_a_view = effects.need_view;
+        let captured = effects.capture_event;
+        if effects.capture_event
+            && let Some(shell) = shell.as_deref_mut()
+        {
+            shell.capture_event();
+        }
+        if effects.unfocus_rows {
+            self.unfocus_rows(children, layout, renderer);
+        }
+        if effects.reveal_in_hand
+            && let Some(shell) = shell.as_deref_mut()
+        {
+            shell.invalidate_layout();
+            crate::frames::redraw(shell, crate::frames::Kind::Change);
+        }
+        if effects.claim_focus {
+            crate::window::claim_list_focus(self.list.number());
+            if let Some(shell) = shell.as_deref_mut() {
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+            }
+        }
+        if effects.focus_in_hand {
+            needs_a_view |= self.settle_on_its_way(children, layout, renderer, shell, false);
+        }
+        (needs_a_view, captured)
+    }
+
+    /// Carry out any deferred effects produced outside the widget (`focus_in_hand`,
+    /// `reconcile_in_hand`, `mounted`).
+    fn flush_deferred(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        shell: Option<&mut Shell<'_, Message>>,
+    ) -> bool {
+        let deferred = self.list.reader.borrow_mut().take_deferred();
+        self.carry_out(deferred, children, layout, renderer, shell)
+            .0
+    }
+
+    /// Drive `Keyboard::OnItsWay` through `Reader::settle_on_its_way` and carry
+    /// out its effects. Returns whether the list needs a new view.
+    fn settle_on_its_way(
+        &mut self,
+        children: &mut [Tree],
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        shell: Option<&mut Shell<'_, Message>>,
+        laid_out_anew: bool,
+    ) -> bool {
+        struct ListedTarget<'c, 't, 'l, 'r, Message> {
+            content: &'c mut dyn Widget<Message, Theme, Renderer>,
+            list: u64,
+            children: &'t mut [Tree],
+            layout: Layout<'l>,
+            renderer: &'r Renderer,
+            cached_stops: Option<HashSet<Name>>,
+        }
+        impl<Message> crate::list_state::SettleTarget for ListedTarget<'_, '_, '_, '_, Message> {
+            fn focus_row(&mut self, key: &Name, target: &RowFocus) -> Option<bool> {
+                focus_row_in(
+                    self.content,
+                    self.list,
+                    self.children,
+                    self.layout,
+                    self.renderer,
+                    key.clone(),
+                    target.clone(),
+                )
+            }
+
+            fn built_has_stop(&mut self, key: &Name) -> bool {
+                let content = &mut *self.content;
+                let list = self.list;
+                let children = &mut *self.children;
+                let layout = self.layout;
+                let renderer = self.renderer;
+                let stops = self.cached_stops.get_or_insert_with(|| {
+                    rows_with_stops_in(content, list, children, layout, renderer)
+                });
+                stops.contains(key)
+            }
+        }
+
+        let leaves_out = self.list.leaves_out();
+        let reader = self.list.reader.clone();
+        let mut target = ListedTarget {
+            content: self.content.as_widget_mut(),
+            list: self.list.number(),
+            children,
+            layout,
+            renderer,
+            cached_stops: None,
+        };
+        let effects = reader
+            .borrow_mut()
+            .settle_on_its_way(leaves_out, laid_out_anew, &mut target);
+        self.carry_out(effects, children, layout, renderer, shell).0
+    }
+
+    /// Drive the one-stop keyboard state machine for `event`. Returns
+    /// `(needs_a_view, suppress_show_focus)`.
+    #[allow(clippy::too_many_arguments)]
+    fn mind_one_stop(
+        &mut self,
+        last: &mut LastLayout,
+        children: &mut [Tree],
+        event: &Event,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        shell: &mut Shell<'_, Message>,
+        pressed_row: Option<Name>,
+    ) -> (bool, bool) {
+        let leaves_out = self.list.leaves_out();
+        let mut needs_a_view = self.flush_deferred(children, layout, renderer, Some(shell));
+        let mut stepped = false;
+
+        // 1. Pointer presses (inside a row or outside all rows).
+        if is_pointer_press(event) {
+            let input = match pressed_row {
+                Some(key) => {
+                    let find = self.find_focused(children, layout, renderer);
+                    let focused_in_pressed = find.focused().filter(|f| f.row == key);
+                    KeyboardInput::PressInRow {
+                        key,
+                        focused_in_pressed,
+                    }
+                }
+                None => KeyboardInput::PressOutside,
+            };
+            let effects = self.list.reader.borrow_mut().apply_keyboard(input);
+            let (more, _) = self.carry_out(effects, children, layout, renderer, Some(shell));
+            needs_a_view |= more;
+        }
+
+        // 2. Navigation steps (Up, Down, Home, End, PageUp, PageDown).
+        if !shell.is_event_captured()
+            && let Some(step) = Axis::Vertical.list_step(event)
+        {
+            let accepts_step = matches!(
+                self.list.reader.borrow().keyboard(),
+                Keyboard::InHand {
+                    is_text_input: false
+                } | Keyboard::OnItsWay(_)
+            );
+            if accepts_step {
+                let with_stops = self.rows_with_stops(children, layout, renderer);
+                let candidate = self
+                    .list
+                    .reader
+                    .borrow()
+                    .step_candidate(step, |k| with_stops.contains(k));
+                let effects = self
+                    .list
+                    .reader
+                    .borrow_mut()
+                    .apply_keyboard(KeyboardInput::Step(candidate));
+                let (more, captured) =
+                    self.carry_out(effects, children, layout, renderer, Some(shell));
+                needs_a_view |= more;
+                stepped |= captured;
+            }
+        }
+
+        // 3. Observe current focus / settle `OnItsWay`.
+        let current_gen = self.list.reader.borrow().layout_gen();
+        let laid_out_anew = current_gen != last.settled_layout_gen;
+        last.settled_layout_gen = current_gen;
+
+        let is_on_its_way = matches!(self.list.reader.borrow().keyboard(), Keyboard::OnItsWay(_));
+        if is_on_its_way {
+            needs_a_view |=
+                self.settle_on_its_way(children, layout, renderer, Some(shell), laid_out_anew);
+        } else {
+            let find = self.find_focused(children, layout, renderer);
+            let effects = self
+                .list
+                .reader
+                .borrow_mut()
+                .apply_keyboard(KeyboardInput::Observe(find.focused()));
+            let (more, _) = self.carry_out(effects, children, layout, renderer, Some(shell));
+            needs_a_view |= more;
+        }
+
+        let in_hand_in_view = self.list.reader.borrow().in_hand_in_view(last.scrolled.top);
+        if stepped && leaves_out && !in_hand_in_view {
+            needs_a_view = true;
+        }
+        if leaves_out && self.list.reader.borrow().has_pending_jump() {
+            needs_a_view = true;
+        }
+        let suppress_show_focus =
+            stepped || matches!(self.list.reader.borrow().keyboard(), Keyboard::OnItsWay(_));
+        (needs_a_view, suppress_show_focus)
+    }
+
     /// Note which control has the focus, bring it into view where the keyboard or
     /// the application moved it there, and go on with Tab. The window is drawn
     /// after whatever moved the focus, so it is mostly done then. The answer is
     /// whether the list needs a view, with items built that are left out.
+    #[allow(clippy::too_many_arguments)]
     fn mind_the_focus(
         &mut self,
         last: &mut LastLayout,
@@ -250,16 +539,18 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         layout: Layout<'_>,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
+        suppress_show_focus: bool,
     ) -> bool {
         use crate::forward::InChild;
         let leaves_out = self.list.leaves_out();
-        let pressed = tab(event).filter(|_| leaves_out && !shell.is_event_captured());
+        let one_stop = self.list.one_stop;
+        let pressed = tab(event).filter(|_| leaves_out && !one_stop && !shell.is_event_captured());
         let mut look = last.follow.heard(event, shell);
         let is_drawn = matches!(
             event,
             Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
         );
-        let is_seeking = self.list.reader.borrow().is_seeking().is_some();
+        let is_seeking = !one_stop && self.list.reader.borrow().is_seeking().is_some();
         let is_wanted = leaves_out && last.due || is_drawn && is_seeking;
         if look == Look::No && is_wanted {
             if shell.is_layout_invalid() {
@@ -278,10 +569,11 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         let is_lent = crate::window::focus_is_lent();
         let has_moved = look != Look::No && reader.borrow_mut().focus_moved(&controls, is_lent);
         let top = last.scrolled.top;
-        let shows = has_moved && look == Look::Show || look == Look::Bring;
+        let shows =
+            !suppress_show_focus && (has_moved && look == Look::Show || look == Look::Bring);
         let is_short = shows && self.show_focus(&controls, top, shell);
-        if !leaves_out {
-            return false;
+        if !leaves_out || one_stop {
+            return is_short;
         }
         reader.borrow_mut().looked();
         let Some(forward) = pressed.or(reader.borrow().is_seeking()) else {
@@ -469,6 +761,9 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
                 .layout_in(children, renderer, limits);
         };
         let mut before = last.0.take();
+        if self.list.one_stop && before.is_none() {
+            self.list.reader.borrow_mut().mounted();
+        }
         if let Some(before) = &mut before {
             // As it was laid out: how far a scrollable is scrolled is
             // reckoned from its size and its content's.
@@ -499,13 +794,15 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
                 scrolled = moved;
             }
         }
-        let (follow, sent) =
-            before.map_or_else(Default::default, |before| (before.follow, before.sent));
+        let (follow, sent, settled_layout_gen) = before.map_or_else(Default::default, |before| {
+            (before.follow, before.sent, before.settled_layout_gen)
+        });
         last.0 = Some(LastLayout {
             scrolled,
             due: true,
             follow,
             sent,
+            settled_layout_gen,
         });
         node
     }
@@ -519,15 +816,96 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
     ) {
         use crate::forward::InChild;
         let (last, children) = Last::of(tree);
-        let last = last.and_then(|last| last.0.as_mut());
-        let look = last.map_or(Look::No, |last| {
+        let mut last = last.and_then(|last| last.0.as_mut());
+
+        if !self.list.one_stop {
+            let look = last.as_mut().map_or(Look::No, |last| {
+                last.follow.operated(operation, layout.bounds())
+            });
+            self.content
+                .as_widget_mut()
+                .operate_in(children, layout, renderer, operation);
+            if look == Look::Note {
+                let controls = self.controls(children, layout, renderer);
+                self.list.reader.borrow_mut().focus_moved(&controls, false);
+            }
+            return;
+        }
+
+        // Carry out any pre-widget effects (e.g. `unfocus_rows` from
+        // `focus_in_hand` or `reconcile_in_hand`) before observing or probing.
+        let _ = self.flush_deferred(children, layout, renderer, None);
+
+        // Window-wide focus-mutation notification sent by `Host::operate` or
+        // `finish_claimed_list_focus`.
+        let mut notice = FocusChangedNotice::default();
+        operation.custom(None, layout.bounds(), &mut notice);
+        if notice.0 {
+            let find = self.find_focused(children, layout, renderer);
+            let effects = self
+                .list
+                .reader
+                .borrow_mut()
+                .apply_keyboard(KeyboardInput::FocusOperation(find.focused()));
+            let _ = self.carry_out(effects, children, layout, renderer, None);
+            return;
+        }
+
+        let mut effect = FocusEffect::default();
+        operation.custom(None, layout.bounds(), &mut effect);
+        let _ = last.as_mut().map_or(Look::No, |last| {
             last.follow.operated(operation, layout.bounds())
         });
-        let content = self.content.as_widget_mut();
-        content.operate_in(children, layout, renderer, operation);
-        if look == Look::Note {
-            let controls = self.controls(children, layout, renderer);
-            self.list.reader.borrow_mut().focus_moved(&controls, false);
+
+        match effect {
+            FocusEffect::Leaves => {
+                self.content
+                    .as_widget_mut()
+                    .operate_in(children, layout, renderer, operation);
+            }
+            FocusEffect::Lends => {
+                self.content
+                    .as_widget_mut()
+                    .operate_in(children, layout, renderer, operation);
+                let effects = self
+                    .list
+                    .reader
+                    .borrow_mut()
+                    .apply_keyboard(KeyboardInput::FocusLent);
+                let _ = self.carry_out(effects, children, layout, renderer, None);
+            }
+            FocusEffect::GivesBack => {
+                self.content
+                    .as_widget_mut()
+                    .operate_in(children, layout, renderer, operation);
+                let controls = self.controls(children, layout, renderer);
+                self.list.reader.borrow_mut().focus_moved(&controls, false);
+                let find = self.find_focused(children, layout, renderer);
+                let effects = self
+                    .list
+                    .reader
+                    .borrow_mut()
+                    .apply_keyboard(KeyboardInput::FocusReturned(find.focused()));
+                let _ = self.carry_out(effects, children, layout, renderer, None);
+            }
+            FocusEffect::MayMove | FocusEffect::Moves => {
+                let mut watch = TrackFocusMutated {
+                    inner: operation,
+                    mutated: false,
+                };
+                self.content
+                    .as_widget_mut()
+                    .operate_in(children, layout, renderer, &mut watch);
+                if watch.mutated {
+                    let find = self.find_focused(children, layout, renderer);
+                    let effects = self
+                        .list
+                        .reader
+                        .borrow_mut()
+                        .apply_keyboard(KeyboardInput::FocusOperation(find.focused()));
+                    let _ = self.carry_out(effects, children, layout, renderer, None);
+                }
+            }
         }
     }
 
@@ -548,16 +926,66 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         if let Some(last) = &mut last {
             last.follow.hears();
         }
-        self.content.as_widget_mut().update_in(
-            children, event, layout, cursor, renderer, clipboard, shell, viewport,
-        );
+        let mut swallowed = false;
+        let mut pressed_row = None;
+        let mut deferred_needs_view = false;
+        if self.list.one_stop {
+            deferred_needs_view = self.flush_deferred(children, layout, renderer, Some(shell));
+            if !shell.is_event_captured() && crate::keyboard_target::activation(event).is_some() {
+                let effects = self
+                    .list
+                    .reader
+                    .borrow_mut()
+                    .apply_keyboard(KeyboardInput::ActivationKey);
+                let (more, captured) =
+                    self.carry_out(effects, children, layout, renderer, Some(shell));
+                deferred_needs_view |= more;
+                swallowed = captured;
+            }
+            if is_pointer_press(event)
+                && !shell.is_event_captured()
+                && let Some(point) = cursor.position()
+                && layout.bounds().contains(point)
+            {
+                let scroll_top = match last.as_mut() {
+                    Some(last) => {
+                        self.read(last, children, layout, renderer);
+                        last.scrolled.top
+                    }
+                    None => 0.0,
+                };
+                let in_content = Point::new(point.x, point.y + scroll_top);
+                pressed_row = self.row_at(children, layout, renderer, in_content);
+            }
+        }
+        if !swallowed {
+            self.content.as_widget_mut().update_in(
+                children, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
         let Some(last) = last else {
             return;
         };
         self.read(last, children, layout, renderer);
         // A layout can send nothing, so what it changed is sent here too: the
         // window is drawn after every layout, and that is an event.
-        let needs_a_view = self.mind_the_focus(last, children, event, layout, renderer, shell);
+        let (one_stop_needs_view, suppress_show_focus) = if self.list.one_stop {
+            let (more, suppress) =
+                self.mind_one_stop(last, children, event, layout, renderer, shell, pressed_row);
+            (deferred_needs_view || more, suppress)
+        } else {
+            (false, false)
+        };
+        let needs_a_view = one_stop_needs_view
+            || self.mind_the_focus(
+                last,
+                children,
+                event,
+                layout,
+                renderer,
+                shell,
+                suppress_show_focus,
+            );
         let is_due = std::mem::take(&mut last.due);
         let is_short = needs_a_view
             || self.list.leaves_out()
@@ -607,6 +1035,478 @@ impl<'a, Message: 'a> From<Listed<'a, Message>> for Element<'a, Message> {
     }
 }
 
+/// Whether `event` is a pointer press (left mouse, right mouse, or touch).
+fn is_pointer_press(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left | mouse::Button::Right
+        )) | Event::Touch(touch::Event::FingerPressed { .. })
+    )
+}
+
+/// Marker asked of an `Operation` by [`ListedItem`] to see whether it is an
+/// internal list operation that must visit every built row.
+struct SeeAllRows(bool);
+
+/// Row boundary notifications emitted to internal list operations that opted
+/// into [`SeeAllRows`].
+enum RowVisit {
+    Enter(u64, Name),
+    Leave,
+}
+
+/// One built row of a `.one_stop()` list: marks row boundaries for internal
+/// list operations and hides the focus stops of every row except the row in
+/// hand.
+///
+/// Neither `Declarer` (absent on rows without a menu), nor `KeepsState` (a
+/// temporary workaround for named widgets that wraps every named part and is
+/// omitted outside a view's keys), nor `ToldAsAnItem` (`a11y`-only) is present
+/// on every one-stop row, so this wrapper is the one layer added for them.
+pub(super) struct ListedItem<'a, Message> {
+    content: Element<'a, Message>,
+    list: u64,
+    key: Name,
+    reader: Rc<RefCell<Reader>>,
+}
+
+impl<'a, Message> ListedItem<'a, Message> {
+    pub(super) fn new(
+        content: Element<'a, Message>,
+        list: u64,
+        key: Name,
+        reader: Rc<RefCell<Reader>>,
+    ) -> Self {
+        Self {
+            content,
+            list,
+            key,
+            reader,
+        }
+    }
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for ListedItem<'_, Message> {
+    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, layout, draw, update, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        use crate::forward::InChild;
+        let bounds = layout.bounds();
+        let mut skip = SkipListRows {
+            list: self.list,
+            skip: false,
+        };
+        operation.custom(None, bounds, &mut skip);
+        if skip.skip {
+            return;
+        }
+        let mut see_all = SeeAllRows(false);
+        operation.custom(None, bounds, &mut see_all);
+        if see_all.0 {
+            let mut enter = RowVisit::Enter(self.list, self.key.clone());
+            operation.custom(None, bounds, &mut enter);
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                operation,
+            );
+            let mut leave = RowVisit::Leave;
+            operation.custom(None, bounds, &mut leave);
+            return;
+        }
+        let mut wanted = Wanted::default();
+        operation.custom(None, bounds, &mut wanted);
+        let is_in_hand = self.reader.borrow().in_hand() == Some(&self.key);
+        if is_in_hand || wanted.0.is_some() {
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                operation,
+            );
+        } else {
+            let mut hidden = HideFocusables(operation);
+            self.content.as_widget_mut().operate_in(
+                &mut tree.children,
+                layout,
+                renderer,
+                &mut hidden,
+            );
+        }
+    }
+}
+
+/// Forwards every operation except `focusable` and `text_input` for rows that
+/// are not in hand, so controls in other rows are never Tab stops.
+struct HideFocusables<'o>(&'o mut dyn widget::Operation);
+
+impl widget::Operation for HideFocusables<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+        self.0
+            .traverse(&mut |operation| operate(&mut HideFocusables(operation)));
+    }
+    fn container(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
+        self.0.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        self.0.scrollable(id, bounds, content, translation, state);
+    }
+    fn text(&mut self, id: Option<&widget::Id>, bounds: Rectangle, text: &str) {
+        self.0.text(id, bounds, text);
+    }
+    fn custom(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        self.0.custom(id, bounds, state);
+    }
+    fn set_window_id(&mut self, id: cosmic::iced::window::Id) {
+        self.0.set_window_id(id);
+    }
+    fn pre_operation(&mut self, id: Option<&widget::Id>) {
+        self.0.pre_operation(id);
+    }
+}
+
+/// Finds which row (if any) currently holds keyboard focus and whether the
+/// focused widget is a text input (so keys typed in a rename field stay there).
+#[derive(Default)]
+struct FindFocused {
+    list: u64,
+    current_row: Option<Name>,
+    focused_row: Option<Name>,
+    focused_id: Option<widget::Id>,
+    focused_bounds: Option<Rectangle>,
+    text_inputs: Vec<(Option<widget::Id>, Rectangle)>,
+}
+
+impl FindFocused {
+    fn focused(&self) -> Option<FocusedRow> {
+        let row = self.focused_row.clone()?;
+        Some(FocusedRow {
+            row,
+            is_text_input: self.focused_is_text_input(),
+        })
+    }
+
+    fn focused_is_text_input(&self) -> bool {
+        let Some(bounds) = self.focused_bounds else {
+            return false;
+        };
+        self.text_inputs.iter().any(|(id, text_bounds)| {
+            (self.focused_id.is_some() && *id == self.focused_id) || *text_bounds == bounds
+        })
+    }
+}
+
+leaves_the_focus!(FindFocused);
+impl LeavesTheFocus for FindFocused {
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(see) = state.downcast_mut::<SeeAllRows>() {
+            see.0 = true;
+        } else if let Some(visit) = state.downcast_ref::<RowVisit>() {
+            match visit {
+                RowVisit::Enter(list, key) if *list == self.list => {
+                    self.current_row = Some(key.clone());
+                }
+                RowVisit::Enter(_, _) => {}
+                RowVisit::Leave => self.current_row = None,
+            }
+        }
+    }
+
+    fn text_input(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
+        self.text_inputs.push((id.cloned(), bounds));
+    }
+
+    fn focusable(&mut self, id: Option<&widget::Id>, bounds: Rectangle, has_focus: bool) {
+        if has_focus {
+            self.focused_row = self.current_row.clone();
+            self.focused_id = id.cloned();
+            self.focused_bounds = Some(bounds);
+        }
+    }
+}
+
+/// Focuses `target` inside the built row `key` of `list` and unfocuses every
+/// other stop inside built rows of `list`, leaving headings and page controls
+/// outside rows untouched. Returns `Some(is_text_input)` on success.
+fn focus_row_in<Message>(
+    content: &mut dyn Widget<Message, Theme, Renderer>,
+    list: u64,
+    children: &mut [Tree],
+    layout: Layout<'_>,
+    renderer: &Renderer,
+    key: Name,
+    target: RowFocus,
+) -> Option<bool> {
+    use crate::forward::InChild;
+    let mut focus = FocusRow::new(list, key, target);
+    content.operate_in(children, layout, renderer, &mut focus);
+    if let Some(id) = focus.focused_id.as_ref() {
+        let is_text_input = focus.focused_is_text_input();
+        crate::window::focus_moved(id.as_ref());
+        Some(is_text_input)
+    } else {
+        None
+    }
+}
+
+/// Which built rows of `list` contain at least one focusable stop.
+fn rows_with_stops_in<Message>(
+    content: &mut dyn Widget<Message, Theme, Renderer>,
+    list: u64,
+    children: &mut [Tree],
+    layout: Layout<'_>,
+    renderer: &Renderer,
+) -> HashSet<Name> {
+    use crate::forward::InChild;
+    let mut find = FindRowsWithStops {
+        list,
+        current_row: None,
+        with_stops: HashSet::new(),
+    };
+    content.operate_in(children, layout, renderer, &mut find);
+    find.with_stops
+}
+
+/// Gives keyboard focus to `target` (the first stop or a named control) inside
+/// `row` and unfocuses every other stop inside built rows of `list`.
+struct FocusRow {
+    list: u64,
+    row: Name,
+    target: RowFocus,
+    current_row: Option<Name>,
+    focused_id: Option<Option<widget::Id>>,
+    focused_bounds: Option<Rectangle>,
+    text_inputs: Vec<(Option<widget::Id>, Rectangle)>,
+}
+
+impl FocusRow {
+    fn new(list: u64, row: Name, target: RowFocus) -> Self {
+        Self {
+            list,
+            row,
+            target,
+            current_row: None,
+            focused_id: None,
+            focused_bounds: None,
+            text_inputs: Vec::new(),
+        }
+    }
+
+    fn focused_is_text_input(&self) -> bool {
+        let Some(bounds) = self.focused_bounds else {
+            return false;
+        };
+        let focused_id = self.focused_id.as_ref().and_then(Option::as_ref);
+        self.text_inputs.iter().any(|(id, text_bounds)| {
+            (focused_id.is_some() && id.as_ref() == focused_id) || *text_bounds == bounds
+        })
+    }
+}
+
+impl widget::Operation for FocusRow {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+        operate(self);
+    }
+
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(see) = state.downcast_mut::<SeeAllRows>() {
+            see.0 = true;
+        } else if let Some(visit) = state.downcast_ref::<RowVisit>() {
+            match visit {
+                RowVisit::Enter(list, key) if *list == self.list => {
+                    self.current_row = Some(key.clone());
+                }
+                RowVisit::Enter(..) | RowVisit::Leave => self.current_row = None,
+            }
+        }
+    }
+
+    fn text_input(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        _: &mut dyn operation::TextInput,
+    ) {
+        self.text_inputs.push((id.cloned(), bounds));
+    }
+
+    fn focusable(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let Some(current) = &self.current_row else {
+            return;
+        };
+        let in_target_row = current == &self.row;
+        let matches_target = match &self.target {
+            RowFocus::Row => true,
+            RowFocus::Control(wanted) => id == Some(wanted),
+        };
+        if in_target_row && matches_target && self.focused_id.is_none() {
+            state.focus();
+            self.focused_id = Some(id.cloned());
+            self.focused_bounds = Some(bounds);
+        } else {
+            state.unfocus();
+        }
+    }
+}
+
+/// Unfocuses every stop inside built rows of `list`, leaving headings and page
+/// controls outside rows untouched.
+struct UnfocusRows {
+    list: u64,
+    in_row: bool,
+}
+
+impl widget::Operation for UnfocusRows {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+        operate(self);
+    }
+
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(see) = state.downcast_mut::<SeeAllRows>() {
+            see.0 = true;
+        } else if let Some(visit) = state.downcast_ref::<RowVisit>() {
+            match visit {
+                RowVisit::Enter(list, _) if *list == self.list => self.in_row = true,
+                RowVisit::Enter(..) | RowVisit::Leave => self.in_row = false,
+            }
+        }
+    }
+
+    fn focusable(
+        &mut self,
+        _: Option<&widget::Id>,
+        _: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        if self.in_row {
+            state.unfocus();
+        }
+    }
+}
+
+/// Finds which built rows of `list` contain at least one focusable stop.
+struct FindRowsWithStops {
+    list: u64,
+    current_row: Option<Name>,
+    with_stops: HashSet<Name>,
+}
+
+leaves_the_focus!(FindRowsWithStops);
+impl LeavesTheFocus for FindRowsWithStops {
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(see) = state.downcast_mut::<SeeAllRows>() {
+            see.0 = true;
+        } else if let Some(visit) = state.downcast_ref::<RowVisit>() {
+            match visit {
+                RowVisit::Enter(list, key) if *list == self.list => {
+                    self.current_row = Some(key.clone());
+                }
+                RowVisit::Enter(..) | RowVisit::Leave => self.current_row = None,
+            }
+        }
+    }
+
+    fn focusable(&mut self, _: Option<&widget::Id>, _: Rectangle, _: bool) {
+        if let Some(key) = &self.current_row {
+            self.with_stops.insert(key.clone());
+        }
+    }
+}
+
+/// Finds the built row of `list` whose laid-out bounds contain `point`.
+struct FindRowAt {
+    list: u64,
+    point: Point,
+    found: Option<Name>,
+}
+
+leaves_the_focus!(FindRowAt);
+impl LeavesTheFocus for FindRowAt {
+    fn custom(&mut self, _: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(see) = state.downcast_mut::<SeeAllRows>() {
+            see.0 = true;
+        } else if self.found.is_none()
+            && let Some(RowVisit::Enter(list, key)) = state.downcast_ref::<RowVisit>()
+            && *list == self.list
+            && bounds.contains(self.point)
+        {
+            self.found = Some(key.clone());
+        }
+    }
+}
+
+/// Collects every built item of any `.one_stop()` list in a laid-out stage
+/// that contains no focusable widget (`Mistake::RowWithNoStop`).
+#[derive(Default)]
+struct CheckOneStopRows {
+    stack: Vec<(u64, Name, usize)>,
+    missing: Vec<(u64, Name)>,
+}
+
+leaves_the_focus!(CheckOneStopRows);
+impl LeavesTheFocus for CheckOneStopRows {
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(see) = state.downcast_mut::<SeeAllRows>() {
+            see.0 = true;
+        } else if let Some(visit) = state.downcast_ref::<RowVisit>() {
+            match visit {
+                RowVisit::Enter(list, key) => self.stack.push((*list, key.clone(), 0)),
+                RowVisit::Leave => {
+                    if let Some((list, key, stops)) = self.stack.pop()
+                        && stops == 0
+                    {
+                        self.missing.push((list, key));
+                    }
+                }
+            }
+        }
+    }
+
+    fn focusable(&mut self, _: Option<&widget::Id>, _: Rectangle, _: bool) {
+        if let Some((_, _, stops)) = self.stack.last_mut() {
+            *stops += 1;
+        }
+    }
+}
+
+/// Checks every built item of any `.one_stop()` list in `widget` for at least
+/// one focusable control, returning `(list_number, key)` for any that lacks one.
+pub(super) fn check_one_stop_rows<Message>(
+    widget: &mut dyn Widget<Message, Theme, Renderer>,
+    tree: &mut Tree,
+    layout: Layout<'_>,
+    renderer: &Renderer,
+) -> Vec<(u64, Name)> {
+    let mut check = CheckOneStopRows::default();
+    widget.operate(tree, layout, renderer, &mut check);
+    check.missing
+}
+
 /// A list that a plan shows, as the check reads it: each part by its path.
 struct ShownList<'a, Message> {
     list: ScrolledList<'a, Message>,
@@ -632,6 +1532,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
         &self,
         level: Level,
         plan: &household_layout::Plan,
+        no_stop_items: &[(u64, Name)],
     ) -> Vec<(Names, Mistake)> {
         let mut found = Vec::new();
         let mut lists: Vec<ShownList<'a, Message>> = Vec::new();
@@ -687,6 +1588,16 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     (!begins).then_some(Mistake::SecondColumnAtNoGroup)
                 };
                 found.extend(mistake.map(|mistake| (shown.scroller.clone(), mistake)));
+            }
+            if shown.list.one_stop {
+                for (_, key) in no_stop_items
+                    .iter()
+                    .filter(|(list, _)| *list == shown.list.number())
+                {
+                    let part = shown.items.iter().find(|(shown_key, _)| shown_key == key);
+                    let at = part.map_or(&shown.scroller, |(_, at)| at);
+                    found.push((at.clone(), Mistake::RowWithNoStop));
+                }
             }
             let items = shown.list.given_whole;
             if items > Mistake::MOST_ITEMS {

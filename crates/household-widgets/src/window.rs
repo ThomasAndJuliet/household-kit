@@ -768,6 +768,9 @@ pub(crate) struct Context {
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
+    /// A `.one_stop()` list that just claimed keyboard focus during this update
+    /// pass, so the host unfocuses any control outside it
+    claimed_focus_list: Rc<Cell<Option<u64>>>,
     /// To whom what is being gone through has lent the focus ([`focus_is_lent`])
     lent: Rc<Cell<Lent>>,
     /// The keys that are down in the window
@@ -913,6 +916,15 @@ pub(crate) fn take_right_press_claim() -> bool {
     current().is_some_and(|context| context.claimed.replace(false))
 }
 
+/// Records that the `.one_stop()` list `list` just focused a stop inside
+/// itself, so the window host clears any keyboard focus outside that list
+/// before the update pass ends.
+pub(crate) fn claim_list_focus(list: u64) {
+    if let Some(context) = current() {
+        context.claimed_focus_list.set(Some(list));
+    }
+}
+
 /// A widget has moved the focus itself for a key that it had before, to the control
 /// `id` if that has a name. This is for a list, which moves the focus in a later frame,
 /// once the item it goes to is built. For a key that moves it at once nobody says
@@ -1014,6 +1026,11 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     /// An event begins: no right press is claimed yet
     pub(crate) fn begin_event(&self) {
         self.context.claimed.set(false);
+        self.context.claimed_focus_list.set(None);
+    }
+    /// Take the `.one_stop()` list that claimed focus during this update pass.
+    pub(crate) fn take_claimed_list_focus(&self) -> Option<u64> {
+        self.context.claimed_focus_list.take()
     }
     /// Publish what deep widgets queued during this event, in order.
     pub(crate) fn flush(&self, shell: &mut Shell<'_, Message>)

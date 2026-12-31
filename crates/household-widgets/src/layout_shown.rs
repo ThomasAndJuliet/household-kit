@@ -73,6 +73,8 @@ pub(super) struct LaidOut<'a, Message> {
     pub(super) position: Point,
     /// What was not as planned when the stage was laid out.
     pub(super) faults: Vec<Fault>,
+    /// Built items of `.one_stop()` lists that held no focusable control.
+    pub(super) no_stop_items: Vec<(u64, crate::said::Name)>,
 }
 
 /// One named part of the stage a view showed ([`Shown::parts`]).
@@ -245,8 +247,11 @@ impl<'a, Message: 'a> Shown<'a, Message> {
     /// What the stage shown says wrongly of lists (`Child::list_mistakes`).
     pub(crate) fn list_mistakes(&self) -> Vec<(Names, crate::problem::Mistake)> {
         let laid = self.laid_out.as_ref();
-        laid.map(|laid| laid.part.list_mistakes(laid.level, &laid.plan))
-            .unwrap_or_default()
+        laid.map(|laid| {
+            laid.part
+                .list_mistakes(laid.level, &laid.plan, &laid.no_stop_items)
+        })
+        .unwrap_or_default()
     }
 
     /// How each fault of the stage shown differs ([`Shown::faults`]), with

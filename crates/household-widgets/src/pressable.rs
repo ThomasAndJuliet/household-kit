@@ -913,7 +913,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let kept = tree.state.downcast_mut::<Kept>();
         let bounds = layout.bounds();
         operation.custom(Some(&self.id), bounds, &mut kept.menu);
-        if !self.passive {
+        if !self.passive || self.always_a_stop {
             let stop = self.is_enabled() || self.always_a_stop || kept.menu.0 == Some(true);
             let is = IsControl::that(self.is_enabled());
             kept.press.operate(is, stop, &self.id, bounds, operation);

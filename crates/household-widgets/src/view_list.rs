@@ -178,12 +178,48 @@ use crate::list_state::{
 };
 use cosmic::Element;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::ops::Range;
 use std::rc::Rc;
 
+/// A list that may be arranged in one column or in two (the default for
+/// [`NewList`] and [`List`]).
+pub enum AnyColumns {}
+
+/// A list that has one column only ([`NewList::one_stop`]): neither
+/// [`List::in_two_columns`] nor two-column [`List::in_a_page`] is offered on it.
+pub enum OneColumn {}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Column arrangement accepted by [`List::in_a_page`]: one column
+/// ([`ColumnWidth`]) for any list, or two columns ([`Columns`]) for lists that
+/// are not [`NewList::one_stop`].
+pub trait PageColumns<Shape>: sealed::Sealed {
+    #[doc(hidden)]
+    fn into_columns(self) -> Columns;
+}
+
+impl sealed::Sealed for ColumnWidth {}
+impl<Shape> PageColumns<Shape> for ColumnWidth {
+    fn into_columns(self) -> Columns {
+        self.into()
+    }
+}
+
+impl sealed::Sealed for Columns {}
+impl PageColumns<AnyColumns> for Columns {
+    fn into_columns(self) -> Columns {
+        self
+    }
+}
+
 /// A list that was given no groups yet ([`list`]).
-pub struct NewList<'a, Message> {
+pub struct NewList<'a, Message, Shape = AnyColumns> {
     list: ScrolledList<'a, Message>,
+    shape: PhantomData<Shape>,
 }
 
 /// A list being written: its groups, to be arranged by
@@ -191,10 +227,11 @@ pub struct NewList<'a, Message> {
 /// A view that has several arrangements, one in each of its stages, asks one
 /// list for them all: every item's part is made once, and each arrangement has
 /// a copy of it.
-pub struct List<'a, Message> {
+pub struct List<'a, Message, Shape = AnyColumns> {
     list: ScrolledList<'a, Message>,
     /// Each group's part, or none where nothing in it is shown.
     parts: Vec<Option<Part<'a, Message>>>,
+    shape: PhantomData<Shape>,
 }
 
 /// A list of nothing yet, that keeps its place in `state` and sends its
@@ -205,10 +242,11 @@ pub fn list<'a, Message: 'a>(
 ) -> NewList<'a, Message> {
     NewList {
         list: ScrolledList::new(state, send),
+        shape: PhantomData,
     }
 }
 
-impl<'a, Message: 'a> NewList<'a, Message> {
+impl<'a, Message: 'a, Shape> NewList<'a, Message, Shape> {
     /// The list with every one of its rows built, wherever the reader is. It is for a
     /// test that asks what is wrong in a view ([`View::problems`](super::View::problems)):
     /// a mistake in a row is found where the row is built.
@@ -217,10 +255,62 @@ impl<'a, Message: 'a> NewList<'a, Message> {
         self
     }
 
+    /// Makes this list one Tab stop over its rows: Tab comes once to the row in hand
+    /// and then to that row's own controls before leaving the list; Up, Down, Home,
+    /// End, Page Up and Page Down move between rows (passing over headings); Enter
+    /// and Space act on the row; and the Menu key opens that row's menu.
+    ///
+    /// The row in hand is kept by its key in [`ListState`]. A one-stop list has one
+    /// column only (two-column arrangements are not offered on its type), and every
+    /// row must hold a focusable stop
+    /// ([`Mistake::RowWithNoStop`](super::Mistake::RowWithNoStop)).
+    ///
+    /// ```compile_fail,E0599
+    /// use household_widgets::view::{
+    ///     ColumnWidth, Group, Kind, Label, ListAction, ListState, list, measures,
+    /// };
+    ///
+    /// let state = ListState::new();
+    /// let width = ColumnWidth::between(measures::LABEL, measures::LABEL);
+    /// let _ = list(&state, |_: ListAction| ())
+    ///     .one_stop()
+    ///     .groups([
+    ///         Group::new(Kind::SettingsSection, "a").items(["x"], |s| *s, Label::new),
+    ///         Group::new(Kind::SettingsSection, "b").items(["y"], |s| *s, Label::new),
+    ///     ])
+    ///     .in_two_columns("b", width);
+    /// ```
+    ///
+    /// ```compile_fail,E0277
+    /// use household_widgets::view::{
+    ///     ColumnWidth, Group, Kind, Label, ListAction, ListState, list, measures,
+    /// };
+    ///
+    /// let state = ListState::new();
+    /// let width = ColumnWidth::between(measures::LABEL, measures::LABEL);
+    /// let _ = list(&state, |_: ListAction| ())
+    ///     .one_stop()
+    ///     .groups([
+    ///         Group::new(Kind::SettingsSection, "a").items(["x"], |s| *s, Label::new),
+    ///         Group::new(Kind::SettingsSection, "b").items(["y"], |s| *s, Label::new),
+    ///     ])
+    ///     .in_a_page(width.in_two("b"), |columns| columns);
+    /// ```
+    pub fn one_stop(mut self) -> NewList<'a, Message, OneColumn> {
+        self.list.one_stop = true;
+        NewList {
+            list: self.list,
+            shape: PhantomData,
+        }
+    }
+
     /// This list, of these groups in this order. An item's key is given once
     /// in the whole list, and a group's id once
     /// ([`Mistake::KeyGivenTwice`](super::Mistake::KeyGivenTwice)).
-    pub fn groups(self, groups: impl IntoIterator<Item = Group<'a, Message>>) -> List<'a, Message> {
+    pub fn groups(
+        self,
+        groups: impl IntoIterator<Item = Group<'a, Message>>,
+    ) -> List<'a, Message, Shape> {
         let mut list = self.list;
         let groups: Vec<_> = groups.into_iter().collect();
         list.groups = groups.iter().map(|group| group.id.clone()).collect();
@@ -253,6 +343,9 @@ impl<'a, Message: 'a> NewList<'a, Message> {
         }
         let items = Rc::new(Items::after(&before, given));
         let mut reader = list.reader.borrow_mut();
+        if list.one_stop {
+            reader.reconcile_in_hand(&before, &items);
+        }
         (reader.latest, reader.kept) = (items.clone(), now);
         let every = 0..items.len();
         let built = if list.leaves_out() {
@@ -269,11 +362,15 @@ impl<'a, Message: 'a> NewList<'a, Message> {
             group.into_part(&list, its, &built)
         });
         let parts = parts.collect();
-        List { list, parts }
+        List {
+            list,
+            parts,
+            shape: PhantomData,
+        }
     }
 }
 
-impl<'a, Message: 'a> List<'a, Message> {
+impl<'a, Message: 'a, Shape> List<'a, Message, Shape> {
     /// The list in one column, in a scroller. The scroller is a part like any
     /// other: it takes the height it is given, from one line up unless the
     /// view says ([`Scroller::ranges_from`]).
@@ -303,13 +400,15 @@ impl<'a, Message: 'a> List<'a, Message> {
     /// ([`Mistake::ListNotInItsPage`](super::Mistake::ListNotInItsPage)).
     pub fn in_a_page(
         &self,
-        columns: impl Into<Columns>,
+        columns: impl PageColumns<Shape>,
         page: impl FnOnce(Part<'a, Message>) -> Part<'a, Message>,
     ) -> Scroller<'a, Message, High> {
-        let Columns { second, width } = columns.into();
+        let Columns { second, width } = columns.into_columns();
         let begins = |second: &Name| self.list.groups.iter().position(|id| id == second);
-        // What is built is chosen down one column.
-        let two = second.as_ref().filter(|_| !self.list.has_rows);
+        // What is built is chosen down one column, and a one-stop list has one.
+        let two = second
+            .as_ref()
+            .filter(|_| !self.list.has_rows && !self.list.one_stop);
         let at = two.and_then(begins);
         let (first, rest) = self.parts.split_at(at.unwrap_or(self.parts.len()));
         let list = ScrolledList {
@@ -317,21 +416,6 @@ impl<'a, Message: 'a> List<'a, Message> {
             ..self.list.clone()
         };
         scroller(page(self.columns([first, rest], width))).of_list(list)
-    }
-
-    /// The list in two columns beside one another, in a scroller. The second
-    /// begins at the group `second`: the order is the same as in one column,
-    /// down the first and then down the second. A list that was given no such
-    /// group, or has it first, has one column, which is a mistake
-    /// ([`Mistake::SecondColumnAtNoGroup`](super::Mistake::SecondColumnAtNoGroup)).
-    /// So has one with rows ([`Group::rows`]), which is a mistake too
-    /// ([`Mistake::RowsInTwoColumns`](super::Mistake::RowsInTwoColumns)).
-    pub fn in_two_columns(
-        &self,
-        second: impl Into<Name>,
-        width: ColumnWidth,
-    ) -> Scroller<'a, Message, High> {
-        self.in_a_page(width.in_two(second), |columns| columns)
     }
 
     /// These groups in their columns: one that is given no group is not there.
@@ -357,6 +441,23 @@ impl<'a, Message: 'a> List<'a, Message> {
                 )
             });
         row_top_aligned(Kind::GroupSeparate, columns).named("columns")
+    }
+}
+
+impl<'a, Message: 'a> List<'a, Message, AnyColumns> {
+    /// The list in two columns beside one another, in a scroller. The second
+    /// begins at the group `second`: the order is the same as in one column,
+    /// down the first and then down the second. A list that was given no such
+    /// group, or has it first, has one column, which is a mistake
+    /// ([`Mistake::SecondColumnAtNoGroup`](super::Mistake::SecondColumnAtNoGroup)).
+    /// So has one with rows ([`Group::rows`]), which is a mistake too
+    /// ([`Mistake::RowsInTwoColumns`](super::Mistake::RowsInTwoColumns)).
+    pub fn in_two_columns(
+        &self,
+        second: impl Into<Name>,
+        width: ColumnWidth,
+    ) -> Scroller<'a, Message, High> {
+        self.in_a_page(width.in_two(second), |columns| columns)
     }
 }
 
