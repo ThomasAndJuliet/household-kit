@@ -248,10 +248,10 @@ impl Beside {
 /// same row told `.grows()` has `width: Some(Width::Grows)`.
 ///
 /// ```ignore
-/// let row = row(Kind::ListRow, [Label::new("Name").into()]).named("row");
+/// let row = row(Kind::DenseRow, [Label::new("Name").into()]).named("row");
 /// let shown = stages(Vec::<Part<()>>::new(), row).shown(&renderer, room);
 /// let words = shown.parts()[0].words;
-/// assert_eq!(words.made.kind(), Some(Kind::ListRow));
+/// assert_eq!(words.made.kind(), Some(Kind::DenseRow));
 /// assert_eq!((words.width, words.grows()), (None, true));
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

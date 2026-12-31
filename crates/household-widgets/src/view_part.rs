@@ -25,7 +25,7 @@
 //! fn card<'a, Message: 'a>(title: &'a str, note: &'a str) -> Part<'a, Message> {
 //!     let heading = Label::new(title).one_line().named("heading");
 //!     let body = Label::new(note).shrinks_to(measure::LABEL).grows();
-//!     frame(Kind::Card, column(Kind::Card, [heading, row(Kind::ListRow, [body])])).named("card")
+//!     frame(Kind::Card, column(Kind::Card, [heading, row(Kind::DenseRow, [body])])).named("card")
 //! }
 //! ```
 //!
@@ -225,7 +225,7 @@
 //!     let paper = Dropdown::new(papers, &sheet.paper, move |paper| Message::Paper(key, paper));
 //!     let more = MenuButton::more(format!("More about {}", sheet.title));
 //!     row(
-//!         Kind::ListRow,
+//!         Kind::DenseRow,
 //!         [
 //!             Label::new(sheet.title.clone()).named("title"),
 //!             paper.called("Paper").named("paper"),
@@ -314,8 +314,8 @@
 //!     let label = Label::new(label).named("label");
 //!     let value = Label::new(value).one_line().named("value");
 //!     own_root(
-//!         [row(Kind::ListRow, [label.clone(), value.clone()])],
-//!         column(Kind::ListRow, [label, value]).at(Level::Mild),
+//!         [row(Kind::DenseRow, [label.clone(), value.clone()])],
+//!         column(Kind::DenseRow, [label, value]).at(Level::Mild),
 //!     )
 //!     .named("reading")
 //! }

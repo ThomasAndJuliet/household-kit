@@ -186,5 +186,5 @@ fn only_none_leaves_a_row_of_a_menu_as_it_was() {
 }
 
 fn row_of(part: Part<'static, usize>) -> Part<'static, usize> {
-    row(Kind::ListRow, [part])
+    row(Kind::Sample, [part])
 }

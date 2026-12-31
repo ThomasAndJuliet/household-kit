@@ -31,7 +31,6 @@ fn kinds() -> Vec<Kind> {
         Kind::Toast,
         Kind::Notice,
         Kind::DenseRow,
-        Kind::ListRow,
         Kind::MenuRow,
         Kind::GroupRelated,
         Kind::GroupSeparate,
@@ -62,7 +61,6 @@ fn kinds() -> Vec<Kind> {
             | Kind::Toast
             | Kind::Notice
             | Kind::DenseRow
-            | Kind::ListRow
             | Kind::MenuRow
             | Kind::GroupRelated
             | Kind::GroupSeparate

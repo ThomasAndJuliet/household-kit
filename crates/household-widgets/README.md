@@ -140,7 +140,7 @@ fn sheet<'a>(key: u64, title: &'a str, size: &Size) -> Part<'a, Message> {
     let sizes = [Choice::new(Size::Small, "Small"), Choice::new(Size::Large, "Large")];
     let size = Dropdown::new(sizes, size, move |size| Message::Size(key, size));
     row(
-        Kind::ListRow,
+        Kind::DenseRow,
         [
             Label::new(title).named("title"),
             size.called("Size").named("size"),

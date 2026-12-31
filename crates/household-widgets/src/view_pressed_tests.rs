@@ -42,7 +42,7 @@ fn a_part_has_the_stage_in_a_press_that_it_has_in_a_frame() {
             column(Kind::RowList, parts()).at(Level::Mild),
         )
     };
-    for kind in [Kind::DenseRow, Kind::ListRow, Kind::SettingRow] {
+    for kind in [Kind::DenseRow, Kind::Sample, Kind::SettingRow] {
         let needs = 100.0 + 60.0 + Kind::GroupRelated.gap() + kind.inset().x();
         for grows in [false, true] {
             let mut stacked = Vec::new();

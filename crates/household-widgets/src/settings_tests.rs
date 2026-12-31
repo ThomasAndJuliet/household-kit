@@ -564,7 +564,7 @@ fn an_items_box_is_the_cards_width_whatever_it_holds() {
 // and left outside its box.)
 #[test]
 fn a_frame_that_grows_has_the_width_it_is_given() {
-    for kind in [Kind::ListRow, Kind::SettingRow, Kind::Card] {
+    for kind in [Kind::Sample, Kind::SettingRow, Kind::Card] {
         let inset = kind.inset();
         let holder = |grows: bool| -> Part<'static, ()> {
             let framed = frame(kind, block(100.0, 20.0).named("inside"));
