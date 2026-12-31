@@ -58,7 +58,7 @@ fn view(thicken: bool) -> Element<'static, Message> {
 
 - The controls are `ActionButton`, `IconButton`, `IconToggle`, `MenuButton`,
   `Disclosure`, `Switch`, `Slider`, `Dropdown`, `Segments`, `TextEntry`,
-  `SearchBox` and `NavigationEntry`. A control that changes a value is given the value now and a
+  `SearchBox`, `NavigationEntry` and (behind the `wait` feature) `WaitLine`. A control that changes a value is given the value now and a
   function of the new one, `Switch::new(on, Message::Thicken)`. The choices of a
   `Dropdown` and of `Segments` carry their values, `Choice::new(value, words)`,
   and the chosen one is given by its value too. A control, or one choice, that
@@ -802,10 +802,12 @@ A Flatpak app needs the crate in its `cargo-sources.json`.
 
 The content boxes (`content`: inline text and formulas, from household-kit's
 `household-content`) are behind the `content` feature, so an app that uses
-these widgets only for controls builds no Markdown parser, RaTeX or syntect:
+these widgets only for controls builds no Markdown parser, RaTeX or syntect;
+`view::WaitLine` (`household-wait`) is behind the `wait` feature for the same
+reason, so an app with no waits builds no async runtime:
 
 ```toml
-household-widgets = { git = "https://github.com/ThomasAndJuliet/household-widgets.git", features = ["content"] }
+household-widgets = { git = "https://github.com/ThomasAndJuliet/household-kit.git", features = ["content", "wait"] }
 ```
 
 Its kit crates (`household-content`, `household-type`) are named by the same

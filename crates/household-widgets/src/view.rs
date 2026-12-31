@@ -227,6 +227,9 @@ mod text_entry;
 pub use text_entry::{Plain, Secret, Status, TextEntry};
 #[path = "view_toasts.rs"]
 pub(crate) mod toasts;
+#[cfg(feature = "wait")]
+#[path = "view_wait_line.rs"]
+mod wait_line;
 pub use crate::layout::Level;
 pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};
@@ -240,6 +243,8 @@ pub use part::{
     IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
     scroller, sideways, stages, wrap,
 };
+#[cfg(feature = "wait")]
+pub use wait_line::WaitLine;
 
 /// A leaf: a value, and one function that draws it in a form.
 ///

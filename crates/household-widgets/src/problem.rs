@@ -316,6 +316,9 @@ pub enum Mistake {
     /// The part is a text entry with a [`Status`](crate::view::Status), or a field of a form
     /// with a problem, whose words have nothing in them: its colour says that something is so, and nobody what.
     StatusWithNoWords,
+    /// The part is a wait line (`view::WaitLine`) for a cancellable wait that
+    /// was given no `.cancel(..)` message, so no Cancel button can be shown.
+    WaitWithNoCancel,
     /// The part is the control of a [`Field`](crate::view::Field) and has two boxes in it
     /// that are typed into. What the field says is wrong would mark both, and both would be
     /// called by its label. Give each a field of its own.
@@ -573,6 +576,11 @@ impl std::fmt::Display for Problem {
             Mistake::StatusWithNoWords => write!(
                 formatter,
                 "{part} has a status whose words have nothing in them: say what is so, or `None`"
+            ),
+            Mistake::WaitWithNoCancel => write!(
+                formatter,
+                "{part} is a cancellable wait line with no `.cancel(..)` message: give it one so \
+                 the person can cancel it"
             ),
             Mistake::TwoEntriesInAField => write!(
                 formatter,

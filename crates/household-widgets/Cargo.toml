@@ -24,6 +24,10 @@ spinner-gpu = ["libcosmic/wgpu"]
 # household-kit's content model. Gated so that apps using these widgets
 # only for controls build no Markdown, RaTeX or syntect
 content = ["dep:household-content", "dep:household-type"]
+# The wait line (`view::WaitLine`): what a wait shows as it goes on
+# (nothing, a busy mark, a progress bar), from household-wait. Gated so
+# that apps without waits build no tokio runtime
+wait = ["dep:household-wait"]
 # What only an app's tests need: recording a window's focus and suspension
 # without handing it its own events (WindowUi::set_focused_for_tests and
 # set_suspended_for_tests); an app enables it as a dev-dependency feature
@@ -65,6 +69,9 @@ imbl = "7"
 # size against the text, how far a line grows for one); from this workspace
 household-content = { path = "../household-content", optional = true }
 household-type = { path = "../household-type", optional = true }
+# The wait model (`WaitView`, `Tier`) that `view::WaitLine` shows; from this
+# workspace
+household-wait = { path = "../household-wait", optional = true }
 
 [dev-dependencies]
 # `tests/lints.rs` reads the crates' sources with it

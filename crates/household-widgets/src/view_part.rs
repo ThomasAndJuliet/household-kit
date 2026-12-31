@@ -1041,6 +1041,27 @@ pub(super) fn decorated<'a, Message: 'a>(
     Part::holding(child, Made::Frame(kind), inside)
 }
 
+/// `part` at least `width` wide (raising its preferred offer to `width` when
+/// its content is narrower) and `height` tall, centred vertically when its own
+/// content is lower, and growing taller when its content wraps past `height`:
+/// no inset and no chrome of its own (`layout::inset_child`).
+#[cfg(feature = "wait")]
+pub(super) fn at_least<'a, Message: 'a>(
+    width: f32,
+    height: f32,
+    part: Part<'a, Message>,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let made = part.words().made;
+    let child = layout::inset_child(
+        part.into_child().minimum_width(move |_, _| width),
+        cosmic::iced::Padding::ZERO,
+        Some(height),
+        None,
+    );
+    Part::holding(child, made, inside)
+}
+
 /// A part that scrolls along `Axis`: down ([`scroller`], [`High`]) or
 /// across ([`sideways`], [`Wide`]). Along that axis it ranges: it takes the
 /// length it is given, from its floor up, whatever its content needs, and
