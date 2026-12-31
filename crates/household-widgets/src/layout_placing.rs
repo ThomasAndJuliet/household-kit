@@ -268,6 +268,16 @@ impl<'a, Message> Held<'a, Message> {
         }
     }
 
+    /// This thing, which fills its box, laid out so much wider than the box at its end
+    /// side: a scrollable, whose bar stands beside what it scrolls. Its part's box is the
+    /// plan's as before, and that is what is published.
+    pub(super) fn reaching(mut self, beside: f32) -> Self {
+        let size = Size::new(self.size.width + beside, self.size.height);
+        self.limits = layout::Limits::new(Size::ZERO, size);
+        self.allowed = ViewSizes::exactly(size);
+        self
+    }
+
     /// This thing with its state kept under `key`: it is matched by the
     /// key among what its holder holds (`Placing::diff`), and everything in
     /// it is given back to it wherever it is built under that key
@@ -286,7 +296,7 @@ impl<'a, Message> Held<'a, Message> {
     #[cfg(feature = "a11y")]
     pub(super) fn told_as_an_item(
         mut self,
-        items: Rc<crate::view::list::Items>,
+        items: Rc<crate::list_state::Items>,
         number: usize,
     ) -> Self
     where

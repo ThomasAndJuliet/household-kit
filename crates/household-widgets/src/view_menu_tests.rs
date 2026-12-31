@@ -80,7 +80,7 @@ fn sheet(name: &'static str, shown: Shown) -> Part<'static, Message> {
     );
     let sheet = own_root([beside], under).menu(menu);
     // A row that comes and goes is an item, as a card's are
-    item(sheet, name)
+    sheet.named(name)
 }
 
 fn sheets(names: &[&'static str], shown: Shown) -> View<'static, Message> {
@@ -138,11 +138,12 @@ const RIGHT: mouse::Button = mouse::Button::Right;
 
 /// Whether `card` hangs from the control `under`: its top on the control's
 /// bottom edge, and their left edges on one line, or their right edges where
-/// there is no room for that
+/// there is no room for that. A card is never nearer to the window's edge than 8,
+/// where a control may be
 fn starts_at(card: Rectangle, under: Rectangle) -> bool {
     let on_one = |a: f32, b: f32| (a - b).abs() <= 0.5;
     on_one(card.y, under.y + under.height)
-        && (on_one(card.x, under.x) || on_one(card.x + card.width, under.x + under.width))
+        && (on_one(card.x, under.x.max(8.0)) || on_one(card.x + card.width, under.x + under.width))
 }
 
 // A right press anywhere on a part opens the menu of the nearest thing that

@@ -4,17 +4,19 @@
 //!
 //! A card of a Settings page is a box in the household's tone for cards
 //! with small corners and a line between each two of its rows; a page is a
-//! box in the page's tone. That paint depends on the theme alone, so it is
-//! a value in the table of kinds, beside the kind's spaces
+//! box in the page's tone, and a pop-up is a box raised over the window.
+//! That paint depends on the theme alone, so it is a value in the table of kinds, beside the kind's spaces
 //! ([`Kind::surface`](crate::spacing::Kind::surface)), and the part of a
 //! view that has the kind draws it. No part of a view is a divider, and no
 //! application styles a container to make a card.
 //!
 //! **What a surface is.** [`Surface`] says the paint by its roles: which of
-//! the household's tones fills the box, which corners the box has, and
-//! whether a line is drawn in each gap between the parts. [`Surface::paint`]
-//! reads a theme and gives the colours ([`Paint`]): the fill, the corners'
-//! radius, the lines' colour, and the colours of text and of icons, which
+//! the household's tones fills the box, which corners the box has, whether
+//! a line is drawn in each gap between the parts, whether the box is raised
+//! ([`Raised`]), and what its contour says, where it has one ([`Contour`]).
+//! [`Surface::paint`] reads a theme and gives the colours ([`Paint`]): the
+//! fill, the corners' radius, the lines' colour, the border and the shadow,
+//! and the colours of text and of icons, which
 //! the surface hands to everything that is drawn inside it, so that text
 //! on a card is in the colour that reads on a card. One function draws a
 //! surface in a box with its lines ([`draw`]); whatever shows a surface
@@ -25,15 +27,15 @@
 //!
 //! - Nothing that changes with the pointer, the keys or the window's focus
 //!   is a kind's surface. Paint that answers those belongs to a component
-//!   that has the state: a pop-up's surface, an information card that can
-//!   be chosen, the composer's box, a panel's header. Those kinds have no
+//!   that has the state: an information card that can be chosen, the composer's box, a panel's header. Those kinds have no
 //!   surface here. Where such a component fills its box with a household
 //!   tone, it has the fill and what stands on it from the function a
 //!   surface has them from ([`filled`]), so the two cannot come apart.
-//! - A surface has no border. A border is drawn inside its box's edge and
-//!   takes no room, so the kind's inset would have to cover it (household
-//!   rule 24c), and a card of a Settings page has no inset: its rows run
-//!   to its sides.
+//! - A surface has no border for its looks. The two that there are say
+//!   something: that the box is raised, or what its contour means. A border
+//!   is drawn inside its box's edge and takes no room, so the kind's inset
+//!   covers it (household rule 24c). A card of a Settings page has no inset,
+//!   as its rows run to its sides, and so it has neither.
 //! - A part inside a surface draws nothing across its own whole box. What
 //!   is drawn across one row of a card (a wash, a highlight) is the card's
 //!   to draw, because only the card knows which of its rows stands at a
@@ -54,12 +56,13 @@
 use cosmic::iced::advanced::Renderer as _;
 use cosmic::iced::advanced::renderer::{self, Quad};
 use cosmic::iced::{Background, Border, Color, Rectangle};
+use cosmic::iced::{Padding, Shadow, Vector};
 use cosmic::{Renderer, Theme};
-use household_tones::{Arrangement, Mode};
+use household_tones::{Arrangement, Meaning, Mode};
 
 /// The surface of a kind, by its roles (the module's documentation). It
 /// is the same in every theme; [`Surface::paint`] gives its colours in one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
     /// What fills the box: the household's tone for this place, in the
     /// household's arrangement of tones ([`household_tones::Arrangement::A`]).
@@ -69,6 +72,58 @@ pub struct Surface {
     /// Whether a line is drawn in each gap between the container's parts,
     /// from side to side of the box.
     pub lines: bool,
+    /// How it stands over what is behind it, where it does.
+    pub raised: Option<Raised>,
+    /// What the line round it says, where it has one.
+    pub contour: Option<Contour>,
+}
+
+/// How a surface that is raised over the window is told from what is behind it:
+/// a border inside its edge, a shadow, and the room that the shadow needs. It is
+/// one value, so that whoever draws the shadow and whoever keeps room for it
+/// cannot differ. Menus and information cards read it (`popup_surface.rs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Raised {
+    /// The width of the border, which takes no room: the inset of a kind
+    /// that is raised is at least this
+    pub(crate) border: f32,
+    /// How far the shadow reaches
+    blur: f32,
+    /// How far below the box the shadow lies
+    down: f32,
+}
+
+impl Raised {
+    /// A pop-up's: menus, information cards, and what else lies over a window.
+    pub const POPUP: Self = Self {
+        border: 1.0,
+        blur: 8.0,
+        down: 2.0,
+    };
+
+    /// The room round the box that the shadow is drawn in. It is outside the
+    /// surface: what places the box keeps it free.
+    pub fn room(self) -> Padding {
+        Padding::new(self.blur)
+            .top(self.blur - self.down)
+            .bottom(self.blur + self.down)
+    }
+
+    /// How strongly the border is in the colour of the theme's text
+    const BORDER_STRENGTH: f32 = 0.12;
+}
+
+/// A line round a surface, inside its edge, that says something: a request that
+/// waits, a thing that failed.
+///
+/// It always has a meaning. A line that answers the pointer, the keys or the
+/// focus belongs to a control and is no surface's. It takes no room, as no
+/// border does, and stands in place of the border of a surface that is raised.
+/// The kind's inset is at least its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contour {
+    pub meaning: Meaning,
+    pub width: f32,
 }
 
 /// The corners of a surface's box.
@@ -89,6 +144,11 @@ pub struct Paint {
     pub radius: [f32; 4],
     /// The colour of the lines in the gaps, where the surface draws them.
     pub line: Option<Color>,
+    /// The line round the box, inside its edge: the contour, or else the
+    /// border of a surface that is raised. Its corners are the box's.
+    pub border: Option<(Color, f32)>,
+    /// The shadow of a surface that is raised.
+    pub shadow: Shadow,
     /// The wash over the part that is highlighted, where one is.
     pub highlight: Color,
     /// The colour of text inside the surface.
@@ -123,6 +183,12 @@ pub struct Filled {
     pub on: Color,
 }
 
+/// What lies over a window under something that covers it, a dialog: the theme's shade,
+/// which the shadow of what is raised is in too.
+pub(crate) fn shade(theme: &Theme) -> Color {
+    theme.cosmic().shade.into()
+}
+
 /// The fill of a household surface in `theme`, and what stands on it:
 /// `tone` is the household's tone for the surface's place, in the
 /// household's arrangement of tones ([`household_tones::Arrangement::A`]).
@@ -135,9 +201,11 @@ pub struct Filled {
 /// The fill is the tone, light or dark as the theme is. A page under a
 /// translucent theme keeps the theme's own translucent background
 /// instead, as the applications' pages do, so that what is behind the
-/// window shows through it; every other tone is itself under every theme.
+/// window shows through it. A pop-up is in COSMIC's own colour for a component
+/// on its background, as COSMIC's menus are. Every other tone is itself under
+/// every theme.
 /// What stands on the fill is in the theme's colour for what stands on
-/// its background.
+/// its background, and in a pop-up on such a component.
 pub fn filled(tone: household_tones::Surface, theme: &Theme) -> Filled {
     let cosmic = theme.cosmic();
     let mode = if cosmic.is_dark {
@@ -146,6 +214,12 @@ pub fn filled(tone: household_tones::Surface, theme: &Theme) -> Filled {
         Mode::Light
     };
     let ground = cosmic.background(theme.transparent);
+    if tone == household_tones::Surface::Popup {
+        return Filled {
+            fill: cosmic.bg_component_color().into(),
+            on: ground.component.on.into(),
+        };
+    }
     let fill = if tone == household_tones::Surface::Page && theme.transparent {
         ground.base.into()
     } else {
@@ -159,6 +233,21 @@ pub fn filled(tone: household_tones::Surface, theme: &Theme) -> Filled {
 }
 
 impl Surface {
+    /// A pop-up's, wherever one is drawn ([`Kind::Popup`](crate::spacing::Kind::Popup)).
+    pub const POPUP: Self = Self {
+        fill: household_tones::Surface::Popup,
+        corners: Corners::Small,
+        lines: false,
+        raised: Some(Raised::POPUP),
+        contour: None,
+    };
+
+    /// This surface with `contour` round it, or with none.
+    pub fn contoured(mut self, contour: Option<Contour>) -> Self {
+        self.contour = contour;
+        self
+    }
+
     /// This surface's colours in `theme`.
     ///
     /// The fill, and the colour of the text and the icons inside the
@@ -168,11 +257,30 @@ impl Surface {
     /// its own lists in. The wash over a highlighted part is a neutral grey
     /// of the theme's, as the wash of a current navigation entry is
     /// (`navigation_style`), so it is seen on a light card and on a dark one.
+    /// The contour is in the tone its meaning has on the fill (`meaning.rs`).
+    /// The border of a surface that is raised is a little of the theme's text
+    /// colour, and its shadow is the theme's shade.
     pub fn paint(self, theme: &Theme) -> Paint {
         let cosmic = theme.cosmic();
         let Filled { fill, on } = filled(self.fill, theme);
         let mut highlight: Color = cosmic.palette.neutral_5.into();
         highlight.a = HIGHLIGHT;
+        let border = match (self.contour, self.raised) {
+            (Some(Contour { meaning, width }), _) => {
+                Some((crate::meaning::tones(meaning, fill, theme).contour, width))
+            }
+            (None, Some(raised)) => {
+                let text: Color = cosmic.on_bg_color().into();
+                let a = Raised::BORDER_STRENGTH;
+                Some((Color { a, ..text }, raised.border))
+            }
+            (None, None) => None,
+        };
+        let shadow = self.raised.map(|raised| Shadow {
+            color: shade(theme),
+            offset: Vector::new(0.0, raised.down),
+            blur_radius: raised.blur,
+        });
         Paint {
             fill,
             radius: match self.corners {
@@ -182,6 +290,8 @@ impl Surface {
             line: self
                 .lines
                 .then(|| cosmic.background(theme.transparent).divider.into()),
+            border,
+            shadow: shadow.unwrap_or_default(),
             highlight,
             text: on,
             icon: on,
@@ -190,6 +300,16 @@ impl Surface {
 }
 
 impl Paint {
+    /// The box's edge: its corners, and the line inside it, where there is one.
+    pub(crate) fn edge(&self) -> Border {
+        let (color, width) = self.border.unwrap_or((Color::TRANSPARENT, 0.0));
+        Border {
+            color,
+            width,
+            radius: self.radius.into(),
+        }
+    }
+
     /// The corners of the wash over `part`: the surface's own where the part
     /// reaches them, and square where it meets another part.
     fn corners_of(&self, part: &Highlighted) -> [f32; 4] {
@@ -214,7 +334,8 @@ impl Paint {
     }
 }
 
-/// Draws a surface in `bounds`: its fill with its corners, the wash over the
+/// Draws a surface in `bounds`: its fill with its corners, its border and, round
+/// `bounds`, its shadow, then the wash over the
 /// part that is `highlighted`, where one is, and then a line in each of
 /// `lines`, which are the gaps between the parts in the box, each a box of its
 /// own in the same coordinates as `bounds`. Nothing is drawn in `lines` where
@@ -243,21 +364,25 @@ pub fn draw(
     highlighted: Option<Highlighted>,
     lines: &[Rectangle],
 ) {
-    let mut fill = |bounds: Rectangle, radius: [f32; 4], colour: Color| {
+    let mut quad = |bounds: Rectangle, border: Border, shadow: Shadow, colour: Color| {
         renderer.fill_quad(
             Quad {
                 bounds,
-                border: Border {
-                    radius: radius.into(),
-                    ..Border::default()
-                },
+                border,
+                shadow,
                 snap: true,
-                ..Quad::default()
             },
             Background::Color(colour),
         );
     };
-    fill(bounds, paint.radius, paint.fill);
+    quad(bounds, paint.edge(), paint.shadow, paint.fill);
+    let mut fill = |bounds: Rectangle, radius: [f32; 4], colour: Color| {
+        let border = Border {
+            radius: radius.into(),
+            ..Border::default()
+        };
+        quad(bounds, border, Shadow::default(), colour);
+    };
     if let Some(part) = highlighted {
         fill(part.bounds, paint.corners_of(&part), paint.highlight);
     }

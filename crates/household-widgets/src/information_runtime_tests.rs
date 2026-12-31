@@ -51,11 +51,11 @@ fn view(anchors: &Anchors, scroll: bool) -> Host<'static, Message> {
             .collect::<Vec<_>>();
         let rows = widget::column(rows);
         if scroll {
-            cosmic::iced::widget::scrollable(rows)
+            let rows = cosmic::iced::widget::scrollable(rows)
                 .id("information-scroll")
                 .height(100)
-                .width(140)
-                .into()
+                .width(140);
+            crate::scroll::Follows::new(rows.into()).into()
         } else {
             rows.into()
         }

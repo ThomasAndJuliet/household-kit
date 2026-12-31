@@ -9,7 +9,7 @@
 //! layer's traversal recorded apart ([`Layer`]).
 
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
@@ -28,9 +28,9 @@ std::thread_local! {
     static FROZEN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// The time the information delay counts from: the wall clock, unless this
+/// The time the information delay and a toast count from: the wall clock, unless this
 /// thread holds a [`FrozenClock`]
-fn now() -> Instant {
+pub(crate) fn now() -> Instant {
     FROZEN
         .with(std::cell::Cell::get)
         .unwrap_or_else(Instant::now)
@@ -39,7 +39,7 @@ fn now() -> Instant {
 /// The time a redraw's own `at` counts as: itself, or on a stopped clock only
 /// how far ahead of now it is, since a stopped clock has no "now" to compare
 /// a past time with
-fn redraw_time(at: Instant) -> Instant {
+pub(crate) fn redraw_time(at: Instant) -> Instant {
     match FROZEN.with(std::cell::Cell::get) {
         Some(frozen) => frozen + at.saturating_duration_since(Instant::now()),
         None => at,
@@ -249,10 +249,8 @@ struct Source {
 struct ContentProbe {
     union: Option<Rectangle>,
 }
-impl Operation for ContentProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
+crate::focus::leaves_the_focus!(ContentProbe);
+impl crate::focus::LeavesTheFocus for ContentProbe {
     fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
         if text.trim().is_empty() {
             return;
@@ -289,16 +287,14 @@ pub(crate) struct Told {
     pub(crate) open: bool,
     pub(crate) focus: Option<Id>,
 }
-impl Operation for Told {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
+crate::focus::leaves_the_focus!(Told);
+impl crate::focus::LeavesTheFocus for Told {
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(menu) = state.downcast_mut::<crate::pressable::MenuOpen>() {
             menu.0 = Some(self.open);
         }
     }
-    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, _: &mut dyn operation::Focusable) {
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, _: bool) {
         if self.focus.is_none() {
             self.focus = id.cloned();
         }
@@ -471,10 +467,6 @@ impl Anchors {
     /// State comes from the actual host chain, rather than per-tooltip booleans.
     pub fn is_open(&self, id: &Id) -> bool {
         self.0.borrow().open.contains(&SourceKey::of(id))
-    }
-    /// Whether any menu is open. Every menu hangs from a source.
-    pub(crate) fn has_open(&self) -> bool {
-        !self.0.borrow().open.is_empty()
     }
     /// Existing committed panel rectangles, in paint order, for hover avoidance.
     pub fn surfaces(&self) -> Vec<Rectangle> {

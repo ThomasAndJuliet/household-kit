@@ -207,7 +207,7 @@
 //!   and the text of a hover card (`hover_card::text_box`);
 //! - the labels of a segmented control and its tips;
 //! - what is typed into a short text box, its placeholder and its label;
-//!   and the label of a form's field (`form.rs`);
+//!   and the label of a form's field (`view_field.rs`);
 //! - the text of a closed dropdown, and every word of a menu, a dropdown's
 //!   open list and the text box's own menu among them (a row's label, its
 //!   shortcut, a second line, "Show more", the reason a greyed row gives),

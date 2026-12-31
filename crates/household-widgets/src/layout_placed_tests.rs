@@ -404,6 +404,7 @@ fn a_random_view_is_laid_out_where_its_plan_says() {
         "centre_width",
         "hidden_when",
         "map_view",
+        "seen_within",
     ] {
         assert!(
             tally.words.get(word).is_some_and(|parts| *parts > 1000),
@@ -413,14 +414,14 @@ fn a_random_view_is_laid_out_where_its_plan_says() {
     assert!(tally.unbounded.0 > 1000 && tally.unbounded.1 > 1000);
     assert!(tally.no_plan > 1000 && tally.hidden > 1000);
     // Every box is the plan's size to the last bit.
-    assert_eq!((tally.parts, tally.sizes), (657_939, (657_939, 0)));
-    assert_eq!(tally.leaves, 383_059);
+    assert_eq!((tally.parts, tally.sizes), (658_159, (658_159, 0)));
+    assert_eq!(tally.leaves, 383_225);
     // The corners a rounding step off are inside a frame's chrome, across.
-    assert_eq!(tally.corners_near, (195, 139));
+    assert_eq!(tally.corners_near, (240, 166));
     assert_eq!(tally.farthest, 0.000_061_035_156);
     assert_eq!(
         tally.first_off,
-        BTreeMap::from([("across, in a frame".to_owned(), 81)])
+        BTreeMap::from([("across, in a frame".to_owned(), 105)])
     );
 }
 

@@ -416,12 +416,10 @@ fn inner_scrollers_of_one_name_keep_their_reading_positions() {
 /// box being typed in, a dropdown that is open).
 fn card_of(names: &'static [&'static str]) -> Element<'static, ()> {
     let made = |name: &'static str| {
-        item(
-            scroller(block(100.0, 3000.0))
-                .up_to(Extent::lines(5))
-                .into_part(),
-            name,
-        )
+        scroller(block(100.0, 3000.0))
+            .up_to(Extent::lines(5))
+            .into_part()
+            .named(name)
     };
     stages(
         none(),
@@ -473,20 +471,18 @@ fn a_named_item_of_a_card_keeps_its_state_as_its_neighbours_come_and_go() {
 fn a_named_scroller_in_a_named_item_keeps_its_reading_position() {
     fn card(names: &'static [&'static str]) -> Element<'static, ()> {
         let made = |name: &'static str| {
-            item(
-                column(
-                    Kind::GroupRelated,
-                    [
-                        scroller(block(100.0, 3000.0))
-                            .up_to(Extent::lines(5))
-                            .named("text"),
-                        scroller(block(100.0, 3000.0))
-                            .up_to(Extent::lines(5))
-                            .into(),
-                    ],
-                ),
-                name,
+            column(
+                Kind::GroupRelated,
+                [
+                    scroller(block(100.0, 3000.0))
+                        .up_to(Extent::lines(5))
+                        .named("text"),
+                    scroller(block(100.0, 3000.0))
+                        .up_to(Extent::lines(5))
+                        .into(),
+                ],
             )
+            .named(name)
         };
         stages(
             none(),
@@ -1582,7 +1578,8 @@ fn a_drag_that_began_in_a_scrolled_view_goes_on_outside_it() {
 
     // The bar of a scroller in the view, held and taken down inside the
     // view, and then further down with the pointer 30 beside the view:
-    // where the scroller is after each move.
+    // where the scroller is after each move. The bar stands at the end of
+    // the list, or beside the list where the view has room there.
     let list = |wide: f32| {
         column(
             Kind::GroupRelated,
@@ -1592,18 +1589,18 @@ fn a_drag_that_began_in_a_scrolled_view_goes_on_outside_it() {
             ],
         )
     };
-    let dragged = |wide: f32| -> [Option<f32>; 2] {
+    let dragged = |wide: f32, bar: f32| -> [Option<f32>; 2] {
         let mut renderer = renderer();
         let view: View<'static, u8> = stages(Vec::<Part<'static, u8>>::new(), list(wide));
         let mut ui = UserInterface::build(beside(view), room, Cache::default(), &mut renderer);
-        let start = Point::new(146.0, 40.0);
+        let start = Point::new(bar, 40.0);
         send(
             &mut ui,
             &mut renderer,
             &[moved(start), pressed.clone()],
             mouse::Cursor::Available(start),
         );
-        [Point::new(146.0, 140.0), Point::new(230.0, 240.0)].map(|to| {
+        [Point::new(bar, 140.0), Point::new(230.0, 240.0)].map(|to| {
             send(
                 &mut ui,
                 &mut renderer,
@@ -1622,12 +1619,12 @@ fn a_drag_that_began_in_a_scrolled_view_goes_on_outside_it() {
         Vec::<Part<'static, u8>>::new(),
         list(210.0)
     )));
-    let fits = dragged(100.0);
+    let fits = dragged(100.0, 146.0);
     let [Some(inside), Some(outside)] = fits else {
         panic!("the list is a scrollable: {fits:?}");
     };
     assert!(0.0 < inside && inside < outside, "{fits:?}");
-    assert_eq!(dragged(210.0), fits);
+    assert_eq!(dragged(210.0, 156.0), fits);
 }
 
 // Every field of a view can take the focus, in a view whose stage is
@@ -3650,9 +3647,10 @@ fn a_view_laid_out_in_a_tree_that_is_not_its_own_keeps_its_scrollers_by_place() 
     };
     let (size, stages_laid_out, kept) = laid_out(true);
     assert_eq!((size, stages_laid_out), (room, 1));
-    let [key] = kept.as_slice() else {
-        panic!("one scroller is kept by name: {kept:?}");
+    let [round, key] = kept.as_slice() else {
+        panic!("one scroller is kept by name, and what is in it: {kept:?}");
     };
+    assert_eq!(*round, format!("{key}:round"));
     // The view is known by its place, and the key says so.
     let (view, path) = key.split_once('/').unwrap_or_default();
     assert_eq!(path, "cards");
@@ -3672,8 +3670,8 @@ fn a_view_laid_out_in_a_tree_that_is_not_its_own_keeps_its_scrollers_by_place() 
             .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, room));
         names(&tree)
     };
-    let [told] = told.as_slice() else {
-        panic!("one scroller is kept by name: {told:?}");
+    let [_, told] = told.as_slice() else {
+        panic!("one scroller is kept by name, and what is in it: {told:?}");
     };
     assert!(
         told.starts_with("told-") && told.ends_with("/cards"),
@@ -3835,9 +3833,9 @@ fn page_with_an_item(before: Before) -> Element<'static, ()> {
     match before {
         Before::Nothing => {}
         Before::Block => parts.push(block(100.0, 20.0).into()),
-        Before::Item => parts.push(item(own_root(none(), keeps()), "first")),
+        Before::Item => parts.push(own_root(none(), keeps()).named("first")),
     }
-    parts.push(item(own_root(none(), keeps()), "row"));
+    parts.push(own_root(none(), keeps()).named("row"));
     parts.push(block(100.0, 20.0).into());
     stages(none(), column(Kind::GroupSeparate, parts).named("page")).into()
 }

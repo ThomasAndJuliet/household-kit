@@ -504,7 +504,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Hover<'a, Message> {
         let source = self.source.get();
         let claims = self.claims.as_ref().is_none_or(|claims| claims());
         if let Some(anchors) = anchors.as_ref().filter(|_| claims) {
-            let mut focus = crate::popup::FocusProbe::default();
+            let mut focus = crate::focus::FocusProbe::default();
             self.content.as_widget_mut().operate_in(
                 &mut tree.children,
                 layout,

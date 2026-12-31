@@ -7,12 +7,21 @@
 //! looks and what it does. One leaf each to the engine.
 
 use super::label::is_cut;
-use super::{Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, unnamed};
-use crate::button::{Button, ButtonLook, label_width};
+use super::{
+    Beside, Icon, Leaf, Mark, Mistake, On, Reason, SeenWithin, TipText, Unmeasured, Value, unnamed,
+};
+use crate::Tip;
+use crate::button::{Button, ButtonLook, action_icon, label_width};
 use crate::layout::Level;
-use crate::spacing::toggle_height;
+use crate::spacing::{control_height, toggle_height};
 use cosmic::Element;
-use cosmic::widget::{self, icon};
+use cosmic::iced::advanced::widget::Id;
+use cosmic::widget::{self, icon, tooltip::Position};
+
+/// Whether a button with this `icon` is that alone in `form`
+pub(super) fn is_the_icon_alone(icon: Option<&Icon>, form: Level) -> bool {
+    icon.is_some() && form >= Level::Strong
+}
 
 /// A button that says in words what a press of it does.
 ///
@@ -22,12 +31,26 @@ use cosmic::widget::{self, icon};
 ///
 /// **It is fixed**, never squeezed and never widened. **With an icon it has a
 /// second, smaller form**, the icon alone in a square a control high. No view asks for that form: a stage at a lower level has
-/// it ([`Part::at`](super::Part::at)), and the engine chooses the stage.
+/// it ([`Part::at`](super::Part::at)), and the engine chooses the stage. A count
+/// that its icon marks is cut into the icon before that ([`Icon`]).
 ///
 /// **Its tip** is what the view says of it
 /// ([`IntoPart::tooltip`](super::IntoPart::tooltip)), with the label on a line
-/// before that where the label is not shown whole, and the reason it cannot be
-/// pressed, where it cannot, on one after it.
+/// before that where the label is not shown whole, what its icon says, and the
+/// reason it cannot be pressed, where it cannot, on one after it.
+///
+/// **It is ready, not ready, or under way**, also where it is a dialog's action or an
+/// answer to a request. One that is not ready says why, and there is no other way to
+/// write it ([`disabled`](Self::disabled)):
+///
+/// ```compile_fail,E0061
+/// use household_widgets::view::ActionButton;
+///
+/// let rename = ActionButton::primary("Rename", ()).disabled();
+/// ```
+///
+/// One that was pressed and is not done says that it is
+/// [`under_way`](Self::under_way).
 ///
 /// ```
 /// use household_widgets::view::{ActionButton, Part};
@@ -49,13 +72,17 @@ pub struct ActionButton<Message> {
     look: ButtonLook,
     label: String,
     other_labels: Vec<String>,
-    icon: Option<icon::Handle>,
+    icon: Option<Icon>,
     /// A ▾ after the label: the press opens a menu
     /// ([`MenuButton`](super::MenuButton)).
     opens_a_menu: bool,
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
     reason: Reason,
+    /// It was pressed, and what it does is not done
+    under_way: bool,
+    /// What the keyboard's focus is given to it by, where a component does that
+    id: Unmeasured<Option<Id>>,
 }
 
 impl<Message> ActionButton<Message> {
@@ -70,6 +97,8 @@ impl<Message> ActionButton<Message> {
             opens_a_menu: false,
             press: On::message(message),
             reason: Reason::default(),
+            under_way: false,
+            id: Unmeasured(None),
         }
     }
 
@@ -98,9 +127,11 @@ impl<Message> ActionButton<Message> {
         Self::new(ButtonLook::TertiaryDestructive, label, message)
     }
 
-    /// With `icon` before the label, and alone in the smaller form.
-    pub fn icon(mut self, icon: impl Into<icon::Handle>) -> Self {
-        self.icon = Some(icon.into());
+    /// With `icon` before the label, and alone in the smaller form. The label
+    /// says what the button does, so the icon is a silent one unless it says more
+    /// than that.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -120,6 +151,53 @@ impl<Message> ActionButton<Message> {
         self
     }
 
+    /// What it does is being done now, or is not. While it is, the busy mark
+    /// stands in the place of the icon and of a count beside it, or of the label where
+    /// there is no icon, and a press does nothing, so nothing is asked for twice. What
+    /// the icon marks is told all the while. The button keeps its
+    /// size, and the keyboard's focus where it has it; its tip says the label while
+    /// the mark is in its place.
+    ///
+    /// ```
+    /// use household_widgets::view::{ActionButton, Part};
+    ///
+    /// fn delete<'a>(is_deleting: bool) -> Part<'a, ()> {
+    ///     ActionButton::destructive("Delete", ()).under_way(is_deleting).into()
+    /// }
+    /// ```
+    pub fn under_way(mut self, under_way: bool) -> Self {
+        self.under_way = under_way;
+        self
+    }
+
+    /// The control that `id` is
+    pub(super) fn known_as(mut self, id: Id) -> Self {
+        self.id = Unmeasured(Some(id));
+        self
+    }
+
+    /// As the one main action, or the one that cannot be undone, if it is that
+    pub(super) fn main(mut self) -> Self {
+        self.look = match self.is_destructive() {
+            true => ButtonLook::Destructive,
+            false => ButtonLook::Primary,
+        };
+        self
+    }
+
+    /// Whether what it does cannot be undone
+    pub(super) fn is_destructive(&self) -> bool {
+        matches!(
+            self.look,
+            ButtonLook::Destructive | ButtonLook::TertiaryDestructive
+        )
+    }
+
+    /// Whether it is ready: nothing is in the way, and it is not under way
+    pub(super) fn can_be_pressed(&self) -> bool {
+        !self.under_way && !self.reason.disables()
+    }
+
     /// With a ▾ after the label, as its press opens a menu.
     pub(super) fn opening_a_menu(mut self) -> Self {
         self.opens_a_menu = true;
@@ -128,16 +206,17 @@ impl<Message> ActionButton<Message> {
 
     /// Whether it is its icon alone in `form`
     fn is_the_icon_alone(&self, form: Level) -> bool {
-        self.icon.is_some() && form >= Level::Strong
+        is_the_icon_alone(self.icon.as_ref(), form)
     }
 
     /// Whether its label is not shown whole in `form`, `width` wide
     fn hides_the_label(&self, form: Level, width: f32) -> bool {
         // The icon before it, as large as the letters of a button
         let icon = self.icon.as_ref();
-        let icon = icon.map(|_| TextStyle::InterfaceEmphasised.letter_sized().into());
+        let icon = icon.map(|icon| icon.width(action_icon(self.look), form));
         let needs = label_width(self.look, &[&self.label], icon, self.opens_a_menu);
-        self.is_the_icon_alone(form) || is_cut(needs, width)
+        let has_the_mark = self.under_way && self.icon.is_none();
+        has_the_mark || self.is_the_icon_alone(form) || is_cut(needs, width)
     }
 }
 
@@ -147,14 +226,20 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     }
 
     fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
-        let press = self.press.get().filter(|_| !self.reason.disables());
+        let press = self.press.get().filter(|_| self.can_be_pressed());
         let mut button = Button::new(self.look, self.label.clone())
+            .under_way(self.under_way)
             .other_labels(self.other_labels.clone())
             .compact(self.is_the_icon_alone(form))
             .on_press_maybe(press)
             .reason(beside.unsaid(self.reason.words()));
-        if let Some(icon) = self.icon.clone() {
-            button = button.leading_icon(icon);
+        if let Some(id) = &self.id.0 {
+            button = button.id(id.clone());
+        }
+        if let Some(icon) = &self.icon {
+            button = button
+                .leading(icon.draw(action_icon(self.look), form))
+                .called(icon.names(&self.label));
         }
         if self.opens_a_menu {
             button = button.trailing_icon(icon::from_name("pan-down-symbolic"));
@@ -169,6 +254,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
         let label = self.hides_the_label(form, width);
         Some(TipText::lines([
             label.then_some(self.label.as_str()),
+            self.icon.as_ref().and_then(Icon::says).as_deref(),
             said.as_ref().and_then(TipText::words),
             self.reason.words(),
         ]))
@@ -177,11 +263,18 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.label));
         mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.icon.as_ref().and_then(Icon::mistake));
         mistakes
     }
 
+    fn seen_within(&self, form: Level) -> SeenWithin {
+        let alone = self.is_the_icon_alone(form);
+        self.look.seen_within(alone, control_height())
+    }
+
     fn forms(&self) -> &'static [Level] {
-        match self.icon {
+        match &self.icon {
+            Some(icon) if icon.forms().len() > 1 => &[Level::Preferred, Level::Mild, Level::Strong],
             Some(_) => &[Level::Preferred, Level::Strong],
             None => &[Level::Preferred],
         }
@@ -194,6 +287,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 /// assistive technology reads it, and it is the button's tip, unless the view
 /// says something else of it ([`IntoPart::tooltip`](super::IntoPart::tooltip)).
 /// Where the button cannot be pressed the tip says why, on a line after that.
+/// What the icon marks ([`mark`](Self::mark)) is said with the name.
 ///
 /// ```
 /// use cosmic::widget::icon;
@@ -212,23 +306,44 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
 /// ```
 #[derive(Clone, Debug, Value)]
 pub struct IconButton<Message> {
-    icon: icon::Handle,
+    /// Silent: the button's name says what it is
+    icon: Icon,
     name: String,
     press: On<Message>,
     /// Why it cannot be pressed now, where it cannot
     reason: Reason,
+    /// What the keyboard's focus is given to it by, where a component does that
+    id: Unmeasured<Option<Id>>,
 }
 
 impl<Message> IconButton<Message> {
     /// A button that shows `icon`, is called `name` and sends `message` when
     /// it is pressed.
     pub fn new(icon: impl Into<icon::Handle>, name: impl Into<String>, message: Message) -> Self {
+        Self::showing(Icon::silent(icon), name, message)
+    }
+
+    /// A button that shows `icon`, which may say more than the button's `name`.
+    pub(super) fn showing(icon: Icon, name: impl Into<String>, message: Message) -> Self {
         Self {
-            icon: icon.into(),
+            icon,
             name: name.into(),
             press: On::message(message),
             reason: Reason::default(),
+            id: Unmeasured(None),
         }
+    }
+
+    /// The control that `id` is
+    pub(super) fn known_as(mut self, id: Id) -> Self {
+        self.id = Unmeasured(Some(id));
+        self
+    }
+
+    /// With `mark` on its icon, or with none.
+    pub fn mark(mut self, mark: impl Into<Option<Mark>>) -> Self {
+        self.icon = self.icon.mark(mark);
+        self
     }
 
     /// It cannot be pressed now, for `reason`, as an
@@ -244,16 +359,44 @@ impl<Message> IconButton<Message> {
         Message: Clone + 'a,
     {
         let press = self.press.get().filter(|_| !self.reason.disables());
-        Button::new(ButtonLook::Icon, self.name.clone())
-            .leading_icon(self.icon.clone())
+        let look = ButtonLook::Icon;
+        let button = Button::new(look, self.name.clone())
+            // There is no room for a count beside it
+            .leading(self.icon.draw(action_icon(look), Level::Strong))
+            .called(self.icon.names(&self.name))
             .on_press_maybe(press)
-            .reason(beside.unsaid(self.reason.words()))
+            .reason(beside.unsaid(self.reason.words()));
+        match &self.id.0 {
+            Some(id) => button.id(id.clone()),
+            None => button,
+        }
+    }
+
+    /// It as a control in the box of another ([`TextEntry`](super::TextEntry)), as large as a
+    /// toggle, so that its fill is inside the contour of that. It says its tip itself, as
+    /// the view has one tip for each leaf
+    pub(super) fn in_a_box<'a>(&self) -> Element<'a, Message>
+    where
+        Message: Clone + 'a,
+    {
+        let mut button = self.button(&Beside::default());
+        if let Some(words) = self.says(None).words() {
+            button = button.tooltip(Tip::text(words), Position::Bottom);
+        }
+        widget::container(button)
+            .width(toggle_height())
+            .height(toggle_height())
+            .into()
     }
 
     /// Its tip, where the view `said` something or nothing
     fn says(&self, said: Option<&TipText>) -> TipText {
         let said = said.and_then(TipText::words);
-        TipText::lines([said.or(Some(&self.name)), self.reason.words()])
+        TipText::lines([
+            said.or(Some(&self.name)),
+            self.icon.says().as_deref(),
+            self.reason.words(),
+        ])
     }
 }
 
@@ -266,6 +409,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
         self.button(beside).into()
     }
 
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        ButtonLook::Icon.seen_within(true, control_height())
+    }
+
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         Some(self.says(said.as_ref()))
     }
@@ -273,6 +420,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.name));
         mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.icon.mistake());
         mistakes
     }
 }
@@ -344,6 +492,11 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
             .width(toggle_height())
             .height(toggle_height())
             .into()
+    }
+
+    /// The same on and off, so that nothing moves when it is pressed
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        ButtonLook::Icon.seen_within(true, toggle_height())
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {

@@ -9,7 +9,9 @@ use super::part_tests::{block, named, part_boxes};
 use super::*;
 use crate::layout as lay;
 use crate::test_renderer::renderer;
-use cosmic::iced::{Point, Size};
+use cosmic::iced::advanced::widget::{Id, Tree, operation};
+use cosmic::iced::advanced::{Layout, layout};
+use cosmic::iced::{Point, Rectangle, Size, Vector};
 
 fn none() -> Vec<Part<'static, ()>> {
     Vec::new()
@@ -270,4 +272,86 @@ fn the_bar_of_a_strip_is_under_what_it_holds() {
         assert_eq!((40..50).any(is_drawn), scrolls);
         assert!(!(50..80).any(is_drawn));
     }
+}
+
+/// The box of each scroller that a view lays out, and of what that scrolls
+#[derive(Default)]
+struct Scrolled(Vec<(Rectangle, Rectangle)>);
+crate::focus::leaves_the_focus!(Scrolled);
+impl crate::focus::LeavesTheFocus for Scrolled {
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        _: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        self.0.push((bounds, content));
+    }
+}
+
+/// The one scroller of `part` as a view 300 wide lays it out, and what it scrolls
+fn scrolled(part: Part<'static, ()>) -> (Rectangle, Rectangle) {
+    let renderer = renderer();
+    let mut view = Element::from(stages(none(), part));
+    let mut tree = Tree::new(&view);
+    tree.diff(&mut view);
+    let limits = layout::Limits::new(Size::ZERO, Size::new(300.0, 400.0));
+    let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let mut found = Scrolled::default();
+    let content = view.as_widget_mut();
+    content.operate(&mut tree, Layout::new(&node), &renderer, &mut found);
+    assert_eq!(found.0.len(), 1);
+    found.0[0]
+}
+
+/// The bar stands beside what is scrolled, in the room that the surface keeps there, and
+/// what is scrolled is as wide where it needs no bar
+#[test]
+fn the_bar_of_a_scroller_is_in_the_room_of_its_surface() {
+    let words = |high| {
+        let words = scroller(block(100.0, high).grows());
+        words.up_to(Extent::lines(4)).grows()
+    };
+    let kinds = [
+        Kind::Page,
+        Kind::Card,
+        Kind::InputCard,
+        Kind::InformationCard,
+        Kind::Dialog,
+        Kind::LowDialog,
+        Kind::Toast,
+        Kind::Panel,
+    ];
+    for kind in kinds {
+        // It is as deep in the surface as a view may write it
+        let inner = |high| column(Kind::GroupRelated, [words(high)]).grows();
+        let surface = |high| column(kind, [inner(high)]).grows();
+        let (bounds, content) = scrolled(surface(900.0));
+        let bar = bounds.x + bounds.width - crate::scroll::SCROLLBAR_WIDTH;
+        assert!(content.x + content.width <= bar, "{kind:?} {bounds:?}");
+        assert_eq!(bounds.x + bounds.width, 300.0, "{kind:?}: to its edge");
+        assert_eq!(content.width, 300.0 - kind.inset().x(), "{kind:?}");
+        assert_eq!(scrolled(surface(20.0)).1.width, content.width, "{kind:?}");
+    }
+    // With a button after it the bar is in the gap between the two
+    let button = block(32.0, 32.0).named("button");
+    let beside = row(Kind::GroupRelated, [words(900.0), button]).grows();
+    let (bounds, content) = scrolled(column(Kind::Card, [beside]).grows());
+    let end = bounds.x + bounds.width;
+    assert!(content.x + content.width <= end - crate::scroll::SCROLLBAR_WIDTH);
+    assert!(end <= 300.0 - Kind::Card.inset().right - 32.0, "{bounds:?}");
+    // One that ends short of what is over it has the rest of that line, and the room
+    // of the card after it
+    let list = scroller(block(265.0, 900.0)).up_to(Extent::lines(4));
+    let title = block(268.0, 20.0);
+    let card = frame(
+        Kind::Card,
+        column(Kind::GroupRelated, [Part::from(title), list.into()]),
+    );
+    let (bounds, content) = scrolled(card.grows());
+    assert_eq!(content.width, 265.0);
+    let lane = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    assert_eq!(bounds.x + bounds.width, content.x + content.width + lane);
 }

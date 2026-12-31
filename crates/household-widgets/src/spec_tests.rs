@@ -473,10 +473,10 @@ fn a_frame_is_found_by_its_path_its_room_and_exactly_what_is_said_of_it() {
 
     // The setting row is drawn in a card and in a panel in the same room,
     // and each frame says its stage and its place. All of it is asked for,
-    // in any order. In this room it is drawn twice more, in a card in two
+    // in any order. In this room it is drawn three times more, in a card in three
     // of its states, and each of those frames says its state as well: so
     // a stage and a place are exactly what is said of the first two only.
-    let room = Size::new(520.0, 76.0);
+    let room = Size::new(520.0, 58.0);
     let card = page
         .frame(
             Some("setting-row"),
@@ -507,10 +507,10 @@ fn a_frame_is_found_by_its_path_its_room_and_exactly_what_is_said_of_it() {
         .expect_err("no frame");
     assert_eq!(
         fewer.to_string(),
-        "page `View: Settings` has no frame `setting-row` of 520x76 of which exactly \
+        "page `View: Settings` has no frame `setting-row` of 520x58 of which exactly \
          `Place=Card` is said; of those drawn there is said `Stage=1;Place=Card`, \
-         `Stage=1;Place=Panel`, `Stage=1;Place=Card;State=Changed`, \
-         `Stage=1;Place=Card;State=Unlinked`"
+         `Stage=1;Place=Panel`, `Stage=1;Place=Card;State=Unlinked`, \
+         `Stage=1;Place=Card;State=Highlighted`, `Stage=1;Place=Card;State=Searched`"
     );
     assert!(page.frame(Some("setting-row"), room, &[]).is_err());
     // Nor is one of which something else is said, or less.
@@ -528,7 +528,7 @@ fn a_frame_is_found_by_its_path_its_room_and_exactly_what_is_said_of_it() {
     let none = page.frame(None, room, &[]).expect_err("no frame");
     assert_eq!(
         none.to_string(),
-        "page `View: Settings` has no frame `-` of 520x76 of which exactly nothing is said"
+        "page `View: Settings` has no frame `-` of 520x58 of which exactly nothing is said"
     );
     assert!(
         page.frame(

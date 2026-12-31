@@ -21,12 +21,14 @@ use cosmic::iced::{Color, Event, Length, Point, Size, mouse};
 use cosmic::widget::text_editor::{Cursor, Position};
 use cosmic::{Element, Theme, widget};
 use household_tones::{Srgb, tint};
+use std::ops::Range;
 
 use crate::Look;
 use crate::Undoable;
 use crate::short_text_box::Caret;
-use crate::short_text_box::{self, Action, By, Edit, PasswordBox, ShortTextBox, Span};
+use crate::short_text_box::{Action, By, Edit, PasswordBox, Place, ShortTextBox, Since, Span};
 use crate::text_box::{self, Turn};
+use crate::view::{Secret, TextEntry};
 use crate::{TextBox, TextMenuHistory};
 
 fn span(anchor: usize, caret: usize) -> Span {
@@ -37,7 +39,7 @@ fn span(anchor: usize, caret: usize) -> Span {
 /// field reports each key
 fn typed<P: Clone>(short: &mut ShortTextBox<P>, text: &str) {
     for c in text.chars() {
-        let at = short.span.caret;
+        let at = short.place.span.caret;
         let mut value: Vec<char> = short.value().chars().collect();
         value.insert(at, c);
         edited(
@@ -52,15 +54,34 @@ fn typed<P: Clone>(short: &mut ShortTextBox<P>, text: &str) {
     }
 }
 
+/// The edit made `by` a key where a box stands at `place`: `with` for the characters
+/// `replaced`
+fn edit(place: Place, replaced: Range<usize>, with: &str, before: Span, by: By) -> Edit {
+    Edit {
+        replaced,
+        with: with.to_string().into(),
+        by,
+        since: Since {
+            made: place.made,
+            before: vec![before],
+        },
+        hidden: false,
+    }
+}
+
 /// An edit made `by` a key, from `before` to `after`, leaving `value`
 fn edited<P: Clone>(short: &mut ShortTextBox<P>, value: &str, before: Span, after: Span, by: By) {
-    short.perform(Action::Edit(Edit {
-        value: value.into(),
-        before,
-        after,
-        by,
-        hidden: false,
-    }));
+    let (was, is): (Vec<char>, Vec<char>) =
+        (short.value().chars().collect(), value.chars().collect());
+    // What is after the caret stayed, and so did what is alike before it
+    let end = was.len() - (is.len() - after.caret);
+    let alike = was[..end].iter().zip(&is[..after.caret]);
+    let start = alike.take_while(|(was, is)| was == is).count();
+    let with: String = is[start..after.caret].iter().collect();
+    let edit = edit(short.place, start..end, &with, before, by);
+    short.perform(Action::Edit(edit));
+    assert_eq!(short.value(), value);
+    assert_eq!(short.place.span, after);
 }
 
 /// Undo pressed until nothing is left: the value after each
@@ -168,14 +189,13 @@ fn undo_asks_the_field_to_put_back_the_caret_and_selection() {
     );
     short.perform(Action::Undo);
     assert_eq!(short.value(), "hello world");
-    let put = |short: &ShortTextBox| short.put.map(|(_, span)| span);
     assert_eq!(
-        put(&short),
-        Some(span(0, 11)),
+        short.place.span,
+        span(0, 11),
         "the selection typed over is selected again"
     );
     short.perform(Action::Redo);
-    assert_eq!(put(&short), Some(span(1, 1)));
+    assert_eq!(short.place.span, span(1, 1));
 }
 
 #[test]
@@ -203,16 +223,19 @@ fn a_step_with_the_apps_part_hands_it_back() {
 #[test]
 fn a_password_keeps_no_history() {
     let mut password = PasswordBox::new();
-    let edit = |value: &str| {
+    let whole = |value: &str| {
         Action::Edit(Edit {
-            value: value.into(),
-            before: span(0, 0),
-            after: span(value.len(), value.len()),
-            by: By::Typed { space: false },
             hidden: true,
+            ..edit(
+                PasswordBox::new().place,
+                Edit::ALL,
+                value,
+                span(0, 0),
+                By::Other,
+            )
         })
     };
-    password.perform(edit("hunter2"));
+    password.perform(whole("hunter2"));
     password.perform(Action::Undo);
     assert_eq!(password.value(), "hunter2", "Undo does nothing");
     password.set("swordfish", Caret::End);
@@ -229,20 +252,23 @@ fn a_password_keeps_no_history() {
 /// grew, was zeroed too, but cannot be read once given back)
 #[test]
 fn a_passwords_change_leaves_nothing_of_the_old_one_in_its_buffer() {
-    let password_edit = |value: &str| {
+    let whole = |value: &str| {
         Action::Edit(Edit {
-            value: value.into(),
-            before: span(0, 0),
-            after: span(value.len(), value.len()),
-            by: By::Typed { space: false },
             hidden: true,
+            ..edit(
+                PasswordBox::new().place,
+                Edit::ALL,
+                value,
+                span(0, 0),
+                By::Other,
+            )
         })
     };
     let mut password = PasswordBox::new();
-    password.perform(password_edit("correct horse battery staple"));
+    password.perform(whole("correct horse battery staple"));
     // (shorter: written in the same buffer, which every change zeroes
     // first, so all of it can be read now)
-    password.perform(password_edit("tr0ub4dor"));
+    password.perform(whole("tr0ub4dor"));
     let buffer = password.buffer();
     assert_eq!(&buffer[..9], b"tr0ub4dor");
     assert!(
@@ -318,8 +344,8 @@ fn a_sensitive_box_undoes_as_ever_and_writes_nothing_out() {
     assert_eq!(messages, [Message::Box(Action::Undo)]);
 }
 
-fn shown_password(password: &PasswordBox) -> short_text_box::Field<'_, Message> {
-    short_text_box::shown(password, "", Message::Box)
+fn shown_password(password: &PasswordBox) -> TextEntry<'_, Message, Secret> {
+    TextEntry::secret(password, Message::Box).shown(true)
 }
 
 /// A password shown as a plain field is drawn as a text box is, the same
@@ -369,7 +395,7 @@ fn a_password_shown_plain_is_a_text_fields_size_and_a_passwords_box() {
 /// comes, not by the app afterwards
 #[test]
 fn a_field_refuses_what_it_does_not_take_however_fast_it_comes() {
-    fn pick(short: &ShortTextBox, accepting: bool) -> short_text_box::Field<'_, Message> {
+    fn pick(short: &ShortTextBox, accepting: bool) -> TextEntry<'_, Message> {
         match accepting {
             true => field(short).accepts(|c| !c.is_whitespace()),
             false => field(short),
@@ -400,88 +426,6 @@ fn a_field_refuses_what_it_does_not_take_however_fast_it_comes() {
     }
 }
 
-/// An error keeps the normal box's light fill in both themes (13 Nov).
-/// The border is still libcosmic's single error border, in each state,
-/// whether the app marks the field invalid or supplies an error message.
-#[test]
-fn a_field_at_fault_keeps_the_light_fill_and_one_error_border() {
-    let short: ShortTextBox = ShortTextBox::starting_with("one");
-    let inside = Point::new(IN_FIELD.x + 60.0, IN_FIELD.y);
-    for (theme, fill) in [
-        (Theme::light(), [235, 235, 235]),
-        (Theme::dark(), [27, 27, 27]),
-    ] {
-        let error = rgb8(theme.cosmic().destructive_color().into());
-        let rest = rgb8(
-            Look::normal()
-                .border(&theme, crate::look::State::Rest)
-                .color,
-        );
-        let ring = rgb8(
-            Look::normal()
-                .border(&theme, crate::look::State::Focused)
-                .color,
-        );
-        for native_error in [false, true] {
-            let view = || {
-                if native_error {
-                    field(&short).error("")
-                } else {
-                    field(&short).invalid(true)
-                }
-            };
-            for state in ["rest", "hovered", "focused"] {
-                let mut window = Window::new();
-                let mut libcosmic = Window::new();
-                // libcosmic's own input in error, in the box a field has (a
-                // control high, so that the two borders are the same pixels)
-                let input = || {
-                    widget::text_input("", "one")
-                        .padding([
-                            crate::spacing::control_line_inset(),
-                            crate::spacing::SPACE_XS,
-                        ])
-                        .line_height(crate::text_style::TextStyle::Interface.line_height())
-                        .on_input(|_| Message::Submit)
-                        .error("")
-                };
-                if state == "focused" {
-                    let _ = window.send(view(), &click(IN_FIELD));
-                    let _ = libcosmic.send(input(), &click(IN_FIELD));
-                }
-                let pointer = if state == "hovered" { IN_FIELD } else { BELOW };
-                let shot = window.shot_at(view(), &theme, pointer);
-                let expected = libcosmic.shot_at(input(), &theme, pointer);
-                let all = 0..WINDOW.height as usize;
-                let border = shot.count_in(all.clone(), error);
-                assert!(
-                    border > 20,
-                    "the error border ({state}, {native_error}): {border}"
-                );
-                assert_eq!(
-                    border,
-                    expected.count_in(all.clone(), error),
-                    "one native error border ({state}, {native_error})"
-                );
-                for (colour, what) in [(rest, "rest border"), (ring, "focus ring")] {
-                    // Changing the fill changes antialiasing at the corners
-                    // and text edges; allow those few pixels, not another ring.
-                    assert!(
-                        shot.count_in(all.clone(), colour)
-                            <= expected.count_in(all.clone(), colour) + 16,
-                        "no household {what} beside the error border ({state}, {native_error})"
-                    );
-                }
-                assert_eq!(
-                    shot.at(inside),
-                    fill,
-                    "the normal light field fill, including in error ({state}, {native_error})"
-                );
-            }
-        }
-    }
-}
-
 #[test]
 fn the_menu_offers_a_short_boxs_undo_and_redo() {
     let mut short: ShortTextBox = ShortTextBox::new();
@@ -505,7 +449,6 @@ const BELOW: Point = Point::new(150.0, 100.0);
 enum Message {
     Box(Action),
     Submit,
-    Pasted(String),
 }
 
 /// A clipboard holding `0`
@@ -721,8 +664,8 @@ fn modifiers(held: Modifiers) -> (Event, Point) {
     )
 }
 
-fn field(short: &ShortTextBox) -> short_text_box::Field<'_, Message> {
-    short_text_box::text(short, "", Message::Box).on_submit(Message::Submit)
+fn field(short: &ShortTextBox) -> TextEntry<'_, Message> {
+    TextEntry::new(short, Message::Box).on_submit(Message::Submit)
 }
 
 /// The box's actions among `messages`, done to it; its edits
@@ -772,14 +715,13 @@ fn ctrl_z_is_the_fields_only_while_it_is_focused() {
 fn a_password_field_takes_ctrl_z_and_does_nothing() {
     let mut window = Window::new();
     let short = PasswordBox::new();
-    let secure = |short| short_text_box::secure(short, "", Message::Box, true, None);
-    window.send(secure(&short), &click(IN_FIELD));
+    window.send(secret(&short), &click(IN_FIELD));
     let (messages, statuses) =
-        window.send(secure(&short), &[press("z", Code::KeyZ, Modifiers::CTRL)]);
+        window.send(secret(&short), &[press("z", Code::KeyZ, Modifiers::CTRL)]);
     assert!(messages.is_empty(), "{messages:?}");
     assert_eq!(statuses, [Status::Captured]);
     let (messages, _) = window.send(
-        secure(&short),
+        secret(&short),
         &[press("a", Code::KeyA, Modifiers::empty())],
     );
     assert!(
@@ -795,16 +737,11 @@ fn the_field_says_what_was_typed_and_where_and_enter_submits() {
     let (messages, _) = window.send(field(&short), &click(IN_FIELD));
     apply(&mut short, messages);
     let (messages, _) = window.send(field(&short), &[press("a", Code::KeyA, Modifiers::empty())]);
+    let on = short.place;
     let edits = apply(&mut short, messages);
     assert_eq!(
         edits,
-        [Edit {
-            value: "a".into(),
-            before: span(0, 0),
-            after: span(1, 1),
-            by: By::Typed { space: false },
-            hidden: false,
-        }]
+        [edit(on, 0..0, "a", span(0, 0), By::Typed { space: false })]
     );
     let (messages, _) = window.send(
         field(&short),
@@ -841,7 +778,7 @@ fn undo_puts_the_selection_back_in_the_field() {
     let (messages, _) = window.send(field(&short), &[press("y", Code::KeyY, Modifiers::empty())]);
     let edits = apply(&mut short, messages);
     assert_eq!(edits.len(), 1, "{edits:?}");
-    assert_eq!(edits[0].before, span(0, 11));
+    assert_eq!(edits[0].since.before[0], span(0, 11));
     assert_eq!(short.value(), "y");
 }
 
@@ -861,11 +798,29 @@ fn shift_click_extends_the_selection_from_where_it_was() {
     let edits = apply(&mut short, messages);
     assert_eq!(edits.len(), 1, "{edits:?}");
     assert_eq!(
-        edits[0].before,
+        edits[0].since.before[0],
         span(11, 0),
         "selected from the caret to the click"
     );
     assert_eq!(short.value(), "x");
+}
+
+// Two clicks soon after each other select a word, but with Shift they go on extending: from
+// where the selection began to the far end of the word.
+#[test]
+fn shift_click_twice_extends_the_selection_too() {
+    let mut window = Window::new();
+    let mut short: ShortTextBox = ShortTextBox::starting_with("hello world");
+    window.send(field(&short), &click(Point::new(300.0, 16.0)));
+    let mut events = vec![modifiers(Modifiers::SHIFT)];
+    events.extend(click(Point::new(20.0, 16.0)));
+    events.extend(click(Point::new(20.0, 16.0)));
+    events.push(modifiers(Modifiers::empty()));
+    window.send(field(&short), &events);
+    let (messages, _) = window.send(field(&short), &[press("x", Code::KeyX, Modifiers::empty())]);
+    let edits = apply(&mut short, messages);
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0].since.before[0], span(11, 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -984,10 +939,11 @@ fn the_apps_same_value_again_moves_nothing() {
         span(5, 5),
         By::Typed { space: false },
     );
-    let before = short.put;
+    let before = short.place;
     // A reload putting the same term back: no step, and the caret left
     short.replace("terms", Caret::End);
-    assert_eq!(short.put, before, "no caret request");
+    let after = short.place;
+    assert_eq!((after.made, after.span), (before.made, before.span));
     assert_eq!(undone(&mut short), ["term"]);
 }
 
@@ -1001,7 +957,7 @@ fn the_app_puts_the_caret_and_selection_by_graphemes() {
             caret: 10,
         },
     );
-    assert_eq!(short.put.map(|(_, at)| at), Some(span(6, 10)));
+    assert_eq!(short.place.span, span(6, 10));
     short.replace(
         "abc",
         Caret::At {
@@ -1009,89 +965,51 @@ fn the_app_puts_the_caret_and_selection_by_graphemes() {
             caret: 99,
         },
     );
-    assert_eq!(
-        short.put.map(|(_, at)| at),
-        Some(span(1, 3)),
-        "kept inside the value"
-    );
+    assert_eq!(short.place.span, span(1, 3), "kept inside the value");
 }
 
 #[test]
 fn a_passwords_edit_is_not_written_out() {
     let edit = Edit {
-        value: "hunter2".into(),
-        before: span(0, 0),
-        after: span(7, 7),
-        by: By::Other,
         hidden: true,
+        ..edit(
+            PasswordBox::new().place,
+            3..14,
+            "hunter2",
+            span(3, 14),
+            By::Other,
+        )
     };
-    assert!(!format!("{edit:?}").contains("hunter2"));
+    let written = format!("{edit:?}");
+    assert!(!written.contains("hunter2"), "{written}");
+    // Nor how long it is, which where the caret was would tell
+    assert!(!written.contains(|c: char| c.is_ascii_digit()), "{written}");
 }
 
 #[test]
-fn what_an_input_method_commits_is_typing_and_a_paste_is_told() {
+fn what_an_input_method_commits_is_typing_and_a_paste_is_a_step_of_its_own() {
     let mut window = Window::new();
     let mut short: ShortTextBox = ShortTextBox::new();
-    fn view(short: &ShortTextBox) -> short_text_box::Field<'_, Message> {
-        field(short).on_paste(Message::Pasted)
-    }
-    let (messages, _) = window.send(view(&short), &click(IN_FIELD));
+    let (messages, _) = window.send(field(&short), &click(IN_FIELD));
     apply(&mut short, messages);
     let commit = Event::InputMethod(cosmic::iced::advanced::input_method::Event::Commit(
         "日本".into(),
     ));
-    let (messages, _) = window.send(view(&short), &[(commit, IN_FIELD)]);
+    let (messages, _) = window.send(field(&short), &[(commit, IN_FIELD)]);
     let edits = apply(&mut short, messages);
     assert_eq!(edits.len(), 1, "{edits:?}");
     assert_eq!(edits[0].by, By::Typed { space: false });
-    let (messages, _) = window.send(view(&short), &[press("x", Code::KeyX, Modifiers::empty())]);
+    let (messages, _) = window.send(field(&short), &[press("x", Code::KeyX, Modifiers::empty())]);
     apply(&mut short, messages);
     assert_eq!(short.value(), "日本x");
     assert_eq!(undone(&mut short), [""], "one run of typing");
-    // A paste is the box's edit, then the app's own message
     window.board = Board(Some("pasted".into()));
-    let (messages, _) = window.send(view(&short), &[press("v", Code::KeyV, Modifiers::CTRL)]);
+    let (messages, _) = window.send(field(&short), &[press("v", Code::KeyV, Modifiers::CTRL)]);
     assert!(
-        matches!(&messages[..], [Message::Box(Action::Edit(edit)), Message::Pasted(text)]
-            if edit.value == "pasted" && edit.by == By::Other && text == "pasted"),
+        matches!(&messages[..], [Message::Box(Action::Edit(edit))]
+            if edit.with.as_str() == "pasted" && edit.by == By::Other),
         "{messages:?}"
     );
-}
-
-/// `short` in the field of `kind`
-fn shown<'a>(short: &'a ShortTextBox, kind: &str) -> Element<'a, Message> {
-    match kind {
-        "inline" => short_text_box::inline(short, "", Message::Box).into(),
-        _ => short_text_box::editable(short, "", Message::Box, true, |_| Message::Submit).into(),
-    }
-}
-
-#[test]
-fn the_inline_and_editable_kinds_keep_the_history_too() {
-    for kind in ["inline", "editable"] {
-        let mut window = Window::new();
-        let mut short: ShortTextBox = ShortTextBox::starting_with("name");
-        let (messages, _) = window.send(shown(&short, kind), &click(IN_FIELD));
-        apply(&mut short, messages);
-        let (messages, _) = window.send(
-            shown(&short, kind),
-            &[press("a", Code::KeyA, Modifiers::CTRL)],
-        );
-        apply(&mut short, messages);
-        let (messages, _) = window.send(
-            shown(&short, kind),
-            &[press("x", Code::KeyX, Modifiers::empty())],
-        );
-        apply(&mut short, messages);
-        assert_eq!(short.value(), "x", "{kind}");
-        let (messages, statuses) = window.send(
-            shown(&short, kind),
-            &[press("z", Code::KeyZ, Modifiers::CTRL)],
-        );
-        assert_eq!(statuses, [Status::Captured], "{kind}");
-        apply(&mut short, messages);
-        assert_eq!(short.value(), "name", "{kind}");
-    }
 }
 
 /// A field never focused keeps nothing: the app's selection in it is not
@@ -1123,13 +1041,7 @@ fn a_selection_is_kept_through_the_fields_menu() {
     let mut window = Window::new();
     let short: ShortTextBox = ShortTextBox::starting_with("hello world");
     fn view(short: &ShortTextBox) -> Element<'_, Message> {
-        crate::text_menu(
-            field(short),
-            &crate::text_menu::tests::words(),
-            crate::text_menu::tests::style(),
-        )
-        .history(TextMenuHistory::of(short, Message::Box))
-        .into()
+        field(short).into()
     }
     window.send(view(&short), &click(IN_FIELD));
     window.send(view(&short), &[press("a", Code::KeyA, Modifiers::CTRL)]);
@@ -1176,8 +1088,8 @@ fn of_two_fields_the_one_left_keeps_its_selection() {
     }
     fn view<'a>(first: &'a ShortTextBox, second: &'a ShortTextBox) -> Element<'a, Two> {
         widget::column::with_children(vec![
-            short_text_box::text(first, "", Two::First).into(),
-            short_text_box::text(second, "", Two::Second).into(),
+            TextEntry::new(first, Two::First).into(),
+            TextEntry::new(second, Two::Second).into(),
         ])
         .into()
     }
@@ -1281,12 +1193,15 @@ fn looked(kind: Kind, is: Is, theme: &Theme) -> Shot {
         match kind {
             Kind::Prominent => editor_view(&selected, Look::prominent().behind(behind)),
             Kind::NormalEditor => editor_view(&selected, Look::normal().behind(behind)),
-            Kind::NormalField => field(&short).behind(behind).into(),
+            Kind::NormalField => field(&short).into(),
         }
     };
     let mut events = Vec::new();
     if matches!(is, Is::Focused | Is::Behind | Is::Kept) {
         events.extend(click(IN_FIELD));
+    }
+    if behind {
+        events.push(window_event(cosmic::iced::window::Event::Unfocused));
     }
     if is == Is::Kept {
         events.push(press("a", Code::KeyA, Modifiers::CTRL));
@@ -1402,25 +1317,14 @@ fn a_prominent_box_behind_fades_its_own_windows_accent() {
 #[test]
 fn a_fields_own_steps_carry_the_apps_part() {
     let mut short: ShortTextBox<usize> = ShortTextBox::starting_with("rule");
+    let typing = By::Typed { space: false };
     // Select all and type over it, the reader at match 2: one step
     short.perform_with(
-        Action::Edit(Edit {
-            value: "x".into(),
-            before: span(0, 4),
-            after: span(1, 1),
-            by: By::Typed { space: false },
-            hidden: false,
-        }),
+        Action::Edit(edit(short.place, 0..4, "x", span(0, 4), typing)),
         2,
     );
     short.perform_with(
-        Action::Edit(Edit {
-            value: "xy".into(),
-            before: span(1, 1),
-            after: span(2, 2),
-            by: By::Typed { space: false },
-            hidden: false,
-        }),
+        Action::Edit(edit(short.place, 1..1, "y", span(1, 1), typing)),
         0,
     );
     assert_eq!(short.undo_part(), Some(&2), "the part the step began with");
@@ -1437,13 +1341,7 @@ fn esc_closing_a_fields_menu_keeps_its_selection() {
     let mut window = Window::new();
     let short: ShortTextBox = ShortTextBox::starting_with("hello world");
     fn view(short: &ShortTextBox) -> Element<'_, Message> {
-        crate::text_menu(
-            field(short),
-            &crate::text_menu::tests::words(),
-            crate::text_menu::tests::style(),
-        )
-        .history(TextMenuHistory::of(short, Message::Box))
-        .into()
+        field(short).into()
     }
     window.send(view(&short), &click(IN_FIELD));
     window.send(view(&short), &[press("a", Code::KeyA, Modifiers::CTRL)]);
@@ -1539,43 +1437,6 @@ fn a_selection_kept_through_a_change_of_size_covers_the_words_as_drawn() {
     );
 }
 
-/// The input is told that its paragraph is stale only when what text is set
-/// in has changed. Shown to its tree again with nothing changed, a box that
-/// has been laid out leaves the paragraph as it is; shown after a change of
-/// the interface size, it does not.
-#[test]
-fn a_paragraph_is_shaped_again_only_when_text_is_set_otherwise() {
-    use crate::view::InterfaceSize;
-    use cosmic::iced::advanced::{layout, widget::Tree};
-    use cosmic::widget::text_input;
-    /// Whether the toolkit's input in `tree` is to shape its paragraph again
-    fn is_stale(tree: &Tree) -> bool {
-        if tree.tag == cosmic::iced::advanced::widget::tree::Tag::of::<text_input::State>() {
-            return tree.state.downcast_ref::<text_input::State>().dirty;
-        }
-        tree.children.iter().any(is_stale)
-    }
-    let renderer = renderer();
-    let short: ShortTextBox = ShortTextBox::starting_with("hello world");
-    let mut tree = Tree::empty();
-    let show = |tree: &mut Tree| {
-        let mut content: Element<'_, Message> = field(&short).into();
-        tree.diff(content.as_widget_mut());
-        content
-    };
-    let mut content = show(&mut tree);
-    let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, 100.0));
-    let _ = content
-        .as_widget_mut()
-        .layout(&mut tree, &renderer, &limits);
-    assert!(!is_stale(&tree), "laid out, its paragraph is shaped");
-    show(&mut tree);
-    assert!(!is_stale(&tree), "nothing has changed");
-    let _size = crate::text_style::tests::WithInterfaceSize::set(InterfaceSize::Eighteen);
-    show(&mut tree);
-    assert!(is_stale(&tree), "text is set at another size");
-}
-
 /// The same of a selection kept unfocused, which is drawn from the field's
 /// own copy of the input's state: it too covers the words as drawn
 #[test]
@@ -1615,25 +1476,24 @@ fn an_unfocused_selection_kept_through_a_change_of_size_covers_the_words() {
     assert_eq!(through, built, "from {at_fourteen} pixels at 14");
 }
 
-/// The search box is a control high at every interface size, with its clear
-/// button and without it. The password box stays 32: the toolkit makes it
-/// round a 16 px icon with 8 above and below it, and the kit gives it no
-/// height of its own
+/// A box is a control high at every interface size, a secret's too, and with an icon and a
+/// button in it
 #[test]
-fn a_search_box_is_a_control_high_and_a_password_box_stays_thirty_two() {
+fn a_box_is_a_control_high_whatever_is_in_it() {
+    use crate::view::{Icon, IconButton};
     let mut window = Window::new();
     let short: ShortTextBox = ShortTextBox::starting_with("words");
     let password = PasswordBox::new();
+    let picture = || cosmic::widget::icon::from_name("edit-clear-symbolic");
+    let button = || IconButton::new(picture(), "Clear", Message::Submit);
     for size in crate::view::InterfaceSize::ALL {
         let _size = crate::text_style::tests::WithInterfaceSize::set(size);
         let control = crate::spacing::control_height();
-        let search = || short_text_box::search(&short, "", Message::Box);
-        assert_eq!(window.size_of(search()).height, control, "{size:?}");
-        let clears = search().on_clear(Message::Submit);
-        assert_eq!(window.size_of(clears).height, control, "{size:?}");
-        let secure =
-            short_text_box::secure(&password, "", Message::Box, true, Some(Message::Submit));
-        assert_eq!(window.size_of(secure).height, 32.0, "password at {size:?}");
+        let with_both = field(&short).icon(Icon::silent(picture())).button(button());
+        assert_eq!(window.size_of(with_both).height, control, "{size:?}");
+        assert_eq!(window.size_of(secret(&password)).height, control);
+        let with_button = secret(&password).button(button());
+        assert_eq!(window.size_of(with_button).height, control);
     }
 }
 
@@ -1698,24 +1558,6 @@ fn what_is_typed_is_in_the_interface_style() {
     );
 }
 
-/// The kinds that are not a plain box are set in the module's type too:
-/// the box in the text it stands in is the Interface line and the
-/// toolkit's own inset, so it grows by the line at each interface size
-#[test]
-fn an_inline_field_follows_the_line() {
-    let mut window = Window::new();
-    let short: ShortTextBox = ShortTextBox::starting_with("words");
-    let inset = 2.0 * crate::spacing::SPACE_XXS;
-    for size in crate::view::InterfaceSize::ALL {
-        let _size = crate::text_style::tests::WithInterfaceSize::set(size);
-        assert_eq!(
-            window.size_of(shown(&short, "inline")).height,
-            crate::text_style::TextStyle::Interface.line() + inset,
-            "{size:?}"
-        );
-    }
-}
-
 /// A plain box's sides are 12 (the library's Text box card: "12 px side
 /// padding"): what is typed starts where it starts in the toolkit's input
 /// given 12 at its sides, four pixels further in than with the toolkit's
@@ -1755,3 +1597,224 @@ fn a_plain_fields_sides_are_twelve() {
         twelve
     );
 }
+
+// ---------------------------------------------------------------------------
+// What must survive: the orders of events in which something typed, the way back
+// by Undo or a secret could be lost
+// ---------------------------------------------------------------------------
+
+fn secret(password: &PasswordBox) -> TextEntry<'_, Message, Secret> {
+    TextEntry::secret(password, Message::Box)
+}
+
+/// `short` in a window, with the focus and the caret at its end
+fn at_the_end_of(short: &ShortTextBox) -> Window {
+    let mut window = Window::new();
+    window.send(field(short), &click(Point::new(300.0, 16.0)));
+    window.send(field(short), &[named(keyboard::key::Named::End, Code::End)]);
+    window
+}
+
+/// Ctrl with a key that is not a letter, as the window tells it
+fn with_ctrl(key_named: keyboard::key::Named, code: Code) -> [(Event, Point); 3] {
+    [
+        modifiers(Modifiers::CTRL),
+        key(Key::Named(key_named), code, Modifiers::CTRL, None),
+        modifiers(Modifiers::empty()),
+    ]
+}
+
+#[test]
+fn ctrl_backspace_and_ctrl_delete_take_a_word_each_a_step() {
+    use keyboard::key::Named::{Backspace, Delete, Home};
+    let mut short: ShortTextBox = ShortTextBox::starting_with("pine elm willow");
+    let mut window = at_the_end_of(&short);
+    for left in ["pine elm ", "pine "] {
+        let (messages, _) = window.send(field(&short), &with_ctrl(Backspace, Code::Backspace));
+        apply(&mut short, messages);
+        assert_eq!(short.value(), left);
+    }
+    short.perform(Action::Undo);
+    assert_eq!(short.value(), "pine elm ");
+    window.send(field(&short), &[named(Home, Code::Home)]);
+    let (messages, _) = window.send(field(&short), &with_ctrl(Delete, Code::Delete));
+    apply(&mut short, messages);
+    assert_eq!(short.value(), " elm ");
+}
+
+/// Where the words of a secret begin is not told by what a key takes away
+#[test]
+fn in_a_password_ctrl_backspace_and_ctrl_delete_go_to_an_end() {
+    use keyboard::key::Named::{ArrowLeft, Backspace, Delete, Home};
+    for (key, code, left) in [
+        (Backspace, Code::Backspace, "w"),
+        (Delete, Code::Delete, "pine elm willo"),
+    ] {
+        let mut window = Window::new();
+        let mut password = PasswordBox::new();
+        password.set("pine elm willow", Caret::End);
+        window.send(secret(&password), &click(IN_FIELD));
+        window.send(
+            secret(&password),
+            &[
+                named(keyboard::key::Named::End, Code::End),
+                named(ArrowLeft, Code::ArrowLeft),
+            ],
+        );
+        let (messages, _) = window.send(secret(&password), &with_ctrl(key, code));
+        for message in messages {
+            if let Message::Box(action) = message {
+                password.perform(action);
+            }
+        }
+        assert_eq!(password.value(), left);
+        window.send(secret(&password), &[named(Home, Code::Home)]);
+    }
+}
+
+#[test]
+fn a_password_is_not_copied_nor_cut() {
+    let mut password = PasswordBox::new();
+    password.set("willow", Caret::End);
+    let mut window = Window::new();
+    window.send(secret(&password), &click(IN_FIELD));
+    for (letter, code) in [("c", Code::KeyC), ("x", Code::KeyX)] {
+        let (messages, _) = window.send(
+            secret(&password),
+            &[
+                modifiers(Modifiers::CTRL),
+                press("a", Code::KeyA, Modifiers::CTRL),
+                press(letter, code, Modifiers::CTRL),
+                modifiers(Modifiers::empty()),
+            ],
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(window.board.0, None);
+    }
+}
+
+fn window_event(event: cosmic::iced::window::Event) -> (Event, Point) {
+    (Event::Window(event), IN_FIELD)
+}
+
+#[test]
+fn a_selection_is_seen_when_its_window_goes_behind() {
+    use cosmic::iced::window::Event::Unfocused;
+    let theme = theme();
+    let behind = selected_field(&[window_event(Unfocused)], &theme);
+    let (accent, tinted) = accent_and_tint(&theme, behind.at(Point::new(300.0, 16.0)));
+    let seen = behind.count(accent).max(behind.count(tinted));
+    assert!(seen > 100, "{seen}");
+}
+
+/// The application puts another value in the box between two letters: the next letter
+/// goes where the application put the caret, and Undo has each on its way back
+#[test]
+fn what_is_typed_and_what_the_application_puts_there_are_all_on_the_way_back() {
+    let mut short: ShortTextBox = ShortTextBox::new();
+    let mut window = at_the_end_of(&short);
+    for (letter, code) in [("e", Code::KeyE), ("l", Code::KeyL)] {
+        let (messages, _) = window.send(field(&short), &[press(letter, code, Modifiers::empty())]);
+        apply(&mut short, messages);
+    }
+    short.replace("willow", Caret::End);
+    let (messages, _) = window.send(field(&short), &[press("s", Code::KeyS, Modifiers::empty())]);
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "willows");
+    assert_eq!(undone(&mut short), ["willow", "el", ""]);
+}
+
+/// Two letters come before the application has answered the first
+#[test]
+fn letters_that_come_faster_than_the_application_answers_are_all_there() {
+    let mut short: ShortTextBox = ShortTextBox::starting_with("p");
+    let mut window = at_the_end_of(&short);
+    let letters = [("i", Code::KeyI), ("n", Code::KeyN), ("e", Code::KeyE)];
+    let letters = letters.map(|(letter, code)| press(letter, code, Modifiers::empty()));
+    let (messages, _) = window.send(field(&short), &letters);
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "pine");
+    assert_eq!(undone(&mut short), ["p"]);
+}
+
+/// An input method is in the middle of a word as the application changes the value:
+/// what it gives in the end is put in, and what was there is kept
+#[test]
+fn what_an_input_method_gives_is_put_into_the_value_as_it_is_by_then() {
+    use cosmic::iced::advanced::input_method::Event::{Commit, Opened, Preedit};
+    let said = |event| (Event::InputMethod(event), IN_FIELD);
+    let mut short: ShortTextBox = ShortTextBox::starting_with("elm ");
+    let mut window = at_the_end_of(&short);
+    let (messages, _) = window.send(
+        field(&short),
+        &[said(Opened), said(Preedit("pi".into(), Some(2..2)))],
+    );
+    assert!(messages.is_empty(), "it is not in the value before");
+    short.replace("willow ", Caret::End);
+    let (messages, _) = window.send(field(&short), &[said(Commit("pine".into()))]);
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "willow pine");
+    assert_eq!(undone(&mut short), ["willow ", "elm "]);
+}
+
+/// A paste of several lines: the words are kept apart
+#[test]
+fn a_paste_of_several_lines_is_one_line_and_one_step() {
+    let mut short: ShortTextBox = ShortTextBox::new();
+    let mut window = at_the_end_of(&short);
+    window.board.0 = Some("pine\nelm\n".into());
+    let (messages, _) = window.send(
+        field(&short),
+        &[
+            modifiers(Modifiers::CTRL),
+            press("v", Code::KeyV, Modifiers::CTRL),
+            modifiers(Modifiers::empty()),
+        ],
+    );
+    apply(&mut short, messages);
+    assert_eq!(short.value(), "pine elm");
+    assert_eq!(undone(&mut short), [""]);
+}
+
+/// The release is told to another window: the pointer that comes back moves nothing
+#[test]
+fn a_selection_that_was_dragged_as_the_window_went_behind_stays_as_it_was() {
+    use cosmic::iced::window::Event::{Focused, Unfocused};
+    let mut short: ShortTextBox = ShortTextBox::starting_with("pine elm willow");
+    let mut window = Window::new();
+    let moved = |x| {
+        let at = Point::new(x, 16.0);
+        (Event::Mouse(mouse::Event::CursorMoved { position: at }), at)
+    };
+    window.send(field(&short), &click(Point::new(13.0, 16.0))[..2]);
+    window.send(field(&short), &[moved(60.0)]);
+    let (messages, _) = window.send(
+        field(&short),
+        &[window_event(Unfocused), moved(300.0), window_event(Focused)],
+    );
+    assert!(messages.is_empty());
+    let (messages, _) = window.send(field(&short), &[press("x", Code::KeyX, Modifiers::empty())]);
+    let edits = apply(&mut short, messages);
+    let chosen = edits[0].since.before[0];
+    assert!(
+        chosen.anchor != chosen.caret && chosen.caret < 15,
+        "{chosen:?}"
+    );
+}
+
+/// Enter held submits once
+#[test]
+fn enter_that_is_held_submits_once() {
+    let short: ShortTextBox = ShortTextBox::new();
+    let mut window = at_the_end_of(&short);
+    let enter = named(keyboard::key::Named::Enter, Code::Enter);
+    let mut held = enter.clone();
+    if let (Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }), _) = &mut held {
+        *repeat = true;
+    }
+    let (messages, _) = window.send(field(&short), &[enter, held.clone(), held]);
+    assert_eq!(messages, [Message::Submit]);
+}
+
+#[path = "text_entry_orders_tests.rs"]
+mod orders;

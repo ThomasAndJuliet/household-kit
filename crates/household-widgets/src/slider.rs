@@ -56,7 +56,7 @@
 
 use crate::frames::{self, Kind};
 use crate::keyboard_target::{self, TargetState};
-use crate::press::Pointer;
+use crate::press::{IsControl, Pointer};
 use crate::spacing::{control_height, toggle_height};
 use crate::text_style::TextStyle;
 use crate::view::{Measure, measures};
@@ -227,8 +227,8 @@ pub(crate) struct Slider<'a, Message> {
     said: String,
     /// What it is called, where the view says it (`view::Leaf::view_beside`)
     called: Option<Rc<str>>,
-    /// Why it is disabled, where it is
-    reason: Option<String>,
+    /// Why it is disabled, or what stands under it in a form
+    description: Option<String>,
     /// None is a slider that is disabled.
     on_value: Option<OnValue<'a, Message>>,
 }
@@ -268,7 +268,7 @@ impl<'a, Message> Slider<'a, Message> {
             value,
             said,
             called: None,
-            reason: None,
+            description: None,
             on_value,
         }
     }
@@ -279,9 +279,10 @@ impl<'a, Message> Slider<'a, Message> {
         self
     }
 
-    /// Why it is disabled, for assistive technology alone
-    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
-        self.reason = reason;
+    /// What assistive technology says of it after its name: why it is disabled, or what
+    /// stands under it in a form
+    pub(crate) fn described(mut self, description: Option<String>) -> Self {
+        self.description = description;
         self
     }
 
@@ -410,6 +411,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
         operation: &mut dyn Operation,
     ) {
         let focus = &mut tree.state.downcast_mut::<State>().focus;
+        let mut is = IsControl::that(self.is_enabled());
+        operation.custom(Some(&self.id), layout.bounds(), &mut is);
         if self.is_enabled() || focus.is_focused() {
             operation.focusable(Some(&self.id), layout.bounds(), focus);
         }
@@ -630,9 +633,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Slider<'_, Message> {
             }
         } else {
             node.set_disabled();
-            if let Some(reason) = &self.reason {
-                node.set_description(reason.clone());
-            }
+        }
+        if let Some(description) = &self.description {
+            node.set_description(description.clone());
         }
         iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }

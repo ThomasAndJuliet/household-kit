@@ -8,9 +8,10 @@
 //! the keyboard), in both forms the engine chooses from the titles' widths.
 
 use super::*;
+use crate::focus::FocusProbe;
 use crate::menu::{Menu, MenuItem};
 use crate::menu_surface::row_key;
-use crate::popup::{FocusProbe, FrozenClock, Panel};
+use crate::popup::{FrozenClock, Panel};
 use crate::test_renderer::renderer;
 use crate::window::{MenuPlace, UiEvent, WindowAction, WindowUi};
 use cosmic::iced::advanced::widget::operation;

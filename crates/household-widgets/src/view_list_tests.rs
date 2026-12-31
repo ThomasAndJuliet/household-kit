@@ -119,7 +119,7 @@ impl App {
     }
 
     fn view<'a>(&'a self) -> View<'a, Message> {
-        let search: Part<'a, Message> = item(TextBox.into(), "search");
+        let search: Part<'a, Message> = TextBox.named("search");
         let list = self.list();
         let page = |trees: Scroller<'a, Message, High>| {
             let trees = trees.ranges_from(Extent::lines(6)).grows().named("trees");
@@ -941,6 +941,34 @@ fn the_mistakes_of_a_list_are_reported() {
             }
         )]
     );
+    // An item that is a word needs what is seen of it, where the card that the list is
+    // in has room for the rest of its box
+    let look = crate::button::ButtonLook::Tertiary;
+    let mut label = String::from("Fell the elm");
+    let box_of = |label: &str| crate::button::label_width(look, &[label], None, false);
+    while box_of(&label) <= 250.0 {
+        label.push('i');
+    }
+    let whole = box_of(&label);
+    assert!(whole < 240.0 + look.inset(), "{whole}");
+    let in_a = |kind: Kind| {
+        let state = ListState::new();
+        let wood = Group::new(Kind::GroupRelated, "wood").items(
+            ["elm"],
+            |tree| *tree,
+            |_| {
+                Part::from(ActionButton::tertiary(
+                    label.clone(),
+                    Message::Typed(String::new()),
+                ))
+            },
+        );
+        let list = list(&state, Message::Trees).groups([wood]);
+        let list = frame(kind, list.in_one_column(alone).named("trees"));
+        found(stages([] as [Part<'_, Message>; 0], list))
+    };
+    assert_eq!(in_a(Kind::Card), []);
+    assert_eq!(in_a(Kind::SettingsCard).len(), 1);
     let again = one(trees(&state, &[("pine", 40.0), ("pine", 40.0)]));
     assert!(
         again.contains(&(
@@ -1162,7 +1190,7 @@ fn only_an_item_of_the_list_that_is_shown_is_gone_to() {
 fn no_two_items_are_kept_under_one_key() {
     let (here, there) = (ListState::new(), ListState::new());
     let kept = |state: &ListState, key: &'static str| {
-        list::ItemOf::for_test(state, key.into()).kept_under()
+        crate::list_state::ItemOf::for_test(state, key.into()).kept_under()
     };
     assert_ne!(kept(&here, "pine"), kept(&there, "pine"));
     // The strip `b` in the item `a`, and an item `a/b`.

@@ -887,7 +887,7 @@ mod accessibility {
                 .said(Said {
                     name: Some("Pine".into()),
                     standing: Standing::OneOf(chosen),
-                    reason: None,
+                    ..Said::default()
                 });
             let mut view = View::new(one);
             let node = view.nodes().remove(0);
@@ -896,6 +896,45 @@ mod accessibility {
             let id = NodeId::from(node.id().clone());
             assert_eq!(view.ask(Action::Click, id), (vec![("pine", true)], true));
         }
+    }
+
+    /// A tickbox is off, on, or on for some of what it stands for
+    #[test]
+    fn a_tickbox_says_off_on_or_some() {
+        use crate::pressable::Ticks;
+        for (ticks, wanted) in [
+            (Ticks::Off, Toggled::False),
+            (Ticks::On, Toggled::True),
+            (Ticks::Some, Toggled::Mixed),
+        ] {
+            let look = |state, theme: &Theme| crate::button::paint(LOOK, false, None, state, theme);
+            let node = only(
+                Pressable::new(widget::Space::new().into(), look).said(Said {
+                    standing: Standing::Ticked(ticks),
+                    ..Said::default()
+                }),
+            );
+            assert_eq!(node.node().role(), Role::CheckBox);
+            assert_eq!(node.node().toggled(), Some(wanted));
+        }
+    }
+
+    /// A button with a name says its words no more, and a control in it is under it,
+    /// where it can be come to
+    #[test]
+    fn a_control_in_a_named_button_is_told() {
+        let content = row(vec![
+            widget::text("Tides").into(),
+            button("inner", true).into(),
+        ]);
+        let outer = NavigationButton::new(content, Prominence::NonProminent, false)
+            .name("Tides")
+            .on_press(("outer", true));
+        let nodes = View::new(outer).nodes();
+        let names: Vec<_> = nodes.iter().map(|node| node.node().label()).collect();
+        assert_eq!(names, [Some("Tides"), Some("Go")]);
+        let inner = NodeId::from(nodes[1].id().clone());
+        assert_eq!(nodes[0].node().children(), [inner]);
     }
 
     /// A button that opens a menu says whether the menu is open, and any other

@@ -11,7 +11,7 @@
 //! fixed dimensions and an invalid part.
 
 use household_layout::{
-    AllocationError, Child, Host, LeafSizes, Level, Measured, Offer, Padding, Plan, Size,
+    AllocationError, Child, Edge, Host, LeafSizes, Level, Measured, Offer, Padding, Plan, Size,
 };
 
 /// A leaf of the test host: its size as a function of what it is offered.
@@ -169,7 +169,8 @@ fn each_arrangement_measures_its_visible_children() {
         measure(Child::frame(
             part(100.0, 40.0, 20.0).weight(0.0),
             all_round(5.0),
-            ()
+            (),
+            Edge::NotSeen
         )),
         Measured {
             preferred: Size::new(110.0, 30.0),
@@ -177,7 +178,12 @@ fn each_arrangement_measures_its_visible_children() {
         }
     );
     assert_eq!(
-        measure(Child::frame(part(100.0, 40.0, 20.0), all_round(5.0), ())),
+        measure(Child::frame(
+            part(100.0, 40.0, 20.0),
+            all_round(5.0),
+            (),
+            Edge::NotSeen
+        )),
         Measured {
             preferred: Size::new(110.0, 30.0),
             minimum: Size::new(50.0, 30.0),
@@ -537,13 +543,18 @@ fn a_frame_plans_its_content_inside_its_padding() {
         bottom: 4.0,
         left: 5.0,
     };
-    let frame = Child::frame(part(100.0, 40.0, 20.0).grow(1.0), padding, ());
+    let frame = Child::frame(
+        part(100.0, 40.0, 20.0).grow(1.0),
+        padding,
+        (),
+        Edge::NotSeen,
+    );
     let plan = plan(&frame, 120.0, 100.0).unwrap();
     assert_eq!(placed(&plan), vec![(0, [5.0, 2.0], [112.0, 20.0])]);
     assert_eq!(plan.size(), Size::new(120.0, 26.0));
     assert_eq!(plan.minimum_height(), 26.0);
     assert_eq!(self::plan(&frame, 7.0, 100.0), Err(no_fit(8.0, 7.0)));
-    let frame = Child::frame(part(100.0, 40.0, 20.0), padding, ());
+    let frame = Child::frame(part(100.0, 40.0, 20.0), padding, (), Edge::NotSeen);
     let plan = self::plan(&frame, 120.0, 100.0).unwrap();
     assert_eq!(placed(&plan), vec![(0, [5.0, 2.0], [100.0, 20.0])]);
     assert_eq!(plan.size(), Size::new(108.0, 26.0));
@@ -566,7 +577,7 @@ fn a_frame_that_grows_has_the_width_it_is_given() {
         ("a column of one", Child::column(vec![kept()], 0.0)),
     ];
     for (what, content) in contents {
-        let frame = || Child::frame(content.clone(), all_round(12.0), ()).grow(1.0);
+        let frame = || Child::frame(content.clone(), all_round(12.0), (), Edge::NotSeen).grow(1.0);
         let column = Child::column(vec![frame()], 0.0);
         let plan = self::plan(&column, 400.0, 100.0).unwrap();
         assert_eq!(
@@ -613,7 +624,13 @@ fn a_frame_is_no_lower_than_its_least_height() {
         bottom: 4.0,
         left: 5.0,
     };
-    let frame = Child::frame_at_least(part(100.0, 40.0, 20.0).grow(1.0), padding, 40.0, ());
+    let frame = Child::frame_at_least(
+        part(100.0, 40.0, 20.0).grow(1.0),
+        padding,
+        40.0,
+        (),
+        Edge::NotSeen,
+    );
     assert_eq!(
         frame.query(Level::Preferred, &()),
         Measured {
@@ -629,11 +646,25 @@ fn a_frame_is_no_lower_than_its_least_height() {
     assert_eq!(self::plan(&frame, 120.0, 30.0), Err(no_fit(40.0, 30.0)));
     // The half that is left above the content is not rounded: content of
     // 21 and the padding leave 13 of 40, 6.5 above.
-    let odd = Child::frame_at_least(part(100.0, 40.0, 21.0).grow(1.0), padding, 40.0, ());
+    let odd = Child::frame_at_least(
+        part(100.0, 40.0, 21.0).grow(1.0),
+        padding,
+        40.0,
+        (),
+        Edge::NotSeen,
+    );
     let plan = self::plan(&odd, 120.0, 100.0).unwrap();
     assert_eq!(placed(&plan), vec![(0, [5.0, 8.5], [112.0, 21.0])]);
     // Content that reaches the least height: the frame with none.
-    let high = |least| Child::frame_at_least(part(100.0, 40.0, 50.0).grow(1.0), padding, least, ());
+    let high = |least| {
+        Child::frame_at_least(
+            part(100.0, 40.0, 50.0).grow(1.0),
+            padding,
+            least,
+            (),
+            Edge::NotSeen,
+        )
+    };
     let (with, without) = (high(40.0), high(0.0));
     assert_eq!(
         with.query(Level::Preferred, &()),
@@ -661,7 +692,7 @@ fn a_frame_is_no_lower_than_its_least_height() {
 // does: the part takes what the padding leaves of the room.
 #[test]
 fn a_frame_with_a_least_height_plans_its_content_along_what_the_padding_leaves() {
-    let frame = |least| Child::frame_at_least(viewport(), all_round(0.0), least, ());
+    let frame = |least| Child::frame_at_least(viewport(), all_round(0.0), least, (), Edge::NotSeen);
     for (room, height) in [(100.0, 60.0), (50.0, 50.0), (40.0, 40.0)] {
         let plan = plan(&frame(40.0), 80.0, room).unwrap();
         assert_eq!(placed(&plan), vec![(0, [0.0, 0.0], [80.0, height])]);
@@ -678,6 +709,7 @@ fn a_frame_with_a_least_height_plans_its_content_along_what_the_padding_leaves()
         all_round(3.0),
         40.0,
         (),
+        Edge::NotSeen,
     );
     let plan = plan(&growing, 86.0, 100.0).unwrap();
     assert_eq!(placed(&plan), vec![(0, [3.0, 3.0], [80.0, 94.0])]);
@@ -692,7 +724,7 @@ fn a_frame_with_a_least_height_plans_its_content_along_what_the_padding_leaves()
 // the frame itself invalid.
 #[test]
 fn a_least_height_does_not_show_a_frame_that_is_hidden_or_no_size() {
-    let least = |content| Child::frame_at_least(content, all_round(1.0), 40.0, ());
+    let least = |content| Child::frame_at_least(content, all_round(1.0), 40.0, (), Edge::NotSeen);
     assert!(least(hidden()).is_hidden(Level::Preferred));
     let column = Child::column(
         vec![
@@ -719,7 +751,13 @@ fn a_least_height_does_not_show_a_frame_that_is_hidden_or_no_size() {
         Err(AllocationError::InvalidInput)
     );
     for least in [f32::NAN, -1.0, f32::INFINITY] {
-        let frame = Child::frame_at_least(part(40.0, 40.0, 20.0), all_round(1.0), least, ());
+        let frame = Child::frame_at_least(
+            part(40.0, 40.0, 20.0),
+            all_round(1.0),
+            least,
+            (),
+            Edge::NotSeen,
+        );
         assert_eq!(
             frame.query_at(Level::Preferred, &(), room),
             Err(AllocationError::InvalidInput),
@@ -814,7 +852,7 @@ fn an_invalid_part_fails_every_plan_that_includes_it() {
         bad.clone(),
         Child::row(vec![part(40.0, 40.0, 20.0), bad.clone()], 4.0),
         Child::column(vec![part(40.0, 40.0, 20.0), bad.clone()], 4.0),
-        Child::frame(bad.clone(), all_round(1.0), ()),
+        Child::frame(bad.clone(), all_round(1.0), (), Edge::NotSeen),
     ] {
         assert_eq!(
             child.query_at(Level::Preferred, &(), room),

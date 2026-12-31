@@ -1,0 +1,1651 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The layers of a window: its view and what opens over it, who has the keyboard's
+//! focus among them, and whose a key is that is held.
+//!
+//! [`Host`] is the root of a window ([`crate::window`]). From the bottom:
+//!
+//! | Layer | Takes the focus | Laid out as | Presses beside it |
+//! |---|---|---|---|
+//! | the view | | a child of the root | |
+//! | the toasts ([`crate::toasts`]) | no | a child of the root | go on to the view |
+//! | a dialog ([`Dialog`](crate::view::Dialog)) | yes | a child of the root | are taken, and do nothing |
+//! | the chain of menus ([`crate::popup`]) | yes | an overlay | close it |
+//! | the information card (`crate::hover_card`) | no | an overlay | |
+//!
+//! A layer that is a child of the root can say something to assistive technology,
+//! which an overlay cannot.
+//!
+//! **The toasts cover nothing.** The view under them goes on as ever: it hears what they
+//! leave, and has the pointer where none of them is under it. Tab comes to their buttons
+//! after the view's. Where one goes that has the focus, what had it in the view has it
+//! again ([`OnAToast`]).
+//!
+//! **A dialog covers what is under it**, the view and the toasts: that gets no
+//! pointer and no key, shows nothing over itself, and is not in the tree for
+//! assistive technology. Nor does a key that nobody took go on to the application, but
+//! Tab ([`is_kept_by_what_covers`]). What is covered still hears of the frames, and of the
+//! end of what began in it ([`heard_when_covered`]). An operation goes through it as ever
+//! and finds nothing there that can have the focus ([`Covered`]), which stays in the
+//! dialog: a list is put back to its place and a conversation followed to its end while a
+//! dialog is open, and Tab goes round in the dialog.
+//!
+//! What is open is not the root's to say. It is given the layers of each view, and
+//! compares them with those of the last. From that alone it keeps two rules, which are
+//! the same for every layer that takes the focus ([`Taking`]):
+//!
+//! 1. **Each layer keeps its own place to return to** ([`Places`]). It has the focus on
+//!    loan, and when it closes gives it back to that place. The layers over it close
+//!    first. Where one closes and another opens in the same view, what the first gives
+//!    back to becomes the place of the second. So a dialog opened from a row of a menu
+//!    returns to what opened the menu, and a dropdown in a dialog returns to the
+//!    dropdown and leaves the dialog's own place as it is. If the place has gone, nothing
+//!    has the focus.
+//! 2. **A key that was down when a layer opened or closed is the window's until it is
+//!    released** ([`Keys`]), and so is one that was down when a toast went and gave the
+//!    focus back. Its repeats reach no one. So Escape held closes a menu, and
+//!    not the dialog under it too; and Enter held on a row of a menu does not answer the
+//!    dialog that the row opened.
+
+use crate::focus::{FocusEffect, FocusProbe, LeavesTheFocus, Wanted, give_focus, leaves_the_focus};
+use crate::popup::{
+    Anchors, ChainState, Open, OpenChain, Panel, PanelState, is_escape, is_leaving_key,
+    is_navigation_event, is_opening_event,
+};
+use crate::view::toasts::{are_under, takes_room};
+use crate::window::Lent;
+use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
+use cosmic::iced::advanced::renderer::Renderer as _;
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
+use cosmic::iced::advanced::{
+    Clipboard, Layout, Shell, Widget, input_method, layout, mouse, overlay, renderer,
+};
+use cosmic::iced::clipboard::dnd::{DndEvent, OfferEvent, SourceEvent};
+use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard, touch, window};
+use cosmic::{Element, Renderer, Theme};
+use std::collections::VecDeque;
+
+// --- The first rule: a place to return to --------------------------------------
+
+/// The layers that take the focus, from the bottom. A window has one of each at the
+/// most
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Dialog,
+    Menus,
+}
+
+/// A layer of a view that has the focus for as long as it is open
+#[derive(Clone)]
+struct Taking {
+    kind: Kind,
+    /// What it is and about which thing, where another can take its place: that one
+    /// starts afresh, and keeps the first one's place to return to. One menu that opens
+    /// in place of another is the same layer, whose panels know themselves what is new
+    /// in them ([`Panel::key`])
+    name: Option<Id>,
+    /// What has the focus as it opens. The menus see to that themselves, once their
+    /// panels are laid out
+    begins_at: Option<Id>,
+    /// What asked for it, where a key goes back to that
+    asked: Asked,
+}
+
+impl Taking {
+    fn is(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name
+    }
+}
+
+/// What asked for a menu: the source that it hangs from, and the control in that, where
+/// one did
+#[derive(Clone, Default)]
+pub(crate) struct Asked {
+    pub(crate) source: Option<Id>,
+    pub(crate) control: Option<Id>,
+}
+
+impl Asked {
+    /// The control, as the window has it now: its widget may have been made anew since
+    pub(crate) fn control_now(&self, anchors: &Anchors) -> Option<Id> {
+        let asked = self.control.as_ref()?;
+        let source = self.source.as_ref();
+        let now = source.and_then(|source| anchors.control_of(source, asked));
+        Some(now.map_or_else(|| asked.clone(), |control| control.id))
+    }
+    /// What of it can have the focus: the control or the source, where the source is
+    /// in view and that is among what is shown
+    fn opener(&self, shown: &Shown, anchors: &Anchors) -> Option<Id> {
+        let source = self.source.as_ref();
+        let source = source.filter(|source| anchors.visible(source).is_some())?;
+        let control = self.control.as_ref();
+        control
+            .and_then(|asked| anchors.control_of(source, asked)?.focus)
+            .or_else(|| Some(source.clone()))
+            .filter(|id| shown.has(id))
+    }
+}
+
+/// A key that the chain of menus itself sent a message for. One that it sent nothing
+/// for is none, whether it kept the key (Down) or passed it on: where the
+/// application closes the menu for such a key, the application has closed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// It chose a row or closed a menu
+    Key,
+    /// Tab or F6 left the chain. The focus moves on from what opened it, or
+    /// from what the application has given it to since, and
+    /// is not given to it once more when the chain has closed.
+    Left,
+}
+
+/// Who can have the focus and who has it, in each layer that is a child of the root and
+/// in what it shows over itself
+struct Shown(Vec<(Option<Kind>, FocusProbe)>);
+
+impl Shown {
+    fn has(&self, id: &Id) -> bool {
+        self.0.iter().any(|(_, probe)| probe.ids.contains(id))
+    }
+    /// What has the focus in the layers that `are` true of
+    fn focused(&self, are: impl Fn(Option<Kind>) -> bool) -> Option<Id> {
+        let mut layers = self.0.iter().filter(|(kind, _)| are(*kind));
+        layers.find_map(|(_, probe)| probe.focused.clone())
+    }
+}
+
+/// A layer that has taken the focus
+struct Held {
+    layer: Taking,
+    /// What had the focus as it opened
+    place: Option<Id>,
+}
+
+impl Held {
+    /// What has the focus once the layer has closed. After a key of the menus' own that
+    /// is what opened the menu, so that the keyboard goes on from there. After anything
+    /// else (a press, the wheel, the application, the window's losing the keyboard, a
+    /// source that has gone) it is what had it as the layer opened. A press on a button
+    /// drops the focus, so after a menu worked with the pointer alone that is nothing;
+    /// and a text box whose menu a right press opened has it again. Where one menu took
+    /// the place of another, it is what had the focus as the first opened.
+    fn gives_back_to(&self, act: Option<Act>, shown: &Shown, anchors: &Anchors) -> Option<Id> {
+        let by_key = act == Some(Act::Key);
+        let opener = by_key.then(|| self.layer.asked.opener(shown, anchors));
+        opener.flatten().or_else(|| self.place.clone())
+    }
+}
+
+/// The place that each open layer returns to: the first rule of the module.
+///
+/// A view says which layers are open before it is laid out ([`Self::meet`]). Who has
+/// the focus can be asked only after ([`Self::settle`]).
+#[derive(Default)]
+pub(crate) struct Places {
+    /// The layers open in the last view, from the bottom
+    open: Vec<Taking>,
+    /// Those of them that have taken the focus, and those that have closed and not given
+    /// it back yet
+    held: Vec<Held>,
+    /// What the menus sent their last message for as the layers changed
+    act: Option<Act>,
+}
+
+impl Places {
+    /// The layers of a new view, from the bottom. Whether another is open than in the
+    /// last
+    fn meet(&mut self, open: Vec<Taking>, act: Option<Act>) -> bool {
+        for held in &mut self.held {
+            if let Some(now) = open.iter().find(|now| now.is(&held.layer)) {
+                held.layer = now.clone();
+            }
+        }
+        let pairs = self.open.iter().zip(&open);
+        let is_other =
+            self.open.len() != open.len() || pairs.into_iter().any(|(last, now)| !last.is(now));
+        if is_other {
+            self.act = act;
+        }
+        self.open = open;
+        is_other
+    }
+    /// A layer has opened or closed since the focus was last seen to
+    fn are_due(&self) -> bool {
+        let held = self.held.iter().map(|held| &held.layer);
+        self.open.len() != self.held.len() || held.zip(&self.open).any(|(held, now)| !held.is(now))
+    }
+    /// What asked for the layers that have the focus still, the closed ones too
+    fn asked(&self) -> impl Iterator<Item = &Asked> {
+        self.held.iter().map(|held| &held.layer.asked)
+    }
+    /// Who is to have the focus, now that `shown` has it, and what that is to those who
+    /// follow the focus. It goes through what closed, from the top, and then through what
+    /// opened, from the bottom, as if each had been alone in doing it
+    fn settle(&mut self, shown: &Shown, anchors: &Anchors) -> (FocusEffect, Option<Id>) {
+        let act = self.act.take();
+        let is_held = |kind| self.held.iter().any(|held| held.layer.kind == kind);
+        let was_there = |kind: Option<Kind>| kind.is_none_or(is_held);
+        // A layer took the focus from everything, so what has it now was given it since
+        // by the application (a box to write a new name in, which a row of the menu asked
+        // for). It keeps it, and a list shows it as it shows anything that is given the
+        // focus. After Tab the focus has gone on already
+        let given = shown.focused(was_there);
+        let stays = given.is_some() || act == Some(Act::Left);
+        let (mut effect, mut now) = (FocusEffect::MayMove, given);
+        let mut left: Vec<Held> = Vec::new();
+        for held in std::mem::take(&mut self.held).into_iter().rev() {
+            if self.open.iter().any(|open| open.kind == held.layer.kind) {
+                left.push(held);
+                continue;
+            }
+            let back = held.gives_back_to(act, shown, anchors);
+            match left.last_mut() {
+                // It was under one that is open still, which returns now to where this
+                // one would have
+                Some(over) => over.place = back,
+                None if stays => {}
+                None => (effect, now) = (FocusEffect::GivesBack, back),
+            }
+        }
+        let mut left = left.into_iter().rev().peekable();
+        for layer in &self.open {
+            let held = left.next_if(|held| held.layer.kind == layer.kind);
+            let place = match held {
+                Some(held) if held.layer.is(layer) => held.place,
+                other => {
+                    let in_it = shown.focused(|kind| kind == Some(layer.kind));
+                    let begins_at = layer.begins_at.clone();
+                    // What has the focus in one that is new was given it by the
+                    // application. In another's place it may have been the other's
+                    let begins_at = match &other {
+                        Some(_) => begins_at.or(in_it),
+                        None => in_it.or(begins_at),
+                    };
+                    let under = match left.peek_mut() {
+                        // It has opened under one that is open still
+                        Some(over) => std::mem::replace(&mut over.place, begins_at),
+                        None => {
+                            effect = FocusEffect::Lends;
+                            std::mem::replace(&mut now, begins_at)
+                        }
+                    };
+                    other.map_or(under, |other| other.place)
+                }
+            };
+            let layer = layer.clone();
+            self.held.push(Held { layer, place });
+        }
+        match effect {
+            // Whether or not something in the layer has it, nothing under it has
+            FocusEffect::Lends => (effect, Some(now.unwrap_or_else(Id::unique))),
+            FocusEffect::GivesBack => (effect, now),
+            FocusEffect::MayMove | FocusEffect::Moves | FocusEffect::Leaves => (effect, None),
+        }
+    }
+    /// Tab leaves the menus: what opened them has the focus first, and the move starts
+    /// there. What the application has given the focus to since keeps it, and the move
+    /// starts there
+    fn leave(&self, shown: &Shown, anchors: &Anchors) -> (FocusEffect, Option<Id>) {
+        if shown.focused(|_| true).is_some() {
+            return (FocusEffect::MayMove, None);
+        }
+        let menus = self.held.last();
+        let opener = menus.and_then(|it| it.gives_back_to(Some(Act::Key), shown, anchors));
+        (FocusEffect::GivesBack, opener)
+    }
+}
+
+// --- The second rule: a key that is held ---------------------------------------
+
+/// Who hears an event, for the keys that are the window's ([`Keys`])
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// Whoever hears events of its kind
+    #[default]
+    ByAll,
+    /// These alone, whichever is uppermost: a key of the window's is released, and they
+    /// were given it as it went down
+    By(Vec<Hearer>),
+    /// No one: a key of the window's is held
+    ByNoOne,
+}
+
+impl Heard {
+    /// Whether the menus hear it, or another pop-up that is over the layers
+    pub(crate) fn is_for_menus(&self) -> bool {
+        self.is_for(Some(Kind::Menus))
+    }
+    /// Whether what is uppermost of its `kind` hears it
+    fn is_for(&self, kind: Option<Kind>) -> bool {
+        match self {
+            Self::ByAll => true,
+            Self::By(those) => those.iter().any(|it| it.kind == kind),
+            Self::ByNoOne => false,
+        }
+    }
+}
+
+/// A layer as the keys know it: the view, which has no kind, or one that takes the focus
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Hearer {
+    kind: Option<Kind>,
+    name: Option<Id>,
+}
+
+/// A key that is down
+struct Down {
+    key: keyboard::key::Physical,
+    is_the_windows: bool,
+    /// Who was given it as it went down
+    heard_by: Vec<Hearer>,
+}
+
+/// The keys that are down, and which of them are the window's: the second rule of the
+/// module.
+///
+/// A key is known by where it is on the keyboard, as what it gives can change while it is
+/// held: "A" is "a" once Shift is released.
+///
+/// **An event is noted once.** The toolkit gives a whole batch of events to what is over
+/// the window, and then all of them that nobody took there to the root. So what is
+/// uppermost notes each as it comes, and leaves the answer for those under it, which are
+/// given the same event next ([`Self::over`]), and for the root, which is given it later
+/// ([`Self::root`]).
+#[derive(Default)]
+pub(crate) struct Keys {
+    down: Vec<Down>,
+    /// The layers that are open, from the bottom, the view first
+    open: Vec<Hearer>,
+    /// The answer for the event that is going through what is over the window
+    now: Option<Heard>,
+    /// The answers for those that went through it and are to come to the root
+    passed: VecDeque<Heard>,
+}
+
+impl Keys {
+    /// A new view, over which `open` are: nothing is on its way any more. Where another
+    /// layer is open than before (`has_changed`), each key that is down is the window's
+    fn meet(&mut self, open: &[Taking], has_changed: bool) {
+        let view = Hearer {
+            kind: None,
+            name: None,
+        };
+        let open = open.iter().map(|it| Hearer {
+            kind: Some(it.kind),
+            name: it.name.clone(),
+        });
+        self.open = std::iter::once(view).chain(open).collect();
+        self.now = None;
+        self.passed.clear();
+        if has_changed {
+            self.keep();
+        }
+    }
+    /// The focus goes elsewhere, and not by a key that means to move it: each key that is
+    /// down is the window's until it is released
+    fn keep(&mut self) {
+        for down in &mut self.down {
+            down.is_the_windows = true;
+        }
+    }
+    /// Who is to hear `event`, which comes to an overlay of the window's. The uppermost
+    /// is given it first
+    #[must_use]
+    pub(crate) fn over(&mut self, event: &Event, is_uppermost: bool) -> Heard {
+        match &self.now {
+            Some(now) if !is_uppermost => now.clone(),
+            _ => {
+                let now = self.note(event);
+                self.now.insert(now).clone()
+            }
+        }
+    }
+    /// An overlay has done with `event`. Where it did not take it, that comes to the one
+    /// under it next, or to the root if this `is_lowest`
+    pub(crate) fn has_been_over(&mut self, event: &Event, is_taken: bool, is_lowest: bool) {
+        if is_taken {
+            self.now = None;
+        } else if is_lowest {
+            let now = self.now.take();
+            if is_noted(event) {
+                self.passed.push_back(now.unwrap_or_default());
+            }
+        }
+    }
+    /// Who is to hear `event`, which comes to the root
+    #[must_use]
+    fn root(&mut self, event: &Event) -> Heard {
+        let passed = is_noted(event).then(|| self.passed.pop_front());
+        let heard = passed.flatten().unwrap_or_else(|| self.note(event));
+        if let Event::Keyboard(keyboard::Event::KeyPressed { physical_key, .. }) = event
+            && heard == Heard::ByAll
+        {
+            // The menus left it, and so the layer under them is given it too
+            let mut layers = self.open.iter();
+            let top = layers.rfind(|it| it.kind != Some(Kind::Menus));
+            let down = self.down.iter_mut().find(|down| down.key == *physical_key);
+            if let (Some(top), Some(down)) = (top, down)
+                && !down.heard_by.contains(top)
+            {
+                down.heard_by.push(top.clone());
+            }
+        }
+        heard
+    }
+    fn note(&mut self, event: &Event) -> Heard {
+        match event {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                physical_key,
+                repeat,
+                ..
+            }) => {
+                let known = self.down.iter().position(|down| down.key == *physical_key);
+                let known = known.map(|at| self.down.swap_remove(at));
+                let (down, heard) = match known {
+                    Some(down) if *repeat && down.is_the_windows => (down, Heard::ByNoOne),
+                    Some(down) if *repeat => (down, Heard::ByAll),
+                    _ => {
+                        let down = Down {
+                            key: *physical_key,
+                            is_the_windows: false,
+                            heard_by: self.open.last().cloned().into_iter().collect(),
+                        };
+                        (down, Heard::ByAll)
+                    }
+                };
+                self.down.push(down);
+                heard
+            }
+            Event::Keyboard(keyboard::Event::KeyReleased { physical_key, .. }) => {
+                let at = self.down.iter().position(|down| down.key == *physical_key);
+                match at.map(|at| self.down.swap_remove(at)) {
+                    Some(mut down) if down.is_the_windows => {
+                        down.heard_by.retain(|it| self.open.contains(it));
+                        Heard::By(down.heard_by)
+                    }
+                    _ => Heard::ByAll,
+                }
+            }
+            // It is not told of what is released from now on
+            Event::Window(window::Event::Unfocused) => {
+                self.down.clear();
+                Heard::ByAll
+            }
+            _ => Heard::ByAll,
+        }
+    }
+}
+
+/// Whether `event` changes what is known of the keys
+fn is_noted(event: &Event) -> bool {
+    use keyboard::Event::{KeyPressed, KeyReleased};
+    matches!(
+        event,
+        Event::Keyboard(KeyPressed { .. } | KeyReleased { .. })
+            | Event::Window(window::Event::Unfocused)
+    )
+}
+
+// --- The layers that are children of the root ----------------------------------
+
+/// A layer that is laid out in the window itself: the view, or what stands over it
+pub(crate) struct Layer<'a, Message> {
+    content: Element<'a, Message>,
+    is: Is,
+}
+
+/// Which layer of the window one is. There is one of each at the most
+enum Is {
+    TheView,
+    TheToasts,
+    /// It takes the focus, and covers those under it
+    ADialog(Taking),
+}
+
+impl Is {
+    /// Its place, from the bottom, which is that of its kind alone
+    fn place(&self) -> u8 {
+        match self {
+            Self::TheView => 0,
+            Self::TheToasts => 1,
+            Self::ADialog(_) => 2,
+        }
+    }
+    fn takes(&self) -> Option<&Taking> {
+        match self {
+            Self::TheView | Self::TheToasts => None,
+            Self::ADialog(takes) => Some(takes),
+        }
+    }
+}
+
+/// How many of `layers` are covered: those under a dialog
+fn covered<Message>(layers: &[Layer<'_, Message>]) -> usize {
+    let covering = layers.iter().rposition(|layer| layer.is.takes().is_some());
+    covering.unwrap_or(0)
+}
+
+impl<'a, Message: 'a> Layer<'a, Message> {
+    /// A dialog, which `name` tells from another that takes its place. `begins_at` has
+    /// the focus as it opens
+    pub(crate) fn dialog(name: Id, content: Element<'a, Message>, begins_at: Id) -> Self {
+        let takes = Taking {
+            kind: Kind::Dialog,
+            name: Some(name),
+            begins_at: Some(begins_at),
+            asked: Asked::default(),
+        };
+        Self {
+            content,
+            is: Is::ADialog(takes),
+        }
+    }
+    /// The window's toasts, which are laid out in the room of its content
+    pub(crate) fn toasts(content: Element<'a, Message>) -> Self {
+        Self {
+            content,
+            is: Is::TheToasts,
+        }
+    }
+    pub(crate) fn map<B: 'a>(self, to: impl Fn(Message) -> B + 'a) -> Layer<'a, B> {
+        Layer {
+            content: self.content.map(to),
+            is: self.is,
+        }
+    }
+}
+
+/// A [`Layer`] that is laid out, with the tree of its widgets
+struct Laid<'s, 'a, Message> {
+    kind: Option<Kind>,
+    are_toasts: bool,
+    content: &'s mut Element<'a, Message>,
+    tree: &'s mut Tree,
+    layout: Layout<'s>,
+}
+
+/// The layers from the bottom, each with what is its own of `trees` and `layout`. One
+/// that has none there is left out: the tree was not made for this root
+fn laid<'s, 'a, Message>(
+    layers: &'s mut [Layer<'a, Message>],
+    trees: &'s mut [Tree],
+    layout: Layout<'s>,
+) -> Vec<Laid<'s, 'a, Message>> {
+    let layers = layers.iter_mut().zip(trees).zip(layout.children());
+    let laid = layers.map(|((layer, tree), layout)| Laid {
+        kind: layer.is.takes().map(|takes| takes.kind),
+        are_toasts: matches!(layer.is, Is::TheToasts),
+        content: &mut layer.content,
+        tree,
+        layout,
+    });
+    laid.collect()
+}
+
+impl<Message> Laid<'_, '_, Message> {
+    fn operate(&mut self, renderer: &Renderer, operation: &mut dyn Operation) {
+        let content = self.content.as_widget_mut();
+        content.operate(self.tree, self.layout, renderer, operation);
+    }
+
+    fn probe(&mut self, renderer: &Renderer) -> FocusProbe {
+        let mut probe = FocusProbe::default();
+        self.operate(renderer, &mut probe);
+        probe
+    }
+
+    /// As [`Self::operate`], where the focus is not to leave the layer. An application
+    /// that gives it to a control of the view takes it from every other, and the one
+    /// here has it back
+    fn operate_and_keep_the_focus(&mut self, renderer: &Renderer, operation: &mut dyn Operation) {
+        if !may_move_the_focus(operation, self.layout.bounds()) {
+            return self.operate(renderer, operation);
+        }
+        let before = self.probe(renderer).focused;
+        self.operate(renderer, operation);
+        // One without a name can have it now
+        if before.is_some() && self.probe(renderer).focused_bounds().is_none() {
+            self.operate(renderer, &mut give_focus(before, FocusEffect::GivesBack));
+        }
+    }
+}
+
+/// Whether `operation` is one that a person or the application moves the focus by
+fn may_move_the_focus(operation: &mut dyn Operation, bounds: Rectangle) -> bool {
+    let mut effect = FocusEffect::default();
+    operation.custom(None, bounds, &mut effect);
+    effect == FocusEffect::MayMove
+}
+
+/// A button of a toast has the focus
+struct OnAToast {
+    control: Id,
+    /// What had it in the view before
+    place: Option<Id>,
+}
+
+/// The pointer, as the view has it that the toasts stand over: it is on nothing of the
+/// view's where it is on a toast. What `is_pressed` in the view keeps it wherever it goes,
+/// as a slider that is held does, or a text that is being selected
+fn beneath(toasts: Layout<'_>, cursor: mouse::Cursor, is_pressed: bool) -> mouse::Cursor {
+    match !is_pressed && are_under(toasts, cursor) {
+        true => mouse::Cursor::Unavailable,
+        false => cursor,
+    }
+}
+
+/// Where the content of a window is: under its header, where the view has the toolkit's
+#[derive(Default)]
+struct Content(Option<Rectangle>);
+leaves_the_focus!(Content);
+impl LeavesTheFocus for Content {
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if self.0.is_none() && id == Some(&Id::new("COSMIC_content_container")) {
+            self.0 = Some(bounds);
+        }
+    }
+}
+
+/// An operation, as it goes through a layer that is covered: all of it but what asks for
+/// the focus or moves it. What can have the focus there is not shown to it, and what
+/// follows the focus is told that it stays where it is
+struct Covered<'o>(&'o mut dyn Operation);
+
+impl Operation for Covered<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        (self.0).traverse(&mut |operation| operate(&mut Covered(operation)));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.0.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        self.0.scrollable(id, bounds, content, translation, state);
+    }
+    fn text_input(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::TextInput,
+    ) {
+        self.0.text_input(id, bounds, state);
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(effect) = state.downcast_mut::<FocusEffect>() {
+            *effect = FocusEffect::Leaves;
+        } else if !state.is::<Wanted>() {
+            self.0.custom(id, bounds, state);
+        }
+    }
+    fn set_window_id(&mut self, id: cosmic::iced::window::Id) {
+        self.0.set_window_id(id);
+    }
+    fn pre_operation(&mut self, id: Option<&Id>) {
+        self.0.pre_operation(id);
+    }
+}
+
+/// What a layer that is covered hears of `event`: the frames and all that is about the
+/// window itself, but no file that is brought over it; which modifiers are held, so that
+/// none is held for it for ever; and the end of what began in it. That is a press, which
+/// does nothing, as it has no pointer to be over anything with (`crate::press`); a key
+/// that it was given as it went down ([`Heard::By`]); a drag, and what was dropped on
+/// it, which comes after the drop; and a word half written
+fn heard_when_covered(event: &Event, is_heard: bool) -> Option<Event> {
+    match event {
+        _ if !is_heard => None,
+        Event::Window(window::Event::FileHovered(_) | window::Event::FileDropped(_)) => None,
+        Event::Window(_)
+        | Event::InputMethod(input_method::Event::Closed)
+        | Event::Dnd(
+            DndEvent::Source(SourceEvent::Finished | SourceEvent::Cancelled)
+            | DndEvent::Offer(
+                _,
+                OfferEvent::Leave | OfferEvent::LeaveDestination | OfferEvent::Data { .. },
+            ),
+        )
+        | Event::PlatformSpecific(_)
+        | Event::Keyboard(
+            keyboard::Event::ModifiersChanged(_) | keyboard::Event::KeyReleased { .. },
+        )
+        | Event::Mouse(mouse::Event::ButtonReleased(_) | mouse::Event::CursorLeft)
+        | Event::Touch(touch::Event::FingerLost { .. }) => Some(event.clone()),
+        Event::Touch(touch::Event::FingerLifted { id, position }) => {
+            let (id, position) = (*id, *position);
+            Some(Event::Touch(touch::Event::FingerLost { id, position }))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `event` begins something that is not to go on to the application while a layer
+/// covers the view: a press or the wheel, wherever it is, and a key. The keys that move
+/// the focus on do go on, as the toolkit moves it by what nobody took
+fn is_kept_by_what_covers(event: &Event) -> bool {
+    use keyboard::{Event::KeyPressed, Key, key::Named};
+    match event {
+        Event::Keyboard(KeyPressed {
+            key: Key::Named(Named::Tab),
+            modifiers,
+            ..
+        }) => modifiers.control(),
+        Event::Keyboard(KeyPressed { .. })
+        | Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+        | Event::Touch(touch::Event::FingerPressed { .. }) => true,
+        _ => false,
+    }
+}
+
+/// Give the focus to what `target` says, of all that the layers show: what is in them
+/// and the pop-ups over that, whatever they are and at any depth.
+/// `target` is told what can have the focus and what has it, and says whether
+/// this lends the focus or gives it back, and to what. Where that is nothing the
+/// focus stays, and what remembers who has it is told of the [`FocusEffect`] all the
+/// same. The pop-ups are laid out and traversed for it, once, before it is asked,
+/// so that what they hold is in the registry then. This is done only as a layer
+/// opens and closes.
+///
+/// To the layer that takes the focus from those under it, this is not a loan: a control of
+/// its own is gone to, and is brought into view.
+fn move_focus<Message>(
+    layers: &mut [Laid<'_, '_, Message>],
+    renderer: &Renderer,
+    viewport: &Rectangle,
+    translation: Vector,
+    target: impl FnOnce(&Shown) -> (FocusEffect, Option<Id>),
+) {
+    let mut shown = Shown(Vec::with_capacity(layers.len()));
+    let mut overs = Vec::with_capacity(layers.len());
+    for layer in layers.iter_mut() {
+        let mut probe = FocusProbe::default();
+        layer.operate(renderer, &mut probe);
+        let content = layer.content.as_widget_mut();
+        let over = content.overlay(layer.tree, layer.layout, renderer, viewport, translation);
+        if let Some(over) = over {
+            let mut over = overlay::Nested::new(over);
+            let node = over.layout(renderer, viewport.size());
+            over.operate(Layout::new(&node), renderer, &mut probe);
+            overs.push((over, node));
+        }
+        shown.0.push((layer.kind, probe));
+    }
+    let (effect, given) = target(&shown);
+    let mut focus = give_focus(given.clone(), effect);
+    for (over, node) in &mut overs {
+        over.operate(Layout::new(node), renderer, &mut focus);
+    }
+    drop(overs);
+    for (layer, (_, probe)) in layers.iter_mut().zip(&shown.0) {
+        let takes = |target: &Id| effect == FocusEffect::Lends && probe.ids.contains(target);
+        match given.as_ref().filter(|target| takes(target)) {
+            Some(_) => layer.operate(renderer, &mut give_focus(given.clone(), FocusEffect::Moves)),
+            None => layer.operate(renderer, &mut focus),
+        }
+    }
+}
+
+/// Tells what is gone through next to whom it has lent the focus: a layer that is
+/// covered to the dialog, and those that are not to the menus, where the window
+/// `has_menus` open. It is each layer's to be
+/// told and not the window's, as a dialog has the focus itself
+fn lending<'w, Message: 'w>(
+    window: Option<&'w crate::window::Binding<'_, Message>>,
+    has_menus: bool,
+) -> impl Fn(bool) + 'w {
+    move |is_covered| {
+        if let Some(window) = window {
+            window.lend(match (is_covered, has_menus) {
+                (true, _) => Lent::ToADialog,
+                (false, true) => Lent::ToAMenu,
+                (false, false) => Lent::No,
+            });
+        }
+    }
+}
+
+// --- The root ------------------------------------------------------------------
+
+/// What a root keeps between views
+#[derive(Default)]
+pub(crate) struct State {
+    /// The place of each layer that there is a tree of, in their order ([`Is::place`])
+    layers: Vec<u8>,
+    places: Places,
+    /// The panels of the open chain of menus by depth, the root first: as many as it
+    /// has, from [`Self::hold`]
+    pub(crate) panels: Vec<PanelState>,
+    pub(crate) chain: ChainState,
+    on_a_toast: Option<OnAToast>,
+    /// Something is pressed that is not on a toast
+    is_pressed: bool,
+}
+
+impl State {
+    /// Keep one record for each of `count` panels: a panel that has closed
+    /// loses its own, and one that opens starts with a new one.
+    pub(crate) fn hold(&mut self, count: usize) {
+        self.panels.resize_with(count, PanelState::default);
+    }
+}
+
+pub(crate) fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'a, Message> {
+    let view = Layer {
+        content: content.into(),
+        is: Is::TheView,
+    };
+    Host {
+        layers: vec![view],
+        open: Open::None,
+        dismiss: None,
+        close: None,
+        no_fit: None,
+        anchors: Anchors::default(),
+        open_sources: Vec::new(),
+        window: None,
+        protected_keys: false,
+    }
+}
+
+/// The root of a window
+pub(crate) struct Host<'a, Message> {
+    /// The view and what stands over it, from the bottom. Those under a dialog hear what
+    /// [`heard_when_covered`] lets through
+    layers: Vec<Layer<'a, Message>>,
+    /// Exactly one chain of menus, or none, over all the layers
+    pub(crate) open: Open<'a, Message>,
+    dismiss: Option<Message>,
+    close: Option<Box<dyn Fn(usize) -> Message + 'a>>,
+    no_fit: Option<Box<dyn Fn(usize) -> Message + 'a>>,
+    anchors: Anchors,
+    open_sources: Vec<Id>,
+    window: Option<crate::window::Binding<'a, Message>>,
+    protected_keys: bool,
+}
+
+impl<'a, Message: 'a> Host<'a, Message> {
+    /// The host's chain, in place of any it was given before: a host has one
+    /// at the most. No panels are no chain. A test gives it so: a window makes its
+    /// panels once their source is laid out ([`Self::chain_from`]).
+    #[cfg(test)]
+    pub fn chain(mut self, panels: Vec<Panel<'a, Message>>) -> Self {
+        let Some(root) = panels.first() else {
+            self.open = Open::None;
+            return self;
+        };
+        let source = root.hangs_from().cloned();
+        self.chain_from(source, None, move || panels)
+    }
+    /// The host's chain, opened from `source`, its panels made once `source`
+    /// has been laid out: for panels made from what a source declares.
+    /// `control` is the control in it that asked for them
+    /// ([`Anchors::record_control`]), which has the focus once they close.
+    pub(crate) fn chain_from(
+        mut self,
+        source: Option<Id>,
+        control: Option<Id>,
+        provide: impl FnOnce() -> Vec<Panel<'a, Message>> + 'a,
+    ) -> Self {
+        self.open = Open::Asked {
+            asked: Asked { source, control },
+            panels: Box::new(provide),
+        };
+        self
+    }
+    /// `layer` stands over the view, where there is one, at its own place among the others
+    /// whichever is said first, and in place of one of its kind that was said before
+    pub(crate) fn over(mut self, layer: Option<Layer<'a, Message>>) -> Self {
+        if let Some(layer) = layer {
+            self.layers.retain(|it| it.is.place() != layer.is.place());
+            self.layers.push(layer);
+        }
+        self.layers.sort_by_key(|layer| layer.is.place());
+        self
+    }
+    pub fn anchors(mut self, anchors: Anchors) -> Self {
+        self.anchors = anchors;
+        self
+    }
+    pub fn on_dismiss(mut self, message: Message) -> Self {
+        self.dismiss = Some(message);
+        self
+    }
+    /// Escape/Left in a submenu asks the app to keep this many parent panels.
+    pub fn on_close(mut self, close: impl Fn(usize) -> Message + 'a) -> Self {
+        self.close = Some(Box::new(close));
+        self
+    }
+    /// Actual opening sources of existing native surfaces outside this chain.
+    /// They use the same own-source information suppression and timer lifecycle
+    /// as in-window panels, without rebuilding or disabling their controls.
+    pub fn open_sources(mut self, sources: impl IntoIterator<Item = Id>) -> Self {
+        self.open_sources = sources.into_iter().collect();
+        self
+    }
+    /// Emitted once on the next event when a panel has no complete fit. No
+    /// implicit clipping or scrolling is introduced; the app chooses fallback.
+    pub fn on_no_fit(mut self, no_fit: impl Fn(usize) -> Message + 'a) -> Self {
+        self.no_fit = Some(Box::new(no_fit));
+        self
+    }
+    /// Make this host a window's root (see `crate::window`).
+    pub(crate) fn window(mut self, binding: crate::window::Binding<'a, Message>) -> Self {
+        self.window = Some(binding);
+        self
+    }
+    /// See `crate::window::Mount::protected_keys`.
+    pub(crate) fn protected_keys(mut self, protected: bool) -> Self {
+        self.protected_keys = protected;
+        self
+    }
+    /// The place of each layer, from the bottom
+    fn places(&self) -> Vec<u8> {
+        self.layers.iter().map(|layer| layer.is.place()).collect()
+    }
+    fn enter(&self) -> Option<crate::window::Scope> {
+        self.window.as_ref().map(crate::window::Binding::enter)
+    }
+    /// A menu is open over all the layers
+    fn has_menus(&self) -> bool {
+        self.open.is_some() || !self.open_sources.is_empty()
+    }
+    /// The root's own handling of an event, inside its window's frame
+    /// policy (`Widget::update`)
+    #[allow(clippy::too_many_arguments)]
+    fn update_window(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        heard: &Heard,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) where
+        Message: Clone,
+    {
+        let Tree {
+            state, children, ..
+        } = tree;
+        let state = state.downcast_mut::<State>();
+        let lend = lending(self.window.as_ref(), self.has_menus());
+        lend(false);
+        let covered = covered(&self.layers);
+        let mut layers = laid(&mut self.layers, children, layout);
+        if let Some(window) = &self.window {
+            window.begin_event();
+        }
+        if self.open.panels().is_empty()
+            && let Some(missing) = self
+                .window
+                .as_ref()
+                .and_then(|w| w.chain_without_panels.as_ref())
+        {
+            shell.publish(missing.clone());
+        }
+        if matches!(event, Event::Window(window::Event::Unfocused)) {
+            self.anchors.deactivate();
+            state.chain.keyboard_entry = None;
+            if self.open.is_some()
+                && let Some(message) = &self.dismiss
+            {
+                shell.publish(message.clone());
+            }
+        } else if matches!(event, Event::Window(window::Event::Focused)) {
+            self.anchors.activate();
+        }
+        // Tab leaves a menu through the same native group route as the
+        // surrounding controls: what opened the menu has the focus before
+        // the base wrapper handles this event, and the move starts there.
+        if state.chain.act == Some(Act::Left) && is_leaving_key(event) {
+            let target = |shown: &Shown| state.places.leave(shown, &self.anchors);
+            move_focus(&mut layers, renderer, viewport, Vector::ZERO, target);
+        }
+        let (covered, active) = layers.split_at_mut(covered);
+        let Some(kind) = active.last().map(|layer| layer.kind) else {
+            return;
+        };
+        // Only keys need the focus. A protected input (an embedded page
+        // that gets the keys the tree leaves) takes every key.
+        let keys = matches!(event, Event::Keyboard(_)) && !self.protected_keys;
+        let probe = |active: &mut [Laid<'_, 'a, Message>]| {
+            let mut active = active.iter_mut().filter(|_| keys);
+            active.find_map(|layer| layer.probe(renderer).focused)
+        };
+        let before = probe(active);
+        if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
+            state.chain.keyboard_entry = None;
+            if self.open.panels().is_empty()
+                && is_opening_event(event)
+                && before
+                    .as_ref()
+                    .is_some_and(|id| self.anchors.focused_trigger(id))
+            {
+                state.chain.keyboard_entry = Some(0);
+            }
+        }
+        if keys && self.anchors.dismiss_keyboard_card(event, shell) {
+            return;
+        }
+        if heard.is_for(kind) {
+            let mut cursor = cursor;
+            for layer in active.iter_mut().rev() {
+                layer.content.as_widget_mut().update(
+                    layer.tree,
+                    event,
+                    layer.layout,
+                    cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+                if layer.are_toasts {
+                    if shell.is_event_captured() {
+                        break;
+                    }
+                    cursor = beneath(layer.layout, cursor, state.is_pressed);
+                }
+            }
+        }
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(_))
+            | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                let mut toasts = active.iter().filter(|layer| layer.are_toasts);
+                state.is_pressed = !toasts.any(|toasts| are_under(toasts.layout, cursor));
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(_))
+            | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
+            | Event::Window(window::Event::Unfocused) => state.is_pressed = false,
+            _ => {}
+        }
+        // The focus has left the toast that had it, by a press
+        if let Some(on) = &state.on_a_toast
+            && let Some(toasts) = active.iter_mut().find(|layer| layer.are_toasts)
+        {
+            let probe = toasts.probe(renderer);
+            if probe.ids.contains(&on.control) && probe.focused_bounds().is_none() {
+                state.on_a_toast = None;
+            }
+        }
+        let is_covering = !covered.is_empty();
+        if is_covering {
+            lend(true);
+            let is_release = matches!(event, Event::Keyboard(keyboard::Event::KeyReleased { .. }));
+            for layer in covered {
+                // The end of a key it hears where it heard it begin, and only there
+                let is_heard = match is_release {
+                    true => *heard != Heard::ByAll && heard.is_for(layer.kind),
+                    false => true,
+                };
+                let Some(event) = heard_when_covered(event, is_heard) else {
+                    continue;
+                };
+                layer.content.as_widget_mut().update(
+                    layer.tree,
+                    &event,
+                    layer.layout,
+                    mouse::Cursor::Unavailable,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+            }
+            lend(false);
+        }
+        let after = probe(active);
+        if keys && is_navigation_event(event) && before != after {
+            if let Some(id) = &after {
+                self.anchors.keyboard_target(id);
+            } else {
+                self.anchors.leave_keyboard_target();
+            }
+        }
+        // Native children first: an editor that acted on Escape (left, or
+        // captured it) keeps it, and a card the pointer owns stays until the
+        // pointer leaves. Otherwise Escape dismisses it and Alt+H opens the
+        // focused control's information.
+        let native_escape = is_escape(event) && before != after;
+        if keys && !shell.is_event_captured() && !native_escape {
+            self.anchors.information_key(event, after.as_ref(), shell);
+        }
+        // F10 opens the window's first top menu, as on the desktop; an
+        // input that takes F10 itself (a terminal) has it first
+        if keys
+            && !shell.is_event_captured()
+            && is_first_menu_key(event)
+            && self
+                .window
+                .as_ref()
+                .is_some_and(crate::window::Binding::open_first_menu)
+        {
+            shell.capture_event();
+        }
+        // After all that is the dialog's own: no key and no press goes on from here to
+        // what it covers, or to what the application does for those that nobody took
+        if is_covering && is_kept_by_what_covers(event) {
+            shell.capture_event();
+        }
+        self.anchors.update_timer(event, shell);
+        if let Some(window) = &self.window {
+            window.flush(shell);
+        }
+    }
+}
+
+/// A layer that nothing covers, as it is looked at ([`Host::active`])
+struct Active<'s, 'a, Message> {
+    are_toasts: bool,
+    content: &'s Element<'a, Message>,
+    tree: &'s Tree,
+    layout: Layout<'s>,
+}
+
+impl<'a, Message> Host<'a, Message> {
+    /// The layers that nothing covers, from the bottom: a dialog alone, or the view and
+    /// the toasts
+    fn active<'s>(
+        &'s self,
+        tree: &'s Tree,
+        layout: Layout<'s>,
+    ) -> impl DoubleEndedIterator<Item = Active<'s, 'a, Message>> {
+        let layers = self.layers.iter().zip(&tree.children);
+        let layers = layers.zip(layout.children()).skip(covered(&self.layers));
+        let layers = layers.map(|((layer, tree), layout)| Active {
+            are_toasts: matches!(layer.is, Is::TheToasts),
+            content: &layer.content,
+            tree,
+            layout,
+        });
+        layers.collect::<Vec<_>>().into_iter()
+    }
+}
+
+impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(State {
+            layers: self.places(),
+            ..State::default()
+        })
+    }
+    fn children(&self) -> Vec<Tree> {
+        // A panel's tree is kept with its record (`PanelState::tree`)
+        let layers = self.layers.iter();
+        layers.map(|layer| Tree::new(&layer.content)).collect()
+    }
+    fn diff(&mut self, tree: &mut Tree) {
+        let _window = self.enter();
+        let state = tree.state.downcast_mut::<State>();
+        // Each has the tree of its kind, whichever others there are now
+        let known = std::mem::replace(&mut state.layers, self.places());
+        let mut known: Vec<_> = known.into_iter().zip(tree.children.drain(..)).collect();
+        let trees = self.layers.iter_mut().map(|layer| {
+            let at = known.iter().position(|(is, _)| *is == layer.is.place());
+            let its = at.map(|at| known.swap_remove(at).1);
+            let mut tree = its.unwrap_or_else(|| Tree::new(&layer.content));
+            tree.diff(layer.content.as_widget_mut());
+            tree
+        });
+        tree.children = trees.collect();
+        let menus = self.open.asked().map(|asked| Taking {
+            kind: Kind::Menus,
+            name: None,
+            begins_at: None,
+            asked: asked.clone(),
+        });
+        let layers = self
+            .layers
+            .iter()
+            .filter_map(|layer| layer.is.takes().cloned());
+        let act = state.chain.act.take();
+        let has_changed = state.places.meet(layers.chain(menus).collect(), act);
+        if let Some(window) = &self.window {
+            window.keys().meet(&state.places.open, has_changed);
+        }
+        if !self.open.is_some() {
+            state.hold(0);
+            state.chain.keyboard_entry = None;
+            state.chain.reported_no_fit = None;
+        }
+    }
+    fn size(&self) -> Size<Length> {
+        let view = self.layers.first();
+        view.map_or(Size::new(Length::Shrink, Length::Shrink), |view| {
+            view.content.as_widget().size()
+        })
+    }
+    fn drag_destinations(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        destinations: &mut DndDestinationRectangles,
+    ) {
+        let _window = self.enter();
+        for layer in self.active(tree, layout) {
+            let Active {
+                content,
+                tree,
+                layout,
+                ..
+            } = layer;
+            (content.as_widget()).drag_destinations(tree, layout, renderer, destinations);
+        }
+    }
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        let _window = self.enter();
+        let layers = self.active(tree, layout);
+        let told = layers.map(|it| {
+            it.content
+                .as_widget()
+                .a11y_nodes(it.layout, it.tree, cursor)
+        });
+        iced_accessibility::A11yTree::join(told)
+    }
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let _window = self.enter();
+        let covered = covered(&self.layers);
+        let is_pressed = tree.state.downcast_ref::<State>().is_pressed;
+        let mut toasts = self.active(tree, layout).filter(|layer| layer.are_toasts);
+        let under_toasts = toasts
+            .next()
+            .map_or(cursor, |toasts| beneath(toasts.layout, cursor, is_pressed));
+        let layers = self.layers.iter().zip(&tree.children);
+        for (at, ((layer, tree), layout)) in layers.zip(layout.children()).enumerate() {
+            let cursor = match layer.is {
+                _ if at < covered => mouse::Cursor::Unavailable,
+                Is::TheView => under_toasts,
+                Is::TheToasts | Is::ADialog(_) => cursor,
+            };
+            let content = layer.content.as_widget();
+            let draw = |renderer: &mut Renderer| {
+                content.draw(tree, renderer, theme, style, layout, cursor, viewport);
+            };
+            match at {
+                0 => draw(renderer),
+                _ => renderer.with_layer(*viewport, draw),
+            }
+        }
+    }
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let _window = self.enter();
+        let lend = lending(self.window.as_ref(), self.has_menus());
+        let covered = covered(&self.layers);
+        let state = tree.state.downcast_mut::<State>();
+        let mut layers = laid(&mut self.layers, &mut tree.children, layout);
+        let (covered, active) = layers.split_at_mut(covered);
+        lend(true);
+        for layer in covered.iter_mut() {
+            layer.operate(renderer, &mut Covered(operation));
+        }
+        lend(false);
+        if !covered.is_empty() {
+            for layer in active {
+                layer.operate_and_keep_the_focus(renderer, operation);
+            }
+            return;
+        }
+        let [view, toasts] = active else {
+            for layer in active {
+                layer.operate(renderer, operation);
+            }
+            return;
+        };
+        let may_move = may_move_the_focus(operation, layout.bounds());
+        let before = may_move.then(|| view.probe(renderer).focused).flatten();
+        view.operate(renderer, operation);
+        toasts.operate(renderer, operation);
+        if may_move {
+            let was_on_one = state.on_a_toast.take();
+            let control = toasts.probe(renderer).focused;
+            state.on_a_toast = control.map(|control| OnAToast {
+                control,
+                // From one toast to the next it is what it was
+                place: before.or_else(|| was_on_one?.place),
+            });
+        }
+    }
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let _window = self.enter();
+        let is_pressed = tree.state.downcast_ref::<State>().is_pressed;
+        let mut cursor = cursor;
+        let mut shape = mouse::Interaction::None;
+        for layer in self.active(tree, layout).rev() {
+            let its = layer.content.as_widget().mouse_interaction(
+                layer.tree,
+                layer.layout,
+                cursor,
+                viewport,
+                renderer,
+            );
+            shape = shape.max(its);
+            if layer.are_toasts {
+                cursor = beneath(layer.layout, cursor, is_pressed);
+            }
+        }
+        shape
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let _window = self.enter();
+        let heard = self.window.as_ref().map(|window| window.keys().root(event));
+        let heard = heard.unwrap_or_default();
+        if heard == Heard::ByNoOne {
+            shell.capture_event();
+            return;
+        }
+        // A window's root applies its frame policy to all the frames its
+        // event asks for (`crate::frames`)
+        let frames = self.window.as_ref().map(crate::window::Binding::frames);
+        // The window's focus and suspension, as iced tells the window
+        // itself (`crate::frames`)
+        if let Some(frames) = &frames {
+            frames.observe(event);
+        }
+        let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
+        self.update_window(
+            tree, event, &heard, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+        if let (Some(frames), Some(begun)) = (frames, begun) {
+            frames.end(begun, shell);
+        }
+    }
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let _window = self.enter();
+        // What stands over the view has the room that the view was given, and the toasts
+        // that of its content
+        let mut layers = self.layers.iter_mut().zip(&mut tree.children);
+        let Some((view, view_tree)) = layers.next() else {
+            return layout::Node::new(Size::ZERO);
+        };
+        let view = view.content.as_widget_mut();
+        let under = view.layout(view_tree, renderer, limits);
+        let size = under.size();
+        let mut nodes = vec![under];
+        for (layer, tree) in layers {
+            let has_toasts = matches!(layer.is, Is::TheToasts) && takes_room(tree);
+            let mut content = Content::default();
+            if let Some(under) = nodes.first().filter(|_| has_toasts) {
+                view.operate(view_tree, Layout::new(under), renderer, &mut content);
+            }
+            let content = content.0.filter(|_| has_toasts);
+            let limits = match content {
+                Some(room) => layout::Limits::new(Size::ZERO, room.size()),
+                None => *limits,
+            };
+            let node = (layer.content.as_widget_mut()).layout(tree, renderer, &limits);
+            nodes.push(match content {
+                Some(room) => node.move_to(room.position()),
+                None => node,
+            });
+        }
+        layout::Node::with_children(size, nodes)
+    }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let _window = self.enter();
+        let Tree {
+            state, children, ..
+        } = tree;
+        let state = state.downcast_mut::<State>();
+        let has_menus = self.has_menus();
+        let covered = covered(&self.layers);
+        let mut layers = laid(&mut self.layers, children, layout);
+        let anchors = self.anchors.clone();
+        // The open menus' sources, and the control that asked for the chain
+        let mut opened: Vec<Id> = self.open.sources().cloned().collect();
+        let control = self.open.asked();
+        opened.extend(control.and_then(|asked| asked.control_now(&anchors)));
+        opened.extend_from_slice(&self.open_sources);
+        // A layer has the focus while it is open, and gives it back when it closes: to
+        // something in the window's view, or in a pop-up over it
+        if state.places.are_due() && !layers.is_empty() {
+            // What opened a chain that has just closed still counts as open
+            // here, and so can have the focus though the menu's own row has
+            // disabled it
+            let asked = state.places.asked().flat_map(|asked| {
+                let control = asked.control_now(&anchors);
+                asked.source.clone().into_iter().chain(control)
+            });
+            let asked: Vec<_> = asked.collect();
+            anchors.begin(opened.iter().cloned().chain(asked));
+            let target = |shown: &Shown| state.places.settle(shown, &anchors);
+            move_focus(&mut layers, renderer, viewport, translation, target);
+        }
+        // One that had the focus has gone, and nobody has gone away from what had it before
+        if state.places.open.is_empty()
+            && let Some(on) = &state.on_a_toast
+            && let Some(toasts) = layers.iter_mut().find(|layer| layer.are_toasts)
+            && !toasts.probe(renderer).ids.contains(&on.control)
+        {
+            let place = state.on_a_toast.take().and_then(|on| on.place);
+            let target = |shown: &Shown| match shown.focused(|_| true) {
+                Some(_) => (FocusEffect::MayMove, None),
+                None => {
+                    // What pressed the toast's button is not for what has the focus now
+                    if let Some(window) = &self.window {
+                        window.keys().keep();
+                    }
+                    (FocusEffect::GivesBack, place)
+                }
+            };
+            move_focus(&mut layers, renderer, viewport, translation, target);
+        }
+        if let Some(window) = &self.window {
+            window.begin();
+        }
+        lending(self.window.as_ref(), has_menus)(false);
+        anchors.begin(opened);
+        // A host given a tree that was not made for it has no layer to show anything
+        // over: no overlay
+        if layers.len() <= covered {
+            return None;
+        }
+        let active = layers.into_iter().skip(covered);
+        let shown = active.filter_map(|layer| {
+            let content = layer.content.as_widget_mut();
+            content.overlay(layer.tree, layer.layout, renderer, viewport, translation)
+        });
+        let mut shown: Vec<_> = shown.collect();
+        let shown = match shown.len() {
+            0 | 1 => shown.pop(),
+            _ => Some(overlay::Group::with_children(shown).overlay()),
+        };
+        let chain = OpenChain {
+            open: &mut self.open,
+            state,
+            dismiss: self.dismiss.as_ref(),
+            close: self.close.as_deref(),
+            no_fit: self.no_fit.as_deref(),
+            window: self.window.as_ref(),
+            viewport: *viewport,
+            translation,
+            anchors: &self.anchors,
+            open_sources: &self.open_sources,
+        };
+        let overlay = chain.over(shown);
+        match &self.window {
+            Some(window) => overlay.map(|overlay| window.scope_overlay(overlay)),
+            None => overlay,
+        }
+    }
+}
+
+impl<'a, Message: Clone + 'a> From<Host<'a, Message>> for Element<'a, Message> {
+    fn from(host: Host<'a, Message>) -> Self {
+        Element::new(host)
+    }
+}
+
+/// The chain's way up through the layers
+impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
+    fn reborrow(&mut self) -> OpenChain<'_, 'a, Message> {
+        OpenChain {
+            open: self.open,
+            state: self.state,
+            ..*self
+        }
+    }
+    /// What is over the layer just traversed: `shown`, the layer that it shows
+    /// over itself, with the chain further up; or where it shows none, the
+    /// chain.
+    fn over(
+        mut self,
+        shown: Option<overlay::Element<'b, Message, Theme, Renderer>>,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        if let Some(layer) = shown {
+            return Some(overlay::Element::new(Box::new(Under {
+                layer,
+                under: self.anchors.layers(),
+                chain: self,
+            })));
+        }
+        self.meet();
+        if self.open.is_some() {
+            return Some(self.stand());
+        }
+        self.anchors.set_surfaces(Vec::new());
+        None
+    }
+}
+
+/// A layer over the window's view: itself, with the chain further up
+struct Under<'b, 'a, Message> {
+    layer: overlay::Element<'b, Message, Theme, Renderer>,
+    /// How many layers are under it
+    under: usize,
+    chain: OpenChain<'b, 'a, Message>,
+}
+
+impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
+    for Under<'_, 'a, Message>
+{
+    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+        self.layer.as_overlay_mut().layout(renderer, bounds)
+    }
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) {
+        let layer = self.layer.as_overlay();
+        layer.draw(renderer, theme, style, layout, cursor);
+    }
+    fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        let layer = self.layer.as_overlay_mut();
+        layer.operate(layout, renderer, operation);
+    }
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        let layer = self.layer.as_overlay_mut();
+        layer.update(event, layout, cursor, renderer, clipboard, shell);
+    }
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let layer = self.layer.as_overlay();
+        layer.mouse_interaction(layout, cursor, renderer)
+    }
+    fn overlay<'c>(
+        &'c mut self,
+        layout: Layout<'c>,
+        renderer: &Renderer,
+    ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
+        self.chain.anchors.begin_layer(self.under);
+        let shown = self.layer.as_overlay_mut().overlay(layout, renderer);
+        self.chain.reborrow().over(shown)
+    }
+    fn index(&self) -> f32 {
+        self.layer.as_overlay().index()
+    }
+}
+
+fn is_first_menu_key(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::F10),
+            modifiers,
+            ..
+        }) if modifiers.is_empty()
+    )
+}
+
+#[cfg(test)]
+#[path = "window_layers_tests.rs"]
+mod tests;

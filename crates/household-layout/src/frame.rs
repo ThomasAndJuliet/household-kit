@@ -19,7 +19,7 @@
 use crate::allocation::fits;
 use crate::part::Child;
 use crate::plan::{Failure, Placed, Plan, too_high, too_wide};
-use crate::{Host, Level, Measured, Point, Size, validate_measurement};
+use crate::{Host, Level, Measured, Point, Sides, Size, validate_measurement};
 
 /// Space round a part's four edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -34,6 +34,16 @@ impl Padding {
     /// The padding across: left and right.
     pub fn x(self) -> f32 {
         self.left + self.right
+    }
+
+    /// The room that the padding is beside what it is round, which that may
+    /// hang over (`crate::overhang`).
+    pub(crate) fn sides(self) -> Sides {
+        Sides {
+            start: self.left,
+            end: self.right,
+        }
+        .lengths()
     }
 
     /// The padding down: top and bottom.
@@ -76,6 +86,23 @@ impl<'a, H: Host> Frame<'a, H> {
         &self.chrome
     }
 
+    /// The room beside the content, where the frame can use `room` beside itself
+    /// (`crate::overhang`): the padding and that.
+    ///
+    /// The bar of a scroller that the frame holds stands in the frame's own
+    /// padding where it has any at the end, and goes no further out than the frame
+    /// does: there the room is that of the frame's box.
+    pub(crate) fn room_inside(&self, level: Level, room: Sides) -> Sides {
+        let padding = self.padding.sides();
+        let reach = self.content.reach(level).past(padding).sides();
+        let end = if padding.end > 0.0 {
+            room.end.min(reach.end)
+        } else {
+            room.end
+        };
+        padding.and(Sides { end, ..room })
+    }
+
     /// The content's measurement with the padding added round it, and no
     /// lower than the frame's least height. The frame's minimum width adds
     /// the padding to the width the content cannot go below
@@ -93,8 +120,12 @@ impl<'a, H: Host> Frame<'a, H> {
     /// since of a content of weight zero it never reads the least width.
     /// The check comes before the least height, so that a least height
     /// does not make a height out of a content that has none.
-    pub(crate) fn measure(&self, level: Level, context: &H::Context) -> Measured {
-        let inner = self.content.query(level, context);
+    ///
+    /// The content may hang over the padding, and after that over the `room`
+    /// beside the frame (`room_inside`).
+    pub(crate) fn measure(&self, level: Level, context: &H::Context, room: Sides) -> Measured {
+        let room = self.room_inside(level, room);
+        let inner = self.content.measured_in(level, context, room);
         if validate_measurement(inner).is_err() {
             return Measured::INVALID;
         }
@@ -149,6 +180,9 @@ impl<'a, H: Host> Frame<'a, H> {
     /// that step while the step is within it (`allocation`, "How a fit is
     /// decided").
     ///
+    /// The frame hangs over by `over` in the `room` beside it, where its content
+    /// does past the padding (`crate::overhang`): its box is wider by that.
+    ///
     /// A room narrower than the padding is the frame's own failure; a
     /// failure planning the content comes up with the content's step, 0, in
     /// front (`Failure`).
@@ -158,6 +192,8 @@ impl<'a, H: Host> Frame<'a, H> {
         context: &H::Context,
         grows: bool,
         width: f32,
+        over: Sides,
+        room: Sides,
     ) -> Result<Plan, Failure> {
         let horizontal = self.padding.x();
         if !fits(horizontal, width) {
@@ -166,7 +202,7 @@ impl<'a, H: Host> Frame<'a, H> {
         let inner = (width - horizontal).max(0.0);
         let content = self
             .content
-            .frame_content_across(level, context, inner)
+            .frame_content_across(level, context, inner, self.room_inside(level, room))
             .map_err(|failure| failure.in_child(0))?;
         let spanned = content.span + horizontal;
         let across = if grows && width.is_finite() {
@@ -178,10 +214,13 @@ impl<'a, H: Host> Frame<'a, H> {
         } else {
             spanned
         };
-        let mut result = Plan::leaf(Size::new(across, 0.0));
+        let mut result = Plan::leaf(Size::new(across + over.x(), 0.0));
         result.children.push(Placed {
             index: 0,
-            position: Point::new(self.padding.left + content.before, self.padding.top),
+            position: Point::new(
+                content.box_from(over.start + self.padding.left),
+                self.padding.top,
+            ),
             plan: content.plan,
         });
         Ok(self.as_high_as_its_content(result))

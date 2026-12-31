@@ -15,8 +15,8 @@
 //! so a test can say what was asked as well as what size came of it.
 
 use household_layout::{
-    AllocationError, AtFloor, Boundary, Child, Host, LeafSizes, Level, Measured, Offer, Padding,
-    Size,
+    AllocationError, AtFloor, Boundary, Child, Edge, Host, LeafSizes, Level, Measured, Offer,
+    Padding, Size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -337,7 +337,7 @@ fn only_its_own_growth_makes_it_a_boundary() {
     };
     let (part, asked) = ranged(Size::new(80.0, 60.0));
     assert!(!part.boundary().any());
-    let frame = Child::frame(part, padding, ()).grow_height(1.0);
+    let frame = Child::frame(part, padding, (), Edge::NotSeen).grow_height(1.0);
     assert_eq!(frame.query(Level::Preferred, &()).preferred.height, 60.0);
     let column = Child::column(vec![frame], 0.0);
     let plan = column
@@ -708,7 +708,8 @@ fn a_view_that_was_not_asked_its_height_may_be_any_height_up_to_its_box() {
     // it: offered the room's height. Its content was asked the height it
     // needs at its width, across, and nothing about the box.
     let (part, asked) = ranged(content);
-    let frame: Part = Child::frame(part.grow(1.0), Padding::default(), ()).grow_height(1.0);
+    let frame: Part =
+        Child::frame(part.grow(1.0), Padding::default(), (), Edge::NotSeen).grow_height(1.0);
     let plan = frame.query_at(Level::Preferred, &(), room).unwrap();
     let leaf = plan.children()[0].plan();
     // (The frame gives its content the width it prefers, its floor's 80.)

@@ -64,6 +64,7 @@ This is the reference that the apps copied, as it was on 15 Oct (it seeds the sh
 
 - `color`: `Srgb`, `Srgba`, `Oklab`, `Oklch`, hex parsing, and Ottosson's OKLab matrices.
 - `tones`: `SURFACE_LIGHTNESS`, `surface`, `over`, `text_tone`, `grey`, `dark_tone`, `MUTED_*`, `muted_accent`, `on_muted`, WCAG `luminance`/`contrast_ratio` (used only by `on_muted`), and `held_component`.
+- `meaning`: `Meaning::{Success, Warning, Failure}` with `tones(ground, theme)`, which chooses among the tones that a theme has (`ThemeColours`) those that read on a ground: text, icon, contour and fill.
 - `roles`: `Role` (darkest … lightest) with `mirrors()`, `FixedRole` (each of them but darkish, the ones with a colour of their own) with `tone(mode)`, `hover(surface, wash)` for darkish, `Arrangement::{A, B}` with `role(surface)`, and `text_role(size, body)`, a `FixedRole` too.
 - `apca`: `apca(text, bg)`, `apca_rgb8`, and `apca_over` for translucent text. It is tested against apca-w3's own test values: #888 on #fff is Lc 63.056469930209424, and #fff on #888 is −68.54146436644962.
 - `fonts`: `required_lc(size_px, weight)` and `level` read APCA's table sorted by font size. This is `byFontSize` in apca-w3's `data/LUT-GseriesMay28-2022.js`, Public Beta 0.1.7 (G), the table apcacontrast.com and ARC publish. It is interpolated linearly between size rows; a weight between columns takes the lighter one's. The result is monotonic in size, and in weight up to 700 (the table holds 800 and 900 back at small sizes). `font_lookup(lc)` ports `fontLookupAPCA`, the Lc-sorted table, for reference; it asks more at 14 and 15 px, so it is not used to judge. `required_lc_for(…, TextUse)` applies the README's notes for body, sub-fluent and spot text; a spot-only cell (777) asks Lc 30 of spot text. `max_lc` is Lc 90 above 24 px at weight 300 or more. `passes`/`passes_for` judge a style.
@@ -163,7 +164,9 @@ a read-only token. Neither job needs secrets.
 
 ## No panic paths
 
-These are applications that people use, so they never panic. The code an app runs has no path that panics: a number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on. Tests may panic, since a panic there is a failing test.
+These are applications that people use, and a panic takes the whole window away from them. So the code an app runs has no path that panics but one that is listed here with its reason and shown, by a type or a test, to be out of reach. A number, a tree or a state it cannot use is a value of the types (an `Option`, an error, a case), and it goes on.
+
+A mistake in a program is not hidden for that. What can happen in a program without mistakes (a file, the network, what a person types) is an error, returned and handled. What only a mistake can cause is made impossible with types where that is reasonable, and is otherwise a `debug_assert!`, which stops a build in development. It is never turned into an error, a default or a result that nobody reads. Tests may panic, since a panic there is a failing test.
 
 Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the same in each: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `indexing_slicing` and `string_slice`. They cannot be said once for the workspace in `Cargo.toml`: Clippy's settings that leave tests out do not cover `unreachable`, `todo` or `string_slice`, nor a helper function in `tests/`. **A new crate copies the attribute**, and `household-widgets/tests/lints.rs` fails while a crate is without it, or has another list or another condition.
 
@@ -182,6 +185,7 @@ Eight Clippy lints hold it, denied at the head of every crate's `lib.rs`, the sa
 | `scroll_list.rs`, `leading` and `items` | adds a leading child after the items, or two runs of items (debug) | the list's redesign |
 | `tabs.rs`, `Model::new`, `select` and `strip` | gives no tabs, selects one past the last, or gives a least viewport that is negative or not finite | the tab strip's rebuild |
 | `tab_strip.rs`, `close_control`; `new` | gives a width that is not finite and above 0; gives tabs that are not the model's, in its order (debug) | the tab strip's rebuild |
+| `layout_alike.rs`, `Alike::in_holder` | shows a view in which two parts of one holder have one name (debug): a release build knows neither by it | none: that a development build stops is what is wanted |
 | `window.rs`, `mount` and `queue` | provides panels with no chain open, puts a trigger outside every window root or under a root of another type (debug) | the menus' rebuild as attached surfaces |
 | `household-settings`, `Store::get` and `source` | asks for a name that is no shared key (debug) | none yet |
 | `household-wait`, `Debounce::poke` and `Coalesce::push` | waits for a time within a millisecond of the last the clock can tell | the wait crate's own fix, with what becomes of a wait's processes |

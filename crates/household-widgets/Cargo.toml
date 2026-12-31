@@ -51,6 +51,10 @@ household-derive = { path = "../household-derive" }
 # Zeroing what a password box lets go of (PasswordBox), as the terminal
 # zeroes its secrets; MIT OR Apache-2.0
 zeroize = "1"
+# Where one character of a text ends and the next begins, and where its words do, as the
+# toolkit's own field counts them (it is in every lock through the toolkit); MIT OR
+# Apache-2.0
+unicode-segmentation = "1"
 # The persistent vector that an application gives a long list its rows in (`view::Rows`):
 # the list finds what changed by the parts two of them share; MPL-2.0 or later. An app
 # that makes one depends on the same major version, so that the type is one

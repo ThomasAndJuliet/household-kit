@@ -5,8 +5,9 @@
 
 use crate::frame::{Frame, Padding};
 use crate::measure::{Adjustment, MinimumWidth, PreferredWidth, SizeQuery};
+use crate::overhang::{Edge, Reach};
 use crate::scroller::{Ranges, Scroller, Way};
-use crate::{Arrangement, Host, Level, Measured, Size};
+use crate::{Arrangement, Host, Level, Measured, Sides, Size};
 use std::rc::Rc;
 
 /// A composition: immediate children in a row, column or wrap, planned
@@ -108,9 +109,9 @@ impl<'a, H: Host> OwnStage<'a, H> {
     /// The stage's measurement when the list is given `level`, and its
     /// least width from it: the width below which the stage does not fit,
     /// as a stage is checked against a room when it is planned
-    /// (`WidthCapacity::least`).
-    fn measure(&self, level: Level, context: &H::Context) -> (Measured, f32) {
-        let measured = self.part.query(self.level(level), context);
+    /// (`WidthCapacity::least`). `room` is the room beside the list.
+    fn measure(&self, level: Level, context: &H::Context, room: Sides) -> (Measured, f32) {
+        let measured = self.part.measured_in(self.level(level), context, room);
         (measured, self.part.width_capacity(measured).least())
     }
 }
@@ -222,7 +223,7 @@ impl<'a, H: Host> OwnStage<'a, H> {
 /// A setting row: its control beside its label, or else below it.
 ///
 /// ```
-/// use household_layout::{Child, Host, Structure, Level, Offer, OwnStage, Size};
+/// use household_layout::{Child, Host, Structure, Level, Offer, OwnStage, Sides, Size};
 ///
 /// /// A box of one size, whatever it is offered.
 /// struct Boxes;
@@ -269,7 +270,8 @@ impl<'a, H: Host> OwnStage<'a, H> {
 ///
 /// // Every stage is narrower than the ones before it.
 /// let Structure::OwnRoot(list) = row.structure() else { unreachable!() };
-/// assert!(list.never_chosen(Level::Preferred, &()).is_empty());
+/// // (`Sides::NONE`: nothing of it may hang over its room.)
+/// assert!(list.never_chosen(Level::Preferred, &(), Sides::NONE).is_empty());
 /// // And the tree has none of the mistakes `problems` looks for.
 /// assert!(row.problems(Level::Preferred, &(), Size::new(300.0, 500.0)).is_empty());
 /// ```
@@ -299,14 +301,14 @@ impl<'a, H: Host> OwnRoot<'a, H> {
     /// of one stage asks that stage once. A list with a stage hidden while
     /// another shows has no valid measurement ([`OwnRoot`], "a stage does
     /// not hide"), and no stage of it is asked.
-    pub(crate) fn measure(&self, level: Level, context: &H::Context) -> Measured {
+    pub(crate) fn measure(&self, level: Level, context: &H::Context, room: Sides) -> Measured {
         if self.is_partly_hidden(level) {
             return Measured::INVALID;
         }
-        let (last, last_least) = self.last.measure(level, context);
+        let (last, last_least) = self.last.measure(level, context, room);
         let (first, least) = match self.earlier.first() {
             Some(first) => {
-                let (first, first_least) = first.measure(level, context);
+                let (first, first_least) = first.measure(level, context, room);
                 // The smaller of the two, so that the least width is never
                 // above the preferred width, which is the first stage's.
                 // A least width that is not a number stays one (`f32::min`
@@ -337,9 +339,9 @@ impl<'a, H: Host> OwnRoot<'a, H> {
 
     /// Each stage's least width when the list is given `level`, in order.
     /// Every stage is measured, which measuring the list does not do.
-    fn least_widths(&self, level: Level, context: &H::Context) -> Vec<f32> {
+    fn least_widths(&self, level: Level, context: &H::Context, room: Sides) -> Vec<f32> {
         self.stages()
-            .map(|stage| stage.measure(level, context).1)
+            .map(|stage| stage.measure(level, context, room).1)
             .collect()
     }
 
@@ -371,15 +373,22 @@ impl<'a, H: Host> OwnRoot<'a, H> {
     /// of every stage before them, so that an earlier stage fits whenever
     /// they do. Empty for a well-formed list.
     ///
+    /// `room` is the room beside the list (`Child::room_inside`), as a stage's
+    /// width is of what is seen of it: with none the stages have their boxes'.
+    ///
     /// A check for tests and debugging views: it measures every stage, and
     /// nothing in measuring or planning calls it. For a list that is partly
     /// hidden at the level the answer means nothing, since a hidden stage
     /// has no width; `Child::problems`, which is the check to call on a
     /// whole tree, reports that instead.
-    pub fn never_chosen(&self, level: Level, context: &H::Context) -> Vec<usize> {
+    pub fn never_chosen(&self, level: Level, context: &H::Context, room: Sides) -> Vec<usize> {
         let mut narrowest = f32::INFINITY;
         let mut unreachable = Vec::new();
-        for (index, least) in self.least_widths(level, context).into_iter().enumerate() {
+        for (index, least) in self
+            .least_widths(level, context, room)
+            .into_iter()
+            .enumerate()
+        {
             if least < narrowest {
                 narrowest = least;
             } else {
@@ -426,6 +435,88 @@ pub enum Structure<'a, H: Host> {
     Forms(Rc<Forms<'a, H>>),
     OwnRoot(Rc<OwnRoot<'a, H>>),
     Scroller(Rc<Scroller<'a, H>>),
+}
+
+/// What `reach` says at each level.
+fn kept(reach: impl Fn(Level) -> Reach) -> Rc<Reaches> {
+    Rc::new(Level::ALL.map(reach))
+}
+
+impl<H: Host> Structure<'_, H> {
+    /// Whether all that a part made of this holds is hidden, at each level: of a
+    /// leaf nothing is.
+    fn holds_nothing(&self) -> AtLevels<bool> {
+        Level::ALL.map(|level| match self {
+            Self::Leaf(_) => false,
+            Self::Composition(composition) => composition
+                .children
+                .iter()
+                .all(|child| child.is_hidden(level)),
+            Self::Frame(frame) => frame.content.is_hidden(level),
+            Self::Scroller(scroller) => scroller.content.is_hidden(level),
+            Self::Forms(forms) => forms.select(level).is_hidden(level),
+            Self::OwnRoot(own) => own
+                .stages()
+                .all(|stage| stage.part.is_hidden(stage.level(level))),
+        })
+    }
+
+    /// How far a part made of this would reach past what is seen of it
+    /// (`crate::overhang` has the table), from its parts, which know it of
+    /// themselves: none where nothing in it reaches anywhere. A leaf's builder
+    /// says it (`Child::seen_within`).
+    fn reaches(&self) -> Option<Rc<Reaches>> {
+        match self {
+            Self::Leaf(_) => None,
+            Self::Composition(composition) => {
+                let children = &composition.children;
+                children.iter().any(Child::may_reach).then(|| {
+                    kept(|level| {
+                        let mut reaches = children
+                            .iter()
+                            .filter(|child| !child.is_hidden(level))
+                            .map(|child| child.reach(level));
+                        match composition.arrangement {
+                            Arrangement::Row => {
+                                let first = reaches.next().unwrap_or_default();
+                                Reach {
+                                    start: first.start,
+                                    end: reaches.last().unwrap_or(first).end,
+                                }
+                            }
+                            Arrangement::Column | Arrangement::Wrap => {
+                                reaches.fold(Reach::default(), Reach::most)
+                            }
+                        }
+                    })
+                })
+            }
+            Self::Frame(frame) => frame
+                .content
+                .may_reach()
+                .then(|| kept(|level| frame.content.reach(level).past(frame.padding.sides()))),
+            Self::Forms(forms) => {
+                let mut later = forms.later.iter();
+                (forms.first.may_reach() || later.any(|(_, form)| form.may_reach()))
+                    .then(|| kept(|level| forms.select(level).reach(level)))
+            }
+            Self::OwnRoot(own) => own.stages().any(|stage| stage.part.may_reach()).then(|| {
+                kept(|level| {
+                    own.stages()
+                        .map(|stage| stage.part.reach(stage.level(level)))
+                        .fold(Reach::default(), Reach::most)
+                })
+            }),
+            Self::Scroller(scroller) => match scroller.way {
+                Way::Down => scroller
+                    .content
+                    .may_reach()
+                    .then(|| kept(|level| scroller.content.reach(level).scrolled())),
+                // Its edge is where its content is cut
+                Way::Sideways => None,
+            },
+        }
+    }
 }
 
 /// The host's leaf, and how it takes height.
@@ -658,8 +749,22 @@ pub struct Child<'a, H: Host> {
     pub(crate) floor: Option<Floor<'a, H>>,
     /// A builder was given a number it cannot use (`invalid_unless`).
     pub(crate) invalid: bool,
+    /// Whether all it holds is hidden, at each level. What is in a part does not
+    /// change once it is in it, so this is worked out from them once, where the
+    /// part is made, and not at each question.
+    pub(crate) holds_nothing: AtLevels<bool>,
+    /// How far this part's box would reach past what is seen of it, at each
+    /// level, worked out once as `holds_nothing` is: none where nothing in it
+    /// reaches anywhere, and then the room beside it is of no use to it.
+    pub(crate) reaches: Option<Rc<Reaches>>,
     pub(crate) note: H::Note,
 }
+
+/// One for each of the levels, in their order.
+pub(crate) type AtLevels<T> = [T; Level::ALL.len()];
+
+/// How far a part would reach, at each level.
+pub(crate) type Reaches = AtLevels<Reach>;
 
 /// A part's declared floor of width, asked with the host's context
 /// (`Child::shrinks_to`).
@@ -684,6 +789,8 @@ where
             sharing: self.sharing,
             floor: self.floor.clone(),
             invalid: self.invalid,
+            holds_nothing: self.holds_nothing,
+            reaches: self.reaches.clone(),
             note: self.note.clone(),
         }
     }
@@ -959,23 +1066,83 @@ impl<'a, H: Host> Child<'a, H> {
         }
     }
 
+    /// This leaf's box reaches past what is seen of it, by `insets` at each
+    /// level: it stands by what is seen, and the rest of its box hangs over the
+    /// room beside it as far as there is any (`crate::overhang` has the rule).
+    /// A side that is no length is nothing. A leaf that prefers to be narrower
+    /// than what it says at the sides it has room at keeps its box, and hangs
+    /// over nothing.
+    ///
+    /// It is a leaf's to say. What is made of parts reaches as far as they do,
+    /// and this changes nothing on it.
+    ///
+    /// ```
+    /// use household_layout::{Child, Edge, Host, Level, Offer, Padding, Sides, Size};
+    ///
+    /// struct Boxes;
+    /// impl Host for Boxes {
+    ///     type Leaf = Size;
+    ///     type Context = ();
+    ///     type Note = ();
+    ///     type Chrome = ();
+    ///     fn size(leaf: &Size, _: Level, _: &(), _: Offer) -> Size {
+    ///         *leaf
+    ///     }
+    /// }
+    ///
+    /// // A word in a box that nobody sees, 16 round it, in a card with 24.
+    /// let word = Child::<Boxes>::leaf(Size::new(100.0, 32.0)).seen_within(|_| Sides::both(16.0));
+    /// let padding = Padding { left: 24.0, right: 24.0, ..Padding::default() };
+    /// let card = Child::frame(word, padding, (), Edge::Seen);
+    /// let plan = card.query_at(Level::Preferred, &(), Size::new(400.0, 400.0)).unwrap();
+    /// // The word begins where the padding ends, and its box 16 before that.
+    /// assert_eq!(plan.children()[0].position().x, 8.0);
+    /// assert_eq!(plan.children()[0].plan().size().width, 100.0);
+    /// // The card is as wide as the word and its padding.
+    /// assert_eq!(plan.size().width, 68.0 + 48.0);
+    /// ```
+    pub fn seen_within(mut self, insets: impl Fn(Level) -> Sides) -> Self {
+        if matches!(self.structure, Structure::Leaf(_)) {
+            let reaches = kept(|level| Reach::of(insets(level).lengths()));
+            let is_nowhere = reaches.iter().all(|reach| reach.sides().is_none());
+            self.reaches = (!is_nowhere).then_some(reaches);
+        }
+        self
+    }
+
+    /// The edge of this part's box is seen, as something is painted in it:
+    /// nothing in it hangs over the room beside it. What is inside a frame
+    /// still hangs over the frame's padding.
+    pub fn with_a_seen_edge(mut self) -> Self {
+        // What is in it can use what room it has inside, and is told of a bar
+        if self.may_reach() {
+            self.reaches = Some(kept(|_| Reach::default()));
+        }
+        self
+    }
+
+    /// How far this part's box would reach past what is seen of it at `level`,
+    /// had it the room (`crate::overhang`).
+    pub(crate) fn reach(&self, level: Level) -> Reach {
+        match &self.reaches {
+            Some(reaches) if !(self.hidden)(level) => {
+                reaches.get(level as usize).copied().unwrap_or_default()
+            }
+            _ => Reach::default(),
+        }
+    }
+
+    /// Whether something in this part reaches past what is seen of it at some
+    /// level. No room is asked for or given where not.
+    pub(crate) fn may_reach(&self) -> bool {
+        self.reaches.is_some()
+    }
+
     /// Whether this child takes no part at `level`: it is declared hidden
     /// there, or everything it holds is.
     pub fn is_hidden(&self, level: Level) -> bool {
-        (self.hidden)(level)
-            || match &self.structure {
-                Structure::Leaf(_) => false,
-                Structure::Composition(composition) => composition
-                    .children
-                    .iter()
-                    .all(|child| child.is_hidden(level)),
-                Structure::Frame(frame) => frame.content.is_hidden(level),
-                Structure::Scroller(scroller) => scroller.content.is_hidden(level),
-                Structure::Forms(forms) => forms.select(level).is_hidden(level),
-                Structure::OwnRoot(own) => own
-                    .stages()
-                    .all(|stage| stage.part.is_hidden(stage.level(level))),
-            }
+        let holds_nothing = self.holds_nothing.get(level as usize);
+        holds_nothing.copied().unwrap_or_default() || (self.hidden)(level)
     }
 
     /// How readily this child gives width up when its holder is short of
@@ -1150,7 +1317,8 @@ impl<'a, H: Host> Child<'a, H> {
     }
 
     /// Explicit component permission to omit this form. A hidden child takes
-    /// no part: no slot, no gap.
+    /// no part: no slot, no gap. A part that holds this one asks as it is made,
+    /// so the answer at a level is one and the same from there on.
     pub fn hidden_when(mut self, hidden: impl Fn(Level) -> bool + 'a) -> Self {
         self.hidden = Rc::new(hidden);
         self
@@ -1241,6 +1409,7 @@ where
     /// weight 1 and no growth, no reserved or fixed dimensions, valid, and
     /// the host's default note.
     fn new(structure: Structure<'a, H>) -> Self {
+        let (holds_nothing, reaches) = (structure.holds_nothing(), structure.reaches());
         Self {
             structure,
             adjustments: Vec::new(),
@@ -1256,6 +1425,8 @@ where
             },
             floor: None,
             invalid: false,
+            holds_nothing,
+            reaches,
             note: H::Note::default(),
         }
     }
@@ -1371,8 +1542,12 @@ where
     /// part of the same engine. Hidden content omits the entire frame and
     /// its spacing. Padding must be finite and nonnegative; any other makes
     /// the frame invalid (`invalid_unless`).
-    pub fn frame(content: Self, padding: Padding, chrome: H::Chrome) -> Self {
-        Self::frame_at_least(content, padding, 0.0, chrome)
+    ///
+    /// `edge` is whether something is painted in the frame's box, by its chrome
+    /// or by whoever draws it: where nothing is, what the frame holds hangs over
+    /// the padding and on over the room beside it (`crate::overhang`).
+    pub fn frame(content: Self, padding: Padding, chrome: H::Chrome, edge: Edge) -> Self {
+        Self::frame_at_least(content, padding, 0.0, chrome, edge)
     }
 
     /// A frame (`Child::frame`) that is never lower than `least_height`,
@@ -1388,6 +1563,7 @@ where
         padding: Padding,
         least_height: f32,
         chrome: H::Chrome,
+        edge: Edge,
     ) -> Self {
         let valid = [
             padding.left,
@@ -1398,13 +1574,17 @@ where
         ]
         .into_iter()
         .all(is_amount);
-        Self::new(Structure::Frame(Rc::new(Frame {
+        let frame = Self::new(Structure::Frame(Rc::new(Frame {
             content,
             padding,
             least_height,
             chrome,
         })))
-        .invalid_unless(valid)
+        .invalid_unless(valid);
+        match edge {
+            Edge::Seen => frame.with_a_seen_edge(),
+            Edge::NotSeen => frame,
+        }
     }
 
     /// A scroller: `content` shown in a box that may be shorter than it

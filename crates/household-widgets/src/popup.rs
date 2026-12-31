@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A chain of pop-up panels shown over a window's content, inside the window:
-//! a menu with its open submenus. The [`Host`] wraps the content, places each
-//! [`Panel`] by its [`Attachment`], and keeps what lasts from one view to the
-//! next: the focus, the keyboard's target, and the state of each panel's own
-//! controls. What is open is not the host's to say: it is given the panels of
-//! each view, and answers with the messages that close or change the chain.
+//! A chain of pop-up panels, inside the window: a menu with its open submenus.
+//! It places each [`Panel`] by its [`Attachment`], and keeps what lasts from one
+//! view to the next: the keyboard's target, and the state of each panel's own
+//! controls. What is open is not the chain's to say: it is given the panels of
+//! each view, and answers with the messages that close or change it.
 //!
-//! A panel hangs from a source registered in [`Anchors`] while the content is
-//! traversed, or from a given rectangle. The host clips by the source's
-//! visible part, lets one press switch from one trigger's chain to
-//! another's, and gives the focus back when the chain closes. It knows
-//! nothing of the kinds of widgets in a panel.
+//! A panel hangs from a source registered in [`Anchors`] while the window is
+//! traversed, or from a given rectangle. The chain clips by the source's
+//! visible part, and lets one press switch from one trigger's chain to
+//! another's. It knows nothing of the kinds of widgets in a panel.
 //!
-//! In an application the host is a window's root ([`crate::window`]), whose
-//! owner says what is open and makes the panels.
+//! What the chain stands over, and who has the focus once it has closed, is the
+//! window's root to say (`crate::window_layers`). The window's owner
+//! ([`crate::window`]) says what is open and makes the panels.
 
-use crate::forward::InChild;
+use crate::focus::{FocusEffect, FocusProbe, give_focus};
 use crate::layout::{
     AttachedPlan, Attachment, ChainCard, ChainFailure, NoFit, RetainedGeometry, Stage,
     choose_attached_avoiding, choose_attached_chain, commit_attached_retaining_avoiding,
@@ -24,15 +23,20 @@ use crate::layout::{
 };
 use crate::list_navigation::{Axis, EndPolicy, Navigation};
 use crate::window::SourceRegion;
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
-use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::{Event, Length, Padding, Point, Rectangle, Size, Vector, keyboard};
+use crate::window_layers::{Act, Asked, State};
+#[cfg(test)]
+pub(crate) use crate::window_layers::{Host, host};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use cosmic::iced::advanced::{Clipboard, Layout, Shell, layout, mouse, overlay, renderer};
+use cosmic::iced::{Event, Padding, Point, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme, widget};
 
 #[path = "popup_anchor.rs"]
 mod anchor;
 pub use anchor::{Anchors, FrozenClock, INFORMATION_DELAY, drawn};
-pub(crate) use anchor::{Answer, Ident, Told, retained_source, source};
+pub(crate) use anchor::{
+    Answer, Ident, Told, is_escape, now, redraw_time, retained_source, source,
+};
 
 #[path = "popup_state.rs"]
 mod state;
@@ -249,524 +253,77 @@ fn composition<'s, 'a, Message>(
     }
 }
 
-pub(crate) fn host<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Host<'a, Message> {
-    Host {
-        content: content.into(),
-        open: Open::None,
-        dismiss: None,
-        close: None,
-        no_fit: None,
-        anchors: Anchors::default(),
-        open_sources: Vec::new(),
-        window: None,
-        protected_keys: false,
-    }
-}
-
-type Provide<'a, Message> = Box<dyn FnOnce() -> Vec<Panel<'a, Message>> + 'a>;
+pub(crate) type Provide<'a, Message> = Box<dyn FnOnce() -> Vec<Panel<'a, Message>> + 'a>;
 
 /// The chain a host shows over its content
 #[derive(Default)]
-enum Open<'a, Message> {
+pub(crate) enum Open<'a, Message> {
     #[default]
     None,
     /// One is asked for, and its panels are not made yet
     Asked {
-        /// What the root panel hangs from, where that is a source
-        source: Option<Id>,
-        /// The control that asked for the chain, where one did
-        control: Option<Id>,
+        asked: Asked,
         panels: Provide<'a, Message>,
     },
     /// Its panels have been met ([`OpenChain::meet`]). Where there turned out
     /// to be none, no chain is open.
-    Met(Vec<Panel<'a, Message>>),
+    Met {
+        asked: Asked,
+        panels: Vec<Panel<'a, Message>>,
+    },
 }
 
 impl<'a, Message> Open<'a, Message> {
-    fn is_some(&self) -> bool {
+    pub(crate) fn is_some(&self) -> bool {
+        self.asked().is_some()
+    }
+    /// What asked for the chain, where one is open
+    pub(crate) fn asked(&self) -> Option<&Asked> {
         match self {
-            Self::None => false,
-            Self::Asked { .. } => true,
-            Self::Met(panels) => !panels.is_empty(),
+            Self::Asked { asked, .. } => Some(asked),
+            Self::Met { asked, panels } => (!panels.is_empty()).then_some(asked),
+            Self::None => None,
         }
     }
-    fn panels(&self) -> &[Panel<'a, Message>] {
+    pub(crate) fn panels(&self) -> &[Panel<'a, Message>] {
         match self {
-            Self::Met(panels) => panels,
+            Self::Met { panels, .. } => panels,
             Self::None | Self::Asked { .. } => &[],
         }
     }
-    fn panels_mut(&mut self) -> &mut [Panel<'a, Message>] {
+    pub(crate) fn panels_mut(&mut self) -> &mut [Panel<'a, Message>] {
         match self {
-            Self::Met(panels) => panels,
+            Self::Met { panels, .. } => panels,
             Self::None | Self::Asked { .. } => &mut [],
         }
     }
     /// The sources its panels hang from, as far as they are known: the
     /// root's first
-    fn sources(&self) -> impl Iterator<Item = &Id> {
-        let asked = match self {
-            Self::Asked { source, .. } => source.as_ref(),
-            Self::None | Self::Met(_) => None,
-        };
-        let met = self.panels().iter();
-        asked
-            .into_iter()
-            .chain(met.filter_map(|panel| panel.source.as_ref()))
-    }
-}
-
-pub(crate) struct Host<'a, Message> {
-    content: Element<'a, Message>,
-    /// Exactly one chain, or none
-    open: Open<'a, Message>,
-    dismiss: Option<Message>,
-    close: Option<Box<dyn Fn(usize) -> Message + 'a>>,
-    no_fit: Option<Box<dyn Fn(usize) -> Message + 'a>>,
-    anchors: Anchors,
-    open_sources: Vec<Id>,
-    window: Option<crate::window::Binding<'a, Message>>,
-    protected_keys: bool,
-}
-impl<'a, Message: 'a> Host<'a, Message> {
-    /// The host's chain, in place of any it was given before: a host has one
-    /// at the most. No panels are no chain. A test gives it so: a window makes its
-    /// panels once their source is laid out ([`Self::chain_from`]).
-    #[cfg(test)]
-    pub fn chain(mut self, panels: Vec<Panel<'a, Message>>) -> Self {
-        let Some(root) = panels.first() else {
-            self.open = Open::None;
-            return self;
-        };
-        let source = root.source.clone();
-        self.chain_from(source, None, move || panels)
-    }
-    /// The host's chain, opened from `source`, its panels made once `source`
-    /// has been laid out: for panels made from what a source declares.
-    /// `control` is the control in it that asked for them
-    /// ([`Anchors::record_control`]), which has the focus once they close.
-    pub(crate) fn chain_from(
-        mut self,
-        source: Option<Id>,
-        control: Option<Id>,
-        provide: impl FnOnce() -> Vec<Panel<'a, Message>> + 'a,
-    ) -> Self {
-        self.open = Open::Asked {
-            source,
-            control,
-            panels: Box::new(provide),
-        };
-        self
-    }
-    pub fn anchors(mut self, anchors: Anchors) -> Self {
-        self.anchors = anchors;
-        self
-    }
-    pub fn on_dismiss(mut self, message: Message) -> Self {
-        self.dismiss = Some(message);
-        self
-    }
-    /// Escape/Left in a submenu asks the app to keep this many parent panels.
-    pub fn on_close(mut self, close: impl Fn(usize) -> Message + 'a) -> Self {
-        self.close = Some(Box::new(close));
-        self
-    }
-    /// Actual opening sources of existing native surfaces outside this chain.
-    /// They use the same own-source information suppression and timer lifecycle
-    /// as in-window panels, without rebuilding or disabling their controls.
-    pub fn open_sources(mut self, sources: impl IntoIterator<Item = Id>) -> Self {
-        self.open_sources = sources.into_iter().collect();
-        self
-    }
-    /// Emitted once on the next event when a panel has no complete fit. No
-    /// implicit clipping or scrolling is introduced; the app chooses fallback.
-    pub fn on_no_fit(mut self, no_fit: impl Fn(usize) -> Message + 'a) -> Self {
-        self.no_fit = Some(Box::new(no_fit));
-        self
-    }
-    /// Make this host a window's root (see `crate::window`).
-    pub(crate) fn window(mut self, binding: crate::window::Binding<'a, Message>) -> Self {
-        self.window = Some(binding);
-        self
-    }
-    /// See `crate::window::Mount::protected_keys`.
-    pub(crate) fn protected_keys(mut self, protected: bool) -> Self {
-        self.protected_keys = protected;
-        self
-    }
-    fn enter(&self) -> Option<crate::window::Scope> {
-        self.window.as_ref().map(crate::window::Binding::enter)
-    }
-    /// The root's own handling of an event, inside its window's frame
-    /// policy (`Widget::update`)
-    #[allow(clippy::too_many_arguments)]
-    fn update_window(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) where
-        Message: Clone,
-    {
-        if let Some(window) = &self.window {
-            window.begin_event();
-        }
-        if self.open.panels().is_empty()
-            && let Some(missing) = self
-                .window
-                .as_ref()
-                .and_then(|w| w.chain_without_panels.as_ref())
-        {
-            shell.publish(missing.clone());
-        }
-        if matches!(event, Event::Window(cosmic::iced::window::Event::Unfocused)) {
-            self.anchors.deactivate();
-            tree.state.downcast_mut::<State>().chain.keyboard_entry = None;
-            if self.open.is_some()
-                && let Some(message) = &self.dismiss
-            {
-                shell.publish(message.clone());
-            }
-        } else if matches!(event, Event::Window(cosmic::iced::window::Event::Focused)) {
-            self.anchors.activate();
-        }
-        // Tab leaves a menu through the same native group route as the
-        // surrounding controls: what opened the menu has the focus before
-        // the base wrapper handles this event, and the move starts there.
-        let state = tree.state.downcast_mut::<State>();
-        if state.chain.act == Some(Act::Left)
-            && is_leaving_key(event)
-            && let Some(base) = tree.children.first_mut()
-        {
-            let target = |shown: &FocusProbe| {
-                // What the application has given the focus to since keeps it, as
-                // in `overlay`, and the move starts there
-                if shown.focused.is_some() {
-                    return (Loan::None, None);
-                }
-                let opener = state.opener(state.active_source.as_ref(), shown, &self.anchors);
-                (Loan::GivenBack, opener)
-            };
-            move_focus(
-                &mut self.content,
-                base,
-                layout,
-                renderer,
-                viewport,
-                Vector::ZERO,
-                target,
-            );
-        }
-        // Only keys need the focus. A protected input (an embedded page
-        // that gets the keys the tree leaves) takes every key.
-        let keys = matches!(event, Event::Keyboard(_)) && !self.protected_keys;
-        let probe = |content: &mut Element<'a, Message>, children: &mut [Tree]| {
-            let mut probe = FocusProbe::default();
-            if keys {
-                content
-                    .as_widget_mut()
-                    .operate_in(children, layout, renderer, &mut probe);
-            }
-            probe.focused
-        };
-        let before = probe(&mut self.content, &mut tree.children);
-        if matches!(event, Event::Keyboard(_) | Event::Mouse(_)) {
-            let state = tree.state.downcast_mut::<State>();
-            state.chain.keyboard_entry = None;
-            if self.open.panels().is_empty()
-                && is_opening_event(event)
-                && before
-                    .as_ref()
-                    .is_some_and(|id| self.anchors.focused_trigger(id))
-            {
-                state.chain.keyboard_entry = Some(0);
-            }
-        }
-        if keys && self.anchors.dismiss_keyboard_card(event, shell) {
-            return;
-        }
-        self.content.as_widget_mut().update_in(
-            &mut tree.children,
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        let after = probe(&mut self.content, &mut tree.children);
-        if keys && is_navigation_event(event) && before != after {
-            if let Some(id) = &after {
-                self.anchors.keyboard_target(id);
-            } else {
-                self.anchors.leave_keyboard_target();
-            }
-        }
-        // Native children first: an editor that acted on Escape (left, or
-        // captured it) keeps it, and a card the pointer owns stays until the
-        // pointer leaves. Otherwise Escape dismisses it and Alt+H opens the
-        // focused control's information.
-        let native_escape = anchor::is_escape(event) && before != after;
-        if keys && !shell.is_event_captured() && !native_escape {
-            self.anchors.information_key(event, after.as_ref(), shell);
-        }
-        // F10 opens the window's first top menu, as on the desktop; an
-        // input that takes F10 itself (a terminal) has it first
-        if keys
-            && !shell.is_event_captured()
-            && is_first_menu_key(event)
-            && self
-                .window
-                .as_ref()
-                .is_some_and(crate::window::Binding::open_first_menu)
-        {
-            shell.capture_event();
-        }
-        self.anchors.update_timer(event, shell);
-        if let Some(window) = &self.window {
-            window.flush(shell);
-        }
-    }
-}
-
-/// Give the focus to what `target` says, of all that `content` shows: the
-/// content and the pop-ups over it, whatever they are and at any depth.
-/// `target` is told what can have the focus and what has it, and says whether
-/// this lends the focus or gives it back, and to what. Where that is nothing the
-/// focus stays, and what remembers who has it is told of the [`Loan`] all the
-/// same. The pop-ups are laid out and traversed for it, once, before it is asked,
-/// so that what they hold is in the registry then. This is done only as a chain
-/// opens and closes.
-fn move_focus<Message>(
-    content: &mut Element<'_, Message>,
-    tree: &mut Tree,
-    layout: Layout<'_>,
-    renderer: &Renderer,
-    viewport: &Rectangle,
-    translation: Vector,
-    target: impl FnOnce(&FocusProbe) -> (Loan, Option<Id>),
-) {
-    let content = content.as_widget_mut();
-    let mut shown = FocusProbe::default();
-    content.operate(tree, layout, renderer, &mut shown);
-    let over = content.overlay(tree, layout, renderer, viewport, translation);
-    let mut over = over.map(|over| {
-        let mut over = overlay::Nested::new(over);
-        let node = over.layout(renderer, viewport.size());
-        (over, node)
-    });
-    if let Some((over, node)) = &mut over {
-        over.operate(Layout::new(node), renderer, &mut shown);
-    }
-    let (loan, target) = target(&shown);
-    let mut focus = GiveFocus {
-        focus: target.clone().map(operation::focusable::focus::<()>),
-        target,
-        loan,
-    };
-    if let Some((over, node)) = &mut over {
-        over.operate(Layout::new(node), renderer, &mut focus);
-    }
-    drop(over);
-    content.operate(tree, layout, renderer, &mut focus);
-}
-
-/// Who is to have the focus, as a control of several parts that is one stop
-/// asks it of the operation it is handed ([`Operation::custom`]): a bar of
-/// choices, a set of radio buttons, a list.
-///
-/// Such a control shows an operation the one part that Tab comes to, and so an
-/// operation that gives the focus to another of its parts by name would not
-/// find it. The focus can well have been there: the arrows took it there, a
-/// menu opened and took it, and gives it back as it closes. The control does
-/// not remember that. It hands this to every operation first, and shows all of
-/// its parts to one that says it wants one of them. Every operation leaves it
-/// empty but the one that gives the focus back ([`GiveFocus`]).
-#[derive(Default)]
-pub(crate) struct Wanted(pub(crate) Option<Id>);
-
-/// Whether an operation lends the focus, as what remembers who has it asks of
-/// the operation it is handed ([`Operation::custom`]): a list, a tab strip or a bar
-/// of tabs, which brings into view what takes the focus. Whether a menu has it now is
-/// asked of the window ([`has_open_menu`](crate::window::has_open_menu)).
-///
-/// An open menu has the focus for as long as it is open, and what had it has it
-/// again after. To what is under the menu nothing has happened: nobody went away
-/// from the control that had the focus, and nobody went to it. By the focus alone
-/// that cannot be told from a person who does both. Every operation leaves this
-/// as it is but the one by which a menu takes the focus and gives it back
-/// ([`GiveFocus`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Loan {
-    /// It does not: what has the focus after it has it for good
-    #[default]
-    None,
-    /// It takes the focus for a menu
-    Taken,
-    /// The menu has done with the focus. It goes to what is to have it after the
-    /// menu, or stays where it is if that is nothing
-    GivenBack,
-}
-
-/// The toolkit's operation that gives the focus to `target`, if there is one,
-/// which says so to what asks ([`Wanted`], [`Loan`])
-struct GiveFocus<O> {
-    target: Option<Id>,
-    focus: Option<O>,
-    loan: Loan,
-}
-impl<O: Operation> Operation for GiveFocus<O> {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
-        if let Some(wanted) = state.downcast_mut::<Wanted>() {
-            wanted.0.clone_from(&self.target);
-        } else if let Some(loan) = state.downcast_mut::<Loan>() {
-            *loan = self.loan;
-        }
-    }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        if let Some(focus) = &mut self.focus {
-            focus.focusable(id, bounds, state);
-        }
-    }
-}
-
-/// What a host keeps between views: a record for each panel of its chain,
-/// what belongs to the chain as a whole, and where the focus goes when the
-/// chain closes.
-#[derive(Default)]
-struct State {
-    /// A chain was open in the last view
-    open: bool,
-    /// The chain's panels by depth, the root first: as many as the host has
-    /// panels, from [`Self::hold`]
-    panels: Vec<PanelState>,
-    chain: ChainState,
-    /// What the root panel of the open chain hangs from. A chain that has
-    /// closed leaves none, whatever closed it.
-    active_source: Option<Id>,
-    /// The control that asked for the chain, where one did
-    control: Option<Id>,
-    return_focus: Option<Id>,
-    /// What is to be done about the focus once the window has been traversed
-    focus: Option<FocusMove>,
-}
-
-/// The open chain has the keyboard's focus
-enum FocusMove {
-    /// A chain has opened: take the focus, and keep what had it
-    Take,
-    /// A key has closed the chain that hung from this source: give it to what
-    /// opened the chain ([`State::opener`])
-    ToOpener(Option<Id>),
-    /// The chain that hung from this source has closed in another way: give it
-    /// back to what had it
-    GiveBack(Option<Id>),
-}
-
-impl FocusMove {
-    /// The source of the chain that has closed
-    fn closed(&self) -> Option<&Id> {
-        match self {
-            Self::Take => None,
-            Self::ToOpener(source) | Self::GiveBack(source) => source.as_ref(),
-        }
-    }
-}
-
-impl State {
-    /// Keep one record for each of `count` panels: a panel that has closed
-    /// loses its own, and one that opens starts with a new one.
-    fn hold(&mut self, count: usize) {
-        self.panels.resize_with(count, PanelState::default);
-    }
-    /// The control that asked for the chain that hangs from `source`, as the
-    /// window has it now: its widget may have been made anew since.
-    fn asked(&self, source: Option<&Id>, anchors: &Anchors) -> Option<Id> {
-        let asked = self.control.as_ref()?;
-        let now = source.and_then(|source| anchors.control_of(source, asked));
-        Some(now.map_or_else(|| asked.clone(), |control| control.id))
-    }
-    /// What has the focus once a key has closed the chain that hangs from
-    /// `source`: the control that asked for it, or the source, where that is in
-    /// view and among what can have the focus (`shown`), and otherwise whatever
-    /// had it before.
-    fn opener(&self, source: Option<&Id>, shown: &FocusProbe, anchors: &Anchors) -> Option<Id> {
-        let source = source.filter(|source| anchors.visible(source).is_some());
-        let control = source
-            .zip(self.control.as_ref())
-            .and_then(|(source, asked)| anchors.control_of(source, asked)?.focus);
-        control
-            .as_ref()
-            .or(source)
-            .filter(|id| shown.ids.contains(id))
-            .or(self.return_focus.as_ref())
-            .cloned()
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &Id> {
+        let root = self.asked().and_then(|asked| asked.source.as_ref());
+        let others = self.panels().iter().skip(1);
+        root.into_iter()
+            .chain(others.filter_map(|panel| panel.source.as_ref()))
     }
 }
 
 /// What is kept of the chain as a whole
 #[derive(Default)]
-struct ChainState {
+pub(crate) struct ChainState {
     /// The depth of the panel that the key now handled opens
-    keyboard_entry: Option<usize>,
-    reported_no_fit: Option<usize>,
+    pub(crate) keyboard_entry: Option<usize>,
+    pub(crate) reported_no_fit: Option<usize>,
     /// How many panels, from the root, have a place in the window
     visible_count: usize,
     pending_focus: Option<Id>,
     /// What the chain sent its last message for, where that was a key. A view
-    /// is built after a message and takes this ([`Host::diff`]): a chain found
+    /// is built after a message and takes this (`Host::diff`): a chain found
     /// closed there was closed by the key, and one that closes later was not.
-    act: Option<Act>,
-}
-
-/// A key that the chain itself sent a message for. One that it sent nothing
-/// for is none, whether it kept the key (Down) or passed it on: where the
-/// application closes the menu for such a key, the application has closed it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Act {
-    /// It chose a row or closed a menu
-    Key,
-    /// Tab or F6 left the chain. The focus moves on from what opened it, or
-    /// from what the application has given it to since, and
-    /// is not given to it once more when the chain has closed.
-    Left,
-}
-
-/// Who has the focus when a chain has closed goes by what closed it, unless the
-/// application has given it to something since the chain opened, which keeps it
-/// ([`Host::overlay`](Widget::overlay)). A key of
-/// the chain's: what opened the chain, so that the keyboard goes on from
-/// there. Anything else (a press, the wheel, the application, the window's
-/// losing the keyboard, a source that has gone): what had the focus as the
-/// chain opened. A press on a button drops the focus, so after a menu worked
-/// with the pointer alone that is nothing; and a text box whose menu a right
-/// press opened has it again. Where one menu took the place of another, it is
-/// what had the focus as the first opened.
-fn focus_when_closed(act: Option<Act>, source: Option<Id>) -> Option<FocusMove> {
-    match act {
-        Some(Act::Key) => Some(FocusMove::ToOpener(source)),
-        Some(Act::Left) => None,
-        None => Some(FocusMove::GiveBack(source)),
-    }
+    pub(crate) act: Option<Act>,
 }
 
 /// What is kept of one panel while it is open
-struct PanelState {
+pub(crate) struct PanelState {
     /// The key of the panel this is the record of ([`Panel::key`]): a panel
     /// with another key at the same depth is another menu, and starts
     /// afresh. `None` until a panel has been met.
@@ -820,226 +377,6 @@ impl Default for PanelState {
     }
 }
 
-impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Message> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
-    }
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-    fn children(&self) -> Vec<Tree> {
-        // A panel's tree is kept with its record (`PanelState::tree`)
-        vec![Tree::new(self.content.as_widget())]
-    }
-    fn diff(&mut self, tree: &mut Tree) {
-        let _window = self.enter();
-        if tree.children.is_empty() {
-            tree.children.push(Tree::new(self.content.as_widget()));
-        }
-        if let Some(base) = tree.children.first_mut() {
-            base.diff(self.content.as_widget_mut());
-        }
-        let state = tree.state.downcast_mut::<State>();
-        let open = self.open.is_some();
-        if open && !state.open {
-            state.focus = Some(FocusMove::Take);
-        }
-        let act = state.chain.act.take();
-        if state.open && !open {
-            state.focus = focus_when_closed(act, state.active_source.take());
-        }
-        state.open = open;
-        if let Open::Asked { control, .. } = &self.open {
-            state.control.clone_from(control);
-        }
-        if !open {
-            state.hold(0);
-            state.chain.keyboard_entry = None;
-            state.chain.reported_no_fit = None;
-        }
-    }
-    forward_widget!(Message, Theme, Renderer; size, drag_destinations, a11y_nodes);
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let _window = self.enter();
-        self.content.as_widget().draw_in(
-            &tree.children,
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
-    }
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        let _window = self.enter();
-        self.content
-            .as_widget_mut()
-            .operate_in(&mut tree.children, layout, renderer, operation);
-    }
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        let _window = self.enter();
-        self.content.as_widget().mouse_interaction_in(
-            &tree.children,
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        let _window = self.enter();
-        // A window's root applies its frame policy to all the frames its
-        // event asks for (`crate::frames`)
-        let frames = self.window.as_ref().map(crate::window::Binding::frames);
-        // The window's focus and suspension, as iced tells the window
-        // itself (`crate::frames`)
-        if let Some(frames) = &frames {
-            frames.observe(event);
-        }
-        let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
-        self.update_window(
-            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
-        );
-        if let (Some(frames), Some(begun)) = (frames, begun) {
-            frames.end(begun, shell);
-        }
-    }
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let _window = self.enter();
-        self.content
-            .as_widget_mut()
-            .layout_in(&mut tree.children, renderer, limits)
-    }
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        let _window = self.enter();
-        // A host's tree has its content's as its child. Given a tree
-        // without it, which was not made for a host, there is no content
-        // to show anything over: no overlay.
-        let base = tree.children.first_mut()?;
-        let state = tree.state.downcast_mut::<State>();
-        let anchors = self.anchors.clone();
-        // The open menus' sources, and the control that asked for the chain
-        let mut opened: Vec<Id> = self.open.sources().cloned().collect();
-        if self.open.is_some() {
-            opened.extend(state.asked(opened.first(), &anchors));
-        }
-        opened.extend_from_slice(&self.open_sources);
-        let content = &mut self.content;
-        // The menu owns the keyboard's focus while it is open, and gives it
-        // back when it closes: to something in the window's view, or in a
-        // pop-up over it. Where the application has given the focus to
-        // something meanwhile, the menu has none to give
-        if let Some(focus) = state.focus.take() {
-            // What opened a chain that has just closed still counts as open
-            // here, and so can have the focus though the menu's own row has
-            // disabled it
-            let closed = focus.closed();
-            let asked = state.asked(closed, &anchors);
-            anchors.begin(opened.iter().chain(closed).cloned().chain(asked));
-            let target = |shown: &FocusProbe| match &focus {
-                FocusMove::Take => {
-                    state.return_focus.clone_from(&shown.focused);
-                    (Loan::Taken, Some(Id::unique()))
-                }
-                // The menu took the focus from everything, so what has it now was
-                // given it since by the application (a box to write a new name in,
-                // which a row of the menu asked for). It keeps it, and a list
-                // shows it as it shows anything that is given the focus
-                _ if shown.focused.is_some() => (Loan::None, None),
-                FocusMove::ToOpener(source) => {
-                    let opener = state.opener(source.as_ref(), shown, &anchors);
-                    (Loan::GivenBack, opener)
-                }
-                FocusMove::GiveBack(_) => (Loan::GivenBack, state.return_focus.clone()),
-            };
-            move_focus(
-                content,
-                base,
-                layout,
-                renderer,
-                viewport,
-                translation,
-                target,
-            );
-        }
-        if let Some(window) = &self.window {
-            window.begin();
-        }
-        anchors.begin(opened);
-        let shown = content
-            .as_widget_mut()
-            .overlay(base, layout, renderer, viewport, translation);
-        let chain = OpenChain {
-            open: &mut self.open,
-            state,
-            dismiss: self.dismiss.as_ref(),
-            close: self.close.as_deref(),
-            no_fit: self.no_fit.as_deref(),
-            window: self.window.as_ref(),
-            viewport: *viewport,
-            translation,
-            anchors: &self.anchors,
-            open_sources: &self.open_sources,
-        };
-        let overlay = chain.over(shown);
-        match &self.window {
-            Some(window) => overlay.map(|overlay| window.scope_overlay(overlay)),
-            None => overlay,
-        }
-    }
-}
-
-impl<'a, Message: Clone + 'a> From<Host<'a, Message>> for Element<'a, Message> {
-    fn from(host: Host<'a, Message>) -> Self {
-        Element::new(host)
-    }
-}
-
 /// The open chain on its way to its place among what the window shows.
 ///
 /// What a window shows lies in layers: its view, the pop-ups over the view (a
@@ -1055,55 +392,30 @@ impl<'a, Message: Clone + 'a> From<Host<'a, Message>> for Element<'a, Message> {
 /// and what the window shows information about is looked over there too
 /// ([`Anchors::set_surfaces`]), also where no menu is open and there is
 /// nothing to put over the last layer.
-struct OpenChain<'b, 'a, Message> {
-    open: &'b mut Open<'a, Message>,
-    state: &'b mut State,
-    dismiss: Option<&'b Message>,
-    close: Option<&'b (dyn Fn(usize) -> Message + 'a)>,
-    no_fit: Option<&'b (dyn Fn(usize) -> Message + 'a)>,
-    window: Option<&'b crate::window::Binding<'a, Message>>,
-    viewport: Rectangle,
-    translation: Vector,
-    anchors: &'b Anchors,
-    open_sources: &'b [Id],
+pub(crate) struct OpenChain<'b, 'a, Message> {
+    pub(crate) open: &'b mut Open<'a, Message>,
+    pub(crate) state: &'b mut State,
+    pub(crate) dismiss: Option<&'b Message>,
+    pub(crate) close: Option<&'b (dyn Fn(usize) -> Message + 'a)>,
+    pub(crate) no_fit: Option<&'b (dyn Fn(usize) -> Message + 'a)>,
+    pub(crate) window: Option<&'b crate::window::Binding<'a, Message>>,
+    pub(crate) viewport: Rectangle,
+    pub(crate) translation: Vector,
+    pub(crate) anchors: &'b Anchors,
+    pub(crate) open_sources: &'b [Id],
 }
 
 impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
-    fn reborrow(&mut self) -> OpenChain<'_, 'a, Message> {
-        OpenChain {
-            open: self.open,
-            state: self.state,
-            ..*self
-        }
-    }
-    /// What is over the layer just traversed: `shown`, the layer that it shows
-    /// over itself, with the chain further up; or where it shows none, the
-    /// chain.
-    fn over(
-        mut self,
-        shown: Option<overlay::Element<'b, Message, Theme, Renderer>>,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        if let Some(layer) = shown {
-            return Some(overlay::Element::new(Box::new(Under {
-                layer,
-                under: self.anchors.layers(),
-                chain: self,
-            })));
-        }
-        self.meet();
-        if self.open.is_some() {
-            return Some(self.stand());
-        }
-        self.anchors.set_surfaces(Vec::new());
-        None
-    }
     /// Meet the chain's panels, once for each time the view is built: ask for
     /// them, and bring what is kept of each ([`State::panels`]) in line with
     /// them. A panel is made from what its source declares now, since every
     /// layer has been laid out by the time the chain is over the last.
-    fn meet(&mut self) {
+    pub(crate) fn meet(&mut self) {
         *self.open = match std::mem::take(self.open) {
-            Open::Asked { panels, .. } => Open::Met(panels()),
+            Open::Asked { asked, panels } => Open::Met {
+                asked,
+                panels: panels(),
+            },
             met => {
                 *self.open = met;
                 return;
@@ -1111,8 +423,7 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
         };
         let panels = self.open.panels_mut();
         let state = &mut *self.state;
-        if let Some(root) = panels.first() {
-            state.active_source = root.source.clone();
+        if !panels.is_empty() {
             // The first panel that closed gives the focus back to the row it
             // was opened from, where that row had it, or a key has closed
             // the panel
@@ -1171,8 +482,9 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
         }
     }
     /// The chain over the last layer, its panels met
-    fn stand(self) -> overlay::Element<'b, Message, Theme, Renderer> {
-        let asked = self.state.asked(self.open.sources().next(), self.anchors);
+    pub(crate) fn stand(self) -> overlay::Element<'b, Message, Theme, Renderer> {
+        let asked = self.open.asked();
+        let asked = asked.and_then(|asked| asked.control_now(self.anchors));
         let sources = self.open.sources().chain(self.open_sources);
         self.anchors.set_open(sources.cloned().chain(asked));
         let levels = self
@@ -1199,70 +511,6 @@ impl<'b, 'a, Message: Clone + 'a> OpenChain<'b, 'a, Message> {
             anchors: self.anchors.clone(),
             base_registry: self.anchors.snapshot(),
         }))
-    }
-}
-
-/// A layer over the window's view: itself, with the chain further up
-struct Under<'b, 'a, Message> {
-    layer: overlay::Element<'b, Message, Theme, Renderer>,
-    /// How many layers are under it
-    under: usize,
-    chain: OpenChain<'b, 'a, Message>,
-}
-
-impl<'a, Message: Clone + 'a> overlay::Overlay<Message, Theme, Renderer>
-    for Under<'_, 'a, Message>
-{
-    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        self.layer.as_overlay_mut().layout(renderer, bounds)
-    }
-    fn draw(
-        &self,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-    ) {
-        let layer = self.layer.as_overlay();
-        layer.draw(renderer, theme, style, layout, cursor);
-    }
-    fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        let layer = self.layer.as_overlay_mut();
-        layer.operate(layout, renderer, operation);
-    }
-    fn update(
-        &mut self,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-    ) {
-        let layer = self.layer.as_overlay_mut();
-        layer.update(event, layout, cursor, renderer, clipboard, shell);
-    }
-    fn mouse_interaction(
-        &self,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        let layer = self.layer.as_overlay();
-        layer.mouse_interaction(layout, cursor, renderer)
-    }
-    fn overlay<'c>(
-        &'c mut self,
-        layout: Layout<'c>,
-        renderer: &Renderer,
-    ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
-        self.chain.anchors.begin_layer(self.under);
-        let shown = self.layer.as_overlay_mut().overlay(layout, renderer);
-        self.chain.reborrow().over(shown)
-    }
-    fn index(&self) -> f32 {
-        self.layer.as_overlay().index()
     }
 }
 
@@ -1457,7 +705,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         else {
             return;
         };
-        let mut native_focus = operation::focusable::focus::<()>(target.clone());
+        let mut native_focus = give_focus(Some(target.clone()), FocusEffect::Moves);
         for card in cards {
             let Some(level) = self.levels.get_mut(card.index) else {
                 continue;
@@ -1839,7 +1087,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             self.anchors.activate();
         }
         // Within a menu, Escape dismisses information before the menu
-        if anchor::is_escape(event) && self.anchors.information_key(event, None, shell) {
+        if is_escape(event) && self.anchors.information_key(event, None, shell) {
             return;
         }
         self.anchors.update_timer(event, shell);
@@ -1993,8 +1241,8 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
         };
         // The keys that move the target go on while they are held. Those that
         // open, close or choose act as they go down, and their repeats are
-        // taken and do nothing (`crate::press`). Escape's go on to what is
-        // under the menu once it has closed
+        // taken and do nothing (`crate::press`). Once the menu has closed the
+        // window takes them (`crate::window_layers`)
         let held = *repeat;
         use keyboard::key::Named;
         let key = match key {
@@ -2021,11 +1269,11 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             shell.capture_event();
             return;
         }
-        if key == Named::ArrowLeft && count > 1 && held {
-            shell.capture_event();
-            return;
-        }
         if matches!(key, Named::Escape) || (key == Named::ArrowLeft && count > 1) {
+            if held {
+                shell.capture_event();
+                return;
+            }
             self.anchors.leave_keyboard_target();
             if count > 1 {
                 // The row that opened it is the keyboard's target now
@@ -2067,8 +1315,7 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 .targets
                 .iter()
                 .position(|entry| entry.id == target);
-            let card = last.held.card;
-            let mut native_focus = operation::focusable::focus::<()>(target.clone());
+            let mut native_focus = give_focus(Some(target.clone()), FocusEffect::Moves);
             let shown = self.levels.iter_mut().zip(&layouts).take(count);
             for (depth, (level, layout)) in shown.enumerate() {
                 if level.held.card != Some(depth) {
@@ -2076,14 +1323,6 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
                 }
                 let content = level.panel.content.as_widget_mut();
                 content.operate(&mut level.held.tree, *layout, renderer, &mut native_focus);
-                if card == Some(depth) {
-                    content.operate(
-                        &mut level.held.tree,
-                        *layout,
-                        renderer,
-                        &mut RevealTarget::new(target.clone()),
-                    );
-                }
             }
             for (depth, level) in self.levels.iter_mut().enumerate() {
                 level.held.focused = None;
@@ -2120,17 +1359,6 @@ impl<'a, Message: Clone + 'a> Chain<'_, 'a, Message> {
             }
         }
     }
-}
-
-fn is_first_menu_key(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Keyboard(keyboard::Event::KeyPressed {
-            key: keyboard::Key::Named(keyboard::key::Named::F10),
-            modifiers,
-            ..
-        }) if modifiers.is_empty()
-    )
 }
 
 fn resolved_attachment<Message>(
@@ -2188,122 +1416,8 @@ fn inside(at: Point, window: Rectangle, insets: Padding) -> Rectangle {
     Rectangle::new(at, PIXEL)
 }
 
-#[derive(Default)]
-pub(crate) struct FocusProbe {
-    pub(crate) focused: Option<Id>,
-    pub(crate) ids: Vec<Id>,
-    focused_bounds: Option<Rectangle>,
-}
-impl FocusProbe {
-    /// The focused control's bounds, in its layout's coordinates
-    pub(crate) fn focused_bounds(&self) -> Option<Rectangle> {
-        self.focused_bounds
-    }
-}
-impl Operation for FocusProbe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        if let Some(id) = id {
-            self.ids.push(id.clone());
-        }
-        if state.is_focused() {
-            self.focused = id.cloned();
-            self.focused_bounds = Some(bounds);
-        }
-    }
-}
-
-/// Native DFS operation: reveal only scroll ancestors containing the target.
-/// Unrelated scrollables and nonfocused editors retain their offsets.
-pub(crate) struct RevealTarget {
-    target: Target,
-    found: Option<Rectangle>,
-    subtree: Option<Rectangle>,
-}
-/// What a [`RevealTarget`] reveals
-enum Target {
-    /// The control of this name, wherever it is
-    Named(Id),
-    /// What is at this place of the one scroller that is asked
-    At(Rectangle),
-}
-impl RevealTarget {
-    pub(crate) fn new(target: Id) -> Self {
-        Self::of(Target::Named(target))
-    }
-    /// For what is no stop now, and so is not found by its name: its place in the
-    /// layout that the operation is handed with, which has one scroller
-    pub(crate) fn at(place: Rectangle) -> Self {
-        Self::of(Target::At(place))
-    }
-    fn of(target: Target) -> Self {
-        Self {
-            target,
-            found: None,
-            subtree: None,
-        }
-    }
-}
-impl Operation for RevealTarget {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        let previous = self.found.take();
-        match self.target {
-            Target::Named(_) => operate(self),
-            Target::At(place) => self.found = Some(place),
-        }
-        self.subtree = self.found;
-        self.found = self.found.or(previous);
-    }
-    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn operation::Focusable) {
-        if matches!(&self.target, Target::Named(name) if id == Some(name)) {
-            self.found = Some(bounds);
-        }
-    }
-    fn scrollable(
-        &mut self,
-        _: Option<&Id>,
-        bounds: Rectangle,
-        content: Rectangle,
-        translation: Vector,
-        state: &mut dyn operation::Scrollable,
-    ) {
-        let Some(mut target) = self.subtree else {
-            return;
-        };
-        target.x -= translation.x;
-        target.y -= translation.y;
-        let delta = |start: f32, extent: f32, view_start: f32, view_extent: f32| {
-            if start < view_start {
-                start - view_start
-            } else if start + extent > view_start + view_extent {
-                (start + extent - view_start - view_extent).min(start - view_start)
-            } else {
-                0.0
-            }
-        };
-        let x = delta(target.x, target.width, bounds.x, bounds.width);
-        let y = delta(target.y, target.height, bounds.y, bounds.height);
-        state.scroll_by(
-            operation::scrollable::AbsoluteOffset { x, y },
-            bounds,
-            content,
-        );
-        target.x -= x;
-        target.y -= y;
-        self.found = Some(target);
-        self.subtree = Some(target);
-    }
-}
-
 /// Whether the key leaves a menu for what is round what opened it
-fn is_leaving_key(event: &Event) -> bool {
+pub(crate) fn is_leaving_key(event: &Event) -> bool {
     matches!(
         event,
         Event::Keyboard(keyboard::Event::KeyPressed {
@@ -2313,7 +1427,7 @@ fn is_leaving_key(event: &Event) -> bool {
     )
 }
 
-fn is_opening_event(event: &Event) -> bool {
+pub(crate) fn is_opening_event(event: &Event) -> bool {
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return false;
     };
@@ -2350,7 +1464,7 @@ fn is_press(event: &Event) -> bool {
     )
 }
 
-fn is_navigation_event(event: &Event) -> bool {
+pub(crate) fn is_navigation_event(event: &Event) -> bool {
     matches!(
         event,
         Event::Keyboard(keyboard::Event::KeyPressed {
@@ -2380,6 +1494,13 @@ fn hit_panel(layout: Layout<'_>, cursor: mouse::Cursor) -> Option<usize> {
         })
         .next_back()
 }
+
+/// What the tests below use too
+#[cfg(test)]
+use cosmic::iced::{
+    Length,
+    advanced::{Widget, widget::operation},
+};
 
 #[cfg(test)]
 #[path = "popup_tests.rs"]

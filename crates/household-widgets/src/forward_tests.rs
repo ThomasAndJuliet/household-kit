@@ -257,8 +257,23 @@ fn a_hook_reaches_the_content_and_does_nothing_where_its_tree_is_missing() {
     assert_eq!(drawn.get(), 1, "drawn no more");
 }
 
+/// The box of a line, without its menu
+fn entry(short: &crate::ShortTextBox) -> crate::text_entry::TextEntry<'_, ()> {
+    use crate::text_entry::{Secrecy, TextEntry};
+    TextEntry::new(
+        short.value(),
+        Secrecy::Open,
+        (short.place, 0),
+        "".into(),
+        std::rc::Rc::new(|_| ()),
+        true,
+        crate::view::measures::ENTRY,
+    )
+}
+
 /// Two widgets that keep state of their own beside their content's and write
 /// most hooks by hand: a text box's frame, and a one-line text box's field
+/// The field has its room and its node all the same, which nothing in the tree says
 #[test]
 fn a_text_boxs_hooks_do_nothing_where_the_boxs_tree_is_missing() {
     let editor = crate::TextBox::<()>::starting_with("words", crate::text_box::Caret::End);
@@ -271,10 +286,16 @@ fn a_text_boxs_hooks_do_nothing_where_the_boxs_tree_is_missing() {
     assert_eq!(run(frame.as_widget_mut(), &mut tree), Answers::default());
 
     let short = crate::ShortTextBox::<()>::starting_with("words");
-    let mut field = crate::short_text_box::text(&short, "", |_| ());
+    let mut field = entry(&short);
     let mut tree = Tree::new(&field as &dyn Widget<(), Theme, cosmic::Renderer>);
+    let whole = run(&mut field, &mut tree);
     tree.children.clear();
-    assert_eq!(run(&mut field, &mut tree), Answers::default());
+    let missing = Answers {
+        size: whole.size,
+        a11y_nodes: whole.a11y_nodes,
+        ..Answers::default()
+    };
+    assert_eq!(run(&mut field, &mut tree), missing);
     assert_eq!(field.take_text_menu_request(&mut tree), None);
     // Its menu offers nothing, and would not if there was something to paste
     let context = TextMenuContext {
@@ -306,9 +327,9 @@ fn a_diff_makes_the_contents_missing_tree_anew() {
         content: Element::new(Loud::default()),
     });
     let short = crate::ShortTextBox::<()>::starting_with("words");
-    mended(&mut crate::short_text_box::text(&short, "", |_| ()));
+    mended(&mut entry(&short));
     mended(&mut crate::text_menu(
-        crate::short_text_box::text(&short, "", |_| ()),
+        entry(&short),
         &crate::text_menu::tests::words(),
         |name| cosmic::widget::icon::from_name(name).handle(),
     ));

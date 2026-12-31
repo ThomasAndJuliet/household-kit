@@ -3,8 +3,7 @@
 //! How a text box looks: household rule 25a, "Text boxes come in two kinds" (8
 //! Nov 2026). A prominent one, such as the composer, has a thicker border in
 //! the accent colour; a normal one is more subtle. One place for both boxes:
-//! [`crate::text_box::editor`] and [`crate::short_text_box`]'s fields draw by
-//! it; apps do not style text boxes themselves.
+//! [`crate::text_box::editor`] and [`crate::view::TextEntry`] draw by it; apps do not style text boxes themselves.
 //!
 //! | | at rest | hovered | focused | focused, window behind others |
 //! |---|---|---|---|---|
@@ -179,7 +178,7 @@ fn rgba(c: Color) -> household_tones::Srgba {
     household_tones::Srgba::new(c.r, c.g, c.b, c.a)
 }
 
-fn srgb(c: Color) -> Srgb {
+pub(crate) fn srgb(c: Color) -> Srgb {
     Srgb::new(c.r, c.g, c.b)
 }
 
@@ -187,7 +186,7 @@ fn colour(c: household_tones::Srgba) -> Color {
     Color::from_rgba(c.r, c.g, c.b, c.a)
 }
 
-fn opaque(c: Srgb) -> Color {
+pub(crate) fn opaque(c: Srgb) -> Color {
     Color::from_rgb(c.r, c.g, c.b)
 }
 

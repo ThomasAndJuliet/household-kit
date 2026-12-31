@@ -33,9 +33,8 @@ struct Typed<'a>(&'a ShortTextBox);
 
 impl<'a> Leaf<'a, Message> for Typed<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        crate::short_text_box::text(self.0, "", |_| Message::Close)
-            .width(200)
-            .into()
+        let entry = crate::view::TextEntry::new(self.0, |_| Message::Close);
+        cosmic::widget::container(entry).width(200).into()
     }
 }
 

@@ -22,6 +22,7 @@ use cosmic::iced::keyboard::{
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
 use cosmic::iced::{Event, Length, Point, Size, mouse};
 use cosmic::{Element, Renderer, widget};
+use household_widgets::view::{IntoPart, Part, TextEntry, stages};
 use household_widgets::{ShortTextBox, layout, short_text_box};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +96,7 @@ fn input<'a>(
     dispatched: &'a Cell<usize>,
 ) -> layout::Child<'a, Message> {
     layout::child(move |_| {
-        short_text_box::text(state, placeholder, move |action| {
+        let entry = TextEntry::new(state, move |action| {
             dispatched.set(dispatched.get() + 1);
             Message::Edit {
                 owner,
@@ -103,10 +104,10 @@ fn input<'a>(
                 action,
             }
         })
+        .placeholder(placeholder)
         .id(Id::from(format!("contract:{owner}:draft")))
-        .on_submit(Message::Submit(owner))
-        .width(Length::Fill)
-        .into()
+        .on_submit(Message::Submit(owner));
+        stages([] as [Part<'_, Message>; 0], entry.called("Draft")).into()
     })
     .minimum_width(|_, _| 160.0)
     .grow(1.0)

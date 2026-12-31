@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Part, all_round, fixed, part};
-use household_layout::{AllocationError, Child, Level, Measured, OwnStage, Plan, Size};
+use household_layout::{AllocationError, Child, Edge, Level, Measured, OwnStage, Plan, Size};
 
 /// Where each child of `plan` starts, from the left.
 fn starts(plan: &Plan) -> Vec<f32> {
@@ -169,6 +169,7 @@ fn a_wrap_centres_by_rows_and_a_frame_by_a_column_of_one() {
         Child::column(vec![capped().centre_width()], 0.0).grow(1.0),
         all_round(10.0),
         (),
+        Edge::NotSeen,
     )
     .grow(1.0);
     let plan = planned(&framed, 900.0);
@@ -197,24 +198,32 @@ fn boxes(part: &Part, plan: &Plan) -> Vec<(f32, f32)> {
 // the frame spans the width.
 #[test]
 fn a_frame_centres_its_content() {
-    let framed = Child::frame(capped().centre_width(), all_round(10.0), ()).grow(1.0);
+    let framed =
+        Child::frame(capped().centre_width(), all_round(10.0), (), Edge::NotSeen).grow(1.0);
     let plan = planned(&framed, 900.0);
     assert_eq!(plan.size(), Size::new(900.0, 40.0));
     // The frame, and the part in the middle of what its padding leaves.
     assert_eq!(boxes(&framed, &plan), [(0.0, 900.0), (370.0, 160.0)]);
     assert_eq!(plan.children()[0].position().y, 10.0);
     // A box that does not grow, and an odd pixel split in halves.
-    let framed = Child::frame(fixed(100.0, 20.0).centre_width(), all_round(10.0), ()).grow(1.0);
+    let framed = Child::frame(
+        fixed(100.0, 20.0).centre_width(),
+        all_round(10.0),
+        (),
+        Edge::NotSeen,
+    )
+    .grow(1.0);
     let plan = planned(&framed, 901.0);
     assert_eq!(boxes(&framed, &plan), [(0.0, 901.0), (400.5, 100.0)]);
     // In a frame with no width to spare the word changes nothing.
-    let framed = Child::frame(capped().centre_width(), all_round(10.0), ()).grow(1.0);
+    let framed =
+        Child::frame(capped().centre_width(), all_round(10.0), (), Edge::NotSeen).grow(1.0);
     let plan = planned(&framed, 140.0);
     assert_eq!(boxes(&framed, &plan), [(0.0, 140.0), (10.0, 120.0)]);
     // A frame that does not grow, where its holder allocates it the width
     // it prefers (a column does): as wide as its content and its padding,
     // with nothing to stand in the middle of.
-    let framed = || Child::frame(capped().centre_width(), all_round(10.0), ());
+    let framed = || Child::frame(capped().centre_width(), all_round(10.0), (), Edge::NotSeen);
     let column = Child::column(vec![framed()], 0.0);
     let plan = planned(&column, 900.0);
     assert_eq!(
@@ -229,7 +238,7 @@ fn a_frame_centres_its_content() {
     // Without the word the content stands where the padding ends, and is
     // as wide there as its cap lets it grow, as it is in a column: a frame
     // gives its part no more than the part may have.
-    let framed = Child::frame(capped(), all_round(10.0), ()).grow(1.0);
+    let framed = Child::frame(capped(), all_round(10.0), (), Edge::NotSeen).grow(1.0);
     let plan = planned(&framed, 900.0);
     assert_eq!(boxes(&framed, &plan), [(0.0, 900.0), (10.0, 160.0)]);
 }
@@ -244,10 +253,15 @@ fn a_frame_centres_its_content() {
 #[test]
 fn a_frame_at_a_root_takes_the_room_its_centred_content_stands_in() {
     let block = || fixed(100.0, 20.0).centre_width();
-    let framed = Child::frame(block(), all_round(10.0), ());
+    let framed = Child::frame(block(), all_round(10.0), (), Edge::NotSeen);
     let plan = planned(&framed, 900.0);
     assert_eq!(boxes(&framed, &plan), [(0.0, 900.0), (400.0, 100.0)]);
-    let in_a_column = Child::frame(Child::column(vec![block()], 0.0), all_round(10.0), ());
+    let in_a_column = Child::frame(
+        Child::column(vec![block()], 0.0),
+        all_round(10.0),
+        (),
+        Edge::NotSeen,
+    );
     let before = planned(&in_a_column, 900.0);
     assert_eq!(
         boxes(&in_a_column, &before),
@@ -255,9 +269,10 @@ fn a_frame_at_a_root_takes_the_room_its_centred_content_stands_in() {
     );
     // Through a frame round the frame, and through forms.
     let nested = Child::frame(
-        Child::frame(block(), all_round(10.0), ()),
+        Child::frame(block(), all_round(10.0), (), Edge::NotSeen),
         all_round(5.0),
         (),
+        Edge::NotSeen,
     );
     let plan = planned(&nested, 900.0);
     assert_eq!(
@@ -265,7 +280,10 @@ fn a_frame_at_a_root_takes_the_room_its_centred_content_stands_in() {
         [(0.0, 900.0), (5.0, 890.0), (400.0, 100.0)]
     );
     let family = Child::forms(
-        (Level::Preferred, Child::frame(block(), all_round(10.0), ())),
+        (
+            Level::Preferred,
+            Child::frame(block(), all_round(10.0), (), Edge::NotSeen),
+        ),
         vec![],
     );
     let plan = planned(&family, 900.0);
@@ -274,7 +292,7 @@ fn a_frame_at_a_root_takes_the_room_its_centred_content_stands_in() {
     // As a stage of an own root, which plans its stage as a root.
     let own = Child::own_root(
         vec![],
-        OwnStage::given(Child::frame(block(), all_round(10.0), ())),
+        OwnStage::given(Child::frame(block(), all_round(10.0), (), Edge::NotSeen)),
     );
     let plan = planned(&own, 900.0);
     assert_eq!(
@@ -282,12 +300,12 @@ fn a_frame_at_a_root_takes_the_room_its_centred_content_stands_in() {
         [(0.0, 900.0), (0.0, 900.0), (400.0, 100.0)]
     );
     // Its cap still holds, as a column's does at a root.
-    let framed = Child::frame(block(), all_round(10.0), ()).cap_width(500.0);
+    let framed = Child::frame(block(), all_round(10.0), (), Edge::NotSeen).cap_width(500.0);
     let plan = planned(&framed, 900.0);
     assert_eq!(boxes(&framed, &plan), [(0.0, 500.0), (200.0, 100.0)]);
     // Without the word a frame round a box is as wide as the box and its
     // padding, as it was.
-    let framed = Child::frame(fixed(100.0, 20.0), all_round(10.0), ());
+    let framed = Child::frame(fixed(100.0, 20.0), all_round(10.0), (), Edge::NotSeen);
     let plan = planned(&framed, 900.0);
     assert_eq!(boxes(&framed, &plan), [(0.0, 120.0), (10.0, 100.0)]);
 }
@@ -301,6 +319,7 @@ fn a_centred_content_keeps_its_place_in_a_frame_of_a_fixed_height() {
         capped().centre_width().grow_height(1.0),
         all_round(10.0),
         (),
+        Edge::NotSeen,
     )
     .grow(1.0)
     .grow_height(1.0)
@@ -322,6 +341,7 @@ fn a_centred_content_keeps_its_place_when_its_frame_is_given_height() {
         capped().centre_width().grow_height(1.0),
         all_round(10.0),
         (),
+        Edge::NotSeen,
     )
     .grow(1.0)
     .grow_height(1.0);
@@ -349,7 +369,7 @@ fn a_centred_content_that_does_not_measure_is_invalid_input() {
             .centre_width()
     };
     let room = Size::new(900.0, 5000.0);
-    let framed = Child::frame(unmeasured(), all_round(10.0), ()).grow(1.0);
+    let framed = Child::frame(unmeasured(), all_round(10.0), (), Edge::NotSeen).grow(1.0);
     assert_eq!(
         framed.plan_width(Level::Preferred, &(), room.width, room.height),
         Err(AllocationError::InvalidInput)
@@ -708,8 +728,9 @@ fn a_centred_lone_part_stands_where_a_column_of_one_put_it() {
         let grow = if numbers.next() < 0.5 { 1.0 } else { 0.0 };
         let holders: [(Part, Part); 2] = [
             (
-                Child::frame(lone(), padding, ()).grow(grow),
-                Child::frame(Child::column(vec![lone()], 0.0), padding, ()).grow(grow),
+                Child::frame(lone(), padding, (), Edge::NotSeen).grow(grow),
+                Child::frame(Child::column(vec![lone()], 0.0), padding, (), Edge::NotSeen)
+                    .grow(grow),
             ),
             (
                 Child::own_root(vec![], OwnStage::given(lone())).grow(grow),

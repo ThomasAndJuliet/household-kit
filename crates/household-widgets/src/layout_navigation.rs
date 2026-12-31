@@ -128,10 +128,8 @@ impl RegionReports {
         &self.reports
     }
 }
-impl Operation for RegionReports {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
+crate::focus::leaves_the_focus!(RegionReports);
+impl crate::focus::LeavesTheFocus for RegionReports {
     fn custom(
         &mut self,
         _: Option<&cosmic::iced::advanced::widget::Id>,

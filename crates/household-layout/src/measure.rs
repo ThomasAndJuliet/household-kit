@@ -7,7 +7,9 @@
 
 use crate::allocation::fits;
 use crate::part::{Child, Leaf, LeafHeight, Structure, is_amount};
-use crate::{Host, Level, Measured, Offer, Size, WidthCapacity, finite_size};
+use crate::{
+    Host, Level, Measured, Offer, Sides, Size, WidthCapacity, finite_size, validate_measurement,
+};
 use std::rc::Rc;
 
 /// A caller's measurement of a child, in place of its own.
@@ -190,6 +192,40 @@ impl Adjusted {
     }
 }
 
+/// A part to be measured at a level, in one room or in several
+/// (`Child::asked`): a leaf is asked its size once, whatever the rooms.
+pub(crate) struct Asked<'c, 'a, H: Host> {
+    part: &'c Child<'a, H>,
+    level: Level,
+    context: &'c H::Context,
+    /// The measurement of its whole box, where the room beside it has no say in
+    /// that: of a leaf, and of a part that is hidden or invalid.
+    whole: Option<Measured>,
+}
+
+impl<H: Host> Asked<'_, '_, H> {
+    /// What the part takes of its holder's width with `room` beside it
+    /// (`Child::measured_in`).
+    ///
+    /// A leaf that prefers to be narrower than what would hang over hangs over
+    /// nothing: nothing of it would be seen, and its box would have to be wider
+    /// than it is.
+    pub(crate) fn in_room(&self, room: Sides) -> Measured {
+        let (part, level) = (self.part, self.level);
+        let Some(mut measured) = self.whole else {
+            let room = part.room_it_uses(level, room);
+            return part.measured_whole(level, self.context, room).measured;
+        };
+        let over = part.reach(level).sides().within(room).x();
+        let is_wider = measured.preferred.width >= over;
+        if over > 0.0 && is_wider && validate_measurement(measured).is_ok() {
+            measured.preferred.width -= over;
+            measured.minimum.width = (measured.minimum.width - over).max(0.0);
+        }
+        measured
+    }
+}
+
 impl<'a, H: Host> Child<'a, H> {
     /// This child's preferred and useful minimum size at `level`: zero when
     /// it is hidden there, NaN when it is invalid, and otherwise its structure's
@@ -305,26 +341,125 @@ impl<'a, H: Host> Child<'a, H> {
     /// it as of any other leaf: its preferred height is the one its view
     /// answers at that width, its least height the lower of the
     /// replacement's and that, and under a cap its height at the cap.
+    ///
+    /// It is the whole of the part's box, as nothing is said here of a room
+    /// beside it (`measured_in`).
     pub fn query(&self, level: Level, context: &H::Context) -> Measured {
-        if self.is_hidden(level) {
-            return Measured {
+        self.measured_in(level, context, Sides::NONE)
+    }
+
+    /// The part's measurement to a holder that has `room` beside it
+    /// (`crate::overhang`): `query`'s, less what hangs over that room. Its
+    /// widths are the ones the holder shares out and adds up, and
+    /// `plan_across` is given one of them with the same room.
+    ///
+    /// **A width that was declared** for a leaf is of its box, since it is its
+    /// view that is laid out in it. One declared for a part made of parts is of
+    /// what the part takes of its holder: a column that was said to be 200 wide
+    /// is as wide as one beside it that was, whatever hangs over in either.
+    pub fn measured_in(&self, level: Level, context: &H::Context, room: Sides) -> Measured {
+        self.asked(level, context).in_room(room)
+    }
+
+    /// This part, to be measured in one room or in several
+    /// (`Asked::in_room`).
+    pub(crate) fn asked<'c>(&'c self, level: Level, context: &'c H::Context) -> Asked<'c, 'a, H> {
+        let is_a_leaf = matches!(self.structure, Structure::Leaf(_));
+        let whole = if self.is_hidden(level) {
+            Some(Measured {
                 preferred: Size::ZERO,
                 minimum: Size::ZERO,
-            };
-        }
-        if self.invalid {
+            })
+        } else if self.invalid {
             // An invalid child has no valid size (`invalid_unless`).
-            return Measured::INVALID;
+            Some(Measured::INVALID)
+        } else if is_a_leaf {
+            Some(self.measured_whole(level, context, Sides::NONE).measured)
+        } else {
+            None
+        };
+        Asked {
+            part: self,
+            level,
+            context,
+            whole,
         }
-        self.measured_whole(level, context).measured
+    }
+
+    /// How far this part's box hangs over at `level`, where there is `room`
+    /// beside it: as far as it reaches, and no further than the room.
+    ///
+    /// A leaf that prefers to be narrower than that hangs over nothing
+    /// (`Asked::in_room`). `width` is what it is given of its holder's width: only
+    /// one that is given less than that can be such a leaf, and is asked.
+    pub(crate) fn over(
+        &self,
+        level: Level,
+        context: &H::Context,
+        width: f32,
+        room: Sides,
+    ) -> Sides {
+        let over = self.reach(level).sides().within(room);
+        let may_be_narrower = width < over.x() && matches!(self.structure, Structure::Leaf(_));
+        if may_be_narrower && self.query(level, context).preferred.width < over.x() {
+            Sides::NONE
+        } else {
+            over
+        }
+    }
+
+    /// The most that this part takes of its holder's width by its own wish, where
+    /// it is given `width` and there is `room` beside it: its cap, which for a leaf
+    /// is its box's, less what hangs over.
+    pub(crate) fn cap_in(
+        &self,
+        level: Level,
+        context: &H::Context,
+        width: f32,
+        room: Sides,
+    ) -> f32 {
+        let cap = self.sharing.cap;
+        if cap.is_finite() && matches!(self.structure, Structure::Leaf(_)) {
+            (cap - self.over(level, context, width, room).x()).max(0.0)
+        } else {
+            cap
+        }
+    }
+
+    /// The `room` beside this part as far as it is of use to it and to what is in
+    /// it: none where nothing in it reaches anywhere.
+    pub(crate) fn room_it_uses(&self, level: Level, room: Sides) -> Sides {
+        if self.may_reach() {
+            self.reach(level).used(room)
+        } else {
+            Sides::NONE
+        }
+    }
+
+    /// The room beside the part that is `step` in this one (`Placed::index`), or
+    /// beside the form that a family has at `level`, where this one has `room`
+    /// beside it: what planning hands down, for a check that measures the parts of
+    /// a tree by themselves (`measured_in`). A part of a wrap has all of the
+    /// wrap's, as it has where it is alone in its line. The length at the end is
+    /// less than nothing where a bar lies over the part.
+    pub fn room_inside(&self, level: Level, step: usize, room: Sides) -> Sides {
+        let room = self.room_it_uses(level, room);
+        match &self.structure {
+            Structure::Leaf(_) => Sides::NONE,
+            Structure::Composition(composition) => composition.room_inside(level, step, room),
+            Structure::Frame(frame) => frame.room_inside(level, room),
+            Structure::Forms(_) | Structure::OwnRoot(_) => room,
+            Structure::Scroller(scroller) => scroller.room_inside(level, room),
+        }
     }
 
     /// The measurement of a part that is neither hidden nor declared
     /// invalid, as `Child::query` returns it, with whether its view was
     /// asked for any of it (`ViewAsked`): after its adjustments, and after
-    /// its floor and its cap.
-    fn measured_whole(&self, level: Level, context: &H::Context) -> Adjusted {
-        let adjusted = self.measure_adjusted(&self.adjustments, level, context);
+    /// its floor and its cap. `room` is the room beside a part made of parts,
+    /// for those of its parts that hang over it.
+    fn measured_whole(&self, level: Level, context: &H::Context, room: Sides) -> Adjusted {
+        let adjusted = self.measure_adjusted(&self.adjustments, level, context, room);
         self.between_floor_and_cap(adjusted, level, context)
     }
 
@@ -692,7 +827,7 @@ impl<'a, H: Host> Child<'a, H> {
         if !cap.is_finite() || self.invalid || self.boundary().any() {
             return None;
         }
-        if self.measured_whole(level, context).view == ViewAsked::NotAsked {
+        if self.measured_whole(level, context, Sides::NONE).view == ViewAsked::NotAsked {
             return None;
         }
         let answered = H::size(
@@ -712,7 +847,7 @@ impl<'a, H: Host> Child<'a, H> {
     /// its content's measurement (`Frame::measure`); an own root asks its
     /// first and its last stage (`OwnRoot`); a scroller is as its content
     /// across its way and has its ends along it (`Scroller::measure`).
-    fn base_measurement(&self, level: Level, context: &H::Context) -> Measured {
+    fn base_measurement(&self, level: Level, context: &H::Context, room: Sides) -> Measured {
         match &self.structure {
             Structure::Leaf(leaf) => {
                 let size = H::size(
@@ -729,11 +864,11 @@ impl<'a, H: Host> Child<'a, H> {
                 }
                 .entered()
             }
-            Structure::Composition(composition) => composition.measure(level, context),
-            Structure::Frame(frame) => frame.measure(level, context),
-            Structure::Forms(forms) => forms.select(level).query(level, context),
-            Structure::OwnRoot(own) => own.measure(level, context),
-            Structure::Scroller(scroller) => scroller.measure(level, context, self.sharing),
+            Structure::Composition(composition) => composition.measure(level, context, room),
+            Structure::Frame(frame) => frame.measure(level, context, room),
+            Structure::Forms(forms) => forms.select(level).measured_in(level, context, room),
+            Structure::OwnRoot(own) => own.measure(level, context, room),
+            Structure::Scroller(scroller) => scroller.measure(level, context, self.sharing, room),
         }
     }
 
@@ -764,9 +899,10 @@ impl<'a, H: Host> Child<'a, H> {
         adjustments: &[Adjustment<'a, H>],
         level: Level,
         context: &H::Context,
+        room: Sides,
     ) -> Adjusted {
         let Some((adjustment, earlier)) = adjustments.split_last() else {
-            return Adjusted::asked(self.base_measurement(level, context));
+            return Adjusted::asked(self.base_measurement(level, context, room));
         };
         match adjustment {
             // The caller's measurement enters here, and is one value
@@ -775,7 +911,7 @@ impl<'a, H: Host> Child<'a, H> {
                 measured: query(level, context).entered(),
                 view: ViewAsked::NotAsked,
             },
-            Adjustment::RoundWidthUp => self.changed(earlier, level, context, |adjusted| {
+            Adjustment::RoundWidthUp => self.changed(earlier, level, context, room, |adjusted| {
                 let mut measured = adjusted.measured;
                 let before = measured.preferred.width;
                 measured.preferred.width = before.ceil();
@@ -783,7 +919,7 @@ impl<'a, H: Host> Child<'a, H> {
                 self.at_its_width(before, adjusted.with(measured), level, context)
             }),
             Adjustment::PreferredWidth(preferred) => {
-                self.changed(earlier, level, context, |adjusted| {
+                self.changed(earlier, level, context, room, |adjusted| {
                     let mut measured = adjusted.measured;
                     let width = preferred(level, context, measured);
                     if !is_amount(width) {
@@ -795,7 +931,7 @@ impl<'a, H: Host> Child<'a, H> {
                 })
             }
             Adjustment::MinimumWidth(minimum) => {
-                self.changed(earlier, level, context, |adjusted| {
+                self.changed(earlier, level, context, room, |adjusted| {
                     let mut measured = adjusted.measured;
                     // The leaf to measure at the floor, when it has no
                     // width of its own.
@@ -822,7 +958,7 @@ impl<'a, H: Host> Child<'a, H> {
                 })
             }
             Adjustment::FixedDimensions { width, height } => {
-                self.changed(earlier, level, context, |adjusted| {
+                self.changed(earlier, level, context, room, |adjusted| {
                     let mut measured = adjusted.measured;
                     if let Some(width) = *width {
                         let width = width.max(measured.minimum.width);
@@ -843,7 +979,7 @@ impl<'a, H: Host> Child<'a, H> {
                 // and a child's structure never changes, so the entry is always
                 // on such a leaf; were it on anything else, there would be
                 // no floor to apply.
-                let measure_earlier = || self.measure_adjusted(earlier, level, context);
+                let measure_earlier = || self.measure_adjusted(earlier, level, context, room);
                 let Structure::Leaf(Leaf {
                     content,
                     height: LeafHeight::Range { minimum },
@@ -939,9 +1075,10 @@ impl<'a, H: Host> Child<'a, H> {
         earlier: &[Adjustment<'a, H>],
         level: Level,
         context: &H::Context,
+        room: Sides,
         change: impl FnOnce(Adjusted) -> Adjusted,
     ) -> Adjusted {
-        let adjusted = self.measure_adjusted(earlier, level, context);
+        let adjusted = self.measure_adjusted(earlier, level, context, room);
         if adjusted.measured.is_invalid() {
             adjusted
         } else {

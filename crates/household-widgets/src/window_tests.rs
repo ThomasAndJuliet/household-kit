@@ -4,10 +4,11 @@
 //! an app would, and assertions on its state, messages and geometry.
 
 use super::*;
+use crate::focus::FocusProbe;
 use crate::focus_regions::Group;
 use crate::layout::{Alignment, AnchorCandidate, Attachment, Level, Side, Stage, child};
 use crate::list_navigation::Axis;
-use crate::popup::{FocusProbe, FocusTarget, FrozenClock, INFORMATION_DELAY};
+use crate::popup::{FocusTarget, FrozenClock, INFORMATION_DELAY};
 use crate::scroll_list::{Estimate, EstimateClass, ItemSpec, ListAction, ListChild, ListState};
 use crate::test_renderer::renderer;
 use crate::window::fixture::{self, blank};

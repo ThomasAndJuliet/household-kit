@@ -31,7 +31,10 @@
 //! # Events
 //!
 //! The content hears an event first, and what it takes is not the button's to
-//! act on. Then [`Press`] says whether the button acts, and to act is to
+//! act on. Nor is a press on a control in the content that takes nothing, because it
+//! is disabled: a person who presses a row's Remove while it cannot be used does not
+//! mean to open the row. So the button is not lit there either, and the shape of the
+//! pointer over a control is the control's. Then [`Press`] says whether the button acts, and to act is to
 //! publish the message. That is as the pointer comes up on it, or for one that
 //! acts [at once](Pressable::at_once) as the mouse goes down. An entry that
 //! can be dragged may have another message for the moment the pointer goes down
@@ -65,21 +68,24 @@
 //! It is one node: a button, a combo box where it shows what is chosen from
 //! the list it opens, or a radio button where it is one of a few to choose
 //! from; its name, whether it is chosen or current, or what it shows and hides
-//! is there ([`Standing`]), whether it is disabled and why ([`Said`]). Its
-//! content adds no node of its own, or its words would be read twice. Only where
-//! it was given no name is its content under it, whose words name it then.
+//! is there ([`Standing`]), whether it is disabled and why, and whether what it
+//! does is under way ([`Said`]). The words of its content add no node of their
+//! own, or they would be read twice, nor does a picture without a name; the controls
+//! in it and what a picture says are under it, or nobody could come to them. Only where it was given no name is all of its
+//! content under it, whose words name it then.
 
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget};
 use cosmic::iced::advanced::{layout, mouse, overlay, renderer};
 use cosmic::iced::{Alignment, Background, Border, Color, Event, Length, Padding};
-use cosmic::iced::{Rectangle, Size, Vector, window};
+use cosmic::iced::{Point, Rectangle, Size, Vector, window};
 use cosmic::{Element, Renderer, Theme};
 
+use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Can, Heard, Press};
+use crate::press::{Can, Heard, IsControl, Pointer, Press};
 
 /// A button's state as its paint shows it. None of these changes its size
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -156,12 +162,31 @@ impl Paint {
 pub(crate) struct Said {
     pub(crate) name: Option<String>,
     pub(crate) standing: Standing,
-    /// Why it is disabled, where it is
+    /// Why it is disabled, or what stands under it in a form
     pub(crate) reason: Option<String>,
+    /// What it does is being done now, so it does nothing more
+    #[cfg_attr(
+        not(feature = "a11y"),
+        expect(dead_code, reason = "assistive technology alone is told it")
+    )]
+    pub(crate) under_way: bool,
+}
+
+/// How many of the things that a tickbox stands for are ticked
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(all(test, feature = "a11y")),
+    expect(dead_code, reason = "for the tickbox")
+)]
+pub(crate) enum Ticks {
+    Off,
+    On,
+    /// Some of the boxes under it are, and some are not
+    Some,
 }
 
 /// What a button is among others, beside what it does
-#[derive(Default)]
+#[derive(Clone, Default)]
 #[cfg_attr(
     not(feature = "a11y"),
     expect(dead_code, reason = "only assistive technology reads it")
@@ -184,6 +209,10 @@ pub(crate) enum Standing {
     /// is not: a radio button to assistive technology, and not a button. What
     /// holds them all says that they are one group
     OneOf(bool),
+    /// It is ticked, or is not, or some of what it stands for is: a tickbox to
+    /// assistive technology, and not a button
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the tickbox"))]
+    Ticked(Ticks),
 }
 
 /// The state a button is drawn in, from the one it is in and whether its menu is
@@ -354,14 +383,17 @@ impl<'a, M> Pressable<'a, M> {
         self.can() != Can::Nothing
     }
 
-    /// The state it is in while the pointer is `over` it or is not
-    fn state_now(&self, press: &Press, over: bool) -> State {
+    /// The state it is in while the pointer is `over` it or is not. Over a control
+    /// in it that is disabled it is at rest, as a press there does nothing
+    fn state_now(&self, kept: &Kept, over: bool) -> State {
         if !self.is_enabled() {
             State::Disabled
         } else if !over {
             State::Rest
-        } else if press.is_down() {
+        } else if kept.press.is_down() {
             State::Pressed
+        } else if kept.control == Some(IsControl::Disabled) {
+            State::Rest
         } else {
             State::Hovered
         }
@@ -381,6 +413,9 @@ impl<'a, M> Pressable<'a, M> {
 struct Kept {
     press: Press,
     menu: MenuOpen,
+    /// The control in it that the pointer was over at the last event: only an
+    /// operation finds it, and what is drawn is asked where none can be made
+    control: Option<IsControl>,
     /// Its state at the last event: only to know when that changes, and a
     /// frame is due. What is drawn goes by what is so then
     shown: State,
@@ -401,10 +436,15 @@ pub(crate) struct MenuOpen(pub(crate) Option<bool>);
 
 /// What is kept of the button in `tree`, the tree of an element that holds one
 fn kept(tree: &Tree) -> Option<&Kept> {
-    if tree.tag == tree::Tag::of::<Kept>() {
-        return Some(tree.state.downcast_ref::<Kept>());
+    if tree.tag != tree::Tag::of::<Kept>() {
+        return tree.children.iter().find_map(kept);
     }
-    tree.children.iter().find_map(kept)
+    // While the toolkit compares the trees with a new view, what a widget with a name
+    // keeps is not in its tree until it has met that widget again
+    match &tree.state {
+        tree::State::Some(state) => state.downcast_ref(),
+        tree::State::None => None,
+    }
 }
 
 /// Whether the button in `tree` shows the keyboard's outline
@@ -419,29 +459,25 @@ pub(crate) fn is_held(tree: &Tree) -> bool {
     kept(tree).is_some_and(|kept| kept.press.is_held())
 }
 
-/// Keeps the keyboard's place in a row of buttons of which only the first
-/// `count` are to be left: where one that goes has the focus, the last that is
-/// left has it instead. `trees` are the trees of the row, a button in each.
-///
-/// What holds a row that is one stop (a bar of choices, a set of radio buttons)
-/// calls this before it compares its trees with its new parts, since the focus
-/// is in the tree of the part that has it and goes with that. Without it the
-/// next key would go nowhere, and Tab would begin at the top of the window
-pub(crate) fn keep_the_place(trees: &mut [Tree], count: usize) {
+/// Whether the button in `tree` has the keyboard's focus, shown or not
+pub(crate) fn has_focus(tree: &Tree) -> bool {
+    kept(tree).is_some_and(|kept| kept.press.has_focus())
+}
+
+/// The button in `tree` has the keyboard's focus from now on. What had it is to have
+/// lost it: this is for what holds several buttons ([`crate::one_stop`])
+pub(crate) fn take_focus(tree: &mut Tree) {
     fn kept_mut(tree: &mut Tree) -> Option<&mut Kept> {
-        if tree.tag == tree::Tag::of::<Kept>() {
-            return Some(tree.state.downcast_mut::<Kept>());
+        if tree.tag != tree::Tag::of::<Kept>() {
+            return tree.children.iter_mut().find_map(kept_mut);
         }
-        tree.children.iter_mut().find_map(kept_mut)
+        match &mut tree.state {
+            tree::State::Some(state) => state.downcast_mut(),
+            tree::State::None => None,
+        }
     }
-    let Some((left, gone)) = trees.split_at_mut_checked(count) else {
-        return;
-    };
-    let had_focus = |tree: &Tree| kept(tree).is_some_and(|kept| kept.press.has_focus());
-    if gone.iter().any(had_focus)
-        && let Some(last) = left.last_mut().and_then(kept_mut)
-    {
-        last.press.take_focus();
+    if let Some(kept) = kept_mut(tree) {
+        kept.press.take_focus();
     }
 }
 
@@ -454,6 +490,61 @@ pub(crate) fn menu_is_open(tree: &Tree) -> bool {
 fn content_in(layout: Layout<'_>) -> Option<Layout<'_>> {
     let content = layout.children().next()?;
     Some(content.with_virtual_offset(layout.virtual_offset()))
+}
+
+/// Looks for a control at a point ([`IsControl`]): the innermost there, which is the
+/// last to say so
+struct ControlAt {
+    point: Point,
+    found: Option<IsControl>,
+}
+
+leaves_the_focus!(ControlAt);
+impl LeavesTheFocus for ControlAt {
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(is) = state.downcast_ref::<IsControl>()
+            && bounds.contains(self.point)
+        {
+            self.found = Some(*is);
+        }
+    }
+}
+
+/// Leaves of what the content tells assistive technology what is no words, which the
+/// button's name says. A picture with a name stays, as it says what the button's does
+/// not (that an answer is waited for), and so does what holds other nodes, as they
+/// would be nowhere without it
+#[cfg(feature = "a11y")]
+fn without_words(mut told: iced_accessibility::A11yTree) -> iced_accessibility::A11yTree {
+    use iced_accessibility::accesskit::Role;
+    told.root_mut().retain(|node| {
+        let node = node.node();
+        let says_no_more = match node.role() {
+            Role::Paragraph | Role::Label => true,
+            Role::Image => node.label().is_none(),
+            _ => false,
+        };
+        !says_no_more || !node.children().is_empty()
+    });
+    told
+}
+
+impl<M: Clone> Pressable<'_, M> {
+    /// The control in the content that the pointer is over, disabled or not
+    fn control_under(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> Option<IsControl> {
+        let point = cursor.position_over(layout.bounds())?;
+        let inside = content_in(layout)?;
+        let mut control = ControlAt { point, found: None };
+        let content = self.content.as_widget_mut();
+        content.operate_in(&mut tree.children, inside, renderer, &mut control);
+        control.found
+    }
 }
 
 impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
@@ -472,10 +563,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        let press = Press::default();
-        let shown = self.state_now(&press, false);
-        let menu = MenuOpen::default();
-        tree::State::new(Kept { press, menu, shown })
+        let shown = match self.is_enabled() {
+            true => State::Rest,
+            false => State::Disabled,
+        };
+        tree::State::new(Kept {
+            press: Press::default(),
+            menu: MenuOpen::default(),
+            control: None,
+            shown,
+        })
     }
 
     fn diff(&mut self, tree: &mut Tree) {
@@ -527,7 +624,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let bounds = layout.bounds();
         operation.custom(Some(&self.id), bounds, &mut kept.menu);
         let stop = self.is_enabled() || self.always_a_stop || kept.menu.0 == Some(true);
-        kept.press.operate(stop, &self.id, bounds, operation);
+        let is = IsControl::that(self.is_enabled());
+        kept.press.operate(is, stop, &self.id, bounds, operation);
         if let Some(inside) = content_in(layout) {
             operation.traverse(&mut |operation| {
                 let content = self.content.as_widget_mut();
@@ -559,8 +657,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 viewport,
             );
         }
+        let control = self.control_under(tree, layout, cursor, renderer);
+        let is_for_the_control = control.is_some() && Pointer::down(event).is_some();
+        let free = !shell.is_event_captured() && !is_for_the_control;
         let kept = tree.state.downcast_mut::<Kept>();
-        let (bounds, free) = (layout.bounds(), !shell.is_event_captured());
+        kept.control = control;
+        let bounds = layout.bounds();
         let heard = (kept.press).hear(event, bounds, cursor, self.can(), free, &self.id);
         let message = match heard {
             Heard::Began => self.on_down.as_ref(),
@@ -574,7 +676,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             shell.capture_event();
         }
 
-        let now = self.state_now(&kept.press, cursor.is_over(bounds));
+        let now = self.state_now(kept, cursor.is_over(bounds));
         let new_state = std::mem::replace(&mut kept.shown, now) != now;
         let new_outline = kept.press.outline_changed();
         // What changed in a frame is drawn in that frame
@@ -587,14 +689,27 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-        _renderer: &Renderer,
+        viewport: &Rectangle,
+        renderer: &Renderer,
     ) -> mouse::Interaction {
-        // One that is only taken hold of keeps the ordinary pointer
-        if self.can().acts() && cursor.is_over(layout.bounds()) {
+        // What is in it first, also where the pointer is outside by now: a slider
+        // that is held goes on being held
+        let content = self.content.as_widget();
+        let of_the_content = content_in(layout).map(|inside| {
+            content.mouse_interaction_in(&tree.children, inside, cursor, viewport, renderer)
+        });
+        if let Some(shape) = of_the_content
+            && !matches!(shape, mouse::Interaction::None | mouse::Interaction::Idle)
+        {
+            return shape;
+        }
+        // One that is only taken hold of keeps the ordinary pointer, and so does what
+        // is over a control that has no shape for it
+        let on_a_control = tree.state.downcast_ref::<Kept>().control.is_some();
+        if self.can().acts() && !on_a_control && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -615,8 +730,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         let Some(visible) = viewport.intersection(&bounds) else {
             return;
         };
-        let Kept { press, menu, .. } = tree.state.downcast_ref::<Kept>();
-        let own = self.state_now(press, cursor.is_over(bounds));
+        let kept = tree.state.downcast_ref::<Kept>();
+        let Kept { press, menu, .. } = kept;
+        let own = self.state_now(kept, cursor.is_over(bounds));
         let paint = (self.look)(self.drawn_in(own, menu), theme);
         let radius = paint.corners.into();
         for colour in [paint.background, paint.overlay].into_iter().flatten() {
@@ -700,12 +816,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         tree: &Tree,
         cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Action, AriaCurrent, HasPopup, Node, Rect, Role};
+        use iced_accessibility::accesskit::{
+            Action, AriaCurrent, HasPopup, Node, Rect, Role, Toggled,
+        };
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
         let mut node = Node::new(match self.said.standing {
             Standing::Shows(_) => Role::ComboBox,
             Standing::OneOf(_) => Role::RadioButton,
+            Standing::Ticked(_) => Role::CheckBox,
             Standing::Plain | Standing::Chosen(_) | Standing::Current(_) | Standing::Opens(_) => {
                 Role::Button
             }
@@ -723,6 +842,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             }
             Standing::Plain => {}
             Standing::Chosen(chosen) | Standing::OneOf(chosen) => node.set_toggled(chosen.into()),
+            Standing::Ticked(ticks) => node.set_toggled(match ticks {
+                Ticks::Off => Toggled::False,
+                Ticks::On => Toggled::True,
+                Ticks::Some => Toggled::Mixed,
+            }),
             Standing::Opens(open) => node.set_expanded(open),
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
@@ -735,19 +859,25 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         }
         if !self.is_enabled() {
             node.set_disabled();
-            if let Some(reason) = &self.said.reason {
-                node.set_description(reason.clone());
-            }
         }
-        if let Some(name) = &self.said.name {
-            node.set_label(name.clone());
-            return A11yTree::leaf(node, self.id.clone());
+        if let Some(reason) = &self.said.reason {
+            node.set_description(reason.clone());
         }
-        let words = content_in(layout).map_or_else(A11yTree::default, |inside| {
+        if self.said.under_way {
+            node.set_busy();
+        }
+        let told = content_in(layout).map_or_else(A11yTree::default, |inside| {
             let content = self.content.as_widget();
             content.a11y_nodes_in(inside, &tree.children, cursor)
         });
-        A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), words)
+        let told = match &self.said.name {
+            Some(name) => {
+                node.set_label(name.clone());
+                without_words(told)
+            }
+            None => told,
+        };
+        A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), told)
     }
 }
 

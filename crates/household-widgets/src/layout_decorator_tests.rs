@@ -49,6 +49,24 @@ fn decorator_preserves_structured_ranges_and_runs_once_at_the_selected_boundary(
     assert_eq!(calls.get(), 1);
 }
 
+// What decorates a box may paint it, so its edge is seen: it stands by its box.
+#[test]
+fn a_decorated_box_hangs_over_nothing() {
+    let word = || {
+        let word: Child<'_, ()> = child(|_| widget::Space::new().width(100).height(20).into());
+        word.seen_within(|_| Sides::both(16.0))
+    };
+    let starts_at = |word: Child<'static, ()>| {
+        let frame = inset_child(word, 24.0, None, None);
+        let room = Size::new(300.0, 300.0);
+        let plan = frame.query_at(Level::Preferred, &renderer(), room);
+        plan.expect("it fits").children[0].position.x
+    };
+    assert_eq!(starts_at(word()), 8.0);
+    let decorated = word().map_view(|content| widget::container(content).into());
+    assert_eq!(starts_at(decorated), 24.0);
+}
+
 #[test]
 fn padding_decorator_is_rejected_even_inside_a_fixed_parent_slot() {
     let renderer = renderer();

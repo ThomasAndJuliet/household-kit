@@ -129,6 +129,32 @@ pub mod measures {
     )]
     pub const RAIL: Measure = Measure::named("RAIL", LABEL.pixels() / 2.0);
 
+    /// The most width of what a window says over its view, a dialog or a toast, which is
+    /// what it has where the window has it: two labels' floors, as the design library draws it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub(crate) const SAID_OVER: Measure = Measure::named("SAID_OVER", LABEL.pixels() * 2.0);
+
+    /// The least width of a box that a line is typed into: a label's floor, above or beside
+    /// which it stands.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const ENTRY: Measure = Measure::named("ENTRY", LABEL.pixels());
+
+    /// The width of a label beside its control in a form ([`fields`](crate::view::fields)),
+    /// the same for every field. With an entry's least width and the gap between them it is
+    /// what a dialog has inside its edge, so that a dialog's fields have their labels beside
+    /// them. A longer label is on two lines.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule of measures, not the rule of texts: a measure is made here, in a measures module"
+    )]
+    pub const FIELD_LABEL: Measure = Measure::named("FIELD_LABEL", 112.0);
+
     /// The least width of a search box.
     #[expect(
         clippy::disallowed_methods,

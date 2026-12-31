@@ -14,12 +14,14 @@
 // not match the child given it is refused; a widget tree or layout without the
 // part it should hold does nothing there.
 
-use crate::view::list::{InList, ScrolledList};
-use crate::view::{Beside, TipText};
+use crate::list_state::{InList, ScrolledList};
+use crate::problem::{Differs, Names};
+use crate::said::{Beside, InAField, TipText};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -153,12 +155,15 @@ macro_rules! forward_through_child_node {
     };
 }
 
+#[path = "layout_alike.rs"]
+pub(crate) mod alike;
 #[path = "layout_frame.rs"]
 mod frame;
 // The placing widget: every part that is rendered is held by one
 // (`Child::render_in`, `Commit::held`).
 #[path = "layout_placing.rs"]
 mod placing;
+use alike::Alike;
 use placing::{Held, Placing, Published, Whose};
 #[path = "layout_information.rs"]
 mod information;
@@ -168,6 +173,8 @@ mod kept;
 mod listed;
 #[path = "layout_navigation.rs"]
 mod navigation;
+#[path = "layout_older.rs"]
+mod older;
 #[path = "layout_scroller.rs"]
 mod scroller;
 #[cfg(feature = "a11y")]
@@ -178,6 +185,7 @@ mod unseen;
 pub use frame::framed_child;
 pub(crate) use frame::inset_child;
 pub use navigation::*;
+pub use older::*;
 #[path = "layout_presentation.rs"]
 mod presentation;
 use information::SourceInformation;
@@ -199,7 +207,7 @@ mod root;
 #[path = "layout_shown.rs"]
 pub(crate) mod shown;
 pub(crate) use answers::Pass;
-use faults::{Differs, Fault, Faults, Path};
+use faults::{Fault, Faults, Path};
 pub(crate) use root::Root;
 #[cfg(test)]
 pub(crate) use root::shown_by_a_view;
@@ -241,7 +249,7 @@ pub use household_layout::{
     Alignment, AllocationError, AnchorCandidate, Arrangement, Level, PlacementPreference, Problem,
     Side, WidthCapacity, allocate_width,
 };
-use household_layout::{Host, LeafHeight, Measured, Offer, Structure, is_amount};
+use household_layout::{Host, LeafHeight, Measured, Offer, Sides, Structure, is_amount};
 
 /// Query representations without retaining the result of any rejected query.
 /// `None` explicitly means that none of the permitted representations fits.
@@ -353,6 +361,10 @@ pub struct GeometryPlan {
     rows: Vec<Vec<usize>>,
     minimum_height: f32,
     native_size: Option<ViewSizes>,
+    /// How much of the box hangs over the room beside the part
+    /// (`household_layout::Plan::over`). Its position has that in it already;
+    /// what is kept in the same room, a bar, reads it (`room_beside`).
+    over: Sides,
     bindings: Vec<(PreparedId, Level)>,
     source_reports: Vec<SourceReport>,
 }
@@ -395,6 +407,7 @@ impl PartialEq for GeometryPlan {
             && self.rows == other.rows
             && self.minimum_height == other.minimum_height
             && self.native_size == other.native_size
+            && self.over == other.over
             && self.source_reports == other.source_reports
     }
 }
@@ -447,6 +460,7 @@ impl GeometryPlan {
                 least: toolkit_size(sizes.least),
                 most: toolkit_size(sizes.most),
             }),
+            over: plan.over(),
             bindings: Vec::new(),
             source_reports: Vec::new(),
         }
@@ -463,6 +477,7 @@ impl GeometryPlan {
             rows: Vec::new(),
             minimum_height: size.height,
             native_size: None,
+            over: Sides::NONE,
             bindings: Vec::new(),
             source_reports: Vec::new(),
         }
@@ -491,132 +506,266 @@ impl GeometryPlan {
 }
 
 /// What a part is rendered with, beside its plan: where its widgets record
-/// what is not as planned; in a view, what a part that is kept by its name is
-/// kept under (an item, a named scroller); and what stands beside the control
-/// in it (`view::Beside`).
-struct Rendering<'r, 'a, Message> {
+/// what is not as planned; in a view, the key that a named part is kept under
+/// (`Keys`); and what stands beside the control in it (`view::Beside`).
+struct Rendering<'r> {
     faults: &'r Faults,
     /// None outside a view: a list of the layout module, a pop-up and a
     /// part's own view have no key, and everything there keeps its state
     /// by its place in the tree of widgets.
-    kept: Option<&'r Kept<'r, 'a, Message>>,
+    keys: Option<Keys<'r>>,
+    /// The items of the list that the part is in, the innermost where one is in another.
+    #[cfg(feature = "a11y")]
+    items: Option<&'r Rc<crate::list_state::Items>>,
     /// What a part round this one said that the control in it is called
     /// (`Child::called`), the innermost that did.
     called: Option<&'r Rc<str>>,
     /// What a part round this one said that is read beside the control in it
     /// (`Child::beside`), the innermost that did.
     says: Option<&'r Rc<str>>,
+    /// What the field says that the part is in (`Child::in_a_field`).
+    field: Option<&'r InAField>,
+    /// How much room there is beside the part, at its end side, which nothing else stands
+    /// in: to the edge of the surface it is in, where it reaches as far as the surface's
+    /// inset lets it. The bar of a scroller stands there ([`scroller::held`]).
+    beside: f32,
 }
 
-/// What a view's items and its named scrollers keep their state under:
-/// the view's key, and what turns the path to a node of the plan being
-/// rendered into the name path of its part.
-struct Kept<'r, 'a, Message> {
-    /// The view's key: which view this is among the views of its window
-    /// (`root::Root`).
+/// The stage of a view that is rendered.
+#[derive(Clone, Copy)]
+struct OfAView<'r> {
+    /// The view's key (`root::Root`).
     key: &'r str,
-    /// The stage being rendered: its part and its level.
-    stage: &'r Child<'a, Message>,
-    level: Level,
+    /// The stage's number in the view.
+    stage: usize,
 }
 
-impl<Message> Rendering<'_, '_, Message> {
+/// What the parts of a view are known by in the window: each named one keeps its state
+/// under its key, and its menus are known by it. The key goes down with the rendering, so
+/// that a part adds its own name to what it is given and nothing is looked for.
+///
+/// It is the view's key (which view this is among the views of its window, `root::Root`),
+/// `/`, and the part's name path as `Child::names_at` reads it. So a part of the same name
+/// path in another stage of the view, or at another place among its neighbours, has the
+/// same key, and is given the state this one had.
+///
+/// A name that two parts of one holder have is neither's: each is known by where it stands
+/// (`alike::Alike`).
+///
+/// An item of a list is the same item in whichever column, group and stage it stands, and
+/// its name path has all three in it. So its key is which list and which item it is
+/// (`crate::list_state::ItemOf`), and what is in it has that and the names below the item.
+#[derive(Clone, Copy)]
+struct Keys<'r> {
+    /// The key of the nearest named part round the part, or the view's.
+    round: &'r str,
+    /// What the part round this one is itself known by, if by anything.
+    holder: Option<&'r str>,
+    stands: Stands,
+    /// The number of the view's stage that is rendered.
+    stage: usize,
+    /// The names that several parts have in the nearest named part round the part, or in the
+    /// view.
+    alike: &'r [Alike<'r>],
+}
+
+/// How a part stands in the one round it, as far as what it is known by goes.
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    /// Among others, or in a space of its holder's: it is known by its own name alone.
+    ByItself,
+    /// It is all that a scroller or an own root shows, and is known by that one's name
+    /// where it has none: neither has a space of its own, and the design draws the two as
+    /// one frame. So a setting's control is `control` in every stage of its row, though in
+    /// the last that is the name of the strip it scrolls in.
+    Alone,
+    /// It is the form that a family shows, which is one part with the family (one path
+    /// leads to both): it is known by the family's name, and the family keeps it.
+    AsTheForm,
+}
+
+impl<'r> Keys<'r> {
+    /// The keys of a view that is known by `view`, at the root of a stage.
+    fn of_a_view(view: OfAView<'r>, alike: &'r [Alike<'r>]) -> Self {
+        Self {
+            round: view.key,
+            holder: None,
+            stands: Stands::ByItself,
+            stage: view.stage,
+            alike,
+        }
+    }
+
+    /// What the part with this `note`, which stands `at` that place, is known by. This is
+    /// where a key is made, and it is asked for once for each part, in their order.
+    fn of<Message>(self, note: &Note<'_, Message>, at: &Path) -> Option<Cow<'r, str>> {
+        if self.stands == Stands::AsTheForm {
+            return self.holder.map(Cow::Borrowed);
+        }
+        match (&note.in_list, &note.name) {
+            (Some(InList::Item(item, _)), _) => Some(item.kept_under().into()),
+            (_, Some(name)) => {
+                let name = name.as_str();
+                let alike = self.alike.iter().find(|alike| alike.is(name));
+                Some(match alike {
+                    Some(alike) => alike.next(self.round, self.stage, at).into(),
+                    None => format!("{}/{name}", self.round).into(),
+                })
+            }
+            _ if self.stands == Stands::Alone => self.holder.map(Cow::Borrowed),
+            _ => None,
+        }
+    }
+
+    /// The names that several parts have in the part with this `note`, where it is a holder
+    /// of names: where it has one itself. `read` reads them.
+    fn alike_in<'p, Message>(
+        self,
+        note: &Note<'_, Message>,
+        read: impl FnOnce() -> Vec<Alike<'p>>,
+    ) -> Option<Vec<Alike<'p>>> {
+        (self.stands != Stands::AsTheForm && note.name.is_some()).then(read)
+    }
+
+    /// What a part of this `structure` and `note`, which is `known` by that, keeps
+    /// everything in it under (`Child::held`, step 8).
+    ///
+    /// A scroller or an own root and the one part it shows are known by one name. So the
+    /// part has the key itself, whether it stands in a strip that scrolls or not in the
+    /// stage at hand, and what is round it has a key made of that one.
+    fn kept_under<'a, Message>(
+        self,
+        structure: &Structure<'a, Native<'a, Message>>,
+        note: &Note<'a, Message>,
+        known: Option<&str>,
+    ) -> Option<String> {
+        let known = known.filter(|_| self.stands != Stands::AsTheForm)?;
+        if shows_one_part(structure) {
+            return note.name.as_ref().map(|_| format!("{known}:round"));
+        }
+        Some(known.to_owned())
+    }
+
+    /// These, for what is in a part that is `known` by that, and in which the names `alike`
+    /// are several parts', where it is a holder of names (`alike_in`).
+    fn within<'p>(self, known: Option<&'p str>, alike: Option<&'p [Alike<'p>]>) -> Keys<'p>
+    where
+        'r: 'p,
+    {
+        Keys {
+            round: known.unwrap_or(self.round),
+            // What a form shows alone has no name of the family's: the family keeps it
+            holder: known.filter(|_| self.stands != Stands::AsTheForm),
+            stands: Stands::ByItself,
+            stage: self.stage,
+            alike: alike.unwrap_or(self.alike),
+        }
+    }
+}
+
+impl Rendering<'_> {
     /// A handle on the list of faults, for a widget that checks itself.
     fn faults(&self) -> Faults {
         self.faults.clone()
     }
 }
 
-impl<'r, 'a, Message> Rendering<'r, 'a, Message> {
-    /// This, for a part with this `note`: what stands beside its control is
-    /// what it says, or what a part round it said.
-    fn of_a_part<'p>(&'p self, note: &'p Note<'a, Message>) -> Rendering<'p, 'a, Message>
+impl<'r> Rendering<'r> {
+    /// This, for what is in a part with this `note`, which is `known` by that
+    /// (`Keys::of`) and has those names `alike` in it (`Keys::alike_in`): what stands beside
+    /// its control is what it says, or what a part round it said.
+    fn of_a_part<'p, Message>(
+        &'p self,
+        note: &'p Note<'_, Message>,
+        known: Option<&'p str>,
+        alike: Option<&'p [Alike<'p>]>,
+    ) -> Rendering<'p>
     where
         'r: 'p,
     {
         Rendering {
             faults: self.faults,
-            kept: self.kept,
+            keys: self.keys.map(|keys| keys.within(known, alike)),
+            #[cfg(feature = "a11y")]
+            items: (self.keys).and(note.list.as_ref().map(|list| &list.items).or(self.items)),
             called: note.called.as_ref().or(self.called),
             says: note.says.as_ref().or(self.says),
+            field: note.field.as_ref().or(self.field),
+            beside: self.beside,
         }
     }
-}
 
-impl<'a, Message: 'a> Rendering<'_, 'a, Message> {
-    /// What the named part that made the node at `at` keeps its state
-    /// under: a scroller its reading position, an item everything in it.
-    /// None outside a view.
-    fn key_of(&self, at: &Path) -> Option<String> {
-        Some(self.kept?.under(at.steps()))
+    /// This, for the form of a family that is `known` by that.
+    fn of_the_form<'p>(&'p self, known: Option<&'p str>) -> Rendering<'p> {
+        let keys = self.keys.map(|keys| Keys {
+            holder: known,
+            stands: Stands::AsTheForm,
+            ..keys
+        });
+        Rendering { keys, ..*self }
     }
 
-    /// The items of the list that the part that made the node at `at` is in: of the
-    /// innermost, where one list is in another. None outside a view.
-    #[cfg(feature = "a11y")]
-    fn items_round(&self, at: &Path) -> Option<Rc<crate::view::list::Items>> {
-        let kept = self.kept?;
-        let path = at.steps();
-        (0..path.len()).rev().find_map(|steps| {
-            let part = kept.stage.part.part_at(kept.level, path.get(..steps)?)?;
-            Some(part.note().list.as_ref()?.items.clone())
-        })
+    /// This, for what is all that a scroller or an own root shows.
+    fn of_what_is_shown_alone(self) -> Self {
+        let keys = self.keys.map(|keys| Keys {
+            stands: Stands::Alone,
+            ..keys
+        });
+        Self { keys, ..self }
     }
 
-    /// What the menus of the part that made the node at `at` are known by in
-    /// the window: what the part keeps its state under, or where it has no
-    /// name of its own, what the part that is known in its place does
-    /// (`Child::known_at`). None outside a view, and for a part that is known
-    /// by none.
-    fn known_as(&self, at: &Path) -> Option<String> {
-        let kept = self.kept?;
-        let known = kept.stage.known_at(kept.level, at.steps())?;
-        Some(kept.under(known))
+    /// This, for what stands at `placed` in the part that `plan` is of ([`room_beside`])
+    fn of_a_part_in(&self, placed: &Placement, plan: &GeometryPlan) -> Rendering<'_> {
+        self.with_beside(room_beside(placed, plan, self.beside))
+    }
+
+    /// This, with so much room beside the part.
+    fn with_beside(&self, beside: f32) -> Rendering<'_> {
+        Rendering { beside, ..*self }
     }
 }
 
-impl<'a, Message: 'a> Kept<'_, 'a, Message> {
-    /// The key of the named part at `path`: which it is among all that is kept
-    /// in the window.
-    ///
-    /// Where the part is in no list it is the view's key, `/`, and the part's
-    /// name path, which is read from the stage's part (`Child::names_at`). So a
-    /// part of the same name path in another stage of the view, or at another
-    /// place among its neighbours, has the same key, and is given the state
-    /// this one had.
-    ///
-    /// An item of a list is the same item in whichever column, group and stage
-    /// it stands, and its name path has all three in it. So its key is which
-    /// list and which item it is (`crate::view::list::ItemOf`), and what is in
-    /// it has that and the names from the item down.
-    fn under(&self, path: &[usize]) -> String {
-        let item = (0..=path.len()).rev().find_map(|steps| {
-            let (over, below) = path.split_at_checked(steps)?;
-            let part = self.stage.part.part_at(self.level, over)?;
-            match &part.note().in_list {
-                Some(InList::Item(item, _)) => Some((item, over, below)),
-                _ => None,
-            }
-        });
-        let Some((item, over, below)) = item else {
-            let names = self.stage.names_at(self.level, path).part;
-            return format!("{}/{names}", self.key);
-        };
-        // The names below the item, whose own is not among them.
-        let names = (1..=below.len()).filter_map(|steps| {
-            let path = path.get(..over.len() + steps)?;
-            let part = self.stage.part.part_at(self.level, path)?;
-            part.note().name.as_ref()
-        });
-        names.fold(item.kept_under(), |key, name| {
-            format!("{key}/{}", name.as_str())
-        })
+/// The room beside what stands at `placed` in the part that `plan` is of, which has so
+/// much `beside` itself. What reaches that part's end has the room beside that. Elsewhere
+/// it has what a bar needs, as far as nothing stands there: in a row, the gap before what
+/// comes after it, and at the end of a line that is not full, what is left of it and the
+/// room beside that.
+///
+/// The room is measured from the part's box. Where that hangs over less of the room than
+/// the box of `plan` does, the part ends where that one does all the same, and has the
+/// difference too.
+fn room_beside(placed: &Placement, plan: &GeometryPlan, beside: f32) -> f32 {
+    /// Less than this between two edges is the arithmetic of the plan
+    const ROUNDING: f32 = 0.01;
+    let (top, bottom) = (
+        placed.position.y,
+        placed.position.y + placed.geometry.size.height,
+    );
+    let end = placed.position.x + placed.geometry.size.width;
+    let further = (plan.over.end - placed.geometry.over.end).max(0.0);
+    if plan.size.width - further - end < ROUNDING {
+        return beside + further;
     }
+    let after = plan.children.iter().filter(|other| {
+        let at = other.position;
+        at.x >= end && at.y < bottom && at.y + other.geometry.size.height > top
+    });
+    let free = after
+        .map(|other| other.position.x)
+        .fold(plan.size.width + beside, f32::min)
+        - end;
+    free.min(crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP)
+}
+
+/// Whether a part of this structure shows one part and has no space of its own, so
+/// that the two are known by one name (`Child::known_at`).
+fn shows_one_part<'a, Message>(structure: &Structure<'a, Native<'a, Message>>) -> bool {
+    matches!(structure, Structure::Scroller(_) | Structure::OwnRoot(_))
 }
 
 /// What is wrong with the component a part is, given what stands beside the
 /// control in it (`view::Leaf::mistakes`).
-type Mistakes<'a> = Rc<dyn Fn(&Beside) -> Vec<crate::view::Mistake> + 'a>;
+type Mistakes<'a> = Rc<dyn Fn(&Beside) -> Vec<crate::problem::Mistake> + 'a>;
 
 /// What draws a leaf: given the level, and what stands beside the control in it
 /// (`view::Leaf::view_beside`). Its size is the same whatever that is.
@@ -683,6 +832,9 @@ impl<'a, Message> Host for Native<'a, Message> {
     type Chrome = frame::Chrome<'a, Message>;
     /// The bar that `scroller::held` gives a strip, and the gap over it
     const BAR: f32 = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
+    /// The bar that `scroller::held` stands beside what scrolls down, and the
+    /// gap before it
+    const BAR_BESIDE: f32 = Self::BAR;
 
     fn size(
         leaf: &Self::Leaf,
@@ -738,26 +890,19 @@ struct Note<'a, Message> {
     /// The name the view gave this part (`view::Part::named`). Planning
     /// never reads it. It is read for what a view showed
     /// (`Child::named_parts`), and where the part is rendered in a view
-    /// it is what a part that is kept by its name is kept under
-    /// (`Rendering::key_of`): an item, and a named scroller.
-    name: Option<crate::view::Name>,
-    /// Whether the part is an item of its holder: one of a list of parts
-    /// that come and go, kept by its name where it is rendered in a view
-    /// (`Child::item`, `Child::held`). It is written with the name, by
-    /// the one word that makes an item, so no item is without a name.
-    /// Planning never reads it.
-    item: bool,
+    /// everything in it is kept under it (`Child::held`, step 8).
+    name: Option<crate::said::Name>,
     /// What the part is in a list, where the view layer made it a part of one
     /// (`crate::view::list`, `Child::in_list`). An item of a list has a name
-    /// and is an `item` too. Planning never reads it. Where the part is
-    /// rendered, the list's items are kept by their keys (`Kept::under`).
+    /// too. Planning never reads it. Where the part is rendered, the list's
+    /// items are kept by their keys (`Keys::of`).
     in_list: Option<InList>,
     /// The list this part is the scroller of (`Child::of_list`). Planning never
     /// reads it. Where the part is rendered, it stands where the list's reader
     /// is (`listed::Listed`).
     list: Option<ScrolledList<'a, Message>>,
     /// What the view said for the part's tip, where it said something
-    /// (`view::IntoPart::tooltip`, `crate::view::TipText`). Planning never
+    /// (`view::IntoPart::tooltip`, `crate::said::TipText`). Planning never
     /// reads it. Where the part is rendered, what is held for it is made a
     /// source of the window's one information card (`Child::held`, step 5).
     tip: Option<TipText>,
@@ -785,6 +930,12 @@ struct Note<'a, Message> {
     /// What is read beside the control in the part (`view::Part::beside`), kept
     /// and told as `called` is. The part's tip leaves it out.
     says: Option<Rc<str>>,
+    /// What the field of a form says of the control in this part (`Child::in_a_field`):
+    /// the innermost that did is the control's, as with its name.
+    field: Option<InAField>,
+    /// Whether the part is a box that is typed into, of which a field has one
+    /// (`Child::component_mistakes`).
+    is_an_entry: bool,
     /// Whether the view said what the control opens where that was said
     /// already, or the control has it with it (a dropdown its list). It is
     /// read for the mistakes of a view alone (`Child::menu_mistakes`).
@@ -796,7 +947,7 @@ struct Note<'a, Message> {
     /// What the component that made the part was given that it cannot be
     /// (`Child::mistaken`). It is read for the mistakes of a view alone
     /// (`Child::component_mistakes`).
-    mistake: Option<crate::view::Mistake>,
+    mistake: Option<crate::problem::Mistake>,
     /// What is wrong with the component that the part is, and with the menus it
     /// was given, asked when the mistakes are (`Child::component_mistakes`)
     mistakes: Vec<Mistakes<'a>>,
@@ -806,7 +957,7 @@ struct Note<'a, Message> {
     /// no view made has the value that says so. Planning and rendering
     /// never read it. It is read for what a view showed
     /// (`Child::named_parts`).
-    words: crate::view::Words,
+    words: crate::said::Words,
     /// The surface this part paints in its own box, where the view layer
     /// made it a container of a kind that has one (`crate::surface`).
     /// Planning never reads it: a surface takes no room. The placing
@@ -821,7 +972,7 @@ struct Note<'a, Message> {
     /// the view layer said one (`Child::highlighting`). Planning never reads
     /// it: a wash takes no room. It is read where the surface is painted
     /// (`Child::held`), and a name that no part in it has highlights nothing.
-    highlighted: Option<crate::view::Name>,
+    highlighted: Option<crate::said::Name>,
 }
 
 /// A child's note before anything is declared: a fresh preparation
@@ -837,7 +988,6 @@ impl<Message> Default for Note<'_, Message> {
             information: None,
             regions: Vec::new(),
             name: None,
-            item: false,
             in_list: None,
             list: None,
             tip: None,
@@ -847,11 +997,13 @@ impl<Message> Default for Note<'_, Message> {
             unseen: None,
             called: None,
             says: None,
+            field: None,
+            is_an_entry: false,
             opens_already: false,
             asks: false,
             mistake: None,
             mistakes: Vec::new(),
-            words: crate::view::Words::default(),
+            words: crate::said::Words::default(),
             surface: None,
             highlighted: None,
         }
@@ -869,7 +1021,6 @@ impl<Message> Clone for Note<'_, Message> {
             information: self.information.clone(),
             regions: self.regions.clone(),
             name: self.name.clone(),
-            item: self.item,
             in_list: self.in_list.clone(),
             list: self.list.clone(),
             tip: self.tip.clone(),
@@ -879,6 +1030,8 @@ impl<Message> Clone for Note<'_, Message> {
             unseen: self.unseen,
             called: self.called.clone(),
             says: self.says.clone(),
+            field: self.field.clone(),
+            is_an_entry: self.is_an_entry,
             opens_already: self.opens_already,
             asks: self.asks,
             mistake: self.mistake,
@@ -1033,34 +1186,25 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// part's note and read by nothing in measuring or planning, so it
     /// does not change what was prepared: a plan made before is still this
     /// child's. Rendering in a view reads it for a part that is kept by
-    /// its name (`Rendering::key_of`).
-    pub(crate) fn named(mut self, name: crate::view::Name) -> Self {
+    /// its name (`Keys::of`).
+    pub(crate) fn named(mut self, name: crate::said::Name) -> Self {
         self.part.note_mut().name = Some(name);
         self
     }
 
-    /// Give this part a name and make it an item of its holder
-    /// (`view::item`): one of a list of parts that come and go, such
-    /// as a card's. Where it is rendered in a view, the outermost thing
-    /// held for it is matched by its name among what its holder holds and
-    /// keeps everything in it under its name path, whatever the part is
-    /// made of (`held`, `kept::KeepsState`). Like the name alone, this is
-    /// kept in the part's note and changes nothing that was prepared.
-    pub(crate) fn item(mut self, name: crate::view::Name) -> Self {
-        let note = self.part.note_mut();
-        note.name = Some(name);
-        note.item = true;
+    /// Call this part `name`, unless it has a name (`named`).
+    pub(crate) fn named_if_not(mut self, name: crate::said::Name) -> Self {
+        self.part.note_mut().name.get_or_insert(name);
         self
     }
 
     /// Say what this part is in a list (`view::list`), kept in its note as a
-    /// name is. An item of a list is an item of its holder (`Self::item`), and
-    /// has its key for its name unless it was given another.
+    /// name is. An item of a list has its key for its name unless it was given
+    /// another.
     pub(crate) fn in_list(mut self, is: InList) -> Self {
         let note = self.part.note_mut();
         if let InList::Item(item, _) = &is {
             note.name.get_or_insert_with(|| item.key.clone());
-            note.item = true;
         }
         note.in_list = Some(is);
         self
@@ -1074,7 +1218,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
     }
 
     /// Say this about the part (`view::IntoPart::tooltip`) on the window's one
-    /// information card, or nothing now (`crate::view::TipText`). Like a name,
+    /// information card, or nothing now (`crate::said::TipText`). Like a name,
     /// it is kept in the part's note and read by nothing in measuring or
     /// planning, so it changes nothing that was prepared: a plan made before is
     /// still this child's, and the part asks its views no question more or
@@ -1126,6 +1270,19 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
+    /// Say what the field of a form says of the control in this part (`view::Field`),
+    /// kept as a tip is.
+    pub(crate) fn in_a_field(mut self, field: InAField) -> Self {
+        self.part.note_mut().field = Some(field);
+        self
+    }
+
+    /// Say that this part is a box that is typed into (`Note::is_an_entry`).
+    pub(crate) fn an_entry(mut self) -> Self {
+        self.part.note_mut().is_an_entry = true;
+        self
+    }
+
     /// Say what the control in this part opens (`view::IntoPart::opens`),
     /// kept as [`Self::menu`] is. A control opens one thing: what it has
     /// already it keeps, and that it was told another is a mistake of the
@@ -1137,6 +1294,12 @@ impl<'a, Message: 'a> Child<'a, Message> {
         self
     }
 
+    /// Say how far this leaf's box reaches past what is seen of it at a level
+    /// (`household_layout::Child::seen_within`, which places it by that).
+    pub(crate) fn seen_within(self, insets: impl Fn(Level) -> Sides + 'a) -> Self {
+        Self::from_part(self.part.seen_within(insets))
+    }
+
     /// Say whether this part is a control that asks for a menu
     /// (`Note::asks`).
     pub(crate) fn asking(mut self, asks: bool) -> Self {
@@ -1146,7 +1309,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
 
     /// Say what the component that made this part was given that it cannot be
     /// (`Note::mistake`).
-    pub(crate) fn mistaken(mut self, mistake: Option<crate::view::Mistake>) -> Self {
+    pub(crate) fn mistaken(mut self, mistake: Option<crate::problem::Mistake>) -> Self {
         self.part.note_mut().mistake = mistake;
         self
     }
@@ -1156,21 +1319,21 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// (`Note::mistakes`).
     pub(crate) fn mistaking(
         mut self,
-        mistakes: impl Fn(&Beside) -> Vec<crate::view::Mistake> + 'a,
+        mistakes: impl Fn(&Beside) -> Vec<crate::problem::Mistake> + 'a,
     ) -> Self {
         self.part.note_mut().mistakes.push(Rc::new(mistakes));
         self
     }
 
     /// What the view says about this part (`Note::words`).
-    pub(crate) fn words(&self) -> crate::view::Words {
+    pub(crate) fn words(&self) -> crate::said::Words {
         self.part.note().words
     }
 
     /// What the view says about this part, for the view layer to write a
     /// word in. Nothing is declared by it: the view layer declares the
     /// part from the whole value, once (`view::Part::into_child`).
-    pub(crate) fn words_mut(&mut self) -> &mut crate::view::Words {
+    pub(crate) fn words_mut(&mut self) -> &mut crate::said::Words {
         &mut self.part.note_mut().words
     }
 
@@ -1187,14 +1350,26 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// scroller, the chrome of a frame with native chrome, a family of
     /// forms), and nothing of the kit paints in it: so there is no way to
     /// say a surface on one.
+    ///
+    /// Its edge is then seen, so nothing in it hangs over what is beside it
+    /// (`household_layout::Child::with_a_seen_edge`).
     fn painted(mut self, surface: Option<crate::surface::Surface>) -> Self {
+        if surface.is_some() {
+            self = self.with_a_seen_edge();
+        }
         self.part.note_mut().surface = surface;
         self
     }
 
+    /// Say that something paints this part's box
+    /// (`household_layout::Child::with_a_seen_edge`)
+    fn with_a_seen_edge(self) -> Self {
+        Self::from_part(self.part.with_a_seen_edge())
+    }
+
     /// This part, whose surface highlights the part in it called `name`, or
     /// none (`Note::highlighted`).
-    pub(crate) fn highlighting(mut self, name: Option<crate::view::Name>) -> Self {
+    pub(crate) fn highlighting(mut self, name: Option<crate::said::Name>) -> Self {
         self.part.note_mut().highlighted = name;
         self
     }
@@ -1300,9 +1475,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
             }
             path = path.split_last()?.1;
             let holder = self.part.part_at(level, path)?;
-            match holder.structure() {
-                Structure::Scroller(_) | Structure::OwnRoot(_) => {}
-                _ => return None,
+            if !shows_one_part(holder.structure()) {
+                return None;
             }
         }
     }
@@ -1395,7 +1569,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
         let mut found = Vec::new();
         // The names on the way down to the node being visited, each with
         // the depth of its node.
-        let mut above: Vec<(usize, crate::view::Name)> = Vec::new();
+        let mut above: Vec<(usize, crate::said::Name)> = Vec::new();
         self.part.walk(level, plan, |visit| {
             let depth = visit.path.len();
             above.retain(|(at, _)| *at < depth);
@@ -1448,8 +1622,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
         &self,
         level: Level,
         plan: &household_layout::Plan,
-    ) -> Vec<(Names, crate::view::Mistake)> {
-        use crate::view::Mistake;
+    ) -> Vec<(Names, crate::problem::Mistake)> {
+        use crate::problem::Mistake;
         let mut found = Vec::new();
         // The parts with a menu on the way down to the node being visited
         let mut above: Vec<HasMenu> = Vec::new();
@@ -1492,20 +1666,33 @@ impl<'a, Message: 'a> Child<'a, Message> {
         &self,
         level: Level,
         plan: &household_layout::Plan,
-    ) -> Vec<(Names, crate::view::Mistake)> {
+    ) -> Vec<(Names, crate::problem::Mistake)> {
         let mut found = Vec::new();
         // What the parts on the way down to the one being visited call the
         // control in them, each with its depth
         let mut above: Vec<(usize, Rc<str>)> = Vec::new();
+        // The field that the one being visited is in: its depth, its names, and how many
+        // boxes were found in it
+        let mut field: Option<(usize, Names, usize)> = None;
         self.part.walk(level, plan, |visit| {
             let depth = visit.path.len();
             above.retain(|(holder, _)| *holder < depth);
+            field.take_if(|(holder, ..)| *holder >= depth);
             if visit.plan.is_hidden() {
                 return;
             }
             let note = visit.part.note();
             above.extend(note.called.clone().map(|called| (depth, called)));
             let called = above.last().map(|(_, called)| called.clone());
+            if note.field.is_some() {
+                field = Some((depth, self.names_at(level, visit.path), 0));
+            }
+            if let Some((_, names, entries)) = field.as_mut().filter(|_| note.is_an_entry) {
+                *entries += 1;
+                if *entries == 2 {
+                    found.push((names.clone(), crate::problem::Mistake::TwoEntriesInAField));
+                }
+            }
             let beside = Beside::new(called, None);
             let of_the_value = note.mistakes.iter().flat_map(|mistakes| mistakes(&beside));
             for mistake in note.mistake.into_iter().chain(of_the_value) {
@@ -1529,7 +1716,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
         part: &Part<'a, Message>,
         level: Level,
         plan: &household_layout::Plan,
-    ) -> crate::view::Made {
+    ) -> crate::said::Made {
         if let Some(stage) = part.stage_shown(level, plan) {
             return Self::shown_by(stage.part, stage.level, stage.plan);
         }
@@ -1632,7 +1819,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     && note.presentation.is_none()
                     && note.information.is_none() =>
             {
-                let beside = Beside::new(note.called.clone(), note.says.clone());
+                let beside =
+                    Beside::new(note.called.clone(), note.says.clone()).within(note.field.clone());
                 leaf.content().build(level, &beside)
             }
             Structure::Leaf(_)
@@ -1745,7 +1933,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// ([`Fault`]). A plan that is not this child's renders nothing in
     /// that box, and that is recorded.
     ///
-    /// `key` is a view's, as for `render`.
+    /// `view` is the view whose stage this is, where it is one's.
     fn render_in(
         &self,
         level: Level,
@@ -1753,18 +1941,19 @@ impl<'a, Message: 'a> Child<'a, Message> {
         position: cosmic::iced::Point,
         size: Size,
         faults: &Faults,
-        key: Option<&str>,
+        view: Option<OfAView<'_>>,
     ) -> Element<'a, Message> {
-        let kept = key.map(|key| Kept {
-            key,
-            stage: self,
-            level,
-        });
+        let alike = view.map(|view| Alike::in_view(&self.part, level, plan, view.key));
+        let alike = alike.as_deref().unwrap_or_default();
         let rendering = Rendering {
             faults,
-            kept: kept.as_ref(),
+            keys: view.map(|view| Keys::of_a_view(view, alike)),
+            #[cfg(feature = "a11y")]
+            items: None,
             called: None,
             says: None,
+            field: None,
+            beside: 0.0,
         };
         let root = Path::root();
         let part = self.part.held(level, plan, position, &root, &rendering);
@@ -1801,6 +1990,9 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// therefore finds nothing to move and does nothing: a part of a layout
     /// is aligned by its plan. Factories and decorators must be free of
     /// application side effects. Hidden forms are never decorated.
+    ///
+    /// The edge of the component's box is then seen, as what decorates a box paints
+    /// it: a word in it does not hang over what is beside it.
     pub fn map_view(
         mut self,
         decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
@@ -1811,7 +2003,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             None => Rc::new(decorate),
         });
         self.refresh_preparation();
-        self
+        self.with_a_seen_edge()
     }
 
     /// How readily this part gives width up in a shortage; zero protects
@@ -1948,23 +2140,23 @@ trait Commit<'a, Message> {
     ///    (`Child::opens`), and that as the source of the part's own menu
     ///    (`Child::menu`), the same whether a menu has rows now or none. The
     ///    identity is what the part is known by in its view
-    ///    (`Rendering::known_as`): a part known by none, or outside a view,
+    ///    (`Keys::of`): a part known by none, or outside a view,
     ///    has none, and declares nothing.
     ///    An item of a list is then wrapped as one for assistive technology
     ///    (`told::ToldAsAnItem`), where the toolkit was built to tell it.
     /// 7. A part that was told whether it is unseen (`Child::unseen`) is
     ///    wrapped so that it can be, its tip and its menus with it, and the
     ///    same whether it is now (`unseen::Unseen`).
-    /// 8. An item of a view (`Child::item`) is kept by its name: step 7's
-    ///    thing is wrapped in the keeper (`kept::KeepsState`), which the
-    ///    holder matches by the item's key (`Rendering::key_of`).
+    /// 8. A named part of a view is kept by its name: step 7's thing is
+    ///    wrapped in the keeper (`kept::KeepsState`), which the holder
+    ///    matches by the part's key (`Keys::kept_under`).
     fn held(
         &self,
         level: Level,
         plan: &GeometryPlan,
         position: cosmic::iced::Point,
         at: &Path,
-        rendering: &Rendering<'_, 'a, Message>,
+        rendering: &Rendering<'_>,
     ) -> Result<Held<'a, Message>, Path>;
 }
 
@@ -2029,10 +2221,11 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         plan: &GeometryPlan,
         position: cosmic::iced::Point,
         at: &Path,
-        rendering: &Rendering<'_, 'a, Message>,
+        rendering: &Rendering<'_>,
     ) -> Result<Held<'a, Message>, Path> {
         let note = self.note();
-        let rendering = &rendering.of_a_part(note);
+        #[cfg(feature = "a11y")]
+        let items = rendering.items;
         // 1. The plan is not the part's.
         let bound = plan
             .bindings
@@ -2051,6 +2244,14 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 at.clone(),
             ));
         }
+        let keys = rendering.keys;
+        let known = keys.and_then(|keys| keys.of(note, at));
+        let known = known.as_deref();
+        let key = keys.and_then(|keys| keys.kept_under(self.structure(), note, known));
+        let alike = keys.zip(known).and_then(|(keys, known)| {
+            keys.alike_in(note, || Alike::in_holder(self, level, plan, known))
+        });
+        let rendering = &rendering.of_a_part(note, known, alike.as_deref());
         // 3. By structure. Inside a decoration the thing stands at the
         // corner, and the decoration stands at the position.
         let within = match note.decorator {
@@ -2065,7 +2266,8 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     return Err(at.clone());
                 };
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
-                let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned());
+                let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned())
+                    .within(rendering.field.cloned());
                 let view = leaf.content().build(level, &beside);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
             }
@@ -2080,7 +2282,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                             &placed.geometry,
                             placed.position,
                             &placed_at,
-                            rendering,
+                            &rendering.of_a_part_in(placed, plan),
                         ),
                         None => Err(placed_at),
                     }
@@ -2114,7 +2316,9 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     &placed.geometry,
                     placed.position,
                     &at.below(placed.index),
-                    rendering,
+                    &rendering
+                        .of_a_part_in(placed, plan)
+                        .of_what_is_shown_alone(),
                 );
                 let placing = Placing::of(plan.size, at.clone(), [stage], rendering.faults());
                 Held::filling(placing.into(), within, plan.size, at.clone())
@@ -2123,24 +2327,20 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 frame::held(frame, level, plan, within, at, rendering, note.surface)?
             }
             Structure::Scroller(scroller) => {
-                // A named scroller of a view keeps its reading position by
-                // its name path, under the view's key (`KeepsState`). One
-                // that is an item is kept whole under that key (step 8),
-                // its reading position with it, and is not kept twice. A
-                // list's scroller is the same one whatever it is called in
-                // another stage, and is kept as the list it scrolls.
+                // A list's scroller is the same one whatever it is called in
+                // another stage, and is kept as the list it scrolls. Any other
+                // keeps its reading position by its name, as every part keeps
+                // what is in it (step 8).
                 let list = note.list.as_ref();
-                let kept_under = match (list, &note.name, note.item) {
-                    (Some(list), _, _) => rendering.kept.map(|_| list.kept_under()),
-                    (None, Some(_), false) => rendering.key_of(at),
-                    _ => None,
-                };
+                let kept_under = list.and_then(|list| rendering.keys.map(|_| list.kept_under()));
                 let keeps = scroller::Keeps { kept_under, list };
                 scroller::held(scroller, level, plan, within, at, rendering, keeps)?
             }
-            Structure::Forms(forms) => forms
-                .select(level)
-                .held(level, plan, within, at, rendering)?,
+            Structure::Forms(forms) => {
+                forms
+                    .select(level)
+                    .held(level, plan, within, at, &rendering.of_the_form(known))?
+            }
         };
         // 4. What the part publishes, on the outermost thing held for it.
         let own = Published {
@@ -2164,7 +2364,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         // without what is read beside it already.
         // The source goes round the whole of what is held for the part, the
         // decoration too, so the pointer anywhere on the part's box is on it;
-        // and inside the keeper of step 8, so an item is still matched by its
+        // and inside the keeper of step 8, so the part is still matched by its
         // name.
         let tip = match &note.tells {
             Some(tells) => tells(level, plan.size.width, note.tip.clone()),
@@ -2186,7 +2386,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         let held = sources
             .into_iter()
             .fold(held, |held, (word, source)| match source {
-                Some(source) if let Some(key) = rendering.known_as(at) => {
+                Some(source) if let Some(key) = known => {
                     let id = widget::Id::new(format!("{key}:{word}"));
                     held.made_a_source(rendering.faults(), |whole| source(id, whole))
                 }
@@ -2197,8 +2397,8 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         // be unseen, of which nothing is told.
         #[cfg(feature = "a11y")]
         let held = match &note.in_list {
-            Some(InList::Item(_, number)) if let Some(items) = rendering.items_round(at) => {
-                held.told_as_an_item(items, *number)
+            Some(InList::Item(_, number)) if let Some(items) = items => {
+                held.told_as_an_item(items.clone(), *number)
             }
             _ => held,
         };
@@ -2207,17 +2407,18 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
             Some(unseen) => held.that_may_be_unseen(unseen),
             None => held,
         };
-        // 8. An item is kept by its name. The toolkit gives a widget the
-        // state of whatever stood at its place among its siblings, and an
-        // item's neighbours come and go: by place, the item after one that
-        // went would be given that one's state. So the outermost thing
-        // held for an item is the keeper (`kept::KeepsState`), which its
-        // holder matches by the item's key (`Placing::diff`) and
-        // which keeps everything in the item under it. It goes round the
+        // 8. A named part is kept by its name. The toolkit gives a widget
+        // the state of whatever stood at its place among its siblings. But
+        // a part's neighbours come and go, and by place the part after one
+        // that went would be given that one's state; and another stage has
+        // the part at another place, where it would begin again. So the
+        // outermost thing held for it is the keeper (`kept::KeepsState`),
+        // which its holder matches by the part's key (`Placing::diff`) and
+        // which keeps everything in the part under it. It goes round the
         // whole of what is held, the decoration too, so nothing of the
-        // item is matched by place, whatever the item is made of. Outside
-        // a view there is no key, and an item is held as any other part.
-        Ok(match note.item.then(|| rendering.key_of(at)).flatten() {
+        // part is matched by place, whatever it is made of. Outside a view
+        // there is no key, and a named part is held as any other.
+        Ok(match key {
             Some(key) => held.kept_under(key),
             None => held,
         })
@@ -2277,7 +2478,7 @@ fn gaps(arrangement: household_layout::Arrangement, plan: &GeometryPlan) -> Vec<
 fn highlighted_part<Message>(
     parts: &[Part<'_, Message>],
     plan: &GeometryPlan,
-    name: &crate::view::Name,
+    name: &crate::said::Name,
 ) -> Option<crate::surface::Highlighted> {
     let mut shown = (plan.children.iter()).filter(|placed| !placed.geometry.hidden);
     let mut before = 0;
@@ -2304,13 +2505,6 @@ pub(crate) fn value_child<'a, Message: 'a>(
 ) -> Child<'a, Message> {
     let view: ViewFactory<'a, Message> = Rc::new(view);
     Child::from_part(Part::leaf(LeafView::of_value(view, value)))
-}
-
-pub fn child<'a, Message: 'a>(
-    view: impl Fn(Level) -> Element<'a, Message> + 'a,
-) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(move |level, _: &Beside| view(level));
-    Child::from_part(Part::leaf(LeafView::new(view)))
 }
 
 /// One stage of an own root (`own_root`): a child, planned at the level the
@@ -2408,85 +2602,6 @@ pub fn own_root<'a, Message: 'a>(
     ))
 }
 
-/// A component family's own structured forms, inherited until the next
-/// threshold. The first threshold must be Preferred and thresholds strictly
-/// increase. Every selected form receives the requested level, so an inherited
-/// composite still forwards Mild/Strong rules to its own immediate children.
-/// The returned child's outward weights are independent of the form's internals.
-/// Thresholds that break either rule make the child invalid (`invalid_unless`).
-pub fn forms<'a, Message: 'a>(
-    alternatives: Vec<(Level, Child<'a, Message>)>,
-) -> Child<'a, Message> {
-    let mut alternatives = alternatives.into_iter();
-    let Some((first_threshold, first)) = alternatives.next() else {
-        // No form at all: there is nothing to stand for the family, so the
-        // invalid child is a leaf that shows nothing. Being invalid, it is
-        // never measured or planned.
-        return child(|_| widget::space().width(0).height(0).into()).invalid_unless(false);
-    };
-    let later: Vec<_> = alternatives
-        .map(|(threshold, form)| (threshold, form.part))
-        .collect();
-    Child::from_part(Part::forms((first_threshold, first.part), later))
-}
-
-/// Declare a native scrolling viewport, including its scrollbar and any other
-/// controls in `view`. The declaration is local; no stage invents scrolling.
-/// `view` must actually implement scrolling at the offered viewport dimensions.
-/// If a Fill viewport has no finite intrinsic preferred dimension, its declared
-/// minimum supplies that initial offer after a bounded native probe succeeds.
-///
-/// A scroller is a boundary along each axis in which it grows
-/// (`household_layout::Child::boundary`). With `.grow(..)` its width is its
-/// floor and the room; with `.grow_height(..)` its height is. Along such an
-/// axis `view` is not built to measure the scroller, and the scroller starts
-/// from its floor when spare room is shared, so it needs a holder that has
-/// room to give: one that grows itself, in a root that fills its window.
-/// Along an axis in which it does not grow it prefers its content's size, up
-/// to the room, as a menu or a card's body does. A scroller that grows on
-/// both axes is never asked its size: `view` is built once, to be shown.
-pub fn scroll_child<'a, Message: 'a>(
-    view: impl Fn(Level) -> Element<'a, Message> + 'a,
-    minimum: Size,
-) -> Child<'a, Message> {
-    // The engine's measuring interpreter rejects a bad floor too,
-    // but a replaced measurement discards that entry; the mark does not go.
-    scroll_child_with_minimum(view, move |_, _| minimum).invalid_unless(finite_size(minimum))
-}
-
-/// Declare a scrolling viewport whose useful floor is measured with the same
-/// native renderer as its contents. A changed level or typography therefore
-/// refreshes both measurement and selected viewport geometry. Nonfinite or
-/// negative queried floors are explicit invalid input, never clipped viewports.
-///
-/// This is the one declaration of a leaf that takes a range of heights
-/// (`household_layout::Child::ranged_leaf`, `LeafHeight::Range`); the name
-/// is the apps' name for their scrolling areas. The floor first applies to
-/// the leaf's measurement, before anything declared on the child after.
-/// The engine asks a floor with the width the leaf is as wide as; a floor
-/// declared here does not depend on it.
-pub fn scroll_child_with_minimum<'a, Message: 'a>(
-    view: impl Fn(Level) -> Element<'a, Message> + 'a,
-    minimum: impl Fn(Level, &Renderer) -> Size + 'a,
-) -> Child<'a, Message> {
-    let view: ViewFactory<'a, Message> = Rc::new(move |level, _: &Beside| view(level));
-    Child::from_part(Part::ranged_leaf(
-        LeafView::new(view),
-        move |level, renderer: &Renderer, _| core_size(minimum(level, renderer)),
-    ))
-}
-
-pub fn spacer<'a, Message: 'a>(minimum: f32) -> Child<'a, Message> {
-    child(|_| widget::Space::new().width(Length::Fill).height(0).into())
-        .with_measurement(move |_, _| MeasuredSize {
-            preferred: Size::new(minimum, 0.0),
-            minimum: Size::new(minimum, 0.0),
-        })
-        .weight(0.0)
-        .grow(1.0)
-        .invalid_unless(is_amount(minimum))
-}
-
 impl<'a, Message: 'a> Child<'a, Message> {
     /// Measure this child with `query` instead: what its kind measures and
     /// every adjustment declared so far no longer count, as the list shows by
@@ -2539,12 +2654,12 @@ pub fn wrap_child<'a, Message: 'a>(
 /// wrap is given a surface: the surface is said where the part that
 /// draws it is made.
 pub(crate) fn arranged_child<'a, Message: 'a>(
-    arranged: crate::view::Arranged,
+    arranged: crate::said::Arranged,
     children: Vec<Child<'a, Message>>,
     spacing: f32,
     surface: Option<crate::surface::Surface>,
 ) -> Child<'a, Message> {
-    use crate::view::Arranged;
+    use crate::said::Arranged;
     match arranged {
         Arranged::Row => row_child(children, spacing),
         Arranged::RowTopAligned => row_child_top(children, spacing),
@@ -2635,107 +2750,12 @@ impl StagePlan {
 // re-exported at the interface's path.
 pub use household_layout::NoFit;
 
-/// The first declared stage that fits in `available`: the engine's first fit
-/// (`household_layout::choose_stage`), its plan bound to the stage's child.
-pub fn choose_stage<'a, Message: 'a>(
-    stages: &[Stage<'a, Message>],
-    renderer: &Renderer,
-    available: Size,
-) -> Result<StagePlan, NoFit> {
-    household_layout::choose_stage(stages, renderer, core_size(available))
-        .map(|chosen| StagePlan::from_core(stages, &chosen))
-}
-
-pub fn stages<'a, Message: 'a>(stages: Vec<Stage<'a, Message>>) -> ResponsiveLevels<'a, Message> {
-    ResponsiveLevels {
-        stages,
-        width: Length::Fill,
-        height: Length::Shrink,
-        content: widget::space().width(0).height(0).into(),
-        selection: None,
-        fallback: None,
-    }
-}
-
-/// Compatibility convenience: the same component at successive permitted levels.
-pub fn responsive<'a, Message: 'a>(
-    max_level: Level,
-    view: impl Fn(Level) -> Element<'a, Message> + 'a,
-) -> ResponsiveLevels<'a, Message> {
-    responsive_child(max_level, child(view))
-}
-
-pub fn responsive_child<'a, Message: 'a>(
-    max_level: Level,
-    child: Child<'a, Message>,
-) -> ResponsiveLevels<'a, Message> {
-    stages(
-        Level::ALL
-            .into_iter()
-            .take_while(|level| *level <= max_level)
-            .map(|level| Stage::new(level, child.clone()))
-            .collect(),
-    )
-}
-
-pub fn row<'a, Message: 'a>(
-    max_level: Level,
-    children: Vec<Child<'a, Message>>,
-    spacing: f32,
-) -> ResponsiveLevels<'a, Message> {
-    responsive_child(max_level, row_child(children, spacing))
-}
-
-/// What a part in a tree of parts is called, as far as names say it
-/// (`Child::names_at`). A report says what is known and no more: a part
-/// with no name of its own is not given the name of what holds it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Names {
-    /// The part's name path: the names of the named parts round it,
-    /// outermost first, and its own, joined by `/`. Empty where the part
-    /// has no name of its own, whatever round it is named.
-    pub(crate) part: String,
-    /// The name path of the nearest named part that holds it. Empty where
-    /// none does.
-    pub(crate) holder: String,
-    /// Whether the part is the root of the tree: a stage's root, where the
-    /// tree is a stage, of which a problem of the stage as a whole is said.
-    pub(crate) root: bool,
-}
-
 /// A problem in a tree of parts (`Child::problems`) with names in place of
 /// its path ([`Names`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NamedProblem {
     pub(crate) names: Names,
     pub(crate) problem: Problem,
-}
-
-pub struct ResponsiveLevels<'a, Message> {
-    stages: Vec<Stage<'a, Message>>,
-    width: Length,
-    height: Length,
-    content: Element<'a, Message>,
-    selection: Option<Result<StagePlan, NoFit>>,
-    fallback: Option<Box<dyn Fn() -> Element<'a, Message> + 'a>>,
-}
-
-impl<'a, Message: 'a> ResponsiveLevels<'a, Message> {
-    pub fn width(mut self, width: impl Into<Length>) -> Self {
-        self.width = width.into();
-        self
-    }
-    pub fn height(mut self, height: impl Into<Length>) -> Self {
-        self.height = height.into();
-        self
-    }
-    pub fn selection(&self) -> Option<&Result<StagePlan, NoFit>> {
-        self.selection.as_ref()
-    }
-    pub fn fallback(mut self, fallback: impl Fn() -> Element<'a, Message> + 'a) -> Self {
-        self.fallback = Some(Box::new(fallback));
-        self
-    }
 }
 
 // A standalone fixed-level view uses the same geometry implementation as
@@ -2930,112 +2950,6 @@ impl<F: FnOnce()> Drop for NamedStateGuard<F> {
     }
 }
 
-impl<Message> ResponsiveLevels<'_, Message> {
-    /// The tree of what this list shows, in the list's own tree
-    /// (`layout_content`).
-    fn shown_in(tree: &Tree) -> Option<&Tree> {
-        tree.children.first()
-    }
-
-    fn shown_in_mut(tree: &mut Tree) -> Option<&mut Tree> {
-        tree.children.first_mut()
-    }
-}
-
-impl<'view, Message: 'view> Widget<Message, Theme, Renderer> for ResponsiveLevels<'view, Message> {
-    fn diff(&mut self, _tree: &mut Tree) {
-        // The parent has not allocated width yet. Reconcile the selected
-        // representation in layout, like libcosmic's native Responsive.
-    }
-
-    fn size(&self) -> Size<Length> {
-        Size::new(self.width, self.height)
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        // One layout pass: each different question about a leaf's size is
-        // put to its view once from here to the end of this call, whichever
-        // stage asks it, or until a stage laid out live is refused
-        // (`layout_answers.rs`). A list laid out inside a
-        // leaf's view while a pass is under way joins that pass.
-        let _pass = answers::Pass::open(renderer);
-        let limits = limits.width(self.width).height(self.height);
-        let available = limits.max();
-        let mut rejected_live_tree = false;
-        for (stage_index, stage) in self.stages.iter().enumerate() {
-            let Ok(geometry) = stage.content.query_at(stage.level, renderer, available) else {
-                continue;
-            };
-            if rejected_live_tree {
-                // A failed native candidate may have a different arrangement.
-                // Save named state before reconciling the next shape, just as
-                // the native runtime does at a view rebuild boundary.
-                with_named_states(|named| named.extend(tree.take_all_named()));
-            }
-            let faults = Faults::refusing();
-            self.content = stage.content.render(stage.level, &geometry, &faults);
-            // The limits are this list's own, and never its holder's
-            // passed on: no least size, and the plan's size as the most.
-            // What is rendered is the plan's size whatever it is given
-            // (`placing::Placing`), so its size is not compared here: a
-            // stage is refused where something in it is not as its plan
-            // says, and that is in the list of faults.
-            let commit_limits = layout::Limits::new(Size::ZERO, geometry.size);
-            // Content that could not be laid out does not agree, and
-            // neither does content with a fault (`Faults`).
-            if let Some(node) = layout_content(tree, &mut self.content, renderer, &commit_limits)
-                && faults.is_empty()
-            {
-                self.selection = Some(Ok(StagePlan {
-                    stage_index,
-                    level: stage.level,
-                    geometry,
-                }));
-                return layout::Node::with_children(
-                    limits.resolve(self.width, self.height, node.size()),
-                    vec![node],
-                );
-            }
-            // No hook can observe this intermediate candidate. Continue in the
-            // parent's declared order, never adding a stronger implicit level.
-            rejected_live_tree = true;
-            // The refused stage was laid out in the kept tree, where a view
-            // may have recorded geometry that its next measurement reads.
-            // The answers given before it are no longer known to hold, in
-            // the pass this list opened or in the one it joined. Not so
-            // when this list is itself being measured: its tree is
-            // disposable and no view records anything there
-            // (`is_speculative`), so the answers still hold and are kept.
-            if !is_speculative() {
-                answers::forget();
-            }
-        }
-        self.selection = Some(Err(NoFit {
-            attempted: self.stages.len(),
-        }));
-        self.content = self.fallback.as_ref().map_or_else(
-            || widget::space().width(0).height(0).into(),
-            |fallback| fallback(),
-        );
-        match layout_content(tree, &mut self.content, renderer, &limits.loose()) {
-            Some(node) => layout::Node::with_children(
-                limits.resolve(self.width, self.height, node.size()),
-                vec![node],
-            ),
-            // Nothing to show: the widget's own box, with no child in it
-            // (`child_layout`).
-            None => layout::Node::new(limits.resolve(self.width, self.height, Size::ZERO)),
-        }
-    }
-
-    forward_through_child_node!(Message);
-}
-
 /// The layout of the selected representation (or the fallback): the one
 /// child of the node `ResponsiveLevels::layout` returns. Every layout it
 /// returns has that child. Given a layout without one, which was not made by
@@ -3050,12 +2964,6 @@ fn child_layout(layout: Layout<'_>) -> Option<Layout<'_>> {
         .children()
         .next()
         .map(|child| child.with_virtual_offset(layout.virtual_offset()))
-}
-
-impl<'a, Message: 'a> From<ResponsiveLevels<'a, Message>> for Element<'a, Message> {
-    fn from(responsive: ResponsiveLevels<'a, Message>) -> Self {
-        Self::new(responsive)
-    }
 }
 
 #[cfg(test)]

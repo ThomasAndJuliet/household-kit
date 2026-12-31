@@ -55,7 +55,7 @@
 //! of menus, as it keeps two sets of reading positions and of items' state.
 //! What is said below of a view's scrollers is as true of its items. An item
 //! of a list is the exception: its key begins with which list it is
-//! (`Kept::under`), and a list is shown once in a window.
+//! (`Keys::of`), and a list is shown once in a window.
 //!
 //! With no word from the application, a view is known by its place in the
 //! window's tree of widgets. This widget's state in that tree is a number
@@ -157,8 +157,8 @@ enum Which {
 }
 
 impl Which {
-    /// The view's key, the first part of what its named scrollers keep
-    /// their reading positions under and its items their state. Each way
+    /// The view's key, the first part of what its named parts keep
+    /// their state under. Each way
     /// of knowing a view has a word of its own in front of its number, so
     /// a place's key and a told value's key are never the same text,
     /// whatever the two numbers are: a value an application gives cannot
@@ -233,17 +233,16 @@ impl<'a, Message: 'a> Root<'a, Message> {
         self.earlier.len()
     }
 
-    /// The view's key: what a named scroller's reading position and an
-    /// item's state are kept under, and a part's menus known by, before the
-    /// part's name path (`Rendering::key_of`, `known_as`). The view is
+    /// The view's key: what a named part's state is kept under and its
+    /// menus known by, before the part's name path (`Keys`). The view is
     /// known by the value the application told it (`instance`), or else
     /// by the identity kept in `tree`, this widget's own tree
     /// (`Identity`), and the key says which of the two (`Which::key`).
     ///
     /// None where neither is there, which is a tree that was not made for
     /// this widget: the view is then rendered with no key, and its named
-    /// scrollers and its items keep their state by their place in the
-    /// tree of widgets, as every other part does.
+    /// parts keep their state by their place in the tree of widgets, as every
+    /// other part does.
     fn key(&self, tree: &Tree) -> Option<String> {
         self.instance
             .map(Which::Told)
@@ -326,7 +325,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
     pub(crate) fn wider_than_their_columns(
         &self,
         renderer: &Renderer,
-    ) -> Vec<(usize, (Names, crate::view::Mistake))> {
+    ) -> Vec<(usize, (Names, crate::problem::Mistake))> {
         self.stages()
             .flat_map(|(index, stage)| {
                 let found = stage
@@ -442,6 +441,10 @@ impl<'a, Message: 'a> Root<'a, Message> {
         } = chosen;
         let (position, planned_in) = (Point::new(position.x, position.y), toolkit_size(planned_in));
         let key = self.key(tree);
+        let view = key.as_deref().map(|key| OfAView {
+            key,
+            stage: stage_index,
+        });
         // Borrowed from the two lists and not from the whole widget, whose
         // content is replaced below.
         let stage = stage_of(&self.earlier, &self.last, stage_index);
@@ -469,14 +472,9 @@ impl<'a, Message: 'a> Root<'a, Message> {
             // The scrollable is as large as the view's room, and along
             // a way the room has no bound, as long as what it scrolls.
             let scrolls = bounded(planned_in, geometry.size);
-            let stage = stage.content.render_in(
-                level,
-                &geometry,
-                position,
-                scrolls,
-                &faults,
-                key.as_deref(),
-            );
+            let stage = stage
+                .content
+                .render_in(level, &geometry, position, scrolls, &faults, view);
             (in_a_scrollable(stage), bounded(room, scrolls))
         } else {
             // The placing widget reaches as far as the stage does from
@@ -485,14 +483,9 @@ impl<'a, Message: 'a> Root<'a, Message> {
                 position.x + geometry.size.width,
                 position.y + geometry.size.height,
             );
-            let stage = stage.content.render_in(
-                level,
-                &geometry,
-                position,
-                reaches,
-                &faults,
-                key.as_deref(),
-            );
+            let stage = stage
+                .content
+                .render_in(level, &geometry, position, reaches, &faults, view);
             (stage, reaches)
         };
         self.content = content;
@@ -560,14 +553,14 @@ fn bounded(size: Size, own: Size) -> Size {
 /// size and no bound either way, so the placing widget inside is always
 /// given limits that admit its size.
 fn in_a_scrollable<'a, Message: 'a>(stage: Element<'a, Message>) -> Element<'a, Message> {
-    cosmic::iced::widget::scrollable(stage)
+    let scrollable = cosmic::iced::widget::scrollable(stage)
         .direction(Direction::Both {
             vertical: Scrollbar::default(),
             horizontal: Scrollbar::default(),
         })
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    crate::scroll::Follows::new(scrollable.into()).into()
 }
 
 /// The stage numbered `index` of a view whose stages are `earlier` and

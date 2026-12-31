@@ -5,7 +5,7 @@
 //! shows. How many there are is said by the list's scroller (`listed::Listed`).
 use super::*;
 use crate::forward::InChild;
-use crate::view::list::Items;
+use crate::list_state::Items;
 use iced_accessibility::accesskit::{Node, Rect, Role};
 use iced_accessibility::{A11yNode, A11yTree};
 

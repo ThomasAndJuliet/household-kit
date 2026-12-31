@@ -67,12 +67,13 @@
 //! highlighted by its card. Neither moves anything. The page says both for every
 //! section, from its [`State`], and an application says neither.
 
+use crate::button::ButtonLook;
 use crate::menu::FindIcon;
 use crate::spacing::{Kind, toggle_height};
 use crate::view::{
     ActionButton, Extent, Group, IconToggle, IntoPart, Label, Leaf, Level, Measure, Menu, MenuItem,
-    Name, Part, SearchWords, Text, TextStyle, Value, column, frame, line, measures, own_root, row,
-    sideways,
+    Name, Part, SearchWords, SeenWithin, Text, TextStyle, Value, column, frame, line, measures,
+    own_root, row, sideways,
 };
 use cosmic::widget::icon;
 use cosmic::{Element, widget};
@@ -703,7 +704,8 @@ impl<'a, Message: 'static> SettingRow<'a, Message> {
 }
 
 /// The room of a chain in a row that has none: as large as an [`IconToggle`],
-/// and nothing
+/// and nothing. It stands as one does, by the picture that would be in it, so
+/// that the controls before it are in line with those of the rows that have one
 #[derive(Clone, Debug, Value)]
 struct ChainsRoom;
 
@@ -711,6 +713,10 @@ impl<'a, Message: 'a> Leaf<'a, Message> for ChainsRoom {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let side = toggle_height();
         widget::space().width(side).height(side).into()
+    }
+
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        ButtonLook::Icon.seen_within(true, toggle_height())
     }
 }
 

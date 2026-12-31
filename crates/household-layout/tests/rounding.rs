@@ -22,7 +22,7 @@
 mod common;
 
 use common::{Part, Shape, fixed, part};
-use household_layout::{Child, Level, OwnStage, Padding, Plan, Size};
+use household_layout::{Child, Edge, Level, OwnStage, Padding, Plan, Size};
 
 const LEVEL: Level = Level::Preferred;
 
@@ -283,7 +283,12 @@ fn tree(numbers: &mut Numbers, depth: u32, most: f32, frames: bool) -> Part {
                 bottom: numbers.below(25) as f32,
                 left: numbers.below(25) as f32,
             };
-            Child::frame(tree(numbers, depth - 1, most, frames), padding, ())
+            Child::frame(
+                tree(numbers, depth - 1, most, frames),
+                padding,
+                (),
+                Edge::NotSeen,
+            )
         }
         _ => Child::own_root(
             vec![OwnStage::given(Child::row(holds(numbers), numbers.gap()))],
@@ -430,7 +435,7 @@ fn a_frame_fits_the_room_it_says_it_needs_while_a_step_is_within_the_tolerance()
                 bottom: side(),
                 left: side(),
             };
-            part = Child::frame(part, padding, ());
+            part = Child::frame(part, padding, (), Edge::NotSeen);
         }
         let width = part.least_width(LEVEL, &());
         if width >= limit {

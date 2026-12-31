@@ -10,9 +10,11 @@ use crate::spacing::{control_height, toggle_height};
 use crate::test_renderer::renderer;
 use crate::text_style::tests::WithInterfaceSize;
 use crate::window::fixture::Mounted;
-use cosmic::iced::{Rectangle, Size, mouse};
+use cosmic::iced::keyboard::key::Named;
+use cosmic::iced::{Event, Rectangle, Size, mouse};
 use cosmic::widget::icon;
-use std::time::Instant;
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
 
 const ROOM: Size = Size::new(400.0, 200.0);
 
@@ -60,7 +62,29 @@ fn a_button_has_one_size_in_every_state() {
             assert_eq!(size_of(copied), expected, "{look:?}");
             let disabled = copy().disabled("Nothing is selected");
             assert_eq!(size_of(disabled.clone()), expected, "{look:?}");
-            assert_eq!(check::<u8, _>(&copy().icon(pin()), &renderer()), []);
+            let with_an_icon = || copy().icon(Icon::silent(pin()));
+            let counts = || {
+                let three = NonZeroU32::new(3).expect("a count");
+                copy().icon(Icon::silent(pin()).mark(Mark::count(three, "3 running")))
+            };
+            // Known by its name, so that its mark is beside it
+            let finished = || {
+                let pin = icon::from_name("view-pin-symbolic");
+                copy().icon(Icon::silent(pin).mark(Mark::finished("finished")))
+            };
+            for (ready, under_way) in [
+                (copy(), copy().under_way(true)),
+                (with_an_icon(), with_an_icon().under_way(true)),
+                (counts(), counts().under_way(true)),
+                (finished(), finished().under_way(true)),
+            ] {
+                assert_eq!(size_of(under_way.clone()), size_of(ready), "{look:?}");
+                assert_eq!(check::<u8, _>(&under_way, &renderer()), []);
+            }
+            assert_eq!(
+                check::<u8, _>(&copy().icon(Icon::silent(pin())), &renderer()),
+                []
+            );
             assert_eq!(check::<u8, _>(&disabled, &renderer()), []);
         }
         let button = IconButton::new(pin(), "Pin", 1_u8);
@@ -80,7 +104,10 @@ fn a_button_has_one_size_in_every_state() {
 fn copy(reason: Option<&'static str>) -> View<'static, u8> {
     let copy = || {
         let copy = ActionButton::secondary("Copy the whole sheet", 1_u8);
-        let copy = copy.icon(pin()).disabled(reason).named("copy");
+        let copy = copy
+            .icon(Icon::silent(pin()))
+            .disabled(reason)
+            .named("copy");
         column(Kind::GroupSeparate, [copy])
     };
     stages([copy()], copy().at(Level::Strong))
@@ -107,6 +134,60 @@ fn a_button_with_an_icon_is_the_icon_alone_at_a_lower_level() {
             let says = window.informing().is_some();
             assert_eq!(says, is_small || reason.is_some(), "{wide} {reason:?}");
         }
+    }
+}
+
+// What was pressed is not asked for again while it is under way. Who pressed it by
+// a key keeps their place, and can press it again when it is ready once more.
+#[test]
+fn what_is_under_way_is_not_asked_for_again() {
+    let view = |under_way: bool| {
+        move || {
+            let delete = ActionButton::destructive("Delete", 1_u8).under_way(under_way);
+            alone(delete).into()
+        }
+    };
+    let (ready, busy) = (view(false), view(true));
+    let delete = named(
+        &alone(ActionButton::destructive("Delete", 1_u8))
+            .shown(&renderer(), ROOM)
+            .boxes(),
+        "part",
+    );
+    let mut window = Mounted::new(ROOM);
+    window.frame(&ready, Instant::now());
+    window.tab(&ready, false);
+    assert_eq!(window.key(&ready, Named::Enter), [1]);
+    window.frame(&busy, Instant::now());
+    assert!(window.key(&busy, Named::Enter).is_empty());
+    window.frame(&ready, Instant::now());
+    assert_eq!(window.key(&ready, Named::Enter), [1]);
+    let left = mouse::Button::Left;
+    assert_eq!(window.press(&ready, delete.center(), left), [1]);
+    assert!(window.press(&busy, delete.center(), left).is_empty());
+}
+
+// The view is built again and again while something is under way. The busy mark goes
+// on turning, in a button that is cut short too.
+#[test]
+fn a_busy_mark_turns_on_as_the_view_is_built_again() {
+    for wide in [300.0, 100.0] {
+        let view = || {
+            let button = crate::button::Button::secondary("Copy the whole sheet");
+            button.under_way(true).into()
+        };
+        let mut window = Mounted::new(Size::new(wide, 40.0));
+        // A mark stands still in a window that is not in front
+        let in_front = Event::Window(cosmic::iced::window::Event::Focused);
+        let _: Vec<u8> = window.send(&view, &[in_front]);
+        let start = Instant::now();
+        let mut poses = Vec::new();
+        for step in 0..6 {
+            window.frame(&view, start + Duration::from_millis(200 * step));
+            poses.push(window.drawn(&view));
+        }
+        poses.dedup();
+        assert!(poses.len() > 3, "{} poses, {wide} wide", poses.len());
     }
 }
 

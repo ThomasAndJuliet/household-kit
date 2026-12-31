@@ -41,6 +41,12 @@ pub trait Host {
     /// wrap them anew, and make them longer than they were without it.
     const BAR: f32 = 0.0;
 
+    /// The room at the end side of a scroller down (`Way::Down`) in which its
+    /// bar stands, with the gap before it: what the scroller holds does not
+    /// hang over it (`Child::seen_within`). It is kept free whether or not
+    /// there is a bar, so that nothing moves where one comes.
+    const BAR_BESIDE: f32 = 0.0;
+
     /// The one question the core asks: this leaf's size at this level within
     /// this offer.
     ///

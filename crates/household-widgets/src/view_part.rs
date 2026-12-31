@@ -92,32 +92,38 @@
 //! what it holds. A name may itself be a path (`setting-row/label`), for a
 //! component that names its parts and has no part of its own round them.
 //!
-//! **What a name does.** Four things, and nothing else:
+//! **What a name does.** Three things, and nothing else:
 //!
 //! - *It is how a part's box is found.* The boxes are read from what a
 //!   view showed ([`View::shown`]), each under its name path, which is
 //!   what the test against the specification reads.
-//! - *A named scroller keeps its reading position by it.* A view's stages
-//!   are different trees, and a scroller that is in two of them is one
-//!   scroller to whoever is reading: its position is kept under the view
-//!   ([`View::instance`]) and its name path, wherever a stage builds it.
-//! - *An item keeps its state by it.* A component that holds a list of
-//!   parts that come and go makes each of them an item under its name, as
-//!   a section of settings does for every item of its card. An item is
-//!   matched by its name among its neighbours and keeps everything in
-//!   it, where the toolkit alone would give it what stood at its place.
-//!   (An item of a [`list`](super::list()) keeps its state by its key, in
+//! - *A part keeps its state by it*: the focus, the caret, the text being
+//!   typed, an open dropdown, how far a scroller is scrolled. The toolkit alone
+//!   gives a widget the state of what stood at its place. But the stages of a
+//!   view, and of an own root in it, have one part at several places, and
+//!   neighbours come and go. So everything in a named part is kept under the
+//!   view ([`View::instance`]) and the part's name path, wherever a stage builds
+//!   it. (An item of a [`list`](super::list()) keeps its state by its key, in
 //!   whichever column and stage it stands.)
 //! - *A menu is known by it* ("Menus", below).
 //!
-//! So a name path is one part's in a stage, and [`View::problems`] reports
-//! one that two parts have ([`Mistake::NamePathUsedTwice`]). A name on any
-//! other part keeps nothing: a named row, column, frame or own root that
-//! is no item is matched by its place, as an unnamed one is.
+//! So **a component that arranges a control in more than one way names it**, by
+//! the same path in each, and has nothing else to do. A scroller or an own root
+//! and the part it shows have one name: the control that is `control` in a row is
+//! the same one in the last stage, where `control` is the strip it scrolls in.
+//! A part with no name is matched by its place in what holds it.
 //!
-//! Measuring and planning read nothing of a name, and a name that keeps
-//! nothing costs a pass that does not ask for boxes nothing: a name
-//! written in the code (`&'static str`) is stored as it is, with no copy.
+//! A name path is one part's in a stage, and [`View::problems`] reports
+//! one that two parts have ([`Mistake::NamePathUsedTwice`]). It is then neither's:
+//! each keeps what is in it only while nothing about them changes, and never takes
+//! what the other left. A development build stops when it shows such a view.
+//!
+//! In a pop-up of the [`layout`](crate::layout) module names keep nothing: what is in it
+//! is matched by its place, and a menu or a [`Dropdown`](super::Dropdown) in it is not
+//! declared and does not open.
+//!
+//! Measuring and planning read nothing of a name. A name written in the code
+//! (`&'static str`) is stored as it is, with no copy.
 //!
 //! # Tips
 //!
@@ -315,257 +321,18 @@
 //! }
 //! ```
 
-use super::list::{InList, ScrolledList};
-use super::{Beside, Extent, High, Kind, Leaf, Level, Measure, Wide, Width, leaf};
-use crate::layout::faults::Differs;
+use super::{Extent, High, Kind, Leaf, Level, Measure, Wide, leaf};
 use crate::layout::shown::Shown;
 use crate::layout::{self, Child, OwnStage};
+use crate::list_state::{InList, ScrolledList};
 use crate::menu::Menu;
+use crate::problem::{Mistake, Problem, ShownInstead};
+use crate::said::{Arranged, Beside, InAField, Inside, Made, Name, TipText, Width, Words};
 use crate::window::{AnswersTo, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
 use household_layout::{AllocationError, Dimension, Way};
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-use std::sync::Arc;
-
-/// A part's name ([`IntoPart::named`]). Made from a string written in the
-/// code, which is stored as it is, or from a `String`, for a name that is
-/// worked out (`column-1`).
-///
-/// A name is its text: two of one text are equal, however each was made. It
-/// can be in a message, which an application may send from another thread.
-#[derive(Clone, Debug)]
-pub struct Name(Text);
-
-#[derive(Clone, Debug)]
-enum Text {
-    Written(&'static str),
-    Made(Arc<str>),
-}
-
-impl Name {
-    /// The name.
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            Text::Written(name) => name,
-            Text::Made(name) => name,
-        }
-    }
-}
-
-impl PartialEq for Name {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl Eq for Name {}
-
-impl Hash for Name {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
-impl From<&'static str> for Name {
-    fn from(name: &'static str) -> Self {
-        Self(Text::Written(name))
-    }
-}
-
-impl From<String> for Name {
-    fn from(name: String) -> Self {
-        Self(Text::Made(name.into()))
-    }
-}
-
-/// What a view says about one part, as one value: what the part was made
-/// as, and the words said on it.
-///
-/// It is kept in the part's note, where a word said later changes it, and
-/// it is the one thing the lowering reads (`Part::into_child`): what the
-/// engine is told about a part is worked out from this value and from
-/// nothing else. What a view showed gives it for every named part
-/// ([`Shown::parts`]), so that a test can compare it with a specification.
-///
-/// **What was written, and what the part does.** The fields are what was
-/// written: [`Words::width`] is `None` for a container the view told
-/// nothing. Such a container follows its parts, of which [`Words::inside`]
-/// says what matters, and the methods say what the part does:
-/// [`Words::grows`] and [`Words::takes_height`]. So a row that grows
-/// because a label in it does has `width: None` and `grows()` true, and the
-/// same row told `.grows()` has `width: Some(Width::Grows)`.
-///
-/// ```ignore
-/// let row = row(Kind::ListRow, [Label::new("Name").into()]).named("row");
-/// let shown = stages(Vec::<Part<()>>::new(), row).shown(&renderer, room);
-/// let words = shown.parts()[0].words;
-/// assert_eq!(words.made.kind(), Some(Kind::ListRow));
-/// assert_eq!((words.width, words.grows()), (None, true));
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Words {
-    /// What the part was made as, and with it the kind of its space, or
-    /// the range it scrolls in.
-    pub made: Made,
-    /// What was said about its width: a component's own answer
-    /// ([`Leaf::width`]), or the view's word in its place. None where
-    /// nothing was said: a container, which follows its parts.
-    pub width: Option<Width>,
-    /// The cap, where one was said ([`IntoPart::caps_at`]).
-    pub cap: Option<Measure>,
-    /// Whether it stands in the middle of width left over round it
-    /// ([`IntoPart::centred`]).
-    pub centred: bool,
-    /// Whether it prefers to be as wide as its cap, whatever is in it: a
-    /// column of a list is ([`ColumnWidth`](super::ColumnWidth)). Any other part prefers
-    /// what is in it, no wider than its cap.
-    pub prefers_its_cap: bool,
-    /// How wide it is whatever is in it, where that was said
-    /// ([`IntoPart::wide`]).
-    pub wide: Option<Measure>,
-    /// What the parts in it do that it follows.
-    pub inside: Inside,
-}
-
-impl Words {
-    /// Whether the part grows in width: it was told to, or it was told
-    /// nothing and holds a part that does.
-    pub fn grows(&self) -> bool {
-        match self.width {
-            Some(Width::Grows | Width::FixedAndGrows | Width::Shrinks { grows: true, .. }) => true,
-            Some(Width::Fixed | Width::Shrinks { grows: false, .. }) => false,
-            None => self.inside.grows,
-        }
-    }
-
-    /// Whether the part takes the height it is given, and not the height
-    /// it needs at its width.
-    ///
-    /// A scroller that was told no upper end does: that is what ranging
-    /// is. One that was told an upper end is as high as its content
-    /// between its two ends. A row, a column, a frame, an own root and a
-    /// strip that scrolls sideways do where a part in them does, so that
-    /// the part has room to range in: each is given the height by its own
-    /// holder only if it says so itself, whatever is in it. A wrap does
-    /// not: it gives each line the height its parts need and no more, so
-    /// it has no height to pass on.
-    pub fn takes_height(&self) -> bool {
-        match self.made {
-            Made::Scroller { up_to, .. } => up_to.is_none(),
-            Made::Container {
-                arranged: Arranged::Row | Arranged::RowTopAligned | Arranged::Column,
-                ..
-            }
-            | Made::Frame(_)
-            | Made::OwnRoot
-            | Made::Sideways { .. } => self.inside.ranges,
-            Made::Container {
-                arranged: Arranged::Wrap,
-                ..
-            }
-            | Made::Component
-            | Made::Unconverted => false,
-        }
-    }
-}
-
-/// What a part was made as: the word of this module that made it, with the
-/// kind or the range that word was given ([`Words::made`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Made {
-    /// By no word of this module: a part written with the layout module's
-    /// constructors, as the kit's own widgets are until they are
-    /// converted. A view says no kind and no range of it, and it shares
-    /// room as it was declared where it was made, which its words do not
-    /// say: they say only what the view said on it since.
-    #[default]
-    Unconverted,
-    /// One component ([`Leaf`]).
-    Component,
-    /// A container of parts ([`row`], [`row_top_aligned`], [`column`],
-    /// [`wrap`]).
-    Container {
-        /// How it puts its parts.
-        arranged: Arranged,
-        /// The kind whose space it has: its inset round the parts and its
-        /// gap between them. (One line inside a component's container of
-        /// the kind has the gap alone: the container has the inset.)
-        kind: Kind,
-    },
-    /// [`frame`], with this kind's inset.
-    Frame(Kind),
-    /// [`scroller`]: it scrolls down, and ranges in height.
-    Scroller {
-        /// The least height it takes ([`Scroller::ranges_from`]; one line
-        /// where the view said none).
-        from: Extent<High>,
-        /// The most height it takes, where it was told one
-        /// ([`Scroller::up_to`]).
-        up_to: Option<Extent<High>>,
-    },
-    /// [`sideways`]: it scrolls across.
-    Sideways {
-        /// The least width it takes ([`Scroller::ranges_from`]; two ems
-        /// where the view said none).
-        from: Extent<Wide>,
-    },
-    /// [`own_root`] or [`levels`].
-    OwnRoot,
-}
-
-/// How a container puts its parts ([`Made::Container`]): the word that
-/// made it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arranged {
-    /// [`row`].
-    Row,
-    /// [`row_top_aligned`].
-    RowTopAligned,
-    /// [`column`].
-    Column,
-    /// [`wrap`].
-    Wrap,
-}
-
-impl Made {
-    /// The kind whose space the part has: of a row, a column, a wrap or a
-    /// frame. None for a part that is none of these.
-    pub fn kind(self) -> Option<Kind> {
-        match self {
-            Self::Container { kind, .. } | Self::Frame(kind) => Some(kind),
-            Self::Unconverted
-            | Self::Component
-            | Self::Scroller { .. }
-            | Self::Sideways { .. }
-            | Self::OwnRoot => None,
-        }
-    }
-
-    /// Which way the part scrolls, where it is a scroller: the layout's
-    /// own word for it.
-    pub fn scrolls(self) -> Option<Way> {
-        match self {
-            Self::Scroller { .. } => Some(Way::Down),
-            Self::Sideways { .. } => Some(Way::Sideways),
-            Self::Unconverted
-            | Self::Component
-            | Self::Container { .. }
-            | Self::Frame(_)
-            | Self::OwnRoot => None,
-        }
-    }
-}
-
-/// What a container follows of the parts it holds ([`Words::inside`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Inside {
-    /// One of them takes the height it is given ([`Words::takes_height`]).
-    pub ranges: bool,
-    /// One of them grows in width ([`Words::grows`]).
-    pub grows: bool,
-}
 
 /// One part of a view: a component, or a container of parts. See the
 /// module's documentation.
@@ -621,6 +388,24 @@ impl<'a, Message: 'a> Part<'a, Message> {
     /// they are the reason it cannot be used.
     pub(crate) fn beside(mut self, words: impl Into<Rc<str>>) -> Self {
         self.child = self.child.beside(words.into());
+        self
+    }
+
+    /// This part, of whose control the field it is in says `field`.
+    pub(super) fn in_a_field(mut self, field: InAField) -> Self {
+        self.child = self.child.in_a_field(field);
+        self
+    }
+
+    /// This part, called `name` where it has no name of its own.
+    pub(super) fn named_if_not(mut self, name: impl Into<Name>) -> Self {
+        self.child = self.child.named_if_not(name.into());
+        self
+    }
+
+    /// This part, a box that is typed into.
+    pub(super) fn an_entry(mut self) -> Self {
+        self.child = self.child.an_entry();
         self
     }
 
@@ -797,114 +582,14 @@ pub(crate) fn unconverted<'a, Message: 'a>(child: Child<'a, Message>) -> Part<'a
     Part::new(child, Words::default())
 }
 
-/// `part` as an item of its holder, named `name`: one of a list of parts
-/// that come and go, such as the items of a card. An item keeps its state
-/// by its name. When an item before it goes, or one comes in front of it,
-/// it is given back what was in it (the text being typed, an open
-/// dropdown, how far a list was scrolled), where the toolkit by itself
-/// would give it what stood at its place. What the item is made of has no
-/// say: a row that chooses its arrangement, a frame round a part, a
-/// component by itself are kept alike, whole.
-///
-/// It is the kit's own word, for a component that holds a list of parts
-/// (`settings::SettingsSection` makes each item of its card with it). The
-/// names of one holder's items must differ, as every name path of a view
-/// must ([`Mistake::NamePathUsedTwice`]).
-pub(crate) fn item<'a, Message: 'a>(
-    part: Part<'a, Message>,
-    name: impl Into<Name>,
-) -> Part<'a, Message> {
-    let mut part = part;
-    part.child = part.child.item(name.into());
-    part
-}
-
-/// `part` as what it is in a list (`view::list`). An item is one as [`item`]
-/// makes it, named by its key unless it has a name, and is kept by its key and
-/// not by its name.
+/// `part` as what it is in a list (`view::list`). An item is named by its key
+/// unless it has a name, and is kept by its key and not by its name.
 pub(super) fn in_list<'a, Message: 'a>(
     mut part: Part<'a, Message>,
     is: InList,
 ) -> Part<'a, Message> {
     part.child = part.child.in_list(is);
     part
-}
-
-/// What a part's tip says now ([`IntoPart::tooltip`]): words, or nothing.
-///
-/// It is made from a text (`&str`, `String`, `Cow<str>`) or from an
-/// `Option` of one, and `None` is "nothing now", as a text with nothing in it
-/// is. Nothing now is a tip all the same: the part was told a tip and is
-/// rendered as a part with one, whatever the tip says at the moment, so the
-/// tree of widgets has one shape whether the words are there or not, and what
-/// is inside the part keeps its state as they come and go. A part that was told
-/// no tip has no value of this type at all.
-///
-/// The words are plain text: the card shows them wrapped, in the
-/// interface's style, and nothing in them is read as markup.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TipText(Option<Rc<str>>);
-
-impl TipText {
-    /// These words, or nothing now where there are none in the text.
-    fn of(words: &str) -> Self {
-        Self((!words.is_empty()).then(|| Rc::from(words)))
-    }
-
-    /// These words, each on a line of its own, without those that are not there:
-    /// nothing now where none is. It is for a component that has something to
-    /// say beside what the view says ([`Leaf::tip`](super::Leaf::tip)).
-    pub fn lines<'w>(words: impl IntoIterator<Item = Option<&'w str>>) -> Self {
-        let there = words.into_iter().flatten().filter(|line| !line.is_empty());
-        let lines: Vec<&str> = there.collect();
-        Self::of(&lines.join("\n"))
-    }
-
-    /// These words without what `beside` says, where they end in it: a reason is
-    /// said last. What is read beside a control is not said once more by its
-    /// tip.
-    pub(crate) fn without(self, beside: &str) -> Self {
-        let Some(words) = self.words() else {
-            return self;
-        };
-        if words == beside {
-            return Self(None);
-        }
-        let before = words.strip_suffix(beside);
-        match before.and_then(|before| before.strip_suffix('\n')) {
-            Some(before) => Self::of(before),
-            None => self,
-        }
-    }
-
-    /// The words it says now.
-    pub fn words(&self) -> Option<&str> {
-        self.0.as_deref()
-    }
-}
-
-impl From<&str> for TipText {
-    fn from(words: &str) -> Self {
-        Self::of(words)
-    }
-}
-
-impl From<String> for TipText {
-    fn from(words: String) -> Self {
-        Self::of(&words)
-    }
-}
-
-impl From<std::borrow::Cow<'_, str>> for TipText {
-    fn from(words: std::borrow::Cow<'_, str>) -> Self {
-        Self::of(&words)
-    }
-}
-
-impl<T: Into<TipText>> From<Option<T>> for TipText {
-    fn from(words: Option<T>) -> Self {
-        words.map_or(Self(None), Into::into)
-    }
 }
 
 /// The words a view says about a part, on any part and on any component.
@@ -1342,15 +1027,17 @@ pub fn frame<'a, Message: 'a>(kind: Kind, part: impl Into<Part<'a, Message>>) ->
 
 /// The container of one part, as [`frame`] is, with a widget of the toolkit's
 /// round it that `decorate` makes: for a component whose box has a paint that
-/// is no kind's (`preview::on_ground`). `decorate` puts `kind`'s inset round
-/// what it is given and nothing else that takes room.
+/// is no kind's (`preview::on_ground`), or is pressed (`pressed`). The inset and
+/// the least height are the frame's own, so `decorate` puts nothing that takes
+/// room round what it is given.
 pub(super) fn decorated<'a, Message: 'a>(
     kind: Kind,
     part: Part<'a, Message>,
     decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
 ) -> Part<'a, Message> {
-    let inside = part.inside();
-    let child = layout::framed_child(part.into_child(), kind.inset(), decorate);
+    let framed = frame(kind, part);
+    let inside = framed.inside();
+    let child = layout::framed_child(framed.into_child(), 0.0, decorate);
     Part::holding(child, Made::Frame(kind), inside)
 }
 
@@ -1388,6 +1075,16 @@ pub struct Scroller<'a, Message, Axis> {
 ///
 /// It needs a holder that has height to give: a view that fills its
 /// window, and columns on the way down that hold it.
+///
+/// **What takes the focus in it is brought into view**, by the keyboard or by the
+/// application, and by no more than that needs. A person who scrolls away from it is
+/// left alone, and a press moves nothing.
+///
+/// **A text box of the toolkit's in it must have an id** (`text_editor` and
+/// `text_input` of iced: the kit's controls and libcosmic's text input have one). One
+/// without is known by how many controls come before it. Where one of those comes or
+/// goes, the box is taken for another that was gone to, and a person who scrolled away
+/// from it is taken back at the next key.
 ///
 /// **A scroller whose place matters must be named.** iced keeps how far a
 /// scroller is scrolled by the scroller's place in the tree of widgets,
@@ -1655,10 +1352,9 @@ impl<'a, Message: 'a> From<Scroller<'a, Message, Wide>> for Stage<'a, Message> {
 /// `if`. [`View::problems`] reports an empty stage by the part's name.
 ///
 /// **A name on an own root** is a name as on any other part (the module's
-/// documentation, "Names"), and does not keep what is in the own root. A
-/// component whose own roots are the items of a list, as a setting's rows
-/// are of a card, makes each one an item, and it is the item that is
-/// matched by its name and kept.
+/// documentation, "Names"), and it is also that of the stage it shows. What
+/// stands in more than one stage has the same name in each, and so keeps what
+/// is in it.
 ///
 /// **A component with an own root owes one test.** The list is written
 /// once, for content that is a parameter: a setting row has three stages
@@ -1712,548 +1408,6 @@ pub struct View<'a, Message> {
     root: layout::Root<'a, Message>,
 }
 
-/// A mistake in a view that laying out does not report, or reports only
-/// as a stage that does not fit ([`View::problems`]).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Problem {
-    /// The number of the stage of the view it is in, counted from 0.
-    pub stage: usize,
-    /// The name path of the part it is about: the names of the named
-    /// parts round it, outermost first, and its own, joined by `/`. Empty
-    /// where the part has no name of its own: it is then told by what
-    /// holds it (`holder`), and is never given that part's name.
-    pub part: String,
-    /// The name path of the nearest named part that holds that part.
-    /// Empty where none does: the part is then in the stage with nothing
-    /// named round it, or is the stage's root (`root`).
-    pub holder: String,
-    /// Whether the part is the stage's root: the problem is then of the
-    /// stage as a whole, and a root with no name is called the stage.
-    pub root: bool,
-    /// What is wrong.
-    pub mistake: Mistake,
-}
-
-impl Problem {
-    /// A mistake in the stage numbered `stage`, about the part called
-    /// `names`.
-    fn about(stage: usize, names: layout::Names, mistake: Mistake) -> Self {
-        Self {
-            stage,
-            part: names.part,
-            holder: names.holder,
-            root: names.root,
-            mistake,
-        }
-    }
-}
-
-/// What a view showed in place of its last stage in the room, where a part
-/// of that stage does not fit ([`Mistake::DoesNotFit`]): what laying the
-/// view out did ([`Shown`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShownInstead {
-    /// The stage, planned in the room it needs at least, in a scroller as
-    /// large as the view that scrolls both ways ([`Shown::scrolled`]).
-    Scrolled,
-    /// Nothing: the stage has no plan in the room it needs at least
-    /// either. The cause to look for first is invalid input, which no room
-    /// cures (a range that ends below its floor, an own root with an empty
-    /// stage), and the other mistakes say which; the other cause is a part
-    /// that needs more width than is said for it.
-    Nothing,
-}
-
-/// What is wrong ([`Problem`]).
-///
-/// More are found as the kit learns to look for them, so a `match` on one has an
-/// arm for the rest. A test asks that there is none, or compares with one that it
-/// names.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum Mistake {
-    /// A scroller that is left at its floor along the way it ranges, the
-    /// least length it can have, with part of what it scrolls out of
-    /// sight. It was given no room to range in (in a [`wrap`], in a
-    /// scroller that scrolls the same way, or in a room too small for
-    /// more), or its own cap holds it there (a strip capped at or below
-    /// its floor). One that shows all it holds at its floor hides nothing,
-    /// and is not reported.
-    ScrollerAtItsFloor,
-    /// A stage of an own root that shows nothing while another stage of
-    /// it shows something ([`own_root`]). The part does not fit anywhere.
-    EmptyStage {
-        /// The stage's number in the own root, from 0.
-        stage: usize,
-    },
-    /// A cap below the least width the part can have. It is found for
-    /// every stage, whatever the room, and what becomes of the part is one
-    /// of two things, by what it is.
-    ///
-    /// **A part that holds others**, which is a container, a strip that
-    /// scrolls sideways, and one of the kit's own widgets that is a family
-    /// of forms capped as a whole: its parts, or the strip's floor, cannot
-    /// be that narrow, and the cap does not hold. The part is as wide as
-    /// it needs, and is shown.
-    ///
-    /// **A component**: asked its size at its cap, its view answers wider.
-    /// A component is never wider than its cap, so this one is refused: it
-    /// has no plan in any room, and neither has the stage it is in, of the
-    /// view or of an own root, which is therefore never shown. An own root
-    /// is refused with it where its first or its last stage is the
-    /// component, or measures as no size round it. Where such a stage
-    /// measures as a size all the same (the component in a column in a
-    /// row, or in a row in a column: `household_layout::Child::query` says
-    /// why), that stage alone is refused, and the own root shows another
-    /// of its stages that fits. In a stage of the view before the last
-    /// the stage gives way in every room, and this is the one report of
-    /// it. In the view's last stage nothing is shown, and
-    /// [`Mistake::DoesNotFit`] says so beside this.
-    ///
-    /// The sentence names the two, since the two numbers do not say which
-    /// the part is.
-    CapBelowTheLeastWidth {
-        /// The cap, in logical pixels.
-        cap: f32,
-        /// The least width of the part: what a container's parts or a
-        /// strip's floor need, and what a component's view answers at its
-        /// cap.
-        least: f32,
-    },
-    /// A scroller told to range up to less than it ranges from
-    /// ([`Scroller::up_to`]). It is not a range: the part has no plan, and
-    /// neither has any stage that holds it, in any room.
-    RangeEndsBelowItsFloor {
-        /// What it ranges from, in logical pixels.
-        from: f32,
-        /// What it ranges up to.
-        up_to: f32,
-    },
-    /// A scroller with an upper end that is given growth in height by
-    /// what holds it. Growth has no end to stop at, so the two together
-    /// have no plan, nor has any stage that holds them, wherever the
-    /// scroller would be given height to grow into: take the upper end
-    /// away, or the growth.
-    ///
-    /// **No part written with the words of this module can make it.** A
-    /// [`scroller`] told an upper end ([`Scroller::up_to`]) takes no
-    /// height ([`Words::takes_height`]), so nothing declares growth in
-    /// height on it and no frame round it passes it any; and a strip has
-    /// no upper end. It is said of a part still made with the layout
-    /// module's constructors, where the growth and the end are written
-    /// separately, because the layout's problem must be said as something
-    /// here. It goes when the last such part does.
-    GrowsPastItsEnd,
-    /// The part does not fit the room it has in the view's last stage,
-    /// and so that stage does not fit the view's room. What the view
-    /// showed is `shown`. A stage as a whole that does not fit is said of
-    /// its root.
-    DoesNotFit {
-        /// What the view showed.
-        shown: ShownInstead,
-    },
-    /// The part needs `needs` of width where its stage, a stage before
-    /// the view's last, had `given` for it, though the stage's own least
-    /// width fits the room. Something says less than the part needs: a
-    /// least width on it or on a part round it that is below what it
-    /// needs. (A cap on a component below what its view can be is another
-    /// mistake, [`Mistake::CapBelowTheLeastWidth`].) The stage gave way to
-    /// the next, and it does so at every width where its author expects
-    /// it, so it is a mistake of the view and no giving way.
-    ///
-    /// A stage that gives way as a whole (it is wider than the room, by
-    /// its own least width), or for height, is what a list of stages is
-    /// for, and is not reported.
-    LeastWidthUnderstated {
-        /// The width the part needs, in logical pixels.
-        needs: f32,
-        /// The width its stage had for it.
-        given: f32,
-    },
-    /// The part came out, when its stage was laid out, as its plan does
-    /// not say ([`Differs`]): a component that is another size than it
-    /// said, or a decoration that changes the size it was given. The
-    /// stage is shown as it came out.
-    NotAsPlanned(Differs),
-    /// Two parts or more of one stage have this name path. A name path is
-    /// how the specification's test finds a part, how a named scroller's
-    /// reading position is kept and how an item of a list keeps what is
-    /// in it, so each must be one part's: two scrollers of one name path
-    /// have one position between them, and two items of one name in one
-    /// holder one state. Name the holders differently, or the parts
-    /// (`row-1`, `row-2`).
-    NamePathUsedTwice {
-        /// How many parts have it.
-        parts: usize,
-    },
-    /// The part has a menu ([`IntoPart::menu`], [`IntoPart::opens`], a
-    /// [`Dropdown`](super::Dropdown)'s list) and no name, nor is it what a
-    /// named scroller or own root shows. A menu is known by the name path of
-    /// its part, by which it stays with the part while the view changes. So
-    /// this menu is not declared, and never opens. Give the part a name.
-    MenuWithNoName,
-    /// The part is a control that opens a menu
-    /// ([`MenuButton`](super::MenuButton)), and no part round it has one, nor
-    /// was one said on the control, so its press opens nothing. Say
-    /// [`IntoPart::menu`] on the part it stands in, for the menu of that
-    /// thing, or [`IntoPart::opens`] on the control. A menu that is empty now
-    /// is no mistake.
-    OpensNothing,
-    /// The control in the part has what it opens already, and
-    /// [`IntoPart::opens`] was said on it: a [`Dropdown`](super::Dropdown)
-    /// opens its list, and a control that was told a menu once opens that one.
-    /// It keeps what it had, and the menu said last never opens. For a menu of
-    /// the part beside what its control opens, say [`IntoPart::menu`].
-    OpensAlready,
-    /// The part has no name, and is all that a named scroller or own root
-    /// shows, by whose name its menu is known; and that one was given a menu
-    /// with the same word ([`IntoPart::menu`] on both, or
-    /// [`IntoPart::opens`]). To the window the two menus are one, so a press
-    /// on either part can open the other's. Give the part a name of its own,
-    /// or say one of the two menus alone.
-    MenuOfItsHoldersName,
-    /// The part, in a list's column, can be no narrower than `needs`, where
-    /// the column is said to come down to `least`
-    /// ([`ColumnWidth::between`](super::ColumnWidth::between)). The column is then never
-    /// narrower than the part, and hiding the part changes that, and with it
-    /// the stage the view shows. It is found for every stage, whatever the
-    /// room, among the items that are not hidden.
-    WiderThanItsColumn {
-        /// The least width the column is said to have, in logical pixels.
-        least: f32,
-        /// The least width the part can have.
-        needs: f32,
-    },
-    /// Two items of one list were given this part's key, or two of its groups
-    /// this part's id. A key is what an item keeps its state by and what
-    /// [`ListState::reveal`](super::ListState::reveal) finds, so the two items
-    /// have one state between them, and the first is the one that is found. It
-    /// is said once for each key, of the last part shown that has it; and of
-    /// the list's scroller where every item that has it is hidden.
-    KeyGivenTwice,
-    /// The scroller shows a list whose [`ListState`](super::ListState) another
-    /// scroller of the stage shows too. Each of the two moves the one place,
-    /// and their items have one state between them. Give each list a state of
-    /// its own.
-    ListShownTwice,
-    /// The scroller shows a list and is in a list itself, in an item or beside
-    /// the items. The outer list knows nothing of what is in it. Show the two
-    /// beside one another, or one list with more groups.
-    ListInAList,
-    /// The scroller is a list's, and the list is not in it: the page that was
-    /// made round the list's columns
-    /// ([`List::in_a_page`](super::List::in_a_page)) leaves them out.
-    ListNotInItsPage,
-    /// The scroller shows a list whose second column was to begin at the list's
-    /// first group, or at a group that it was not given
-    /// ([`List::in_two_columns`](super::List::in_two_columns)), so there is one
-    /// column. A later group that is given and hidden is no mistake.
-    SecondColumnAtNoGroup,
-    /// The part is a [`Slider`](super::Slider) with more steps than its rail
-    /// prefers to be long, so two values fall on one place of it and some cannot
-    /// be chosen by pointing. Give it a larger step, or the setting a box for a
-    /// number.
-    MoreStepsThanTheRail {
-        /// How many steps it has from end to end.
-        steps: u32,
-        /// How long its rail prefers to be, in logical pixels.
-        rail: f32,
-    },
-    /// The part is a control that assistive technology can say nothing of but
-    /// what kind it is: it shows no words of its own, and nothing says what it is
-    /// for. A setting's row calls the control in it by its title; elsewhere the
-    /// view says it, by the words that stand beside it
-    /// ([`IntoPart::called`]). A button or an entry was given no words, or an icon
-    /// alone an empty name: such a control is called by its own name and by
-    /// nothing else.
-    ControlWithNoName,
-    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
-    /// told that a value is chosen which none of its choices has, so it shows none
-    /// chosen. Where a value may be one that is no longer offered, as one read from
-    /// a file may, give it a choice of its own, or say that none is chosen.
-    ChosenIsNoChoice,
-    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
-    /// with two choices of one value. A person who takes the second sees the first
-    /// chosen.
-    TwoChoicesOfOneValue {
-        /// The place of the first of them among the choices, from 0.
-        first: usize,
-        /// The place of the other.
-        second: usize,
-    },
-    /// The part is a [`Dropdown`](super::Dropdown) or [`Segments`](super::Segments)
-    /// with a choice that has no words. One that shows its icon alone needs them
-    /// too: assistive technology can say nothing else of it.
-    ChoiceWithNoWords {
-        /// The place of it among the choices, from 0.
-        at: usize,
-    },
-    /// The part is a control, one of its choices or a row of its menu, that cannot be
-    /// used and does not say why: `.disabled` was given a text with nothing in it.
-    /// It is disabled all the same. Where nothing is in the way, say `None`
-    /// ([`Reason`](super::Reason)).
-    DisabledWithNoReason,
-    /// The scroller shows a list that has rows ([`Group::rows`](super::Group::rows))
-    /// and was asked for in two columns. There is one, as what is built of the rows is
-    /// chosen down one column. Give the groups their items, or ask for one column.
-    RowsInTwoColumns,
-    /// The scroller shows a list that was given more items
-    /// ([`Group::items`](super::Group::items)) than can be built in every view without
-    /// the person noticing ([`Mistake::MOST_ITEMS`]). Give a group that can become long
-    /// its [`rows`](super::Group::rows).
-    TooManyItems {
-        /// How many it was given, the hidden ones among them.
-        items: usize,
-    },
-}
-
-impl Mistake {
-    /// The most items a list may be given that are no rows. Each is built in every
-    /// view, and an event has 4 ms for its view: a thousand rows like a setting's take
-    /// 29 ms, so 150 take what there is.
-    pub const MOST_ITEMS: usize = 150;
-}
-
-/// What limits of `least` to `most` do to a box that is planned `planned`
-/// and that they do not admit, as the end of a sentence about the box
-/// ("it"): "gives it 32 of width", "makes it at least 110 by 30", or both.
-/// Each end of the limits is said only where it does not admit the size,
-/// and of it only the way that does not: a decoration often leaves one way
-/// unbounded, and that way is not the news.
-fn not_admitted(planned: Size, least: Size, most: Size) -> String {
-    let gives = match (most.width < planned.width, most.height < planned.height) {
-        (true, true) => Some(format!("gives it {} by {}", most.width, most.height)),
-        (true, false) => Some(format!("gives it {} of width", most.width)),
-        (false, true) => Some(format!("gives it {} of height", most.height)),
-        (false, false) => None,
-    };
-    let makes = match (least.width > planned.width, least.height > planned.height) {
-        (true, true) => Some(format!(
-            "makes it at least {} by {}",
-            least.width, least.height
-        )),
-        (true, false) => Some(format!("makes it at least {} wide", least.width)),
-        (false, true) => Some(format!("makes it at least {} high", least.height)),
-        (false, false) => None,
-    };
-    match (gives, makes) {
-        (Some(gives), Some(makes)) => format!("{gives} and {makes}"),
-        (Some(said), None) | (None, Some(said)) => said,
-        // Limits that admit the size: no rendering records the fault
-        // with such, and the type lets anybody write one.
-        (None, None) => "does not let it be that size".to_owned(),
-    }
-}
-
-impl std::fmt::Display for Problem {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Each sentence says what is known of the part and no more. A
-        // part with a name is said by its name path and what holds it; a
-        // part with none by what holds it; and a stage's root with none
-        // is the stage.
-        let holder = if self.holder.is_empty() {
-            "the stage".to_owned()
-        } else {
-            format!("`{}`", self.holder)
-        };
-        // The part as the subject of a sentence.
-        let part = match (self.part.is_empty(), self.root) {
-            (false, _) => format!("`{}` in {holder}", self.part),
-            (true, true) => "the stage".to_owned(),
-            (true, false) => format!("a part with no name in {holder}"),
-        };
-        // The part said with what it is: "the scroller `a/b` in `a`".
-        let the = |what: &str| match (self.part.is_empty(), self.root) {
-            (false, _) => format!("the {what} {part}"),
-            (true, true) => format!("the {what} at the stage's root"),
-            (true, false) => format!("a {what} with no name in {holder}"),
-        };
-        write!(formatter, "stage {}: ", self.stage)?;
-        match self.mistake {
-            Mistake::ScrollerAtItsFloor => {
-                write!(formatter, "{} is left at its floor", the("scroller"))
-            }
-            Mistake::EmptyStage { stage } => write!(
-                formatter,
-                "stage {stage} of {} shows nothing",
-                the("own root")
-            ),
-            Mistake::CapBelowTheLeastWidth { cap, least } => write!(
-                formatter,
-                "{part} is capped at {cap} and can be no narrower than {least}: a part that \
-                 holds others is then as wide as that, and a component is refused, so that the \
-                 stage it is in is never shown"
-            ),
-            Mistake::RangeEndsBelowItsFloor { from, up_to } => write!(
-                formatter,
-                "{} ranges from {from} up to {up_to}, which is less",
-                the("scroller")
-            ),
-            Mistake::GrowsPastItsEnd => write!(
-                formatter,
-                "{} has an upper end and is given growth in height",
-                the("scroller")
-            ),
-            Mistake::DoesNotFit {
-                shown: ShownInstead::Scrolled,
-            } => write!(
-                formatter,
-                "{part} does not fit: the stage is shown in a scroller"
-            ),
-            Mistake::DoesNotFit {
-                shown: ShownInstead::Nothing,
-            } => write!(formatter, "{part} does not fit: nothing is shown"),
-            Mistake::LeastWidthUnderstated { needs, given } => write!(
-                formatter,
-                "{part} needs {needs} of width where its stage had {given} for it, \
-                 though the stage's least width fits the room: a least width or a cap on it or \
-                 round it is below what it needs, and the stage gave way to the next"
-            ),
-            Mistake::NotAsPlanned(Differs::InSize { least, most, shown }) => {
-                write!(
-                    formatter,
-                    "{part} came out {} by {} and its plan allows ",
-                    shown.width, shown.height
-                )?;
-                if least == most {
-                    write!(formatter, "{} by {}", most.width, most.height)
-                } else {
-                    write!(
-                        formatter,
-                        "{} by {} up to {} by {}",
-                        least.width, least.height, most.width, most.height
-                    )
-                }
-            }
-            Mistake::NotAsPlanned(Differs::InRoom {
-                planned,
-                least,
-                most,
-            }) => {
-                write!(
-                    formatter,
-                    "{part} is planned {} by {} and what decorates it {}",
-                    planned.width,
-                    planned.height,
-                    not_admitted(planned, least, most)
-                )
-            }
-            Mistake::NotAsPlanned(Differs::InPadding {
-                inside,
-                least,
-                most,
-            }) => {
-                write!(
-                    formatter,
-                    "{part} has a box {} by {} inside its padding by its plan, and its chrome {}",
-                    inside.width,
-                    inside.height,
-                    not_admitted(inside, least, most)
-                )
-            }
-            Mistake::NotAsPlanned(Differs::InShape) => write!(
-                formatter,
-                "{part} was given a plan that is not its own, and nothing is laid out there"
-            ),
-            Mistake::NamePathUsedTwice { parts } => {
-                write!(
-                    formatter,
-                    "the name path `{}` is used by {parts} parts",
-                    self.part
-                )
-            }
-            Mistake::MenuWithNoName => write!(
-                formatter,
-                "{part} has a menu, which never opens: a menu is known by the name of its part"
-            ),
-            Mistake::OpensNothing => write!(
-                formatter,
-                "{part} opens a menu, and neither it nor anything round it has one"
-            ),
-            Mistake::OpensAlready => write!(
-                formatter,
-                "{part} was told what it opens, and has that already: it keeps what it had"
-            ),
-            Mistake::MenuOfItsHoldersName => write!(
-                formatter,
-                "{part} has a menu, and so has what holds it, by whose name both are known: a \
-                 part with no name of its own is known by its holder's"
-            ),
-            Mistake::WiderThanItsColumn { least, needs } => write!(
-                formatter,
-                "{part} can be no narrower than {needs}, and its list's column is said to come \
-                 down to {least}"
-            ),
-            Mistake::KeyGivenTwice => {
-                write!(
-                    formatter,
-                    "{part} has a key or an id that its list has twice"
-                )
-            }
-            Mistake::ListShownTwice => write!(
-                formatter,
-                "{} shows a list that another scroller shows too",
-                the("scroller")
-            ),
-            Mistake::ListInAList => {
-                write!(formatter, "{} shows a list in a list", the("scroller"))
-            }
-            Mistake::ListNotInItsPage => write!(
-                formatter,
-                "{} has a list's page without the list's columns",
-                the("scroller")
-            ),
-            Mistake::SecondColumnAtNoGroup => write!(
-                formatter,
-                "{} shows a list whose second column begins at no group after its first",
-                the("scroller")
-            ),
-            Mistake::MoreStepsThanTheRail { steps, rail } => write!(
-                formatter,
-                "{part} is a slider of {steps} steps on a rail that is {rail} long: some of its \
-                 values cannot be pointed at"
-            ),
-            Mistake::ControlWithNoName => write!(
-                formatter,
-                "{part} is a control with no name for assistive technology: say what stands beside \
-                 it with `.called`, or give the icon or the button its name"
-            ),
-            Mistake::ChosenIsNoChoice => write!(
-                formatter,
-                "{part} is told that a value is chosen which is none of its choices: it shows \
-                 none chosen"
-            ),
-            Mistake::TwoChoicesOfOneValue { first, second } => write!(
-                formatter,
-                "{part} has one value in two choices, {first} and {second}, counted from 0: the \
-                 second is never shown chosen"
-            ),
-            Mistake::ChoiceWithNoWords { at } => write!(
-                formatter,
-                "{part} has a choice with no words, {at} counted from 0: assistive technology can \
-                 say nothing of it"
-            ),
-            Mistake::DisabledWithNoReason => write!(
-                formatter,
-                "{part} is disabled, or a choice or a menu's row of it is, by a text with nothing \
-                 in it: say why, or `None` where nothing is in the way"
-            ),
-            Mistake::RowsInTwoColumns => write!(
-                formatter,
-                "{} shows a list with rows, which has one column, in two",
-                the("scroller")
-            ),
-            Mistake::TooManyItems { items } => write!(
-                formatter,
-                "{} shows a list of {items} items that are all built in every view: a list \
-                 has at most {} that are not given as rows",
-                the("scroller"),
-                Mistake::MOST_ITEMS
-            ),
-        }
-    }
-}
-
 impl<'a, Message: 'a> View<'a, Message> {
     /// What this view shows in `room`: the stage, its level, the plan it
     /// was rendered from, the room that plan was made in and where the
@@ -2301,6 +1455,10 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// that lacks its words ([`Mistake::ChoiceWithNoWords`]);
     /// what cannot be used and does not say why
     /// ([`Mistake::DisabledWithNoReason`]);
+    /// an icon, or a mark on one, whose words have nothing in them
+    /// ([`Mistake::IconWithNoWords`]); a status whose words have nothing in them
+    /// ([`Mistake::StatusWithNoWords`]); a field of a form with two boxes in it
+    /// ([`Mistake::TwoEntriesInAField`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
@@ -2461,9 +1619,9 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// stand at its place.
     ///
     /// A named scroller keeps its reading position under its view and its
-    /// name path, and an item of a list what is in it. What is said below
-    /// of a scroller and its position is as true of an item and its
-    /// state, which are kept under the same key.
+    /// name path, as every named part keeps what is in it. What is said below
+    /// of a scroller and its position is as true of any named part and its
+    /// state.
     ///
     /// With no word said, a view is known by **its place in the window's
     /// tree of widgets**: the toolkit keeps a state for whatever is built

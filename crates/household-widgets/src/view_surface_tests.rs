@@ -8,13 +8,13 @@
 
 use super::part_tests::{block, named};
 use super::*;
-use crate::surface::{Corners, Filled, Paint, Surface, filled};
+use crate::surface::{Corners, Filled, Paint, Raised, Surface, filled};
 use crate::test_renderer::renderer;
 use cosmic::iced::advanced::renderer::{Headless as _, Quad, Style};
 use cosmic::iced::advanced::widget::Tree;
 use cosmic::iced::advanced::{Layout, Renderer as _, Widget, layout, mouse};
 use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-use cosmic::iced::{Background, Color, Length, Rectangle, Size};
+use cosmic::iced::{Background, Color, Length, Rectangle, Shadow, Size};
 use household_tones::{Arrangement, Mode};
 
 /// Every kind. The match has no arm for "the rest", so a new kind does not
@@ -26,6 +26,9 @@ fn kinds() -> Vec<Kind> {
         Kind::InputCard,
         Kind::InformationCard,
         Kind::Popup,
+        Kind::Dialog,
+        Kind::LowDialog,
+        Kind::Toast,
         Kind::DenseRow,
         Kind::ListRow,
         Kind::MenuRow,
@@ -40,6 +43,7 @@ fn kinds() -> Vec<Kind> {
         Kind::SettingRow,
         Kind::PanelSettingRow,
         Kind::RowList,
+        Kind::Field,
         Kind::Indented,
         Kind::SettingUnder,
         Kind::PanelSettingUnder,
@@ -52,6 +56,9 @@ fn kinds() -> Vec<Kind> {
             | Kind::InputCard
             | Kind::InformationCard
             | Kind::Popup
+            | Kind::Dialog
+            | Kind::LowDialog
+            | Kind::Toast
             | Kind::DenseRow
             | Kind::ListRow
             | Kind::MenuRow
@@ -66,6 +73,7 @@ fn kinds() -> Vec<Kind> {
             | Kind::SettingRow
             | Kind::PanelSettingRow
             | Kind::RowList
+            | Kind::Field
             | Kind::Indented
             | Kind::SettingUnder
             | Kind::PanelSettingUnder
@@ -205,57 +213,69 @@ fn card() -> Part<'static, ()> {
     .named("card")
 }
 
-// Condition 1, the table: two kinds have a surface, each the value the
+// Condition 1, the table: six kinds have a surface, each the value the
 // design gives it. Condition 2: no kind whose paint answers the pointer,
 // the keys or the window's focus has one, and neither has any other.
 #[test]
-fn two_kinds_have_a_surface_and_the_table_says_which() {
+fn six_kinds_have_a_surface_and_the_table_says_which() {
     for kind in kinds() {
         let surface = match kind {
             Kind::Page => Some(Surface {
                 fill: household_tones::Surface::Page,
                 corners: Corners::Square,
                 lines: false,
+                raised: None,
+                contour: None,
             }),
             Kind::SettingsCard => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: true,
+                raised: None,
+                contour: None,
+            }),
+            Kind::Card => Some(Surface {
+                fill: household_tones::Surface::Card,
+                corners: Corners::Small,
+                lines: false,
+                raised: None,
+                contour: None,
+            }),
+            Kind::Popup | Kind::Dialog | Kind::LowDialog => Some(Surface {
+                fill: household_tones::Surface::Popup,
+                corners: Corners::Small,
+                lines: false,
+                raised: Some(Raised::POPUP),
+                contour: None,
             }),
             _ => None,
         };
         assert_eq!(kind.surface(), surface, "{kind:?}");
     }
-    for stateful in [
-        Kind::Popup,
-        Kind::InformationCard,
-        Kind::InputCard,
-        Kind::Header,
-    ] {
+    for stateful in [Kind::InformationCard, Kind::InputCard, Kind::Header] {
         assert_eq!(stateful.surface(), None, "{stateful:?}");
     }
 }
 
-// Condition 6: a kind with no inset draws no border. A surface has no
-// border to say, so no kind's surface draws one; and the kind that draws
+// Condition 6: a kind with no inset draws no border. A surface has one only
+// where it is raised, and then its inset covers it; and the kind that draws
 // lines has no inset and no least height, so every gap it draws a line in
 // is a gap of its own parts, from side to side of its box. A kind with an
 // inset or a least height is a frame round its parts, and the frame's box
 // is the one that paints: it holds one part, has no gap, and would draw
 // the fill and no line.
 #[test]
-fn a_surface_draws_no_border_and_a_kind_that_draws_lines_has_no_inset() {
+fn a_border_is_within_the_inset_and_a_kind_that_draws_lines_has_none() {
     for kind in kinds() {
         let Some(surface) = kind.surface() else {
             continue;
         };
-        // The whole value: there is no border in it.
-        let Surface {
-            fill: _,
-            corners: _,
-            lines,
-        } = surface;
-        if lines {
+        let border = surface.paint(&cosmic::Theme::light()).border;
+        let width = border.map_or(0.0, |(_, width)| width);
+        let inset = kind.inset();
+        let least = (inset.top.min(inset.bottom)).min(inset.left.min(inset.right));
+        assert!(width <= least, "{kind:?}");
+        if surface.lines {
             assert_eq!(kind.inset(), cosmic::iced::Padding::ZERO, "{kind:?}");
             assert_eq!(kind.least_height(), None, "{kind:?}");
             // So a container of the kind is its parts' own box, with no
@@ -296,6 +316,8 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
                 fill: tone(household_tones::Surface::Card),
                 radius: cosmic.radius_s(),
                 line: Some(cosmic.background(false).divider.into()),
+                border: None,
+                shadow: Shadow::default(),
                 highlight: wash,
                 text: on,
                 icon: on,
@@ -308,6 +330,8 @@ fn a_surfaces_colours_are_the_themes_and_the_households_tones() {
                 fill: tone(household_tones::Surface::Page),
                 radius: [0.0; 4],
                 line: None,
+                border: None,
+                shadow: Shadow::default(),
                 highlight: wash,
                 text: on,
                 icon: on,

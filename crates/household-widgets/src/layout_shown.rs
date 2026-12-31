@@ -10,7 +10,7 @@
 //! layout can fill them and nothing else can.
 
 use super::{Child, Differs, Fault, GeometryPlan, Level, NamedProblem, Names};
-use crate::view::{Made, Words};
+use crate::said::{Made, Words};
 use cosmic::Renderer;
 use cosmic::iced::{Point, Rectangle, Size};
 
@@ -228,7 +228,7 @@ impl<'a, Message: 'a> Shown<'a, Message> {
     }
 
     /// What the stage shown says wrongly of menus (`Child::menu_mistakes`).
-    pub(crate) fn menu_mistakes(&self) -> Vec<(Names, crate::view::Mistake)> {
+    pub(crate) fn menu_mistakes(&self) -> Vec<(Names, crate::problem::Mistake)> {
         let laid = self.laid_out.as_ref();
         laid.map(|laid| laid.part.menu_mistakes(laid.level, &laid.plan))
             .unwrap_or_default()
@@ -236,14 +236,14 @@ impl<'a, Message: 'a> Shown<'a, Message> {
 
     /// What the components of the stage shown were given that they cannot be
     /// (`Child::component_mistakes`).
-    pub(crate) fn component_mistakes(&self) -> Vec<(Names, crate::view::Mistake)> {
+    pub(crate) fn component_mistakes(&self) -> Vec<(Names, crate::problem::Mistake)> {
         let laid = self.laid_out.as_ref();
         laid.map(|laid| laid.part.component_mistakes(laid.level, &laid.plan))
             .unwrap_or_default()
     }
 
     /// What the stage shown says wrongly of lists (`Child::list_mistakes`).
-    pub(crate) fn list_mistakes(&self) -> Vec<(Names, crate::view::Mistake)> {
+    pub(crate) fn list_mistakes(&self) -> Vec<(Names, crate::problem::Mistake)> {
         let laid = self.laid_out.as_ref();
         laid.map(|laid| laid.part.list_mistakes(laid.level, &laid.plan))
             .unwrap_or_default()

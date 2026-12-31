@@ -20,6 +20,9 @@
 
 use super::*;
 use crate::popup::{FrozenClock, INFORMATION_DELAY};
+use crate::toasts::{ToastEvent, Toasts};
+use crate::window_layers::Layer;
+use cosmic::iced::advanced::clipboard;
 use cosmic::iced::advanced::renderer::Headless;
 use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
@@ -71,11 +74,30 @@ pub(crate) fn key_down(key: cosmic::iced::keyboard::key::Named) -> Event {
         modified_key: keyboard::Key::Named(key),
         key: keyboard::Key::Named(key),
         modifiers: keyboard::Modifiers::default(),
+        // Each key has a place of its own on the keyboard
+        physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Xkb(
+            key as u32,
+        )),
+        location: keyboard::Location::Standard,
+        text: None,
+        repeat: false,
+    })
+}
+
+/// The key of `letter` goes down, and types it.
+pub(crate) fn typing(letter: char) -> Event {
+    use cosmic::iced::keyboard;
+    let text = cosmic::iced::core::SmolStr::new(letter.to_string());
+    let key = keyboard::Key::Character(text.clone());
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        modified_key: key.clone(),
+        key,
+        modifiers: keyboard::Modifiers::empty(),
         physical_key: keyboard::key::Physical::Unidentified(
             keyboard::key::NativeCode::Unidentified,
         ),
         location: keyboard::Location::Standard,
-        text: None,
+        text: Some(text),
         repeat: false,
     })
 }
@@ -101,20 +123,83 @@ pub(crate) struct Mounted {
     cursor: mouse::Cursor,
     room: Size,
     theme: Theme,
+    /// What stands over the view, an [`Over`] of the view's messages
+    over: Box<dyn Any>,
+    /// The window's toasts, and the view's message for what becomes of them, a function to
+    /// the type of the view's messages. There are none where that is another
+    pub(crate) toasts: Toasts<&'static str>,
+    heard: Box<dyn Any>,
+    /// What was put on the clipboard last, by an event that was sent by itself
+    pub(crate) copied: Clip,
+    /// The view has an input that takes the keys that the window leaves
+    is_protected: bool,
 }
 
+/// A clipboard that has what was written last
+#[derive(Default)]
+pub(crate) struct Clip(pub(crate) Option<String>);
+impl Clipboard for Clip {
+    fn read(&self, _: clipboard::Kind) -> Option<String> {
+        self.0.clone()
+    }
+    fn write(&mut self, _: clipboard::Kind, text: String) {
+        self.0 = Some(text);
+    }
+}
+
+/// Makes the layer that covers a view, where there is one
+type Over<M> = Box<dyn Fn() -> Option<Layer<'static, M>>>;
+
 impl Mounted {
-    /// A window `room` large, with the pointer outside it.
+    /// A window `room` large, in front of the others, with the pointer outside it.
     pub(crate) fn new(room: Size) -> Self {
+        let window = WindowUi::new(icon);
+        window.set_focused_for_tests(true);
         Self {
             clock: FrozenClock::new(),
-            window: WindowUi::new(icon),
+            window,
             renderer: crate::test_renderer::renderer(),
             cache: None,
             cursor: mouse::Cursor::Unavailable,
             room,
             theme: Theme::light(),
+            over: Box::new(()),
+            toasts: Toasts::new(),
+            heard: Box::new(()),
+            copied: Clip::default(),
+            is_protected: false,
         }
+    }
+
+    /// A window whose view is covered by what `over` makes, where it makes something.
+    /// It is asked each time that the view is
+    pub(crate) fn covered_by<M: 'static>(
+        mut self,
+        over: impl Fn() -> Option<Layer<'static, M>> + 'static,
+    ) -> Self {
+        let over: Over<M> = Box::new(over);
+        self.over = Box::new(over);
+        self
+    }
+
+    /// A window that shows its toasts ([`Self::toasts`]). `heard` is what the view is sent
+    /// for what becomes of them
+    pub(crate) fn toasting<M: 'static>(mut self, heard: fn(ToastEvent) -> M) -> Self {
+        self.heard = Box::new(heard);
+        self
+    }
+
+    /// A window that is hidden from the moment that `reader` says so of an event
+    pub(crate) fn hidden_by(self, reader: crate::frames::SuspensionReader) -> Self {
+        self.window.read_suspension(reader);
+        self
+    }
+
+    /// A window whose view shows an input that takes the keys that the window leaves
+    /// (`Mount::protected_keys`)
+    pub(crate) fn protected(mut self) -> Self {
+        self.is_protected = true;
+        self
     }
 
     /// The window under `theme` from now on: it is in the light one until it is
@@ -147,6 +232,13 @@ impl Mounted {
         let mut published = Vec::new();
         let result = {
             let root = self.window.mount(view(), Vec::new(), |message| message);
+            let over = self.over.downcast_ref::<Over<M>>();
+            let root = root.over(over.and_then(|over| over()));
+            let root = root.protected_keys(self.is_protected);
+            let root = match self.heard.downcast_ref::<fn(ToastEvent) -> M>() {
+                Some(heard) => root.toasts(&self.toasts, *heard),
+                None => root,
+            };
             let cache = self.cache.take().unwrap_or_default();
             let mut ui = UserInterface::build(root, self.room, cache, &mut self.renderer);
             let result = with(&mut ui, &mut self.renderer, self.cursor, &mut published);
@@ -171,16 +263,68 @@ impl Mounted {
         view: &dyn Fn() -> Element<'static, M>,
         events: &[Event],
     ) -> Vec<M> {
-        self.mounted(view, |ui, renderer, cursor, published| {
+        let mut clip = std::mem::take(&mut self.copied);
+        let sent = self.mounted(view, |ui, renderer, cursor, published| {
             for event in events {
-                let _ = ui.update(
-                    std::slice::from_ref(event),
-                    cursor,
-                    renderer,
-                    &mut cosmic::iced::advanced::clipboard::Null,
-                    published,
-                );
+                let event = std::slice::from_ref(event);
+                let _ = ui.update(event, cursor, renderer, &mut clip, published);
             }
+        });
+        self.copied = clip;
+        sent.1
+    }
+
+    /// Let `time` go by on the window's clock. What waits for it is told by the next event.
+    pub(crate) fn pass(&self, time: std::time::Duration) {
+        self.clock.pass(time);
+    }
+
+    /// A frame now: how long from now the window asks to be drawn again, where it does.
+    pub(crate) fn asks_for_a_frame_in<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+    ) -> Option<std::time::Duration> {
+        let now = crate::popup::now();
+        let asked = self.mounted(view, |ui, renderer, cursor, published| {
+            let frame = Event::Window(native_window::Event::RedrawRequested(Instant::now()));
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            match ui
+                .update(&[frame], cursor, renderer, clipboard, published)
+                .0
+            {
+                user_interface::State::Updated { redraw_request, .. } => redraw_request,
+                user_interface::State::Outdated => panic!("the view is laid out"),
+            }
+        });
+        match asked.0 {
+            native_window::RedrawRequest::At(at) => Some(at.saturating_duration_since(now)),
+            _ => None,
+        }
+    }
+
+    /// Whether nobody in the window took `event`, so that it goes on to the application
+    pub(crate) fn leaves<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        event: Event,
+    ) -> bool {
+        self.mounted(view, |ui, renderer, cursor, published| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let (_, status) = ui.update(&[event], cursor, renderer, clipboard, published);
+            status == [cosmic::iced::event::Status::Ignored]
+        })
+        .0
+    }
+
+    /// Deliver `events` as one batch, as a window does that was busy while they came.
+    pub(crate) fn send_at_once<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        events: &[Event],
+    ) -> Vec<M> {
+        self.mounted(view, |ui, renderer, cursor, published| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let _ = ui.update(events, cursor, renderer, clipboard, published);
         })
         .1
     }
@@ -223,6 +367,29 @@ impl Mounted {
             view,
             &[Event::Mouse(mouse::Event::CursorMoved { position: at })],
         )
+    }
+
+    /// Move the pointer to `at`: the shape that the view gives it there.
+    pub(crate) fn shape_at<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        at: Point,
+    ) -> mouse::Interaction {
+        self.cursor = mouse::Cursor::Available(at);
+        self.mounted(view, |ui, renderer, cursor, published| {
+            let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            match ui
+                .update(&[moved], cursor, renderer, clipboard, published)
+                .0
+            {
+                user_interface::State::Updated {
+                    mouse_interaction, ..
+                } => mouse_interaction,
+                user_interface::State::Outdated => panic!("the view is laid out"),
+            }
+        })
+        .0
     }
 
     /// Press the left button where the pointer is and, after the view is
@@ -363,7 +530,7 @@ impl Mounted {
         &mut self,
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Option<Rectangle> {
-        let mut probe = crate::popup::FocusProbe::default();
+        let mut probe = crate::focus::FocusProbe::default();
         self.operate(view, &mut probe);
         probe.focused_bounds()
     }

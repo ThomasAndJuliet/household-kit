@@ -250,12 +250,8 @@ impl Scene {
                 static BOX: &'static crate::ShortTextBox = Box::leak(Box::new(crate::ShortTextBox::starting_with("text")));
             }
             let text_box = BOX.with(|text_box| *text_box);
-            let mut field = crate::short_text_box::text(text_box, "", |_| ())
-                .id(Id::new("field"))
-                .width(Length::Fixed(200.0));
-            // In the household text menu, as every app's field is: not
-            // libcosmic's own context menu
-            cosmic::widget::text_context_menu::TextMenuTarget::use_external_text_menu(&mut field);
+            let field = crate::view::TextEntry::new(text_box, |_| ()).id(Id::new("field"));
+            let field = cosmic::widget::container(field).width(Length::Fixed(200.0));
             row = row.push(field);
         }
         if self.grab {
@@ -785,7 +781,7 @@ fn a_held_mark_wakes_when_its_window_is_shown_in_front() {
 
 /// Which field of `window` has the keyboard, by its id
 fn focused_field(window: &mut Harness) -> Option<Id> {
-    let mut probe = crate::popup::FocusProbe::default();
+    let mut probe = crate::focus::FocusProbe::default();
     window.operate(&mut probe);
     probe.focused
 }
@@ -892,7 +888,8 @@ fn a_window_behind_does_not_take_the_keyboard_from_another() {
 }
 
 /// Carets blink (29 Nov): an idle focused field asks for its blink's frames,
-/// about two a second, in front or behind others, and nothing focuses it again
+/// about two a second, and for none behind another window, where the caret is
+/// not shown. It has the focus all the same
 #[test]
 fn an_idle_focused_field_blinks_as_it_asks() {
     let mut scene = Scene::probes(0);
@@ -905,8 +902,8 @@ fn an_idle_focused_field_blinks_as_it_asks() {
     window.focus(false);
     let (frames, _) = window.run(idle + Duration::from_secs(4), Duration::from_secs(SECONDS));
     assert!(
-        (4..=8).contains(&frames),
-        "{frames} frames behind others: its blink"
+        frames <= 1,
+        "{frames} frames behind others, where no caret is shown"
     );
     assert_eq!(focused_field(&mut window), Some(Id::new("field")));
 }

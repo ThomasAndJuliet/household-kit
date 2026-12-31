@@ -96,13 +96,13 @@ pub(crate) fn drawn_built<'a, M: 'a>(
     }
     let mut ui = UserInterface::build(build(), bounds, cache, &mut renderer);
     if focus {
-        let mut probe = crate::popup::FocusProbe::default();
+        let mut probe = crate::focus::FocusProbe::default();
         ui.operate(&renderer, &mut probe);
         let id = probe.ids.first().expect("a focus target").clone();
         ui.operate(&renderer, &mut operation::focusable::focus::<()>(id));
         // A second pass, in which a native control settles which of its
         // parts the focus is on
-        ui.operate(&renderer, &mut crate::popup::FocusProbe::default());
+        ui.operate(&renderer, &mut crate::focus::FocusProbe::default());
     }
     let cursor = cursor.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
     let mut moved = Vec::new();

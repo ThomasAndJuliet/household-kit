@@ -104,7 +104,7 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<'a, Message> {
             None,
             false,
             beside.name(),
-            beside.unsaid(reason.words()),
+            beside.description(reason.words()),
         )
     }
 

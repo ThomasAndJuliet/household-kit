@@ -58,13 +58,11 @@ fn sheet(name: &'static str, with_id: bool) -> Part<'static, Message> {
         let text = native::text_input("", TEXT).on_input(typed).width(200);
         if with_id { text.id(name) } else { text }.into()
     }));
-    item(
-        row(
-            Kind::GroupRelated,
-            [button.named("open"), text.named("text")],
-        ),
-        name,
+    row(
+        Kind::GroupRelated,
+        [button.named("open"), text.named("text")],
     )
+    .named(name)
 }
 
 /// A list of `names`, each a [`sheet`]
@@ -198,4 +196,65 @@ fn a_view_told_which_it_is_takes_what_it_keeps_with_it() {
             assert_eq!(found[2..], [[moved], [moved]], "{dialog} {names:?}");
         }
     }
+}
+
+thread_local! {
+    /// How often the state of a [`Counted`] was made
+    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A box that counts how often its state is made
+struct Counted;
+
+impl cosmic::iced::advanced::Widget<(), cosmic::Theme, cosmic::Renderer> for Counted {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(20.0), Length::Fixed(20.0))
+    }
+
+    fn state(&self) -> cosmic::iced::advanced::widget::tree::State {
+        MADE.set(MADE.get() + 1);
+        cosmic::iced::advanced::widget::tree::State::None
+    }
+
+    fn layout(
+        &mut self,
+        _: &mut cosmic::iced::advanced::widget::Tree,
+        _: &cosmic::Renderer,
+        _: &cosmic::iced::advanced::layout::Limits,
+    ) -> cosmic::iced::advanced::layout::Node {
+        cosmic::iced::advanced::layout::Node::new(Size::new(20.0, 20.0))
+    }
+
+    fn draw(
+        &self,
+        _: &cosmic::iced::advanced::widget::Tree,
+        _: &mut cosmic::Renderer,
+        _: &cosmic::Theme,
+        _: &cosmic::iced::advanced::renderer::Style,
+        _: cosmic::iced::advanced::Layout<'_>,
+        _: mouse::Cursor,
+        _: &cosmic::iced::Rectangle,
+    ) {
+    }
+}
+
+/// What is in many named parts, one in another, is not made anew for each of them when the
+/// view is built again: only what a view's first building makes is made
+#[test]
+fn a_name_round_a_part_does_not_make_it_again() {
+    let view = || -> Element<'static, ()> {
+        let leaf: Part<'static, ()> =
+            part::unconverted(lay::child(|_| Element::new(Counted))).named("leaf");
+        let nested = (0..10).fold(leaf, |inner, _| {
+            row(Kind::GroupRelated, [inner, block(1.0, 1.0).into()]).named("round")
+        });
+        stages([] as [Part<'_, ()>; 0], nested).into()
+    };
+    let mut window = Mounted::new(ROOM);
+    window.frame(&view, Instant::now());
+    let first = MADE.take();
+    window.frame(&view, Instant::now());
+    let again = MADE.take();
+    println!("made {first} times at first, {again} again");
+    assert!(first >= 1 && again <= 2, "{first} at first, {again} again");
 }

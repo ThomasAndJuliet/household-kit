@@ -4,9 +4,8 @@
 //! GTK draws the selection of a box that is not the focus: what a menu's Cut
 //! or Copy acts on (the Edit menu open, the box's own menu) is always seen.
 //!
-//! Neither iced's text editor nor libcosmic's text input draws a selection
-//! without the focus: each draws it only when its own state says it is
-//! focused. So a box with a kept selection is drawn from a second widget
+//! Iced's text editor draws a selection only when its own state says that it
+//! is focused. So one with a kept selection is drawn from a second widget
 //! tree, the box's own state as it is when focused, while [`drawn`] tells
 //! the box's colours to give the kept look ([`kept_selection_colours`]).
 //! Nothing of libcosmic changes; the tree is the box wrapper's own, and
@@ -18,6 +17,8 @@ use cosmic::Theme;
 use cosmic::iced::advanced::widget::{Tree, tree};
 use cosmic::iced::{Background, Color};
 use household_tones::{Srgb, Srgba, on_tint, over, tint};
+
+use crate::look::srgb;
 
 thread_local! {
     /// While a kept selection is drawn: whether the pointer is over the box
@@ -54,6 +55,20 @@ pub fn kept_selection_colours(theme: &Theme, text: Color, beneath: Color) -> (Co
     (colour(fill), colour(on_tint(text, accent, beneath, text)))
 }
 
+/// The fill and the text colour of what is selected in a box that is being typed into:
+/// the solid accent, and `text`, the box's own text colour, moved as far as reading needs,
+/// a grey going to the accent's on colour (rule 6, "What is drawn on a fill")
+pub(crate) fn selection_colours(theme: &Theme, text: Color) -> (Color, Color) {
+    let fill = theme.cosmic().accent_color().into();
+    (fill, text_on_selection(theme, text, fill))
+}
+
+/// `text` on `fill`, which is what is selected ([`selection_colours`])
+pub(crate) fn text_on_selection(theme: &Theme, text: Color, fill: Color) -> Color {
+    let on = srgb(theme.cosmic().accent.on.into());
+    colour(household_tones::on_fill(srgb(text), srgb(fill), on))
+}
+
 /// `background` as one colour, laid over `under`
 pub(crate) fn flat(background: Background, under: Color) -> Color {
     let Background::Color(top) = background else {
@@ -62,10 +77,6 @@ pub(crate) fn flat(background: Background, under: Color) -> Color {
     let rgba = |c: Color| Srgba::new(c.r, c.g, c.b, c.a);
     let flat = over(rgba(top), rgba(Color { a: 1.0, ..under }));
     Color::from_rgb(flat.r, flat.g, flat.b)
-}
-
-fn srgb(c: Color) -> Srgb {
-    Srgb::new(c.r, c.g, c.b)
 }
 
 fn colour(c: Srgb) -> Color {

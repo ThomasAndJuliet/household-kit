@@ -4,11 +4,14 @@
 //! label. One leaf to the engine.
 
 use super::marks::marked;
-use super::{Leaf, SearchWords, TextStyle, TipText, Unmeasured, Value, Width};
+use super::{
+    Beside, Icon, Leaf, Mistake, SearchWords, TextStyle, TipText, Unmeasured, Value, Width,
+};
 use crate::layout::Level;
-use crate::spacing::SPACE_XXXS;
+use crate::spacing::{SPACE_XXS, SPACE_XXXS};
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
 use cosmic::iced::widget::text::Wrapping;
+use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, widget};
 use std::borrow::Cow;
 
@@ -32,9 +35,13 @@ use std::borrow::Cow;
 /// has no words of its own to say, so the pointer on it is on whatever else is
 /// under it. A label that wraps is never cut.
 ///
-/// Its value is its two texts and whether it is one line. The words marked in
-/// it ([`marking`](Self::marking)) are no part of that, as they change no size.
-/// It has one form.
+/// **It may have an icon** ([`icon`](Self::icon)), which stands before the first
+/// line. What the icon says is the first line of the tip. A count that it marks
+/// is cut into it at a lower level ([`Icon`]).
+///
+/// Its value is its two texts, its icon and whether it is one line. The words
+/// marked in it ([`marking`](Self::marking)) are no part of that, as they change
+/// no size.
 ///
 /// ```
 /// use household_widgets::view::{IntoPart, Extent, Label, Part};
@@ -53,6 +60,7 @@ use std::borrow::Cow;
 pub struct Label<'a> {
     text: Cow<'a, str>,
     description: Option<Cow<'a, str>>,
+    icon: Option<Icon>,
     one_line: bool,
     keeps_its_end: bool,
     words: Unmeasured<SearchWords>,
@@ -64,6 +72,7 @@ impl<'a> Label<'a> {
         Self {
             text: text.into(),
             description: None,
+            icon: None,
             one_line: false,
             keeps_its_end: false,
             words: Unmeasured::default(),
@@ -75,6 +84,13 @@ impl<'a> Label<'a> {
     pub fn description(mut self, description: impl Into<Cow<'a, str>>) -> Self {
         let description = description.into();
         self.description = (!description.is_empty()).then_some(description);
+        self
+    }
+
+    /// With `icon` before the text, letter-sized. An icon that only shows what
+    /// the text says is a silent one.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -101,8 +117,11 @@ impl<'a> Label<'a> {
     }
 }
 
+/// The style that a label's icon stands beside
+const ICON_BESIDE: TextStyle = TextStyle::Interface;
+
 impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
-    fn view(&self, _: Level) -> Element<'a, Message> {
+    fn view(&self, form: Level) -> Element<'a, Message> {
         let one_line = self.one_line;
         let at = EllipsizeHeightLimit::Lines(1);
         let cut = if self.keeps_its_end {
@@ -120,7 +139,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
             marked(text, content, &self.words.0)
         };
         let text = line(TextStyle::Interface, &self.text);
-        match &self.description {
+        let texts = match &self.description {
             None => text,
             Some(description) => widget::column::with_capacity(2)
                 .push(text)
@@ -128,19 +147,47 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
                 // The two lines belong together: the smallest step.
                 .spacing(SPACE_XXXS)
                 .into(),
-        }
+        };
+        let Some(icon) = &self.icon else {
+            return texts;
+        };
+        // In the middle of the first line, whatever comes under that
+        let icon = icon.draw_and_say(ICON_BESIDE.letter_sized(), form);
+        let icon = widget::container(icon)
+            .height(Length::Fixed(ICON_BESIDE.line()))
+            .align_y(Alignment::Center);
+        widget::row::with_capacity(2)
+            .push(icon)
+            .push(texts)
+            .spacing(SPACE_XXS)
+            .into()
     }
 
-    fn tip(&self, _: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
-        if !self.one_line {
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        let icon = self.icon.as_ref();
+        icon.and_then(Icon::mistake).into_iter().collect()
+    }
+
+    fn forms(&self) -> &'static [Level] {
+        self.icon.as_ref().map_or(&[Level::Preferred], Icon::forms)
+    }
+
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+        if !self.one_line && self.icon.is_none() {
             return said;
         }
+        let icon = self.icon.as_ref();
+        let before = icon.map_or(0.0, |icon| {
+            icon.width(ICON_BESIDE.letter_sized(), form) + SPACE_XXS
+        });
         let description = self.description.as_deref();
         let needs = TextStyle::Interface
             .width_of(&self.text)
             .max(description.map_or(0.0, |words| TextStyle::Caption.width_of(words)));
-        let whole = is_cut(needs, width);
+        // A label that wraps is never cut
+        let whole = self.one_line && is_cut(before + needs, width);
         Some(TipText::lines([
+            icon.and_then(Icon::says).as_deref(),
             whole.then_some(&*self.text),
             description.filter(|_| whole),
             said.as_ref().and_then(TipText::words),

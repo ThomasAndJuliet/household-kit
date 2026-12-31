@@ -1,5 +1,5 @@
 # page	View: Right panel
-# source	8cae14ede4d03df679b00697b88d6a6245b2f355a5d6ddf72a80138b79fc3ad3
+# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
 # tool	figcraft-cli 0.21.0
 frame	header	1	Preferred	316x46	Stage=1	-	Toolbar	ownRoot=true;share=grows	-
 part	header/doors	0	0	284	46	Toolbar	share=fixed	-
@@ -53,24 +53,24 @@ frame	agent-row	2	Preferred	236x66	Outcome=Finished;Stage=2;Pointer=Hovered	-	De
 part	agent-row/text	40	4	188	58	-	floor=label;grows=true;share=shrinks	1 min 35
 part	agent-row/text/label	40	4	188	40	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Audit the sidebar and menus
 part	agent-row/text/detail	60	44	115	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
-frame	agent-row	1	Preferred	316x48	Outcome=Failed;Stage=1;Pointer=Rest	-	DenseRow	ownRoot=true	-
-part	agent-row/text	40	4	211	40	-	floor=label;grows=true;share=shrinks	-
+frame	agent-row	1	Preferred	316x46	Outcome=Failed;Stage=1;Pointer=Rest	-	DenseRow	ownRoot=true	-
+part	agent-row/text	40	4	211	38	-	floor=label;grows=true;share=shrinks	-
 part	agent-row/text/label	40	4	211	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Audit the sidebar and menus
-part	agent-row/text/detail	60	24	191	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
+part	agent-row/text/detail	60	24	191	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
 part	agent-row/figures	259	4	49	38	-	share=fixed	1 min 35 ¶ 48.2k
-frame	agent-row	1	Preferred	316x48	Outcome=Failed;Stage=1;Pointer=Hovered	-	DenseRow	ownRoot=true	-
-part	agent-row/text	40	4	211	40	-	floor=label;grows=true;share=shrinks	-
+frame	agent-row	1	Preferred	316x46	Outcome=Failed;Stage=1;Pointer=Hovered	-	DenseRow	ownRoot=true	-
+part	agent-row/text	40	4	211	38	-	floor=label;grows=true;share=shrinks	-
 part	agent-row/text/label	40	4	211	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Audit the sidebar and menus
-part	agent-row/text/detail	60	24	191	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
+part	agent-row/text/detail	60	24	191	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
 part	agent-row/figures	259	4	49	38	-	share=fixed	1 min 35 ¶ 48.2k
-frame	agent-row	2	Preferred	236x68	Outcome=Failed;Stage=2;Pointer=Rest	-	DenseRow	ownRoot=true	-
-part	agent-row/text	40	4	188	60	-	floor=label;grows=true;share=shrinks	1 min 35
+frame	agent-row	2	Preferred	236x66	Outcome=Failed;Stage=2;Pointer=Rest	-	DenseRow	ownRoot=true	-
+part	agent-row/text	40	4	188	58	-	floor=label;grows=true;share=shrinks	1 min 35
 part	agent-row/text/label	40	4	188	40	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Audit the sidebar and menus
-part	agent-row/text/detail	60	44	115	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
-frame	agent-row	2	Preferred	236x68	Outcome=Failed;Stage=2;Pointer=Hovered	-	DenseRow	ownRoot=true	-
-part	agent-row/text	40	4	188	60	-	floor=label;grows=true;share=shrinks	1 min 35
+part	agent-row/text/detail	60	44	115	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
+frame	agent-row	2	Preferred	236x66	Outcome=Failed;Stage=2;Pointer=Hovered	-	DenseRow	ownRoot=true	-
+part	agent-row/text	40	4	188	58	-	floor=label;grows=true;share=shrinks	1 min 35
 part	agent-row/text/label	40	4	188	40	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Audit the sidebar and menus
-part	agent-row/text/detail	60	44	115	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
+part	agent-row/text/detail	60	44	115	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Reading src/sidebar.rs
 frame	password-row	1	Preferred	316x32	Stage=1;Pointer=Rest	-	DenseRow	ownRoot=true	-
 part	password-row/label	32	6	142	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Backup key
 part	password-row/actions	182	0	134	32	Toolbar	share=fixed	Paste
@@ -87,14 +87,14 @@ frame	group-heading	1	Preferred	316x32	Stage=1;Counted=Yes	-	-	ownRoot=true;shar
 part	group-heading/label	8	3	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
 part	group-heading/actions	248	0	68	32	Toolbar	share=fixed	Clear
 frame	group-heading	1	Preferred	316x32	Stage=1;Counted=No	-	-	ownRoot=true	-
-part	group-heading/label	8	3	232	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Running
+part	group-heading/label	8	3	240	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Running
 part	group-heading/actions	248	0	68	32	Toolbar	share=fixed	Clear
 frame	group-heading	2	Preferred	236x64	Stage=2;Counted=Yes	-	-	ownRoot=true;share=grows	4
 part	group-heading/label	8	3	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	group-heading/actions	0	32	68	32	Toolbar	share=fixed	Clear
+part	group-heading/actions	-8	32	68	32	Toolbar	share=fixed	Clear
 frame	group-heading	2	Preferred	236x64	Stage=2;Counted=No	-	-	ownRoot=true	-
 part	group-heading/label	8	3	228	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Running
-part	group-heading/actions	0	32	68	32	Toolbar	share=fixed	Clear
+part	group-heading/actions	-8	32	68	32	Toolbar	share=fixed	Clear
 frame	right-panel	1	Preferred	340x800	-	open=Overview;ring=62	Panel	floor=right-panel/header;share=shrinks	-
 part	right-panel/header	12	12	316	46	Toolbar	ownRoot=true;share=grows;stage=1	-
 part	right-panel/header/doors	12	12	284	46	Toolbar	share=fixed	-
@@ -107,7 +107,7 @@ part	right-panel/header/toggle	296	19	32	32	-	share=fixed	-
 part	right-panel/overview	12	70	316	718	GroupSeparate	height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/overview/numbers	12	70	316	194	GroupRelated	-	-
 part	right-panel/overview/numbers/figures	12	70	316	90	DenseRow	-	-
-part	right-panel/overview/numbers/figures/figure-1	20	74	94.67	82	-	share=grows	62% ¶ context ¶ 620k of 1M, compacted once
+part	right-panel/overview/numbers/figures/figure-1	20	74	94.67	82	-	share=grows	62 % ¶ context ¶ 620k of 1M, compacted once
 part	right-panel/overview/numbers/figures/figure-2	122.67	74	94.67	64	-	share=grows	2.2M ¶ tokens ¶ agents included
 part	right-panel/overview/numbers/figures/figure-3	225.33	74	94.67	64	-	share=grows	1 h 52 ¶ worked ¶ since 14:02
 part	right-panel/overview/numbers/tokens	12	172	316	92	RowList	-	-
@@ -120,7 +120,7 @@ part	right-panel/overview/numbers/tokens/name-value-3/label	20	220	268	20	-	cut=
 part	right-panel/overview/numbers/tokens/name-value-4	12	244	316	20	-	-	310k
 part	right-panel/overview/numbers/tokens/name-value-4/label	20	244	260	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	By agents
 part	right-panel/overview/limit	12	288	316	74	RowList	-	-
-part	right-panel/overview/limit/group-heading	12	288	316	32	-	ownRoot=true;share=grows;stage=1	25%
+part	right-panel/overview/limit/group-heading	12	288	316	32	-	ownRoot=true;share=grows;stage=1	25 %
 part	right-panel/overview/limit/group-heading/label	20	291	119	26	-	cut=ellipsis;floor=label;share=shrinks	Weekly limit
 part	right-panel/overview/limit/bar	12	324	316	16	DenseRow	-	-
 part	right-panel/overview/limit/bar/bar	20	328	300	8	-	share=grows	-
@@ -134,15 +134,15 @@ part	right-panel/overview/work/disclosure-line-2	12	460	316	32	-	-	2 failed ¶ 1
 part	right-panel/overview/work/disclosure-line-2/label	44	466	161	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Tool calls
 part	right-panel/overview/conversation	12	516	316	206	GroupRelated	-	-
 part	right-panel/overview/conversation/group-heading	12	516	316	32	-	ownRoot=true;stage=1	-
-part	right-panel/overview/conversation/group-heading/label	20	519	268	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Household layout engine
+part	right-panel/overview/conversation/group-heading/label	20	519	276	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Household layout engine
 part	right-panel/overview/conversation/group-heading/actions	296	516	32	32	Toolbar	share=fixed	-
 part	right-panel/overview/conversation/rows	12	560	316	162	RowList	-	-
 part	right-panel/overview/conversation/rows/row-1	12	560	316	32	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/overview/conversation/rows/row-1/label	44	566	276	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Working now
-part	right-panel/overview/conversation/rows/choices	12	596	293	32	-	ownRoot=true	-
-part	right-panel/overview/conversation/rows/choices/model	12	596	116	32	-	-	Fable 5.2
-part	right-panel/overview/conversation/rows/choices/effort	128	596	88	32	-	-	High
-part	right-panel/overview/conversation/rows/choices/mode	216	596	89	32	-	-	Auto
+part	right-panel/overview/conversation/rows/choices	12	596	281	32	-	ownRoot=true	-
+part	right-panel/overview/conversation/rows/choices/model	12	596	107	32	-	-	Fable 5.2
+part	right-panel/overview/conversation/rows/choices/effort	127	596	79	32	-	-	High
+part	right-panel/overview/conversation/rows/choices/mode	214	596	79	32	-	-	Auto
 part	right-panel/overview/conversation/rows/row-2	12	632	316	38	DenseRow	ownRoot=true;stage=2	-
 part	right-panel/overview/conversation/rows/row-2/label	44	632	148	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	pine
 part	right-panel/overview/conversation/rows/row-2/detail	44	652	148	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	~/Code/household-kit
@@ -162,9 +162,9 @@ part	right-panel/header/toggle	296	19	32	32	-	share=fixed	-
 part	right-panel/agents	12	70	316	718	GroupRelated	share=grows	-
 part	right-panel/agents/list	12	70	316	718	GroupSeparate	floorHeight=group-heading + agent-row;height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/agents/list/running	12	70	316	276	GroupRelated	-	-
-part	right-panel/agents/list/running/group-heading	12	70	316	32	-	ownRoot=true;share=grows;stage=1	4
+part	right-panel/agents/list/running/group-heading	12	70	318	32	-	ownRoot=true;share=grows;stage=1	4
 part	right-panel/agents/list/running/group-heading/label	20	73	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	178	70	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	191	70	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	114	316	232	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	114	316	46	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/agents/list/running/rows/row-1/text	52	118	211	38	-	floor=label;grows=true;share=shrinks	-
@@ -261,22 +261,22 @@ part	right-panel/stash	12	70	316	718	GroupSeparate	share=grows	-
 part	right-panel/stash/now	12	70	316	68	RowList	height=fixed	-
 part	right-panel/stash/now/group-heading	12	70	316	32	-	ownRoot=true;stage=1	-
 part	right-panel/stash/now/group-heading/label	20	73	308	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	This message
-part	right-panel/stash/now/actions	12	106	316	32	Toolbar	share=grows;structure=wrap	Stash ¶ Cerea ¶ Zed
+part	right-panel/stash/now/actions	4	106	324	32	Toolbar	share=grows;structure=wrap	Stash ¶ Cerea ¶ Zed
 part	right-panel/stash/list	12	162	316	626	GroupRelated	floorHeight=group-heading + stashed-prompt;height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/stash/list/group-heading	12	162	316	32	-	ownRoot=true;share=grows;stage=1	3
 part	right-panel/stash/list/group-heading/label	20	165	77	26	-	cut=ellipsis;floor=label;share=shrinks	Stashed
 part	right-panel/stash/list/stashed-prompt-1	12	206	316	126	-	-	-
 part	right-panel/stash/list/stashed-prompt-1/parts	28	222	284	94	GroupRelated	-	2 h ago
 part	right-panel/stash/list/stashed-prompt-1/parts/label	28	222	284	20	-	cut=ellipsis;share=grows	Then rename the parser module to lexer.
-part	right-panel/stash/list/stashed-prompt-1/parts/actions	28	284	284	32	Toolbar	share=grows;structure=wrap	Put back
+part	right-panel/stash/list/stashed-prompt-1/parts/actions	28	284	292	32	Toolbar	share=grows;structure=wrap	Put back
 part	right-panel/stash/list/stashed-prompt-2	12	344	316	226	-	-	-
 part	right-panel/stash/list/stashed-prompt-2/parts	28	360	284	194	GroupRelated	-	40 min ago
 part	right-panel/stash/list/stashed-prompt-2/parts/label	28	360	284	120	-	cut=ellipsis;share=grows	Once the tests pass, write the release notes for 1.10:\n- the prompt stash: set a prompt aside with the arrow beside Attach, take it back with the arrow on its card\n- the row the six lists now share, with pictures of each at 256 and 340\n- the padding rules
-part	right-panel/stash/list/stashed-prompt-2/parts/actions	28	522	284	32	Toolbar	share=grows;structure=wrap	Put back
+part	right-panel/stash/list/stashed-prompt-2/parts/actions	28	522	292	32	Toolbar	share=grows;structure=wrap	Put back
 part	right-panel/stash/list/stashed-prompt-3	12	582	316	126	-	-	-
 part	right-panel/stash/list/stashed-prompt-3/parts	28	598	284	94	GroupRelated	-	5 min ago
 part	right-panel/stash/list/stashed-prompt-3/parts/label	28	598	284	20	-	cut=ellipsis;share=grows	And the changelog.
-part	right-panel/stash/list/stashed-prompt-3/parts/actions	28	660	284	32	Toolbar	share=grows;structure=wrap	Put back
+part	right-panel/stash/list/stashed-prompt-3/parts/actions	28	660	292	32	Toolbar	share=grows;structure=wrap	Put back
 frame	right-panel	1	Preferred	340x800	-	open=Approvals;ring=62;waiting=1	Panel	floor=right-panel/header;share=shrinks	-
 part	right-panel/header	12	12	316	46	Toolbar	ownRoot=true;share=grows;stage=1	-
 part	right-panel/header/doors	12	12	284	46	Toolbar	share=fixed	-
@@ -300,9 +300,9 @@ part	right-panel/approvals/list/may	12	304	316	172	GroupRelated	-	-
 part	right-panel/approvals/list/may/group-heading	12	304	316	32	-	ownRoot=true;stage=1	-
 part	right-panel/approvals/list/may/group-heading/label	20	307	308	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	What it may do
 part	right-panel/approvals/list/may/rows	12	348	316	128	RowList	-	-
-part	right-panel/approvals/list/may/rows/row-1	12	348	316	76	PanelSettingRow	ownRoot=true;stage=1	-
-part	right-panel/approvals/list/may/rows/row-1/label	20	356	203	60	-	floor=label;grows=true;share=shrinks	Mode ¶ Goes ahead with what looks safe, asks about the rest
-part	right-panel/approvals/list/may/rows/row-1/control	231	370	89	32	-	share=fixed	Auto
+part	right-panel/approvals/list/may/rows/row-1	12	348	318	76	PanelSettingRow	ownRoot=true;stage=1	-
+part	right-panel/approvals/list/may/rows/row-1/label	20	356	221	60	-	floor=label;grows=true;share=shrinks	Mode ¶ Goes ahead with what looks safe, asks about the rest
+part	right-panel/approvals/list/may/rows/row-1/control	241	370	89	32	-	share=fixed	Auto
 part	right-panel/approvals/list/may/rows/row-2	12	428	316	48	PanelSettingRow	ownRoot=true;stage=1	-
 part	right-panel/approvals/list/may/rows/row-2/label	20	442	240	20	-	floor=label;grows=true;share=shrinks	Resume when a limit resets
 part	right-panel/approvals/list/may/rows/row-2/control	268	439	52	26	-	share=fixed	-
@@ -354,9 +354,9 @@ part	right-panel/agents/requests/request-card/parts/body/command-box	28	156	284	
 part	right-panel/agents/requests/request-card/parts/answers	28	244	284	32	-	height=fixed;share=grows;structure=wrap	Allow ¶ Deny ¶ Always allow
 part	right-panel/agents/list	12	304	316	484	GroupSeparate	floorHeight=group-heading + agent-row;height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/agents/list/running	12	304	316	226	GroupRelated	-	-
-part	right-panel/agents/list/running/group-heading	12	304	316	32	-	ownRoot=true;share=grows;stage=1	3
+part	right-panel/agents/list/running/group-heading	12	304	318	32	-	ownRoot=true;share=grows;stage=1	3
 part	right-panel/agents/list/running/group-heading/label	20	307	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	178	304	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	191	304	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	348	316	182	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	348	316	46	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/agents/list/running/rows/row-1/text	52	352	211	38	-	floor=label;grows=true;share=shrinks	-
@@ -404,9 +404,9 @@ part	right-panel/agents/requests/request-card/parts/body/command-box	28	156	284	
 part	right-panel/agents/requests/request-card/parts/answers	28	638	284	32	-	height=fixed;share=grows;structure=wrap	Allow ¶ Deny ¶ Always allow
 part	right-panel/agents/list	12	698	316	90	GroupSeparate	floorHeight=group-heading + agent-row;height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/agents/list/running	12	698	316	226	GroupRelated	-	-
-part	right-panel/agents/list/running/group-heading	12	698	316	32	-	ownRoot=true;share=grows;stage=1	3
+part	right-panel/agents/list/running/group-heading	12	698	318	32	-	ownRoot=true;share=grows;stage=1	3
 part	right-panel/agents/list/running/group-heading/label	20	701	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	178	698	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	191	698	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	742	316	182	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	742	316	46	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/agents/list/running/rows/row-1/text	52	746	211	38	-	floor=label;grows=true;share=shrinks	-
@@ -446,9 +446,9 @@ part	right-panel/header/toggle	296	19	32	32	-	share=fixed	-
 part	right-panel/agents	12	70	316	718	GroupRelated	share=grows	-
 part	right-panel/agents/list	12	70	316	718	GroupSeparate	floorHeight=group-heading + agent-row;height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/agents/list/running	12	70	316	276	GroupRelated	-	-
-part	right-panel/agents/list/running/group-heading	12	70	316	32	-	ownRoot=true;share=grows;stage=1	4
+part	right-panel/agents/list/running/group-heading	12	70	318	32	-	ownRoot=true;share=grows;stage=1	4
 part	right-panel/agents/list/running/group-heading/label	20	73	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	178	70	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	191	70	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	114	316	232	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	114	316	46	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/agents/list/running/rows/row-1/text	52	118	211	38	-	floor=label;grows=true;share=shrinks	-
@@ -478,51 +478,51 @@ part	right-panel/agents/list/commands/group-heading/label	20	373	110	26	-	cut=el
 part	right-panel/agents/list/commands/rows	12	414	316	32	RowList	-	-
 part	right-panel/agents/list/commands/rows/row-1	12	414	316	32	DenseRow	ownRoot=true;stage=1	12 min
 part	right-panel/agents/list/commands/rows/row-1/label	44	420	229	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	cargo watch -x check
-part	right-panel/agents/list/finished	12	470	316	486	GroupRelated	-	-
+part	right-panel/agents/list/finished	12	470	316	484	GroupRelated	-	-
 part	right-panel/agents/list/finished/disclosure-line	12	470	316	32	-	share=grows	8 ¶ 1 failed
 part	right-panel/agents/list/finished/disclosure-line/label	20	473	81	26	-	cut=ellipsis;floor=label;share=shrinks	Finished
-part	right-panel/agents/list/finished/rows	12	514	316	398	RowList	-	-
-part	right-panel/agents/list/finished/rows/row-1	12	514	316	48	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-1/text	52	518	204	40	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows	12	514	316	396	RowList	-	-
+part	right-panel/agents/list/finished/rows/row-1	12	514	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-1/text	52	518	204	38	-	floor=label;grows=true;share=shrinks	-
 part	right-panel/agents/list/finished/rows/row-1/text/label	52	518	204	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Port the row to the kit
-part	right-panel/agents/list/finished/rows/row-1/text/detail	72	538	184	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Exit 101: 2 errors
+part	right-panel/agents/list/finished/rows/row-1/text/detail	72	538	184	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Exit 101: 2 errors
 part	right-panel/agents/list/finished/rows/row-1/figures	264	518	56	38	-	share=fixed	9 min ago ¶ 22.7k
-part	right-panel/agents/list/finished/rows/row-2	12	566	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-2/text	52	570	198	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-2/text/label	52	570	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Measure the rows' heights
-part	right-panel/agents/list/finished/rows/row-2/text/detail	72	590	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	All six fit at 256
-part	right-panel/agents/list/finished/rows/row-2/figures	258	570	62	38	-	share=fixed	14 min ago ¶ 31.4k
-part	right-panel/agents/list/finished/rows/row-3	12	616	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-3/text	52	620	198	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-3/text/label	52	620	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Read the padding rules
-part	right-panel/agents/list/finished/rows/row-3/text/detail	72	640	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	No new kind needed
-part	right-panel/agents/list/finished/rows/row-3/figures	258	620	62	38	-	share=fixed	26 min ago ¶ 18.0k
-part	right-panel/agents/list/finished/rows/row-4	12	666	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-4/text	52	670	198	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-4/text/label	52	670	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	List the six row builders
-part	right-panel/agents/list/finished/rows/row-4/text/detail	72	690	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Six, in five files
-part	right-panel/agents/list/finished/rows/row-4/figures	258	670	62	38	-	share=fixed	41 min ago ¶ 26.3k
-part	right-panel/agents/list/finished/rows/row-5	12	716	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-5/text	52	720	198	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-5/text/label	52	720	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Find who calls list_row
-part	right-panel/agents/list/finished/rows/row-5/text/detail	72	740	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	14 callers
-part	right-panel/agents/list/finished/rows/row-5/figures	258	720	62	38	-	share=fixed	52 min ago ¶ 19.8k
-part	right-panel/agents/list/finished/rows/row-6	12	766	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-6/text	52	770	219	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-6/text/label	52	770	219	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Compare the spacing tables
-part	right-panel/agents/list/finished/rows/row-6/text/detail	72	790	199	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	They agree
-part	right-panel/agents/list/finished/rows/row-6/figures	279	770	41	38	-	share=fixed	1 h ago ¶ 38.5k
-part	right-panel/agents/list/finished/rows/row-7	12	816	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-7/text	52	820	219	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-7/text/label	52	820	219	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Render the lists at 256
-part	right-panel/agents/list/finished/rows/row-7/text/detail	72	840	199	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Six pictures
-part	right-panel/agents/list/finished/rows/row-7/figures	279	820	41	38	-	share=fixed	1 h ago ¶ 12.1k
-part	right-panel/agents/list/finished/rows/row-8	12	866	316	46	DenseRow	ownRoot=true;stage=1	-
-part	right-panel/agents/list/finished/rows/row-8/text	52	870	219	38	-	floor=label;grows=true;share=shrinks	-
-part	right-panel/agents/list/finished/rows/row-8/text/label	52	870	219	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Read the layout model
-part	right-panel/agents/list/finished/rows/row-8/text/detail	72	890	199	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Section 1 applies
-part	right-panel/agents/list/finished/rows/row-8/figures	279	870	41	38	-	share=fixed	2 h ago ¶ 65.4k
-part	right-panel/agents/list/finished/actions	12	924	316	32	Toolbar	share=grows	Clear
+part	right-panel/agents/list/finished/rows/row-2	12	564	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-2/text	52	568	198	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-2/text/label	52	568	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Measure the rows' heights
+part	right-panel/agents/list/finished/rows/row-2/text/detail	72	588	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	All six fit at 256
+part	right-panel/agents/list/finished/rows/row-2/figures	258	568	62	38	-	share=fixed	14 min ago ¶ 31.4k
+part	right-panel/agents/list/finished/rows/row-3	12	614	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-3/text	52	618	198	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-3/text/label	52	618	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Read the padding rules
+part	right-panel/agents/list/finished/rows/row-3/text/detail	72	638	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	No new kind needed
+part	right-panel/agents/list/finished/rows/row-3/figures	258	618	62	38	-	share=fixed	26 min ago ¶ 18.0k
+part	right-panel/agents/list/finished/rows/row-4	12	664	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-4/text	52	668	198	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-4/text/label	52	668	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	List the six row builders
+part	right-panel/agents/list/finished/rows/row-4/text/detail	72	688	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Six, in five files
+part	right-panel/agents/list/finished/rows/row-4/figures	258	668	62	38	-	share=fixed	41 min ago ¶ 26.3k
+part	right-panel/agents/list/finished/rows/row-5	12	714	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-5/text	52	718	198	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-5/text/label	52	718	198	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Find who calls list_row
+part	right-panel/agents/list/finished/rows/row-5/text/detail	72	738	178	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	14 callers
+part	right-panel/agents/list/finished/rows/row-5/figures	258	718	62	38	-	share=fixed	52 min ago ¶ 19.8k
+part	right-panel/agents/list/finished/rows/row-6	12	764	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-6/text	52	768	219	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-6/text/label	52	768	219	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Compare the spacing tables
+part	right-panel/agents/list/finished/rows/row-6/text/detail	72	788	199	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	They agree
+part	right-panel/agents/list/finished/rows/row-6/figures	279	768	41	38	-	share=fixed	1 h ago ¶ 38.5k
+part	right-panel/agents/list/finished/rows/row-7	12	814	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-7/text	52	818	219	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-7/text/label	52	818	219	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Render the lists at 256
+part	right-panel/agents/list/finished/rows/row-7/text/detail	72	838	199	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Six pictures
+part	right-panel/agents/list/finished/rows/row-7/figures	279	818	41	38	-	share=fixed	1 h ago ¶ 12.1k
+part	right-panel/agents/list/finished/rows/row-8	12	864	316	46	DenseRow	ownRoot=true;stage=1	-
+part	right-panel/agents/list/finished/rows/row-8/text	52	868	219	38	-	floor=label;grows=true;share=shrinks	-
+part	right-panel/agents/list/finished/rows/row-8/text/label	52	868	219	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Read the layout model
+part	right-panel/agents/list/finished/rows/row-8/text/detail	72	888	199	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Section 1 applies
+part	right-panel/agents/list/finished/rows/row-8/figures	279	868	41	38	-	share=fixed	2 h ago ¶ 65.4k
+part	right-panel/agents/list/finished/actions	4	922	324	32	Toolbar	share=grows	Clear
 frame	right-panel	1	Preferred	340x800	-	empty=true;open=Agents;ring=0	Panel	floor=right-panel/header;share=shrinks	-
 part	right-panel/header	12	12	316	46	Toolbar	ownRoot=true;share=grows;stage=1	-
 part	right-panel/header/doors	12	12	284	46	Toolbar	share=fixed	-
@@ -548,7 +548,7 @@ part	right-panel/agents/list	12	56	236	732	GroupSeparate	floorHeight=group-headi
 part	right-panel/agents/list/running	12	56	236	362	GroupRelated	-	-
 part	right-panel/agents/list/running/group-heading	12	56	236	64	-	ownRoot=true;share=grows;stage=2	4
 part	right-panel/agents/list/running/group-heading/label	20	59	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	12	88	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	4	88	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	132	236	286	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	132	236	66	DenseRow	ownRoot=true;stage=2	-
 part	right-panel/agents/list/running/rows/row-1/text	52	136	188	58	-	floor=label;grows=true;share=shrinks	1 min 35
@@ -599,7 +599,7 @@ part	right-panel/agents/list	12	370	236	418	GroupSeparate	floorHeight=group-head
 part	right-panel/agents/list/running	12	370	236	292	GroupRelated	-	-
 part	right-panel/agents/list/running/group-heading	12	370	236	64	-	ownRoot=true;share=grows;stage=2	3
 part	right-panel/agents/list/running/group-heading/label	20	373	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	12	402	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	4	402	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	446	236	216	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	446	236	66	DenseRow	ownRoot=true;stage=2	-
 part	right-panel/agents/list/running/rows/row-1/text	52	450	188	58	-	floor=label;grows=true;share=shrinks	1 min 35
@@ -636,9 +636,9 @@ part	right-panel/header/toggle	216	12	32	32	-	share=fixed	-
 part	right-panel/overview	12	56	236	732	GroupSeparate	height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/overview/numbers	12	56	236	212	GroupRelated	-	-
 part	right-panel/overview/numbers/figures	12	56	236	108	DenseRow	-	-
-part	right-panel/overview/numbers/figures/figure-1	20	60	68	100	-	share=grows	62% ¶ context ¶ 620k of 1M, compacted once
-part	right-panel/overview/numbers/figures/figure-2	96	60	68	82	-	share=grows	2.2M ¶ tokens ¶ agents included
-part	right-panel/overview/numbers/figures/figure-3	172	60	68	64	-	share=grows	1 h 52 ¶ worked ¶ since 14:02
+part	right-panel/overview/numbers/figures/figure-1	20	60	74	100	-	share=grows	62 % ¶ context ¶ 620k of 1M, compacted once
+part	right-panel/overview/numbers/figures/figure-2	102	60	65	82	-	share=grows	2.2M ¶ tokens ¶ agents included
+part	right-panel/overview/numbers/figures/figure-3	175	60	65	64	-	share=grows	1 h 52 ¶ worked ¶ since 14:02
 part	right-panel/overview/numbers/tokens	12	176	236	92	RowList	-	-
 part	right-panel/overview/numbers/tokens/name-value-1	12	176	236	20	-	-	1.61M
 part	right-panel/overview/numbers/tokens/name-value-1/label	20	176	171	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Read from cache
@@ -649,7 +649,7 @@ part	right-panel/overview/numbers/tokens/name-value-3/label	20	224	188	20	-	cut=
 part	right-panel/overview/numbers/tokens/name-value-4	12	248	236	20	-	-	310k
 part	right-panel/overview/numbers/tokens/name-value-4/label	20	248	180	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	By agents
 part	right-panel/overview/limit	12	292	236	74	RowList	-	-
-part	right-panel/overview/limit/group-heading	12	292	236	32	-	ownRoot=true;share=grows;stage=1	25%
+part	right-panel/overview/limit/group-heading	12	292	236	32	-	ownRoot=true;share=grows;stage=1	25 %
 part	right-panel/overview/limit/group-heading/label	20	295	119	26	-	cut=ellipsis;floor=label;share=shrinks	Weekly limit
 part	right-panel/overview/limit/bar	12	328	236	16	DenseRow	-	-
 part	right-panel/overview/limit/bar/bar	20	332	220	8	-	share=grows	-
@@ -663,15 +663,15 @@ part	right-panel/overview/work/disclosure-line-2	12	464	236	32	-	-	2 failed ¶ 1
 part	right-panel/overview/work/disclosure-line-2/label	44	470	81	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Tool calls
 part	right-panel/overview/conversation	12	520	236	234	GroupRelated	-	-
 part	right-panel/overview/conversation/group-heading	12	520	236	52	-	ownRoot=true;stage=1	-
-part	right-panel/overview/conversation/group-heading/label	20	520	188	52	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Household layout engine
+part	right-panel/overview/conversation/group-heading/label	20	520	196	52	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Household layout engine
 part	right-panel/overview/conversation/group-heading/actions	216	530	32	32	Toolbar	share=fixed	-
 part	right-panel/overview/conversation/rows	12	584	236	170	RowList	-	-
 part	right-panel/overview/conversation/rows/row-1	12	584	236	32	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/overview/conversation/rows/row-1/label	44	590	196	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Working now
-part	right-panel/overview/conversation/rows/choices	12	620	144	32	-	ownRoot=true	-
-part	right-panel/overview/conversation/rows/choices/model	12	620	48	32	-	-	-
-part	right-panel/overview/conversation/rows/choices/effort	60	620	48	32	-	-	-
-part	right-panel/overview/conversation/rows/choices/mode	108	620	48	32	-	-	-
+part	right-panel/overview/conversation/rows/choices	12	620	136	32	-	ownRoot=true	-
+part	right-panel/overview/conversation/rows/choices/model	12	620	40	32	-	-	-
+part	right-panel/overview/conversation/rows/choices/effort	60	620	40	32	-	-	-
+part	right-panel/overview/conversation/rows/choices/mode	108	620	40	32	-	-	-
 part	right-panel/overview/conversation/rows/row-2	12	656	236	38	DenseRow	ownRoot=true;stage=2	-
 part	right-panel/overview/conversation/rows/row-2/label	44	656	132	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	household-kit
 part	right-panel/overview/conversation/rows/row-2/detail	44	676	132	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	~/Code on pine
@@ -681,7 +681,7 @@ part	right-panel/overview/conversation/rows/row-3/label	20	706	160	40	-	floor=la
 part	right-panel/overview/conversation/rows/row-3/control	188	713	52	26	-	share=fixed	-
 frame	terminal-panel	1	Preferred	260x800	-	waiting=1	Panel	floor=right-panel/header;share=shrinks	-
 part	terminal-panel/group-heading	12	12	236	32	-	ownRoot=true;stage=1	-
-part	terminal-panel/group-heading/label	44	15	164	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	elm
+part	terminal-panel/group-heading/label	44	15	172	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	elm
 part	terminal-panel/group-heading/actions	216	12	32	32	Toolbar	share=fixed	-
 part	terminal-panel/view	12	56	236	732	GroupRelated	share=grows	-
 part	terminal-panel/view/row-1	12	56	236	38	DenseRow	ownRoot=true;stage=2	-
@@ -700,7 +700,7 @@ part	terminal-panel/view/list	12	320	236	468	GroupSeparate	floorHeight=warning-l
 part	terminal-panel/view/list/warning-line	12	320	236	40	-	share=grows	Backup is 26 hours old ¶ Specula
 part	terminal-panel/view/list/passwords	12	384	236	318	GroupRelated	-	-
 part	terminal-panel/view/list/passwords/group-heading	12	384	236	52	-	ownRoot=true;stage=1	-
-part	terminal-panel/view/list/passwords/group-heading/label	20	384	188	52	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Passwords and sudo
+part	terminal-panel/view/list/passwords/group-heading/label	20	384	196	52	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Passwords and sudo
 part	terminal-panel/view/list/passwords/group-heading/actions	216	394	32	32	Toolbar	share=fixed	-
 part	terminal-panel/view/list/passwords/rows	12	448	236	254	RowList	-	-
 part	terminal-panel/view/list/passwords/rows/row-1	12	448	236	38	DenseRow	ownRoot=true;stage=2	-
@@ -797,9 +797,9 @@ part	right-panel/agents/requests/request-card/parts/body/command-box	28	156	284	
 part	right-panel/agents/requests/request-card/parts/answers	28	244	284	32	-	height=fixed;share=grows;structure=wrap	Allow ¶ Deny ¶ Always allow
 part	right-panel/agents/list	12	304	316	382	GroupSeparate	-	-
 part	right-panel/agents/list/running	12	304	316	226	GroupRelated	-	-
-part	right-panel/agents/list/running/group-heading	12	304	316	32	-	ownRoot=true;share=grows;stage=1	3
+part	right-panel/agents/list/running/group-heading	12	304	318	32	-	ownRoot=true;share=grows;stage=1	3
 part	right-panel/agents/list/running/group-heading/label	20	307	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/agents/list/running/group-heading/actions	178	304	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/agents/list/running/group-heading/actions	191	304	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/agents/list/running/rows	12	348	316	182	RowList	-	-
 part	right-panel/agents/list/running/rows/row-1	12	348	316	46	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/agents/list/running/rows/row-1/text	52	352	211	38	-	floor=label;grows=true;share=shrinks	-
@@ -840,22 +840,22 @@ part	right-panel/stash	12	70	316	178	GroupSeparate	height=ranges;overflow=scroll
 part	right-panel/stash/now	12	70	316	68	RowList	height=fixed	-
 part	right-panel/stash/now/group-heading	12	70	316	32	-	ownRoot=true;stage=1	-
 part	right-panel/stash/now/group-heading/label	20	73	308	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	This message
-part	right-panel/stash/now/actions	12	106	316	32	Toolbar	share=grows;structure=wrap	Stash ¶ Cerea ¶ Zed
+part	right-panel/stash/now/actions	4	106	324	32	Toolbar	share=grows;structure=wrap	Stash ¶ Cerea ¶ Zed
 part	right-panel/stash/list	12	162	316	546	GroupRelated	-	-
 part	right-panel/stash/list/group-heading	12	162	316	32	-	ownRoot=true;share=grows;stage=1	3
 part	right-panel/stash/list/group-heading/label	20	165	77	26	-	cut=ellipsis;floor=label;share=shrinks	Stashed
 part	right-panel/stash/list/stashed-prompt-1	12	206	316	126	-	-	-
 part	right-panel/stash/list/stashed-prompt-1/parts	28	222	284	94	GroupRelated	-	2 h ago
 part	right-panel/stash/list/stashed-prompt-1/parts/label	28	222	284	20	-	cut=ellipsis;share=grows	Then rename the parser module to lexer.
-part	right-panel/stash/list/stashed-prompt-1/parts/actions	28	284	284	32	Toolbar	share=grows;structure=wrap	Put back
+part	right-panel/stash/list/stashed-prompt-1/parts/actions	28	284	292	32	Toolbar	share=grows;structure=wrap	Put back
 part	right-panel/stash/list/stashed-prompt-2	12	344	316	226	-	-	-
 part	right-panel/stash/list/stashed-prompt-2/parts	28	360	284	194	GroupRelated	-	40 min ago
 part	right-panel/stash/list/stashed-prompt-2/parts/label	28	360	284	120	-	cut=ellipsis;share=grows	Once the tests pass, write the release notes for 1.10:\n- the prompt stash: set a prompt aside with the arrow beside Attach, take it back with the arrow on its card\n- the row the six lists now share, with pictures of each at 256 and 340\n- the padding rules
-part	right-panel/stash/list/stashed-prompt-2/parts/actions	28	522	284	32	Toolbar	share=grows;structure=wrap	Put back
+part	right-panel/stash/list/stashed-prompt-2/parts/actions	28	522	292	32	Toolbar	share=grows;structure=wrap	Put back
 part	right-panel/stash/list/stashed-prompt-3	12	582	316	126	-	-	-
 part	right-panel/stash/list/stashed-prompt-3/parts	28	598	284	94	GroupRelated	-	5 min ago
 part	right-panel/stash/list/stashed-prompt-3/parts/label	28	598	284	20	-	cut=ellipsis;share=grows	And the changelog.
-part	right-panel/stash/list/stashed-prompt-3/parts/actions	28	660	284	32	Toolbar	share=grows;structure=wrap	Put back
+part	right-panel/stash/list/stashed-prompt-3/parts/actions	28	660	292	32	Toolbar	share=grows;structure=wrap	Put back
 frame	right-panel	2	Preferred	340x260	-	open=Approvals;ring=62;waiting=1	Panel	floor=right-panel/header;share=shrinks	-
 part	right-panel/header	12	12	316	46	Toolbar	ownRoot=true;share=grows;stage=1	-
 part	right-panel/header/doors	12	12	284	46	Toolbar	share=fixed	-
@@ -879,9 +879,9 @@ part	right-panel/approvals/list/may	12	304	316	172	GroupRelated	-	-
 part	right-panel/approvals/list/may/group-heading	12	304	316	32	-	ownRoot=true;stage=1	-
 part	right-panel/approvals/list/may/group-heading/label	20	307	308	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	What it may do
 part	right-panel/approvals/list/may/rows	12	348	316	128	RowList	-	-
-part	right-panel/approvals/list/may/rows/row-1	12	348	316	76	PanelSettingRow	ownRoot=true;stage=1	-
-part	right-panel/approvals/list/may/rows/row-1/label	20	356	203	60	-	floor=label;grows=true;share=shrinks	Mode ¶ Goes ahead with what looks safe, asks about the rest
-part	right-panel/approvals/list/may/rows/row-1/control	231	370	89	32	-	share=fixed	Auto
+part	right-panel/approvals/list/may/rows/row-1	12	348	318	76	PanelSettingRow	ownRoot=true;stage=1	-
+part	right-panel/approvals/list/may/rows/row-1/label	20	356	221	60	-	floor=label;grows=true;share=shrinks	Mode ¶ Goes ahead with what looks safe, asks about the rest
+part	right-panel/approvals/list/may/rows/row-1/control	241	370	89	32	-	share=fixed	Auto
 part	right-panel/approvals/list/may/rows/row-2	12	428	316	48	PanelSettingRow	ownRoot=true;stage=1	-
 part	right-panel/approvals/list/may/rows/row-2/label	20	442	240	20	-	floor=label;grows=true;share=shrinks	Resume when a limit resets
 part	right-panel/approvals/list/may/rows/row-2/control	268	439	52	26	-	share=fixed	-
@@ -915,7 +915,7 @@ part	right-panel/approvals/list/answered/rows/disclosure-line	12	860	316	32	-	-
 part	right-panel/approvals/list/answered/rows/disclosure-line/label	20	866	267	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	3 earlier
 frame	terminal-panel	2	Preferred	340x260	-	waiting=1	Panel	floor=right-panel/header;share=shrinks	-
 part	terminal-panel/group-heading	12	12	316	32	-	ownRoot=true;stage=1	-
-part	terminal-panel/group-heading/label	44	15	244	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	elm
+part	terminal-panel/group-heading/label	44	15	252	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	elm
 part	terminal-panel/group-heading/actions	296	12	32	32	Toolbar	share=fixed	-
 part	terminal-panel/view	12	56	316	192	GroupRelated	height=ranges;overflow=scrolls;share=grows	-
 part	terminal-panel/view/row-1	12	56	316	32	DenseRow	ownRoot=true;stage=1	-
@@ -933,7 +933,7 @@ part	terminal-panel/view/list	12	274	316	484	GroupSeparate	-	-
 part	terminal-panel/view/list/warning-line	12	274	316	32	-	share=grows	Backup is 26 hours old ¶ Specula
 part	terminal-panel/view/list/passwords	12	330	316	292	GroupRelated	-	-
 part	terminal-panel/view/list/passwords/group-heading	12	330	316	32	-	ownRoot=true;stage=1	-
-part	terminal-panel/view/list/passwords/group-heading/label	20	333	268	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Passwords and sudo
+part	terminal-panel/view/list/passwords/group-heading/label	20	333	276	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Passwords and sudo
 part	terminal-panel/view/list/passwords/group-heading/actions	296	330	32	32	Toolbar	share=fixed	-
 part	terminal-panel/view/list/passwords/rows	12	374	316	248	RowList	-	-
 part	terminal-panel/view/list/passwords/rows/row-1	12	374	316	32	DenseRow	ownRoot=true;stage=1	-
@@ -975,9 +975,9 @@ part	right-panel/upper/header/toggle	296	19	32	32	-	share=fixed	-
 part	right-panel/upper/agents	12	70	316	414.5	GroupRelated	share=grows	-
 part	right-panel/upper/agents/list	12	70	316	414.5	GroupSeparate	floorHeight=group-heading + agent-row;height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/upper/agents/list/running	12	70	316	276	GroupRelated	-	-
-part	right-panel/upper/agents/list/running/group-heading	12	70	316	32	-	ownRoot=true;share=grows;stage=1	4
+part	right-panel/upper/agents/list/running/group-heading	12	70	318	32	-	ownRoot=true;share=grows;stage=1	4
 part	right-panel/upper/agents/list/running/group-heading/label	20	73	81	26	-	cut=ellipsis;floor=label;share=shrinks	Running
-part	right-panel/upper/agents/list/running/group-heading/actions	178	70	150	32	Toolbar	share=fixed	Stop everything…
+part	right-panel/upper/agents/list/running/group-heading/actions	191	70	139	32	Toolbar	share=fixed	Stop everything
 part	right-panel/upper/agents/list/running/rows	12	114	316	232	RowList	-	-
 part	right-panel/upper/agents/list/running/rows/row-1	12	114	316	46	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/upper/agents/list/running/rows/row-1/text	52	118	211	38	-	floor=label;grows=true;share=shrinks	-
@@ -1020,7 +1020,7 @@ part	right-panel/lower/header/doors/stash	122	515.5	47	46	-	-	Stash
 part	right-panel/lower/overview	12	573.5	316	414.5	GroupSeparate	height=ranges;overflow=scrolls;share=grows	-
 part	right-panel/lower/overview/numbers	12	573.5	316	194	GroupRelated	-	-
 part	right-panel/lower/overview/numbers/figures	12	573.5	316	90	DenseRow	-	-
-part	right-panel/lower/overview/numbers/figures/figure-1	20	577.5	94.67	82	-	share=grows	62% ¶ context ¶ 620k of 1M, compacted once
+part	right-panel/lower/overview/numbers/figures/figure-1	20	577.5	94.67	82	-	share=grows	62 % ¶ context ¶ 620k of 1M, compacted once
 part	right-panel/lower/overview/numbers/figures/figure-2	122.67	577.5	94.67	64	-	share=grows	2.2M ¶ tokens ¶ agents included
 part	right-panel/lower/overview/numbers/figures/figure-3	225.33	577.5	94.67	64	-	share=grows	1 h 52 ¶ worked ¶ since 14:02
 part	right-panel/lower/overview/numbers/tokens	12	675.5	316	92	RowList	-	-
@@ -1033,7 +1033,7 @@ part	right-panel/lower/overview/numbers/tokens/name-value-3/label	20	723.5	268	2
 part	right-panel/lower/overview/numbers/tokens/name-value-4	12	747.5	316	20	-	-	310k
 part	right-panel/lower/overview/numbers/tokens/name-value-4/label	20	747.5	260	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	By agents
 part	right-panel/lower/overview/limit	12	791.5	316	74	RowList	-	-
-part	right-panel/lower/overview/limit/group-heading	12	791.5	316	32	-	ownRoot=true;share=grows;stage=1	25%
+part	right-panel/lower/overview/limit/group-heading	12	791.5	316	32	-	ownRoot=true;share=grows;stage=1	25 %
 part	right-panel/lower/overview/limit/group-heading/label	20	794.5	119	26	-	cut=ellipsis;floor=label;share=shrinks	Weekly limit
 part	right-panel/lower/overview/limit/bar	12	827.5	316	16	DenseRow	-	-
 part	right-panel/lower/overview/limit/bar/bar	20	831.5	300	8	-	share=grows	-
@@ -1047,15 +1047,15 @@ part	right-panel/lower/overview/work/disclosure-line-2	12	963.5	316	32	-	-	2 fai
 part	right-panel/lower/overview/work/disclosure-line-2/label	44	969.5	161	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Tool calls
 part	right-panel/lower/overview/conversation	12	1019.5	316	206	GroupRelated	-	-
 part	right-panel/lower/overview/conversation/group-heading	12	1019.5	316	32	-	ownRoot=true;stage=1	-
-part	right-panel/lower/overview/conversation/group-heading/label	20	1022.5	268	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Household layout engine
+part	right-panel/lower/overview/conversation/group-heading/label	20	1022.5	276	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Household layout engine
 part	right-panel/lower/overview/conversation/group-heading/actions	296	1019.5	32	32	Toolbar	share=fixed	-
 part	right-panel/lower/overview/conversation/rows	12	1063.5	316	162	RowList	-	-
 part	right-panel/lower/overview/conversation/rows/row-1	12	1063.5	316	32	DenseRow	ownRoot=true;stage=1	-
 part	right-panel/lower/overview/conversation/rows/row-1/label	44	1069.5	276	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Working now
-part	right-panel/lower/overview/conversation/rows/choices	12	1099.5	293	32	-	ownRoot=true	-
-part	right-panel/lower/overview/conversation/rows/choices/model	12	1099.5	116	32	-	-	Fable 5.2
-part	right-panel/lower/overview/conversation/rows/choices/effort	128	1099.5	88	32	-	-	High
-part	right-panel/lower/overview/conversation/rows/choices/mode	216	1099.5	89	32	-	-	Auto
+part	right-panel/lower/overview/conversation/rows/choices	12	1099.5	281	32	-	ownRoot=true	-
+part	right-panel/lower/overview/conversation/rows/choices/model	12	1099.5	107	32	-	-	Fable 5.2
+part	right-panel/lower/overview/conversation/rows/choices/effort	127	1099.5	79	32	-	-	High
+part	right-panel/lower/overview/conversation/rows/choices/mode	214	1099.5	79	32	-	-	Auto
 part	right-panel/lower/overview/conversation/rows/row-2	12	1135.5	316	38	DenseRow	ownRoot=true;stage=2	-
 part	right-panel/lower/overview/conversation/rows/row-2/label	44	1135.5	148	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	pine
 part	right-panel/lower/overview/conversation/rows/row-2/detail	44	1155.5	148	18	-	cut=ellipsis;floor=label;grows=true;share=shrinks	~/Code/household-kit
@@ -1065,7 +1065,7 @@ part	right-panel/lower/overview/conversation/rows/row-3/label	20	1191.5	240	20	-
 part	right-panel/lower/overview/conversation/rows/row-3/control	268	1188.5	52	26	-	share=fixed	-
 frame	terminal-panel	1	Preferred	340x800	-	waiting=1	Panel	floor=right-panel/header;share=shrinks	-
 part	terminal-panel/group-heading	12	12	316	32	-	ownRoot=true;stage=1	-
-part	terminal-panel/group-heading/label	44	15	244	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	elm
+part	terminal-panel/group-heading/label	44	15	252	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	elm
 part	terminal-panel/group-heading/actions	296	12	32	32	Toolbar	share=fixed	-
 part	terminal-panel/view	12	56	316	732	GroupRelated	share=grows	-
 part	terminal-panel/view/row-1	12	56	316	32	DenseRow	ownRoot=true;stage=1	-
@@ -1083,7 +1083,7 @@ part	terminal-panel/view/list	12	274	316	514	GroupSeparate	floorHeight=warning-l
 part	terminal-panel/view/list/warning-line	12	274	316	32	-	share=grows	Backup is 26 hours old ¶ Specula
 part	terminal-panel/view/list/passwords	12	330	316	292	GroupRelated	-	-
 part	terminal-panel/view/list/passwords/group-heading	12	330	316	32	-	ownRoot=true;stage=1	-
-part	terminal-panel/view/list/passwords/group-heading/label	20	333	268	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Passwords and sudo
+part	terminal-panel/view/list/passwords/group-heading/label	20	333	276	26	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Passwords and sudo
 part	terminal-panel/view/list/passwords/group-heading/actions	296	330	32	32	Toolbar	share=fixed	-
 part	terminal-panel/view/list/passwords/rows	12	374	316	248	RowList	-	-
 part	terminal-panel/view/list/passwords/rows/row-1	12	374	316	32	DenseRow	ownRoot=true;stage=1	-

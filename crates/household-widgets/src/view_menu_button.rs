@@ -4,9 +4,13 @@
 //! (`super::button`) that asks for a menu where another sends a message. One
 //! leaf to the engine.
 
-use super::{ActionButton, Beside, IconButton, Leaf, Mistake, Reason, TipText, Value, unnamed};
+use super::{
+    ActionButton, Beside, Icon, IconButton, Leaf, Mistake, Reason, SeenWithin, TipText, Value,
+    button::is_the_icon_alone, unnamed,
+};
 use crate::button::ButtonLook;
 use crate::layout::Level;
+use crate::spacing::control_height;
 use crate::window::{Toggle, menu_control};
 use cosmic::Element;
 use cosmic::widget::icon;
@@ -24,8 +28,9 @@ use cosmic::widget::icon;
 /// said the button opens nothing, and
 /// [`View::problems`](super::View::problems) says so.
 ///
-/// Its value is its look and its words. It has one form, and is fixed: never
-/// squeezed and never widened.
+/// Its value is its look, its words and its icon. It is fixed: never squeezed and
+/// never widened. With a word and an icon it has the forms of an
+/// [`ActionButton`] with one.
 ///
 /// ```
 /// use household_widgets::button::ButtonLook;
@@ -49,6 +54,7 @@ pub struct MenuButton {
     /// None for the ⋮, which shows no word
     look: Option<ButtonLook>,
     words: String,
+    icon: Option<Icon>,
     /// Why it opens nothing now, where it does not
     reason: Reason,
 }
@@ -59,6 +65,7 @@ impl MenuButton {
         Self {
             look: Some(look),
             words: label.into(),
+            icon: None,
             reason: Reason::default(),
         }
     }
@@ -69,8 +76,16 @@ impl MenuButton {
         Self {
             look: None,
             words: name.into(),
+            icon: None,
             reason: Reason::default(),
         }
+    }
+
+    /// With `icon` before the label, as an [`ActionButton`] has one
+    /// ([`ActionButton::icon`]); or in place of the ⋮.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// It cannot be pressed now, for `reason`, as an
@@ -87,11 +102,16 @@ impl MenuButton {
         match self.look {
             Some(look) => {
                 let button = ActionButton::new(look, words, Toggle).opening_a_menu();
+                let button = match self.icon.clone() {
+                    Some(icon) => button.icon(icon),
+                    None => button,
+                };
                 Shown::Label(button.disabled(reason))
             }
             None => {
-                let more = icon::from_name("view-more-symbolic");
-                Shown::Icon(IconButton::new(more, words, Toggle).disabled(reason))
+                let more = || Icon::silent(icon::from_name("view-more-symbolic"));
+                let icon = self.icon.clone().unwrap_or_else(more);
+                Shown::Icon(IconButton::showing(icon, words, Toggle).disabled(reason))
             }
         }
     }
@@ -122,6 +142,24 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
         }
     }
 
+    fn forms(&self) -> &'static [Level] {
+        match self.button() {
+            Shown::Label(button) => Leaf::<Toggle>::forms(&button),
+            Shown::Icon(_) => &[Level::Preferred],
+        }
+    }
+
+    fn seen_within(&self, form: Level) -> SeenWithin {
+        // Asked at every layout, so the button is not made for it
+        match self.look {
+            Some(look) => look.seen_within(
+                is_the_icon_alone(self.icon.as_ref(), form),
+                control_height(),
+            ),
+            None => ButtonLook::Icon.seen_within(true, control_height()),
+        }
+    }
+
     fn asks_for_a_menu(&self) -> bool {
         true
     }
@@ -129,6 +167,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.words));
         mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.icon.as_ref().and_then(Icon::mistake));
         mistakes
     }
 }

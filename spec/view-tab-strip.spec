@@ -1,5 +1,5 @@
 # page	View: Tab strip
-# source	8cae14ede4d03df679b00697b88d6a6245b2f355a5d6ddf72a80138b79fc3ad3
+# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
 # tool	figcraft-cli 0.21.0
 frame	tab-strip	1	Preferred	1100x32	-	tabs=2	-	ownRoot=true	-
 part	tab-strip/tab-1	0	0	550	32	-	floor=tab;grows=true;share=shrinks	Layout engine

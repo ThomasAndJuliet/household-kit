@@ -59,8 +59,8 @@ use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::text_style::{OneLine, TextStyle};
 use crate::view::choice::{Offer, Offers, Wrong};
 use crate::view::{
-    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, Reason, TipText, Unmeasured, Value, leaf,
-    unnamed,
+    Beside, Choice, IntoPart, Leaf, Level, Mistake, Part, Reason, SeenWithin, TipText, Unmeasured,
+    Value, leaf, unnamed,
 };
 use crate::window::{AnswersTo, Toggle, declare, menu_control};
 use cosmic::Element;
@@ -111,7 +111,7 @@ fn choice_width<'a>(choices: impl Iterator<Item = (&'a str, f32)>) -> f32 {
 /// The face's side room and the gap its caret sits in: `SPACE_XXS` and
 /// `SPACE_XXXS` (the Field kind's steps). A control's vertical room is not a
 /// padding: the face is [`control_height`] tall and centres its content
-fn face_space() -> (f32, f32) {
+pub(crate) fn face_space() -> (f32, f32) {
     (SPACE_XXS, SPACE_XXXS)
 }
 
@@ -351,7 +351,8 @@ impl Closed<'_> {
         let said = Said {
             name: beside.name().map(|name| name.to_string()),
             standing: Standing::Shows(label.clone()),
-            reason: beside.unsaid(self.reason.words()),
+            reason: beside.description(self.reason.words()),
+            ..Said::default()
         };
         let face = Face::new(label, leading, width, !self.opens);
         if self.opens {
@@ -381,6 +382,13 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
         Some(TipText::lines([said, self.reason.words()]))
+    }
+
+    /// The face has no border: its words begin after its inset, and its caret
+    /// ends before the gap at its end
+    fn seen_within(&self, _: Level) -> SeenWithin {
+        let (inset, gap) = face_space();
+        SeenWithin::sides(inset, gap)
     }
 
     fn asks_for_a_menu(&self) -> bool {

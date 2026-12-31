@@ -11,7 +11,8 @@
 //! are planning's.
 
 use household_layout::{
-    AllocationError, Child, Host, Level, Offer, OwnStage, Padding, Plan, Size, Stage, choose_shown,
+    AllocationError, Child, Edge, Host, Level, Offer, OwnStage, Padding, Plan, Size, Stage,
+    choose_shown,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -171,7 +172,7 @@ fn a_frame_given_another_height_by_its_column_asks_its_content_once() {
         bottom: 4.0,
         left: 6.0,
     };
-    let frame = Child::frame(content, padding, ()).grow_height(1.0);
+    let frame = Child::frame(content, padding, (), Edge::NotSeen).grow_height(1.0);
     let column = Child::column(vec![frame], 0.0);
     let plan = column.query_at(Level::Preferred, &(), ROOM).unwrap();
     // The frame has the room's height and its content what the padding
@@ -198,7 +199,7 @@ fn a_frame_and_a_family_are_as_high_as_what_their_growth_reaches() {
         left: 6.0,
     };
     let fixed = || boxed(80.0, 20.0).0.fixed_dimensions(None, Some(30.0));
-    let framed = || Child::frame(fixed(), padding, ());
+    let framed = || Child::frame(fixed(), padding, (), Edge::NotSeen);
     let size_in_the_room = |part: Part| {
         let plan = part.query_at(Level::Preferred, &(), ROOM).unwrap();
         (plan.size(), plan.minimum_height())
@@ -214,7 +215,7 @@ fn a_frame_and_a_family_are_as_high_as_what_their_growth_reaches() {
         (Size::new(92.0, 38.0), 38.0)
     );
     assert_eq!(
-        size_in_the_room(Child::frame(framed(), padding, ()).grow_height(1.0)),
+        size_in_the_room(Child::frame(framed(), padding, (), Edge::NotSeen).grow_height(1.0)),
         (Size::new(104.0, 46.0), 46.0)
     );
     // A family whose form it is, and a family whose form is the frame: the
@@ -376,7 +377,7 @@ fn a_row_and_a_frame_round_a_ranged_leaf_have_these_boxes_in_each_height() {
             bottom: 5.0,
             left: 5.0,
         };
-        Child::frame(scroller(grows), padding, ())
+        Child::frame(scroller(grows), padding, (), Edge::NotSeen)
     };
     let in_a_frame = |leaf: f32| {
         Ok((
@@ -485,7 +486,7 @@ fn a_stage_that_fails_in_the_height_its_own_root_grows_into_fails_the_own_root()
         },
         Size::new(80.0, 10.0),
     );
-    let stage = Child::frame(scroller, Padding::default(), ()).grow_height(1.0);
+    let stage = Child::frame(scroller, Padding::default(), (), Edge::NotSeen).grow_height(1.0);
     let own = Child::own_root(vec![], OwnStage::given(stage));
     let column = Child::column(vec![own.grow_height(1.0)], 0.0);
     let failure = column
@@ -537,7 +538,7 @@ fn a_hidden_part_takes_no_part_in_any_height() {
     let (stage, in_own_root) = boxed(80.0, 20.0);
     let (grows, growing) = ranged(Answers::Box(Size::new(80.0, 20.0)), Size::new(10.0, 10.0));
     let parts = [
-        hidden(Child::frame(content, Padding::default(), ())),
+        hidden(Child::frame(content, Padding::default(), (), Edge::NotSeen)),
         hidden(Child::own_root(vec![], OwnStage::given(stage))),
         hidden(grows.grow_height(1.0)),
     ];

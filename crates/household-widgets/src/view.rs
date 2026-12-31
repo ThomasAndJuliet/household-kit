@@ -157,9 +157,17 @@ pub use button::{ActionButton, IconButton, IconToggle};
 #[path = "view_choice.rs"]
 pub(crate) mod choice;
 pub use choice::Choice;
+#[path = "view_dialog.rs"]
+mod dialog;
+pub use dialog::Dialog;
 #[path = "view_disclosure.rs"]
 mod disclosure;
 pub use disclosure::{Disclosure, DisclosureWords, chevron};
+#[path = "view_icon.rs"]
+mod icon;
+pub use crate::mark::Mark;
+pub use household_tones::Meaning;
+pub use icon::Icon;
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,
@@ -189,12 +197,16 @@ mod page_header;
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
+// Rows, headings that fold and information buttons are to be made with it
+#[cfg_attr(not(test), expect(dead_code, reason = "for the rows to come"))]
+#[path = "view_pressed.rs"]
+mod pressed;
 #[path = "view_preview.rs"]
 mod preview;
+pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
+pub use crate::reason::Reason;
+pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use preview::{Ground, Swatches, on_ground};
-#[path = "view_reason.rs"]
-mod reason;
-pub use reason::Reason;
 
 #[path = "view_search_box.rs"]
 mod search_box;
@@ -205,23 +217,29 @@ pub use segments::Segments;
 #[path = "view_slider.rs"]
 mod slider;
 pub use slider::Slider;
+#[path = "view_field.rs"]
+mod field;
 #[path = "view_switch.rs"]
 mod switch;
+pub use field::{Field, fields};
+#[path = "view_text_entry.rs"]
+mod text_entry;
+pub use text_entry::{Plain, Secret, Status, TextEntry};
+#[path = "view_toasts.rs"]
+pub(crate) mod toasts;
 pub use crate::layout::Level;
-pub use crate::layout::faults::{Differs, Fault};
+pub use crate::layout::faults::Fault;
 pub use crate::layout::shown::{NamedPart, Refused, Shown};
+pub use crate::list_state::{ListAction, ListState, Reveal, Rows};
 pub use crate::spacing::Kind;
 pub use crate::text_style::{InterfaceSize, TextStyle, interface_size, set_interface_size};
 pub use household_layout::{Dimension, Failure, Way};
-pub use list::{
-    ColumnWidth, Columns, Group, List, ListAction, ListState, NewList, Reveal, Rows, list,
-};
+pub use list::{ColumnWidth, Columns, Group, List, NewList, list};
+pub(crate) use part::line;
 pub use part::{
-    Arranged, Inside, IntoPart, Made, Mistake, Name, Part, Problem, Scroller, ShownInstead, Stage,
-    TipText, View, Words, column, frame, levels, own_root, row, row_top_aligned, scroller,
-    sideways, stages, wrap,
+    IntoPart, Part, Scroller, Stage, View, column, frame, levels, own_root, row, row_top_aligned,
+    scroller, sideways, stages, wrap,
 };
-pub(crate) use part::{item, line};
 
 /// A leaf: a value, and one function that draws it in a form.
 ///
@@ -279,6 +297,19 @@ pub trait Leaf<'a, Message>: Hash {
         Vec::new()
     }
 
+    /// What is seen of it in `form`, where that is less than its box. A control
+    /// that is a word or a picture alone has a box round that which takes the
+    /// press and is not seen; it stands by what is seen, in line with the text
+    /// above it, and the rest hangs over the room beside it
+    /// ([`SeenWithin`]).
+    ///
+    /// The kit's own controls say it. Any other leaf is seen whole, which is
+    /// the default and the only thing it can say.
+    fn seen_within(&self, form: Level) -> SeenWithin {
+        let _ = form;
+        SeenWithin::default()
+    }
+
     /// Whether a press on it asks for a menu, so that something round it must
     /// have one for it to open (`window::menu_control`,
     /// [`MenuButton`]). [`View::problems`] reads it. The default is no.
@@ -293,34 +324,19 @@ pub trait Leaf<'a, Message>: Hash {
     }
 }
 
-/// What stands beside a control on the screen, which assistive technology is
-/// told as the control's own: the words that name it
-/// ([`IntoPart::called`]), as the title of a setting's row does; and what else is
-/// said there, the row's description, so that the control does not say it once
-/// more. The default is a control that nothing was said of.
-#[derive(Clone, Debug, Default)]
-pub struct Beside {
-    called: Option<Rc<str>>,
-    says: Option<Rc<str>>,
-}
+/// How far a control's box reaches past what is seen of it, at its start and at
+/// its end ([`Leaf::seen_within`]). The default is a box that is seen whole.
+///
+/// Only the kit makes any other. The numbers are those that its controls are
+/// drawn with, and a layout has none of its own to add: where two edges are not
+/// in line, a control says something else than it draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeenWithin(household_layout::Sides);
 
-impl Beside {
-    /// Beside a control that is `called` something, where `says` is read.
-    pub(crate) fn new(called: Option<Rc<str>>, says: Option<Rc<str>>) -> Self {
-        Self { called, says }
-    }
-
-    /// What the view called the control.
-    pub fn name(&self) -> Option<Rc<str>> {
-        self.called.clone()
-    }
-
-    /// `reason`, why the control cannot be used, unless it is read beside the
-    /// control already.
-    pub fn unsaid(&self, reason: Option<&str>) -> Option<String> {
-        reason
-            .filter(|reason| self.says.as_deref() != Some(*reason))
-            .map(str::to_owned)
+impl SeenWithin {
+    /// A box that reaches `start` and `end` past what is seen.
+    pub(crate) const fn sides(start: f32, end: f32) -> Self {
+        Self(household_layout::Sides { start, end })
     }
 }
 
@@ -330,59 +346,6 @@ pub(crate) fn unnamed(name: Option<&str>) -> Vec<Mistake> {
     match name {
         Some(name) if !name.trim().is_empty() => Vec::new(),
         _ => vec![Mistake::ControlWithNoName],
-    }
-}
-
-/// How a part takes width beside its neighbours (the model's "sharing").
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Width {
-    /// Never squeezed and never widened: its own width.
-    Fixed,
-    /// Never squeezed, and it grows into the room that is left.
-    FixedAndGrows,
-    /// Grows into the room that is left, and is squeezed as far as it can
-    /// be where there is too little: a component that says only this has
-    /// its own width for its least, and a container what its parts allow.
-    Grows,
-    /// Squeezed, when there is less room than the parts prefer, but no
-    /// further than `floor`, and never further than its own width: a floor
-    /// is never more than what the part prefers. With `grows` it also grows
-    /// into the room that is left. Made by [`Width::shrinks_to`].
-    Shrinks { floor: Extent<Wide>, grows: bool },
-}
-
-impl Width {
-    /// Squeezed no further than `floor`: a named measure, or an [`Extent`] in
-    /// text units.
-    pub fn shrinks_to(floor: impl Into<Extent<Wide>>) -> Self {
-        Self::Shrinks {
-            floor: floor.into(),
-            grows: false,
-        }
-    }
-
-    /// How a text that wraps takes width: it grows into the room that is
-    /// left, and where there is too little it is squeezed, no further than
-    /// the label floor ([`measures::LABEL`]) and no further than its own
-    /// width, and its lines wrap.
-    ///
-    /// This is the one statement of that rule. A [`Label`] says it, and
-    /// so does every other component of the kit that is a text which
-    /// wraps (a section's heading), so they are squeezed alike beside
-    /// what stands with them. A component of an application that is such
-    /// a text says it too.
-    pub fn wrapping_text() -> Self {
-        Self::shrinks_to(measures::LABEL).and_grows()
-    }
-
-    /// And grows into the room that is left. Whether and how far it is
-    /// squeezed is as it was.
-    pub fn and_grows(self) -> Self {
-        match self {
-            Self::Fixed | Self::FixedAndGrows => Self::FixedAndGrows,
-            Self::Grows => Self::Grows,
-            Self::Shrinks { floor, grows: _ } => Self::Shrinks { floor, grows: true },
-        }
     }
 }
 
@@ -498,10 +461,11 @@ pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Me
     let kept_under = value_of(&value);
     let (width, asks) = (value.width(), value.asks_for_a_menu());
     let value = Rc::new(value);
-    let (tells, mistaken) = (value.clone(), value.clone());
+    let (tells, mistaken, seen) = (value.clone(), value.clone(), value.clone());
     let draw = move |form, beside: &Beside| value.view_beside(form, beside);
     Part::of_leaf(
         layout::value_child(draw, kept_under)
+            .seen_within(move |level| seen.seen_within(kept_under.form(level)).0)
             .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
             .asking(asks)
             .mistaking(move |beside| mistaken.mistakes(beside)),
@@ -648,6 +612,9 @@ mod page_header_tests;
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;
 #[cfg(test)]
+#[path = "view_reason_tests.rs"]
+mod reason_tests;
+#[cfg(test)]
 #[path = "view_review_tests.rs"]
 mod review_tests;
 #[cfg(test)]
@@ -656,6 +623,9 @@ mod scroller_tests;
 #[cfg(test)]
 #[path = "view_search_box_tests.rs"]
 mod search_box_tests;
+#[cfg(test)]
+#[path = "view_seen_edge_tests.rs"]
+mod seen_edge_tests;
 #[cfg(test)]
 #[path = "view_surface_tests.rs"]
 pub(crate) mod surface_tests;

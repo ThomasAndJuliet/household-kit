@@ -95,6 +95,26 @@ pub(crate) struct Press {
     focus: TargetState,
 }
 
+/// What a control hands every operation ([`Operation::custom`]), with its box,
+/// whether it can be used or not: that there is a control here. A press round it
+/// asks, as a control that is disabled takes no event, and a press on it is all the
+/// same not meant for what is round it ([`crate::pressable`])
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IsControl {
+    Works,
+    Disabled,
+}
+
+impl IsControl {
+    /// A control that works, or does not
+    pub(crate) fn that(works: bool) -> Self {
+        match works {
+            true => Self::Works,
+            false => Self::Disabled,
+        }
+    }
+}
+
 /// What there is to do with a control
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Can {
@@ -203,16 +223,19 @@ impl Press {
         self.pointer == Some(Pointer::Mouse)
     }
 
-    /// Hands `operation` the keyboard's focus of the control `id`, whose box
-    /// is `bounds`, where the control is a `stop`: while it is enabled, or is
-    /// one that is a stop always; or where it has the focus already
+    /// Tells `operation` that the control `id` is here, as `is` says, in the box
+    /// `bounds`, and hands it the control's keyboard focus where the control is a
+    /// `stop`: while it is enabled, or is one that is a stop always; or where it has
+    /// the focus already
     pub(crate) fn operate(
         &mut self,
+        mut is: IsControl,
         stop: bool,
         id: &Id,
         bounds: Rectangle,
         operation: &mut dyn Operation,
     ) {
+        operation.custom(Some(id), bounds, &mut is);
         if stop || self.focus.is_focused() {
             operation.focusable(Some(id), bounds, &mut self.focus);
         }

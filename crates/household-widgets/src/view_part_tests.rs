@@ -107,6 +107,18 @@ pub(super) fn part_boxes<'a, M: 'a>(
     renderer: &Renderer,
     room: Size,
 ) -> Vec<(String, Rectangle)> {
+    part_boxes_with_bars(part, level, renderer, room, &[])
+}
+
+/// As [`part_boxes`], where what draws the scrollers of these names is so much wider than
+/// they are planned: the room beside each, where its bar stands
+fn part_boxes_with_bars<'a, M: 'a>(
+    part: &Part<'a, M>,
+    level: Level,
+    renderer: &Renderer,
+    room: Size,
+    beside: &[(&str, f32)],
+) -> Vec<(String, Rectangle)> {
     let view = || stages(Vec::<Part<'a, M>>::new(), part.clone().at(level));
     let shown = view().shown(renderer, room);
     assert_eq!(shown.faults(), [], "planned and shown disagree in {room:?}");
@@ -144,17 +156,21 @@ pub(super) fn part_boxes<'a, M: 'a>(
     // stands at the box's corner and is no larger than the box. A
     // container, a frame, a scroller or an own root is its plan's size
     // whatever it holds, so a smaller node at its corner (its first
-    // part's, say) does not stand for it.
+    // part's, say) does not stand for it. What draws a scroller reaches
+    // over the room beside it too, which is what `beside` says and no other.
     for part in shown.parts() {
         let (name, planned) = (&part.path, part.bounds);
         let component = matches!(part.words.made, Made::Component);
+        let beside = beside.iter().find(|(its, _)| its == name);
+        let beside = beside.map_or(0.0, |(_, beside)| *beside);
         assert!(
             drawn.iter().any(|drawn| {
                 drawn.position() == planned.position()
                     && if component {
                         drawn.width <= planned.width && drawn.height <= planned.height
                     } else {
-                        drawn.size() == planned.size()
+                        let planned = Size::new(planned.width + beside, planned.height);
+                        drawn.size() == planned
                     }
             }),
             "{name} is planned at {planned:?} and nothing is drawn there"
@@ -175,6 +191,17 @@ pub(crate) fn boxes_in<M: 'static>(
         &renderer(),
         Size::new(width, height),
     )
+}
+
+/// As [`boxes_in`], where the scroller of this name has so much room `beside` it for its
+/// bar
+fn boxes_with_a_bar(
+    part: &Part<'static, ()>,
+    (width, height): (f32, f32),
+    beside: (&str, f32),
+) -> Vec<(String, Rectangle)> {
+    let room = Size::new(width, height);
+    part_boxes_with_bars(part, Level::Preferred, &renderer(), room, &[beside])
 }
 
 fn boxes(part: &Part<'static, ()>, width: f32) -> Vec<(String, Rectangle)> {
@@ -210,6 +237,13 @@ pub(crate) fn mistakes_in<M: Clone + 'static>(part: Part<'static, M>) -> Vec<(St
         .into_iter()
         .map(|problem| (problem.part, problem.mistake))
         .collect()
+}
+
+/// How far the picture of an icon button is within its square, of side `square`:
+/// its box reaches so far past what is seen of it ([`Leaf::seen_within`])
+pub(crate) fn round_the_picture(square: f32) -> f32 {
+    use crate::button::{ButtonLook, action_icon};
+    (square - f32::from(action_icon(ButtonLook::Icon))) / 2.0
 }
 
 /// The box called `name`.
@@ -1139,13 +1173,21 @@ fn a_scroller_is_not_squeezed_below_its_content() {
     };
     let content = || scroller(row(Kind::GroupRelated, [block(300.0, 900.0).named("in")]));
     let gap = Kind::GroupSeparate.gap();
-    assert!(boxes_in(&beside(content().into()), 300.0, 500.0).is_empty());
-    assert!(boxes_in(&beside(content().shrinks_to(measure::LABEL)), 300.0, 500.0).is_empty());
+    let bar = ("body", 10.0);
+    assert!(boxes_with_a_bar(&beside(content().into()), (300.0, 500.0), bar).is_empty());
+    assert!(
+        boxes_with_a_bar(
+            &beside(content().shrinks_to(measure::LABEL)),
+            (300.0, 500.0),
+            bar
+        )
+        .is_empty()
+    );
     // With room for the content it fits, and the content has its box.
-    let found = boxes_in(
+    let found = boxes_with_a_bar(
         &beside(content().shrinks_to(measure::LABEL)),
-        400.0 + gap,
-        500.0,
+        (400.0 + gap, 500.0),
+        bar,
     );
     assert_eq!(named(&found, "body").width, 300.0);
     assert_eq!(named(&found, "body/in").width, 300.0);
@@ -1181,11 +1223,11 @@ fn a_sideways_strip_is_as_high_as_its_content_needs() {
     assert!(needed > Extent::lines(2).pixels() - 1.0);
     let least = needed + Kind::GroupSeparate.gap() + Extent::lines(1).pixels();
     for room in [500.0, least + 1.0] {
-        let found = boxes_in(&page(), 300.0, room);
+        let found = boxes_with_a_bar(&page(), (300.0, room), ("body", 10.0));
         assert_eq!(named(&found, "strip").height, needed, "in {room}");
         assert_eq!(named(&found, "strip/text").height, needed, "in {room}");
     }
-    let found = boxes_in(&page(), 300.0, least);
+    let found = boxes_with_a_bar(&page(), (300.0, least), ("body", 10.0));
     assert_eq!(named(&found, "strip").height, needed);
     assert_eq!(named(&found, "strip/text").height, needed);
     // Lower than that the stage does not fit.
@@ -1712,8 +1754,9 @@ fn a_views_floor_and_cap_are_the_engines() {
 fn growing_goes_up_through_every_holder() {
     let gap = Kind::GroupRelated.gap();
     let label = || -> Part<'static, ()> { Label::new("Reading column").into() };
-    let beside = |holder: Part<'static, ()>| {
-        let found = boxes_in(
+    // `bar` is the room that its bar has in the gap, where it scrolls
+    let beside = |holder: Part<'static, ()>, bar: f32| {
+        let found = boxes_with_a_bar(
             &column(
                 Kind::GroupSeparate,
                 [row(
@@ -1721,31 +1764,32 @@ fn growing_goes_up_through_every_holder() {
                     [holder.named("holder"), block(100.0, 10.0).into()],
                 )],
             ),
-            700.0,
-            500.0,
+            (700.0, 500.0),
+            ("holder", bar),
         );
         named(&found, "holder").width
     };
     let left = 700.0 - gap - 100.0;
-    assert_eq!(beside(frame(Kind::Card, label())), left);
-    assert_eq!(beside(own_root([label()], label())), left);
-    assert_eq!(beside(wrap(Kind::GroupRelated, [label()])), left);
-    assert_eq!(beside(scroller(label()).into()), left);
+    assert_eq!(beside(frame(Kind::Card, label()), 0.0), left);
+    assert_eq!(beside(own_root([label()], label()), 0.0), left);
+    assert_eq!(beside(wrap(Kind::GroupRelated, [label()]), 0.0), left);
+    assert_eq!(beside(scroller(label()).into(), 10.0), left);
     assert_eq!(
         beside(
             scroller(label())
                 .ranges_from(Extent::lines(1))
                 .up_to(Extent::lines(4))
-                .into()
+                .into(),
+            10.0
         ),
         left
     );
     // And a holder of parts that do not grow is as wide as they are.
-    assert_eq!(beside(frame(Kind::Toolbar, block(50.0, 10.0))), {
+    assert_eq!(beside(frame(Kind::Toolbar, block(50.0, 10.0)), 0.0), {
         let inset = Kind::Toolbar.inset();
         inset.left + 50.0 + inset.right
     });
-    assert_eq!(beside(scroller(block(50.0, 900.0)).into()), 50.0);
+    assert_eq!(beside(scroller(block(50.0, 900.0)).into(), 10.0), 50.0);
 }
 
 // Ranging in height goes up through a frame and an own root, so that the
@@ -1756,23 +1800,26 @@ fn ranging_goes_up_through_a_frame_and_an_own_root() {
     let gap = Kind::GroupSeparate.gap();
     let line = Extent::lines(1).pixels();
     let body = || -> Part<'static, ()> { scroller(block(300.0, 900.0)).named("body") };
-    let under_a_title = |holder: Part<'static, ()>| {
-        let found = boxes_in(
+    let under_a_title = |holder: Part<'static, ()>, beside: f32| {
+        let found = boxes_with_a_bar(
             &column(Kind::GroupSeparate, [block(200.0, 40.0).into(), holder]),
-            700.0,
-            500.0,
+            (700.0, 500.0),
+            ("body", beside),
         );
         named(&found, "body").height
     };
     let left = 500.0 - 40.0 - gap;
     let inset = Kind::Card.inset();
     assert_eq!(
-        under_a_title(frame(Kind::Card, body())),
+        under_a_title(frame(Kind::Card, body()), 16.0),
         left - inset.top - inset.bottom
     );
-    assert_eq!(under_a_title(own_root([body()], body())), left);
-    assert_eq!(under_a_title(row(Kind::GroupSeparate, [body()])), left);
-    assert_eq!(under_a_title(wrap(Kind::GroupSeparate, [body()])), line);
+    assert_eq!(under_a_title(own_root([body()], body()), 0.0), left);
+    assert_eq!(under_a_title(row(Kind::GroupSeparate, [body()]), 0.0), left);
+    assert_eq!(
+        under_a_title(wrap(Kind::GroupSeparate, [body()]), 0.0),
+        line
+    );
     // And the wrap itself is as high as its one line, not as the room.
     let found = boxes_in(
         &column(
@@ -3474,7 +3521,8 @@ fn a_part_told_how_wide_it_is_has_that_width() {
                     block(20.0, 20.0).grows(),
                 ],
             );
-            let found = boxes_in(&view, 2.0 * room, 100.0);
+            let bar = ("scroller", 4.0);
+            let found = boxes_with_a_bar(&view, (2.0 * room, 100.0), bar);
             for name in ["scroller", "frame"] {
                 assert_eq!(named(&found, name).width, measure.pixels(), "{name}");
             }
@@ -3529,7 +3577,11 @@ fn a_control_with_no_name_is_a_mistake() {
             count
         );
         assert_eq!(
-            no_name(ActionButton::primary(name, ()).icon(icon()).into()),
+            no_name(
+                ActionButton::primary(name, ())
+                    .icon(Icon::silent(icon()))
+                    .into()
+            ),
             count
         );
         assert_eq!(no_name(NavigationEntry::new(name, ()).into()), count);

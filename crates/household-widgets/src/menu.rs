@@ -7,9 +7,11 @@ use cosmic::iced::Length;
 use cosmic::widget::{self, icon, menu::key_bind::KeyBind};
 use cosmic::{Element, theme};
 
+use crate::problem::Mistake;
+use crate::reason::Reason;
 use crate::spacing::{Kind, SPACE_L};
 use crate::text_style::TextStyle;
-use crate::view::{Mistake, Reason};
+use household_tones::Meaning;
 
 /// The room a menu row's width estimate ([`Menu::width`]) leaves at each
 /// side of its content, beyond the icon and mark columns. The row itself
@@ -76,9 +78,10 @@ impl RowColours {
 /// colour").
 ///
 /// A row that can be chosen draws its label in the colour its surface gives
-/// text, or, when it is destructive, in the theme's destructive text colour
-/// (the design's `destructive/text`: the colour of destructive words with
-/// no fill behind them, which is not the fill of a destructive button). Its
+/// text, or, when it is destructive, in the tone of a failure on that surface
+/// (`meaning.rs`; the design's `destructive/text`: the colour of destructive
+/// words with no fill behind them, which is not the fill of a destructive
+/// button). Its
 /// shortcut is muted: the grey the household's tones name for body text
 /// ([`household_tones::FixedRole::Dark`], the design's `grey/text-body`), the one
 /// interface text not in the darkest tone (9 December 2026, to match the
@@ -109,12 +112,12 @@ pub(crate) fn row_colours(tone: RowTone) -> RowColours {
         },
         RowTone::Destructive => RowColours {
             label: theme::Text::Custom(|theme| cosmic::iced::widget::text::Style {
-                color: Some(theme.cosmic().destructive_text_color().into()),
+                color: Some(destructive(theme).text),
                 ..Default::default()
             }),
             shortcut: muted,
             icon: theme::Svg::custom(|theme| cosmic::iced::widget::svg::Style {
-                color: Some(theme.cosmic().destructive_text_color().into()),
+                color: Some(destructive(theme).icon),
             }),
         },
         RowTone::Greyed => RowColours {
@@ -123,6 +126,12 @@ pub(crate) fn row_colours(tone: RowTone) -> RowColours {
             icon: theme::Svg::Default,
         },
     }
+}
+
+/// The tones of a destructive row, on a menu's surface
+fn destructive(theme: &cosmic::Theme) -> crate::meaning::Tones {
+    let menu = crate::surface::filled(household_tones::Surface::Popup, theme);
+    crate::meaning::tones(Meaning::Failure, menu.fill, theme)
 }
 
 /// What a row of a menu is drawn as. It is one of three and not two answers

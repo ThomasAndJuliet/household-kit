@@ -7,14 +7,26 @@
 use super::filter::Filter;
 use super::tests::reset_words;
 use super::*;
+use crate::spacing::{SPACE_S, SPACE_XXS, SPACE_XXXS};
 use crate::test_renderer::renderer;
 use crate::view::choice::numbered;
-use crate::view::part_tests::{block, named};
+use crate::view::part_tests::{block, named, round_the_picture};
 use crate::view::{Dropdown, View, stages};
 use crate::window::fixture::Mounted;
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::{Rectangle, Size, mouse};
 use std::time::Instant;
+
+/// The room beside a row, between its parts by what is seen of them, and the
+/// width that is seen of a chain
+const SIDE: f32 = 24.0;
+const APART: f32 = 24.0;
+const PICTURE: f32 = 16.0;
+
+/// How far a chain's box reaches past its picture
+fn round_the_chain() -> f32 {
+    round_the_picture(toggle_height())
+}
 
 const LEFT: mouse::Button = mouse::Button::Left;
 const RIGHT: mouse::Button = mouse::Button::Right;
@@ -117,7 +129,7 @@ const STAGES: [(f32, At); 4] = [
 
 // The row's parts have one name each, directly under the row, in every stage
 // that has them and in both states. The button is there only beside the label,
-// where it is first; the parts are a separate group's gap apart. A row that has
+// where it is first; the parts are a separate group's gap apart, by what is seen of them. A row that has
 // no chain has no part of that name, also where it keeps the room of one.
 #[test]
 fn the_three_parts_have_one_name_each_in_every_stage() {
@@ -147,13 +159,22 @@ fn the_three_parts_have_one_name_each_in_every_stage() {
             let is_under = at == At::Under;
             assert_eq!(control.y > label.y + label.height, is_under, "{wide}");
             if is_under {
-                assert_eq!(control.x, label.x, "{wide}");
+                assert_eq!(control.x + SPACE_XXS, label.x, "{wide}");
             }
             let order: Vec<_> = (button.map(part).into_iter())
                 .chain([control, chain])
                 .collect();
-            for beside in order.windows(2) {
-                assert_eq!(beside[1].x - beside[0].x - beside[0].width, 24.0);
+            // The button's words, the dropdown's and the chain's picture
+            let of_the_button = button.map(|_| (SPACE_S, SPACE_S));
+            let within: Vec<_> = (of_the_button.into_iter())
+                .chain([
+                    (SPACE_XXS, SPACE_XXXS),
+                    (round_the_chain(), round_the_chain()),
+                ])
+                .collect();
+            for (beside, within) in order.windows(2).zip(within.windows(2)) {
+                let between = beside[1].x - beside[0].x - beside[0].width;
+                assert_eq!(between + within[0].1 + within[1].0, APART);
                 assert_eq!(beside[1].center_y(), beside[0].center_y());
             }
             assert_eq!(chain.size(), Size::new(26.0, 26.0));
@@ -213,19 +234,23 @@ fn a_strip_that_does_not_scroll_has_no_room_for_a_bar() {
         let boxes = boxes(&card(vec![("margin", row)]), wide);
         let part = |name: &str| named(&boxes, &format!("sheets/card/margin/{name}"));
         let (row, control) = (named(&boxes, "sheets/card/margin"), part("control"));
-        assert_eq!(part("chain").x - control.x, 140.0 + 24.0);
+        assert_eq!(
+            part("chain").x + round_the_chain() - control.x,
+            140.0 + APART
+        );
         assert!(control.y > part("label").y);
         row.y + row.height - control.y - control.height
     };
     let bar = crate::scroll::SCROLLBAR_WIDTH + crate::scroll::SCROLLBAR_GAP;
-    // They need 190 beside the row's inset of 48
+    // They need less than 190 beside the row's inset of 48
     assert_eq!((under(260.0), under(220.0)), (8.0, 8.0 + bar));
 }
 
 // The controls of a card stand in one line at the right, with a chain and
 // without, whichever way the chain is turned. The filter hides the two shared
 // rows here, and the others stand where they stood. A card with no shared
-// setting keeps no room.
+// setting keeps no room. A dropdown is in line by its caret, and its box ends
+// past that.
 #[test]
 fn the_controls_of_a_card_stand_in_one_line_at_the_right() {
     let section = |has_shared: bool| {
@@ -239,13 +264,15 @@ fn the_controls_of_a_card_stand_in_one_line_at_the_right() {
     };
     let right = |section, names: &[&str]| -> Vec<f32> {
         let boxes = boxes(&alone(section), 700.0);
-        let control = |name| named(&boxes, &format!("sheets/card/{name}/control"));
-        let right = |control: Rectangle| control.x + control.width;
-        names.iter().map(|name| right(control(name))).collect()
+        let right = |name: &&str| {
+            let box_of_it = named(&boxes, &format!("sheets/card/{name}/control"));
+            let is_a_dropdown = ["follows", "own"].contains(name);
+            box_of_it.x + box_of_it.width - if is_a_dropdown { SPACE_XXXS } else { 0.0 }
+        };
+        names.iter().map(right).collect()
     };
     let all = ["follows", "own", "switch", "wide"];
-    // The card's side, the row's inset, the chain and its gap
-    let with_chains = 700.0 - 24.0 - 26.0 - 24.0;
+    let with_chains = 700.0 - SIDE - PICTURE - APART;
     assert_eq!(right(section(true), &all), [with_chains; 4]);
     let filter = Filter {
         words: SearchWords::typed("pine"),
@@ -259,7 +286,7 @@ fn the_controls_of_a_card_stand_in_one_line_at_the_right() {
         [true, true, false, false]
     );
     assert_eq!(right(filtered, &["switch", "wide"]), [with_chains; 2]);
-    assert_eq!(right(section(false), &all), [700.0 - 24.0; 4]);
+    assert_eq!(right(section(false), &all), [700.0 - SIDE; 4]);
 }
 
 const WINDOW: Size = Size::new(700.0, 400.0);
@@ -444,7 +471,10 @@ fn the_kept_room_is_empty() {
         y: control.center_y() - chain.height / 2.0,
         ..chain
     };
-    assert_eq!(room.x, control.x + control.width + 24.0);
+    assert_eq!(
+        room.x + round_the_chain(),
+        control.x + control.width + APART
+    );
     let mut window = Mounted::new(WINDOW);
     window.frame(&view, Instant::now());
     let drawn = window.drawn(&view);

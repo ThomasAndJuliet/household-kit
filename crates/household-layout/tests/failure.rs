@@ -16,8 +16,8 @@ mod common;
 
 use common::{Part, Shape, all_round, fixed, named, no_padding, part, stubborn, viewport};
 use household_layout::{
-    AllocationError, Child, Dimension, Level, Measured, OwnStage, Padding, Ranges, Size, Stage,
-    Structure, Way, choose_stage, choose_stage_blaming,
+    AllocationError, Child, Dimension, Edge, Level, Measured, OwnStage, Padding, Ranges, Size,
+    Stage, Structure, Way, choose_stage, choose_stage_blaming,
 };
 
 /// The failure of `root` at `level` in `width` × `height`: its error, its
@@ -137,6 +137,7 @@ fn an_invalid_part_is_named_where_its_measurement_is_first_checked() {
                     named("bad", part(40.0, 40.0, 10.0).weight(f32::NAN)),
                     no_padding(),
                     (),
+                    Edge::NotSeen,
                 )
                 .with_measurement(measured(Size::new(40.0, 10.0), Size::new(40.0, 10.0))),
             )],
@@ -164,6 +165,7 @@ fn the_checks_a_part_makes_of_itself_name_it() {
             ),
             no_padding(),
             (),
+            Edge::NotSeen,
         )
         .with_measurement(measured(Size::new(50.0, 10.0), Size::new(50.0, 10.0))),
     );
@@ -272,8 +274,13 @@ fn a_frame_is_named_for_its_padding_and_passes_its_content_on() {
     // Declared usable down to nothing, so the room reaches the frame.
     let frame = named(
         "frame",
-        Child::frame(named("content", part(10.0, 0.0, 10.0)), padding, ())
-            .minimum_width(|_, _| 0.0),
+        Child::frame(
+            named("content", part(10.0, 0.0, 10.0)),
+            padding,
+            (),
+            Edge::NotSeen,
+        )
+        .minimum_width(|_, _| 0.0),
     );
     assert_eq!(
         blame(&frame, Level::Preferred, 7.0, 100.0),
@@ -291,7 +298,12 @@ fn a_frame_is_named_for_its_padding_and_passes_its_content_on() {
         Child::row(
             vec![named(
                 "framed",
-                Child::frame(named("content", part(40.0, 40.0, 5.0)), padding, ()),
+                Child::frame(
+                    named("content", part(40.0, 40.0, 5.0)),
+                    padding,
+                    (),
+                    Edge::NotSeen,
+                ),
             )],
             0.0,
         ),
@@ -303,7 +315,12 @@ fn a_frame_is_named_for_its_padding_and_passes_its_content_on() {
 
     let frame = named(
         "frame",
-        Child::frame(named("tall", part(40.0, 40.0, 60.0)), no_padding(), ()),
+        Child::frame(
+            named("tall", part(40.0, 40.0, 60.0)),
+            no_padding(),
+            (),
+            Edge::NotSeen,
+        ),
     );
     assert_eq!(
         blame(&frame, Level::Preferred, 100.0, 50.0),
@@ -606,6 +623,7 @@ fn a_failure_three_deep_has_a_step_for_each_placement() {
                         ),
                         all_round(5.0),
                         (),
+                        Edge::NotSeen,
                     ),
                 ),
             ],
@@ -652,7 +670,12 @@ fn what_each_stage_lacked() {
             Level::Mild,
             named(
                 "frame",
-                Child::frame(named("tall", part(40.0, 40.0, 60.0)), no_padding(), ()),
+                Child::frame(
+                    named("tall", part(40.0, 40.0, 60.0)),
+                    no_padding(),
+                    (),
+                    Edge::NotSeen,
+                ),
             ),
         ),
         Stage::new(Level::Strong, row_of(named("tall", part(40.0, 40.0, 60.0)))),
@@ -719,7 +742,7 @@ fn a_failure_to_fit_says_which_length_it_is_of() {
     let wrap = Child::wrap(vec![fixed(60.0, 30.0), fixed(60.0, 30.0)], 0.0);
     assert_eq!(length(&wrap, 100.0, 50.0), HEIGHT);
     // A frame's padding, each way.
-    let frame = || Child::frame(fixed(10.0, 10.0), all_round(30.0), ());
+    let frame = || Child::frame(fixed(10.0, 10.0), all_round(30.0), (), Edge::NotSeen);
     assert_eq!(length(&understated(frame()), 55.0, 100.0), WIDTH);
     assert_eq!(length(&frame(), 100.0, 55.0), HEIGHT);
     // A fixed width and a fixed height.
@@ -727,6 +750,7 @@ fn a_failure_to_fit_says_which_length_it_is_of() {
         part(40.0, 40.0, 10.0).fixed_dimensions(Some(60.0), None),
         no_padding(),
         (),
+        Edge::NotSeen,
     ));
     assert_eq!(length(&frame, 55.0, 100.0), WIDTH);
     let row = pair(part(40.0, 40.0, 10.0).fixed_dimensions(None, Some(50.0)));
@@ -747,7 +771,12 @@ fn a_failure_to_fit_says_which_length_it_is_of() {
     assert_eq!(length(&pair(scroller(Way::Down)), 400.0, 50.0), HEIGHT);
     assert_eq!(
         length(
-            &understated(Child::frame(scroller(Way::Sideways), no_padding(), ())),
+            &understated(Child::frame(
+                scroller(Way::Sideways),
+                no_padding(),
+                (),
+                Edge::NotSeen
+            )),
             60.0,
             400.0
         ),

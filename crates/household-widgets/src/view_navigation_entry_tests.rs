@@ -46,7 +46,11 @@ fn every_entry() -> Vec<NavigationEntry<'static, u8>> {
                     .disabled(WHY)
                     .current(true),
             ] {
-                let entry = if icon { entry.icon(mark()) } else { entry };
+                let entry = if icon {
+                    entry.icon(Icon::silent(mark()))
+                } else {
+                    entry
+                };
                 entries.push(if in_a_row { entry.in_a_row() } else { entry });
             }
         }
@@ -80,7 +84,11 @@ fn an_entry_has_the_box_of_its_shape_whatever_its_state() {
                             .disabled(WHY)
                             .current(true),
                     };
-                    if icon { entry.icon(mark()) } else { entry }
+                    if icon {
+                        entry.icon(Icon::silent(mark()))
+                    } else {
+                        entry
+                    }
                 };
                 let list = column(
                     Kind::RowList,

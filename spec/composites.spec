@@ -1,5 +1,5 @@
 # page	Composites
-# source	8cae14ede4d03df679b00697b88d6a6245b2f355a5d6ddf72a80138b79fc3ad3
+# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
 # tool	figcraft-cli 0.21.0
 frame	list-row	1	Preferred	236x32	State=Rest;Place=Panel;With detail=No;End=Value;Face=Interface;Stage=1	-	DenseRow	ownRoot=true	3:42
 part	list-row/label	32	6	164	20	-	cut=ellipsis;floor=label;grows=true;share=shrinks	Item name

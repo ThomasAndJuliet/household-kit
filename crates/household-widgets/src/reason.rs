@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Why something cannot be used now, or that nothing is in the way: the one
-//! statement of it, for every control, for a [`Choice`](super::Choice) and for a
+//! statement of it, for every control, for a [`Choice`](crate::view::Choice) and for a
 //! row of a menu.
 
-use super::Mistake;
+use crate::problem::Mistake;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -78,7 +78,3 @@ impl From<Reason> for Option<String> {
         reason.0.map(|words| str::to_owned(&words))
     }
 }
-
-#[cfg(test)]
-#[path = "view_reason_tests.rs"]
-mod tests;

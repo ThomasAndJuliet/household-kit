@@ -157,7 +157,7 @@ struct Came {
 }
 
 /// The names of the widgets in `tree` whose state is kept by a name, in
-/// the tree's order: a named scroller of a view, under the view's key
+/// the tree's order: a named part of a view, under the view's key
 /// and its own name path (`kept::KeepsState`). Nothing else of the kit's
 /// gives a widget a name, and a leaf's view may.
 fn kept_by_name(tree: &Tree, found: &mut Vec<String>) {
@@ -265,7 +265,8 @@ fn came<'a, Message: 'a>(
     tried: Tried<'_>,
 ) -> Came {
     let faults = Faults::showing();
-    let mut content = part.render_in(level, plan, Point::ORIGIN, plan.size, &faults, key);
+    let view = key.map(|key| OfAView { key, stage: 0 });
+    let mut content = part.render_in(level, plan, Point::ORIGIN, plan.size, &faults, view);
     let mut tree = Tree::new(content.as_widget());
     let limits = layout::Limits::with_compression(
         Size::ZERO,
@@ -564,12 +565,13 @@ struct Alone<'a, Message> {
     laid: Option<(Tree, layout::Node)>,
 }
 
-/// A scroller of the plan: where it is, which way it scrolls, and the
-/// scrollers it is inside, outermost first, by their places in
+/// A scroller of the plan: where it is, which way it scrolls, the room
+/// beside it for its bar, and the scrollers it is inside, outermost first, by their places in
 /// `Read::scrollers`.
 struct Scrolls {
     at: Path,
     way: Way,
+    beside: f32,
     inside: Vec<usize>,
 }
 
@@ -593,10 +595,11 @@ impl Read {
     ) -> (Self, Vec<Alone<'a, Message>>) {
         let mut read = Self::default();
         let mut alone = Vec::new();
-        read.part(part, level, plan, &Path::root(), &[], &mut alone);
+        read.part(part, level, plan, &Path::root(), &[], 0.0, &mut alone);
         (read, alone)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn part<'a, Message: 'a>(
         &mut self,
         part: &Part<'a, Message>,
@@ -604,6 +607,7 @@ impl Read {
         plan: &GeometryPlan,
         at: &Path,
         inside: &[usize],
+        beside: f32,
         alone: &mut Vec<Alone<'a, Message>>,
     ) {
         if plan.hidden {
@@ -672,6 +676,7 @@ impl Read {
                             &placed.geometry,
                             &at.below(placed.index),
                             inside,
+                            room_beside(placed, plan, beside),
                             alone,
                         );
                     }
@@ -687,6 +692,7 @@ impl Read {
                         &placed.geometry,
                         &at.below(placed.index),
                         inside,
+                        room_beside(placed, plan, beside),
                         alone,
                     );
                 }
@@ -700,6 +706,7 @@ impl Read {
                         &placed.geometry,
                         &at.below(placed.index),
                         inside,
+                        frame::beside(frame, plan, beside),
                         alone,
                     );
                 }
@@ -709,6 +716,7 @@ impl Read {
                 self.scrollers.push(Scrolls {
                     at: at.clone(),
                     way: scroller.way(),
+                    beside,
                     inside: inside.to_vec(),
                 });
                 if let Some(placed) = plan.children.first() {
@@ -720,6 +728,7 @@ impl Read {
                         &placed.geometry,
                         &at.below(placed.index),
                         &within,
+                        0.0,
                         alone,
                     );
                 }
@@ -727,7 +736,7 @@ impl Read {
             }
             // The form has the family's plan and its path.
             Structure::Forms(forms) => {
-                self.part(forms.select(level), level, plan, at, inside, alone);
+                self.part(forms.select(level), level, plan, at, inside, beside, alone);
             }
         }
     }
@@ -766,7 +775,8 @@ impl Read {
     }
 }
 
-/// What the plan says of a scroller: its box from the rendering's corner,
+/// What the plan says of a scroller: its scrollable's box, which is its
+/// own and the room beside it, from the rendering's corner,
 /// how far what it scrolls reaches from that corner, and how far it is
 /// scrolled once it was asked to scroll by `SCROLLED` both ways.
 struct Scrolled {
@@ -813,7 +823,10 @@ impl Read {
             |reaches: f32, shows: f32| SCROLLED.min((reaches - shows).max(0.0)).round();
         Some(match scroller.way {
             Way::Down => Scrolled {
-                bounds,
+                bounds: Rectangle {
+                    width: bounds.width + scroller.beside,
+                    ..bounds
+                },
                 reaches: Size::new(across.min(node.size.width), down),
                 by: Vector::new(0.0, to_its_end(down, node.size.height)),
             },
@@ -850,9 +863,8 @@ impl Read {
     /// the box's corner and of a size its plan allows is compared apart.
     fn over(&self, plan: &GeometryPlan, views: &BTreeMap<u64, Rectangle>, point: Point) -> Over {
         // A scrollable that has more than it shows draws a scrollbar along
-        // its far edge, down ten wide (`Scrollbar::default`).
-        const SCROLLBAR: f32 = 10.0;
-        const SIDEWAYS: f32 = crate::scroll::SCROLLBAR_WIDTH;
+        // its far edge (`crate::scroll::bar`).
+        const SCROLLBAR: f32 = crate::scroll::SCROLLBAR_WIDTH;
         for (place, scroller) in self.scrollers.iter().enumerate() {
             let (Some(point), Some(scrolled)) = (
                 self.through(plan, &scroller.inside, point),
@@ -868,8 +880,8 @@ impl Read {
                     ..bounds
                 },
                 Way::Sideways if scrolled.reaches.width > bounds.width => Rectangle {
-                    y: bounds.y + bounds.height - SIDEWAYS,
-                    height: SIDEWAYS,
+                    y: bounds.y + bounds.height - SCROLLBAR,
+                    height: SCROLLBAR,
                     ..bounds
                 },
                 Way::Down | Way::Sideways => continue,
@@ -1308,7 +1320,8 @@ impl Tally {
             }
         }
 
-        // Every part's box is the box of something that was laid out.
+        // Every part's box is the box of something that was laid out; a
+        // scroller's with the room beside it that its scrollable reaches over.
         for PartRead { at, leaf, .. } in &read.parts {
             if differs(at) {
                 self.boxes[3] += 1;
@@ -1321,22 +1334,32 @@ impl Tally {
                 ));
                 continue;
             };
+            let scroller = read
+                .scrollers
+                .iter()
+                .position(|scroller| &scroller.at == at);
+            let wanted = scroller
+                .and_then(|place| read.scrolled(plan, place))
+                .map_or(wanted, |scrolled| scrolled.bounds);
             let exact = |laid: &Rectangle| {
                 same(laid.x, wanted.x)
                     && same(laid.y, wanted.y)
                     && same(laid.width, wanted.width)
                     && same(laid.height, wanted.height)
             };
-            // A leaf's view stands at its box's corner and may be a
-            // smaller size that its plan allows.
+            // A leaf's view stands at its box's corner, within the tolerance
+            // inside what the toolkit lays out, and may be a smaller size that
+            // its plan allows.
+            let corner =
+                |laid: f32, wanted: f32| same(laid, wanted) || (native(at) && near(laid, wanted));
             let allowed = |laid: &Rectangle| {
                 let within = |shown: f32, least: f32, most: f32| {
                     shown - most <= FIT_EPSILON && least - shown <= FIT_EPSILON
                 };
                 node.native_size.is_some_and(|sizes| {
                     *leaf
-                        && same(laid.x, wanted.x)
-                        && same(laid.y, wanted.y)
+                        && corner(laid.x, wanted.x)
+                        && corner(laid.y, wanted.y)
                         && within(laid.width, sizes.least.width, sizes.most.width)
                         && within(laid.height, sizes.least.height, sizes.most.height)
                 })
@@ -1363,6 +1386,59 @@ impl Tally {
             }
         }
     }
+}
+
+/// What the parts of `part` are kept under in a view known by `view`, in the order of the
+/// words. The rendering carries the keys down; here each is read from the part's path and
+/// its names (`Child::known_at`, `Child::names_at`), so the two share no code.
+fn keys_by_path<'a, Message: 'a>(
+    part: &Child<'a, Message>,
+    level: Level,
+    plan: &GeometryPlan,
+    view: &str,
+) -> Vec<String> {
+    let names = |path: &[usize]| part.names_at(level, path).part;
+    let mut keys = Vec::new();
+    let mut under = vec![(Vec::new(), plan)];
+    while let Some((path, plan)) = under.pop() {
+        // Nothing is held of what has no room
+        if plan.hidden {
+            continue;
+        }
+        under.extend(plan.children.iter().map(|placed| {
+            let path = [path.as_slice(), &[placed.index]].concat();
+            (path, &placed.geometry)
+        }));
+        let Some(made) = part.part.part_at(level, &path) else {
+            continue;
+        };
+        let note = made.note();
+        keys.extend(note.list.as_ref().map(|list| list.kept_under()));
+        let Some(known) = part.known_at(level, &path) else {
+            continue;
+        };
+        let item = (0..=known.len()).rev().find_map(|steps| {
+            let over = &known[..steps];
+            match &part.part.part_at(level, over)?.note().in_list {
+                Some(InList::Item(item, _)) => Some((item, names(over))),
+                _ => None,
+            }
+        });
+        let key = match item {
+            Some((item, over)) => {
+                let below = names(known);
+                format!("{}{}", item.kept_under(), &below[over.len()..])
+            }
+            None => format!("{view}/{}", names(known)),
+        };
+        if !shows_one_part(made.structure()) {
+            keys.push(key);
+        } else if note.name.is_some() {
+            keys.push(format!("{key}:round"));
+        }
+    }
+    keys.sort();
+    keys
 }
 
 /// Render `part` from `plan`, hold the rendering to the plan, and add
@@ -1397,6 +1473,11 @@ fn compare<'a, Message: 'a>(
         &points,
         renderer,
     );
+    if placing.faults.is_empty() {
+        let mut kept = placing.kept.clone();
+        kept.sort();
+        assert_eq!(kept, keys_by_path(part, level, plan, "view"), "{whose}");
+    }
     tally.renderings += 1;
     tally.against_the_plan(whose, plan, &placing, &read, tried, &alone);
     // How many scrollables the wheel moved, over all its turns.
@@ -1740,49 +1821,53 @@ fn a_random_view_is_told_pointed_at_and_scrolled_as_its_plan_says() {
     // Every count is held, so that a class that comes to hold more is
     // seen. What was compared is what `placed_tests` compares with the
     // plan.
-    assert_eq!((views, tally.renderings), (5000, 104_568));
-    assert_eq!((found.parts, found.leaves), (657_939, 383_059));
-    assert_eq!(found.corners, [1_040_664, 334]);
-    // Every size is the plan's, and every corner is, but 334 inside a
+    assert_eq!((views, tally.renderings), (5000, 104_575));
+    assert_eq!((found.parts, found.leaves), (658_159, 383_225));
+    assert_eq!(found.corners, [1_040_978, 406]);
+    // Every size is the plan's, and every corner is, but 406 inside a
     // frame's chrome that are within the tolerance. No chrome of a random
     // view has a fault.
-    assert_eq!(tally.planned, [1_040_998, 1_040_664, 334, 0]);
+    assert_eq!(tally.planned, [1_041_384, 1_040_978, 406, 0]);
     // What is published is told in the plan's order, and every scroller's
     // scrollable is told as its plan says, before and after it is
     // scrolled; a random view has no scrollable that is not a scroller's.
-    assert_eq!(tally.in_order, 657_939);
-    assert_eq!(tally.scrollers, [39_056, 0]);
-    // Of the 19,528 scrollers, 10,523 are named and keep their reading
-    // position under a name; no two widgets of a rendering have one name.
-    assert_eq!(tally.kept, [10_523, 0]);
+    assert_eq!(tally.in_order, 658_159);
+    assert_eq!(tally.scrollers, [39_036, 0]);
+    // Of the 19,518 scrollers, 10,519 are named. They keep their reading
+    // position under a name, and what each shows is kept under it too. No two
+    // widgets of a rendering have one name. (A named scroller that is a form of
+    // a family with no name is known by none: a view cannot say one.)
+    assert_eq!(tally.kept, [20_226, 0]);
     // A random view's leaves are these tests' own, and its chrome and
-    // decorations are containers: none says anything else of itself.
-    assert_eq!(tally.native, [0; 4]);
+    // decorations are containers: none says anything else of itself. Each
+    // scroller asks, in each of the two listenings, whether the focus is
+    // lent to a menu: it brings into view what takes it.
+    assert_eq!(tally.native, [0, 0, 0, 2 * 19_518]);
     // The pointer, at a grid of four points and at the middle of every
-    // leaf: at 569,291 points the leaf whose view the plan has there
+    // leaf: at 569,845 points the leaf whose view the plan has there
     // answered and took the click, each sending its one message; at
-    // 231,626 nothing answered; 220 are on a scrollbar, and 194 more came
+    // 231,349 nothing answered; 172 are on a scrollbar, and 159 more came
     // after a press on one. No leaf is another's than these tests', and
     // no rendering has a fault.
     assert_eq!(
         (tally.pointed, tally.sent),
-        ([569_291, 231_626, 220, 0, 194, 0], 569_291)
+        ([569_845, 231_349, 172, 0, 159, 0], 569_845)
     );
-    // The wheel, turned over the middle of each of the 19,528 scrollers:
-    // 2,485 turns were over one scroller that was scrolled, and it moved
-    // back, alone; at 15,833 the one scroller under the point was at its
-    // start and nothing moved; and 1,210 were over a scroller inside
-    // another, where one of the two at the most moved. In all 2,622
+    // The wheel, turned over the middle of each of the 19,518 scrollers:
+    // 2,515 turns were over one scroller that was scrolled, and it moved
+    // back, alone; at 15,781 the one scroller under the point was at its
+    // start and nothing moved; and 1,222 were over a scroller inside
+    // another, where one of the two at the most moved. In all 2,652
     // scrollables moved.
     assert_eq!(
         (tally.wheel, tally.wheeled),
-        ([2485, 15_833, 1210, 0], 2622)
+        ([2515, 15_781, 1222, 0], 2652)
     );
-    // Every part's box is the box of a node that was laid out: 605,888
-    // to the last bit; 32,482 leaves whose view is smaller than the box,
-    // as their plan allows; and 315 within the tolerance, each a frame, a
+    // Every part's box is the box of a node that was laid out: 606,168
+    // to the last bit; 32,583 leaves whose view is smaller than the box,
+    // as their plan allows; and 163 within the tolerance, each a frame, a
     // decorated part or inside one.
-    assert_eq!(tally.boxes, [605_888, 32_482, 315, 0]);
+    assert_eq!(tally.boxes, [606_168, 32_583, 163, 0]);
 }
 
 /// The region a fixture's part publishes, by its number.
@@ -2517,19 +2602,20 @@ fn the_layouts_fixtures_record_the_faults_written_out_and_are_otherwise_as_plann
     // after it is scrolled, and no other scrollable is told.
     assert_eq!(all.scrollers, [6, 0]);
     // One of the three is named and rendered in a view, and keeps its
-    // reading position under its name.
-    assert_eq!(all.kept, [1, 0]);
+    // reading position under its name, as what it shows does what is in it.
+    assert_eq!(all.kept, [2, 0]);
     // One fixture's chrome is a button, which says in each of the two
     // listenings that it can be focused; nothing else says anything of
-    // itself.
-    assert_eq!(all.native, [2, 0, 0, 0]);
-    // The pointer: at 2,534 points the leaf whose view the plan has
-    // there answered and took the click, at 106 nothing did, and one is
+    // itself. Each of the three scrollers asks in each whether the focus is
+    // lent to a menu.
+    assert_eq!(all.native, [2, 0, 0, 2 * 3]);
+    // The pointer: at 2,535 points the leaf whose view the plan has
+    // there answered and took the click, at 106 nothing did, and none is
     // on a scrollbar; 113 are at or
     // inside a part that has a fault: those are not compared with the
     // plan. The other points of a fixture that has a fault are. The
-    // clicks sent 2,595 messages in all.
-    assert_eq!((all.pointed, all.sent), ([2534, 106, 1, 0, 0, 113], 2595));
+    // clicks sent 2,596 messages in all.
+    assert_eq!((all.pointed, all.sent), ([2535, 106, 0, 0, 0, 113], 2596));
     // The wheel: two turns each over one scroller that was scrolled,
     // which moved back, and one turn in a fixture that has a fault.
     assert_eq!((all.wheel, all.wheeled), ([2, 0, 0, 1], 2));
@@ -2964,5 +3050,103 @@ fn a_part_of_no_height_is_left_out_by_chrome_made_of_the_toolkits_column() {
             .any(|told| matches!(told, Told::Leaf(1, _)));
         assert!(!tells_its_leaf, "{what}");
         assert_eq!(came.faults, left_out, "{what}");
+    }
+}
+
+// A key is the names on the way down. A part in a strip that has the name, and one in
+// a strip with none, are known as the names of their path say.
+#[test]
+fn a_key_is_the_names_on_the_way_down() {
+    let named = |child: Child<'static, ()>, name: &'static str| child.named(name.into());
+    let holder = named(column_child(vec![named(ok(1), "in"), ok(2)], 4.0), "holder");
+    let strip = |child| Child::scroller(child, Way::Down, |_, _, _| 10.0);
+    let part = column_child(
+        vec![
+            holder,
+            named(strip(ok(3)), "strip"),
+            strip(named(ok(4), "alone")),
+            named(strip(strip(ok(5))), "two"),
+        ],
+        4.0,
+    );
+    let renderer = renderer();
+    let plan = part
+        .query_at(Level::Preferred, &renderer, Size::new(300.0, 300.0))
+        .expect("a plan");
+    let kept = keys_by_path(&part, Level::Preferred, &plan, "view");
+    let expected = [
+        "view/alone",
+        "view/holder",
+        "view/holder/in",
+        "view/strip",
+        "view/strip:round",
+        "view/two",
+        "view/two:round",
+    ];
+    assert_eq!(kept, expected);
+    let mut tally = Tally::default();
+    compare(
+        "neighbours",
+        &part,
+        Level::Preferred,
+        &plan,
+        &renderer,
+        1,
+        &mut tally,
+    );
+}
+
+// A name that two parts of one holder have is neither's, whether they are neighbours or stand
+// in two rows with no name: each is known by where it stands, and so is what is in it. A part
+// of that name in another holder is another, and one that has no room is not there.
+#[test]
+fn a_name_that_two_parts_have_is_neithers() {
+    let named = |child: Child<'static, ()>, name: &'static str| child.named(name.into());
+    let twin = || named(column_child(vec![named(ok(1), "in"), ok(2)], 4.0), "twin");
+    let kept = |parts: Vec<Child<'static, ()>>, stage| {
+        let part = column_child(parts, 4.0);
+        let renderer = renderer();
+        let plan = part
+            .query_at(Level::Preferred, &renderer, Size::new(300.0, 300.0))
+            .expect("a plan");
+        let faults = Faults::showing();
+        let view = Some(OfAView { key: "view", stage });
+        let level = Level::Preferred;
+        let content = part.render_in(level, &plan, Point::ORIGIN, plan.size, &faults, view);
+        let mut content = content;
+        let mut tree = Tree::new(content.as_widget());
+        let most = layout::Limits::new(Size::ZERO, plan.size);
+        content.as_widget_mut().layout(&mut tree, &renderer, &most);
+        let mut kept = Vec::new();
+        kept_by_name(&tree, &mut kept);
+        kept.sort();
+        kept
+    };
+    let one = |key: &str| [key.to_owned(), format!("{key}/in")];
+    assert_eq!(kept(vec![twin()], 0), one("view/twin"));
+    let apart = named(column_child(vec![twin()], 4.0), "apart");
+    let hidden = twin().hidden_when(|_| true);
+    let others = ["view/apart", "view/apart/twin", "view/apart/twin/in"];
+    let alone = [&others.map(String::from)[..], &one("view/twin")].concat();
+    assert_eq!(kept(vec![twin(), apart, hidden], 0), alone);
+    alike::expect();
+    let is_neithers = |keys: &[String]| {
+        assert!(keys.iter().all(|key| !one("view/twin").contains(key)));
+        let mut each = keys.to_vec();
+        each.dedup();
+        assert_eq!((keys.len(), each.len()), (4, 4), "{keys:?}");
+    };
+    let neighbours = kept(vec![twin(), twin()], 0);
+    is_neithers(&neighbours);
+    let rows = [(), ()].map(|()| row_child(vec![twin()], 4.0));
+    is_neithers(&kept(rows.into(), 0));
+    // They are the same ones only where nothing round them is otherwise
+    assert_eq!(kept(vec![twin(), twin()], 0), neighbours);
+    for others in [
+        kept(vec![twin(), twin()], 1),
+        kept(vec![twin(), twin(), twin()], 0),
+        kept(vec![ok(3), twin(), twin()], 0),
+    ] {
+        assert!(others.iter().all(|key| !neighbours.contains(key)));
     }
 }

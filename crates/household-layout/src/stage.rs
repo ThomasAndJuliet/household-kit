@@ -45,7 +45,7 @@
 //! for a host with nothing more to keep on one.
 
 use crate::plan::Alone;
-use crate::{Child, Failure, Host, Level, Plan, Point, Size, valid_available};
+use crate::{Child, Failure, Host, Level, Plan, Point, Sides, Size, valid_available};
 
 /// No declared stage supplied complete fitting geometry. Nothing is implicitly
 /// hidden, clipped, scrolled or promoted to a stronger undeclared level.
@@ -259,7 +259,8 @@ fn in_room<'a, H: Host, S: AsStage<'a, H>>(
         return Err(Failure::invalid());
     }
     let (level, part) = (stage.level(), stage.part());
-    let Alone { before, plan, .. } = part.root_across_alone(level, context, room.width)?;
+    let Alone { before, plan, .. } =
+        part.root_across_alone(level, context, room.width, Sides::NONE)?;
     let plan = part.plan_along(level, context, room.height, 0.0, plan)?;
     Ok(InRoom::new(before, plan))
 }
@@ -305,7 +306,7 @@ fn last_in_the_room_it_needs<'a, H: Host, S: AsStage<'a, H>>(
         return Err(Failure::invalid());
     }
     let (level, part) = (last.level(), last.part());
-    let across = |width: f32| part.root_across_alone(level, context, width);
+    let across = |width: f32| part.root_across_alone(level, context, width, Sides::NONE);
     let (mut planned_in, mut gave_way) = (room, None);
     let first = match across(room.width) {
         Ok(first) => first,

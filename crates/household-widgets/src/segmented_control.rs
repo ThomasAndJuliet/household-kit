@@ -46,18 +46,12 @@
 //!
 //! # The keyboard
 //!
-//! The bar is **one stop** of Tab: the chosen part, or the first where none is
-//! chosen. From there the arrows go to the parts beside it, and Home and End to
-//! the ends ([`Axis::direction`]). Going to a part does not
+//! The bar is **one stop** of Tab ([`OneStop`]): the chosen part, or the first where
+//! none is chosen. Going to a part by the arrows does not
 //! choose it, since a choice can have consequences: Space or Enter does.
 //!
 //! A part that cannot be had is reached like any other, because its tip says
-//! why. The arrows tell the window which part the keyboard is at
-//! ([`crate::window::keyboard_target`]), so the tip comes after the usual delay,
-//! and at once on Alt+H.
-//!
-//! The focus itself is the part's ([`crate::press`]). The bar keeps no copy of
-//! it: it asks the parts which of them has it.
+//! why: after the usual delay, and at once on Alt+H.
 //!
 //! # Assistive technology
 //!
@@ -68,19 +62,18 @@
 
 use std::rc::Rc;
 
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Border, Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
 use cosmic::widget::icon::Icon;
 use cosmic::{Element, Renderer, Theme, widget};
 
 use crate::button::{fade, part_corners};
-use crate::frames::{self, Kind};
 use crate::hover_card;
 use crate::list_navigation::Axis;
 use crate::muted_colours;
-use crate::popup::{FocusProbe, Wanted};
-use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, keep_the_place};
+use crate::one_stop::{OneStop, Parts};
+use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
 use crate::text_style::{OneLine, TextStyle};
 
@@ -351,6 +344,7 @@ impl<'a, M: Clone + 'static> Bar<'a, M> {
                     name: Some(choice.label),
                     standing: Standing::OneOf(is_chosen),
                     reason: choice.tip.clone(),
+                    ..Said::default()
                 });
             // Inside the bar's outline, which is at its ends, above and below
             let at_end = |is_end: bool| if is_end { OUTLINE } else { 0.0 };
@@ -377,35 +371,12 @@ impl<'a, M: Clone + 'static> Bar<'a, M> {
         }
     }
 
-    /// Hands `operation` to part `n`, or to every part
-    fn operate_on(
-        &mut self,
-        n: Option<usize>,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        let parts = self.parts.iter_mut().zip(&mut tree.children);
-        for (at, ((part, state), place)) in parts.zip(layout.children()).enumerate() {
-            if n.is_none_or(|n| n == at) {
-                (part.as_widget_mut()).operate(state, place, renderer, operation);
-            }
+    /// How the keyboard goes along the bar
+    fn one_stop(&self) -> OneStop {
+        OneStop {
+            along: Axis::Horizontal,
+            chosen: self.chosen,
         }
-    }
-
-    /// Each part's own identity, and which part has the keyboard's focus
-    fn stops(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-    ) -> (Vec<Id>, Option<usize>) {
-        let mut probe = FocusProbe::default();
-        self.operate_on(None, tree, layout, renderer, &mut probe);
-        let focused = probe.focused.as_ref();
-        let at = focused.and_then(|focused| probe.ids.iter().position(|id| id == focused));
-        (probe.ids, at)
     }
 }
 
@@ -423,8 +394,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        keep_the_place(&mut tree.children, self.parts.len());
-        tree.diff_children(&mut self.parts);
+        OneStop::diff(tree, &mut self.parts);
     }
 
     fn size(&self) -> Size<Length> {
@@ -468,10 +438,6 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         layout::Node::with_children(size, places)
     }
 
-    /// The bar is one stop: the part that has the focus, or else the chosen
-    /// one, or else the first. So an operation is handed that part alone, but
-    /// for one that gives the focus to a part by its name ([`Wanted`]), which
-    /// is handed them all
     fn operate(
         &mut self,
         tree: &mut Tree,
@@ -479,16 +445,16 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let mut wanted = Wanted::default();
-        operation.custom(Some(&self.id), layout.bounds(), &mut wanted);
-        let (ids, focused) = self.stops(tree, layout, renderer);
-        let stop = match wanted.0 {
-            Some(wanted) if ids.contains(&wanted) => None,
-            _ => Some(focused.or(self.chosen).unwrap_or(0)),
-        };
         operation.container(None, layout.bounds());
+        let one_stop = self.one_stop();
         operation.traverse(&mut |operation| {
-            self.operate_on(stop, tree, layout, renderer, operation);
+            let parts = Parts {
+                elements: &mut self.parts,
+                trees: &mut tree.children,
+                layout,
+                renderer,
+            };
+            one_stop.operate(parts, |_| true, operation);
         });
     }
 
@@ -509,23 +475,14 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
                 state, event, place, cursor, renderer, clipboard, shell, viewport,
             );
         }
-        if shell.is_event_captured() {
-            return;
-        }
-        let Some(direction) = Axis::Horizontal.direction(event) else {
-            return;
+        let one_stop = self.one_stop();
+        let parts = Parts {
+            elements: &mut self.parts,
+            trees: &mut tree.children,
+            layout,
+            renderer,
         };
-        let (ids, Some(from)) = self.stops(tree, layout, renderer) else {
-            return;
-        };
-        // At an end the arrow has nowhere to go, and is the bar's all the same
-        if let Some(to) = ids.get(direction.step(from, ids.len())) {
-            let mut focus = operation::focusable::focus::<()>(to.clone());
-            self.operate_on(None, tree, layout, renderer, &mut focus);
-            crate::window::keyboard_target(to);
-            shell.capture_event();
-            frames::redraw(shell, Kind::Change);
-        }
+        one_stop.update(parts, event, shell);
     }
 
     fn mouse_interaction(

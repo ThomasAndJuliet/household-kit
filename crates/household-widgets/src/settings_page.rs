@@ -36,7 +36,7 @@ use super::filter::Filter;
 use super::state::{Action, Done, State};
 use crate::spacing::Kind;
 use crate::view::{
-    ColumnWidth, Columns, Extent, Group, High, IntoPart, Label, List, Name, NavigationEntry,
+    ColumnWidth, Columns, Extent, Group, High, Icon, IntoPart, Label, List, Name, NavigationEntry,
     PageHeader, Part, SearchBox, Switch, View, column, list, row, scroller, sideways, stages, wrap,
 };
 use std::rc::Rc;
@@ -246,7 +246,7 @@ impl<'a, Message: Clone + 'static> SettingsPage<'a, Message> {
         let entry = NavigationEntry::new(words, (self.send)(read))
             .disabled((!section.shows_something()).then_some(nothing_here));
         let entry = match &section.icon {
-            Some(icon) => entry.icon(icon.clone()),
+            Some(icon) => entry.icon(Icon::silent(icon.clone())),
             None => entry,
         };
         entry.current(self.state.list.groups_in_view().contains(&section.id))

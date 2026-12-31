@@ -83,7 +83,7 @@ use household_tones::{Srgb, Srgba, muted_accent, on_muted, over};
 
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
-use crate::press::{Can, Heard, Press};
+use crate::press::{Can, Heard, IsControl, Press};
 use crate::spacing::{SPACE_XS, toggle_height};
 use crate::text_style::TextStyle;
 
@@ -118,7 +118,7 @@ pub fn toggler<'a, M>(on: bool) -> Toggler<'a, M> {
         on_toggle: None,
         label: None,
         called: None,
-        reason: None,
+        description: None,
         width: Length::Shrink,
         track: Size::new(2.0 * toggle_height(), toggle_height()),
         gap: SPACE_XS,
@@ -135,8 +135,8 @@ pub struct Toggler<'a, M> {
     label: Option<Label<'a, M>>,
     /// Its name where it has no label
     called: Option<Rc<str>>,
-    /// Why it is disabled, where it is
-    reason: Option<String>,
+    /// Why it is disabled, or what stands under it in a form
+    description: Option<String>,
     width: Length,
     /// The track's size and the gap before it, read when the view is built,
     /// as the label's style is: the parts of one switch are of one interface
@@ -175,10 +175,10 @@ impl<'a, M> Toggler<'a, M> {
         self
     }
 
-    /// Why it is disabled, for assistive technology alone: what shows the switch
-    /// shows the reason
-    pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
-        self.reason = reason;
+    /// What assistive technology says of it after its name: why it is disabled, or what
+    /// stands under it in a form. What shows the switch shows that too
+    pub(crate) fn described(mut self, description: Option<String>) -> Self {
+        self.description = description;
         self
     }
 
@@ -448,7 +448,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
         operation: &mut dyn Operation,
     ) {
         let press = &mut tree.state.downcast_mut::<State>().press;
-        press.operate(self.is_enabled(), &self.id, layout.bounds(), operation);
+        let works = self.is_enabled();
+        let is = IsControl::that(works);
+        press.operate(is, works, &self.id, layout.bounds(), operation);
         if let (Some(label), Some(tree), Some(layout)) = (
             &mut self.label,
             tree.children.first_mut(),
@@ -621,9 +623,9 @@ impl<M> Widget<M, Theme, Renderer> for Toggler<'_, M> {
             node.add_action(Action::Click);
         } else {
             node.set_disabled();
-            if let Some(reason) = &self.reason {
-                node.set_description(reason.clone());
-            }
+        }
+        if let Some(description) = &self.description {
+            node.set_description(description.clone());
         }
         let label = self.label.as_ref().map(|label| label.words.as_str());
         if let Some(name) = label.or(self.called.as_deref()) {

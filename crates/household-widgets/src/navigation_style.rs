@@ -156,6 +156,7 @@ impl<'a, M: Clone + 'a> From<NavigationButton<'a, M>> for Element<'a, M> {
             name: entry.name,
             standing: Standing::Current(current),
             reason: entry.reason,
+            ..Said::default()
         });
         if let Some(id) = entry.id {
             button = button.id(id);
@@ -333,7 +334,7 @@ mod tests {
             .layout(&mut tree, &renderer, &limits);
         let before = node.size();
         let focused = |element: &mut Element<'_, ()>, tree: &mut Tree| {
-            let mut probe = crate::popup::FocusProbe::default();
+            let mut probe = crate::focus::FocusProbe::default();
             let layout = Layout::new(&node);
             element
                 .as_widget_mut()

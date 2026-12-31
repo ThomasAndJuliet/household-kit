@@ -5,7 +5,7 @@
 //!
 //! An app keeps one [`WindowUi`] for each window it opens, and mounts the
 //! window's whole view through [`WindowUi::mount`]. The mounted root is the
-//! ordinary [`popup::Host`](crate::popup::Host); while any of its widget or
+//! ordinary `window_layers::Host`; while any of its widget or
 //! overlay methods runs, it makes the window current. Declarations in this
 //! module ([`anchor`], [`hover_box`], [`trigger`], [`focus_regions`], …) take
 //! no registry: they reach the window being traversed, so the same
@@ -30,6 +30,7 @@ use crate::layout::{Alignment, AnchorCandidate, Side};
 use crate::menu::{FindIcon, Menu};
 use crate::menu_surface::MenuSurface;
 use crate::popup::{Anchors, Ident, Panel, Told};
+use crate::window_layers::Heard;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector};
@@ -385,12 +386,13 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
         content: impl Into<Element<'a, M>>,
         provided: Vec<Panel<'a, UiEvent<R, M>>>,
         lift: impl Fn(V) -> M + 'a,
-    ) -> Mount<'a, R, M> {
+    ) -> Mount<'a, R, V, M> {
         debug_assert!(
             provided.is_empty() || self.chain().is_some(),
             "panels provided for a window with no open chain of the app's"
         );
         self.context.view_begins::<V>();
+        let lift: Rc<dyn Fn(V) -> M + 'a> = Rc::new(lift);
         let event = |action: Internal<R>| UiEvent::Internal(WindowAction(action));
         let session = self.chain.as_ref().map_or(0, |chain| chain.session);
         let binding = Binding {
@@ -416,16 +418,19 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 .as_ref()
                 .is_some_and(|chain| chain.entry == Entry::Keyboard),
         };
-        let mut host = crate::popup::host(content.into().map(UiEvent::Application));
+        let mut host = crate::window_layers::host(content.into().map(UiEvent::Application));
         if let Some(chain) = &self.chain {
             let (source, control) = match &chain.root {
                 Root::Application(_) => (provided.first().and_then(Panel::hangs_from), None),
                 Root::Declared(opened) => (Some(&opened.source), opened.control.as_ref()),
             };
+            let lift = lift.clone();
             host = host.chain_from(source.cloned(), control.cloned(), move || {
                 let panels = match &chain.root {
                     Root::Application(_) => provided,
-                    Root::Declared(opened) => self.declared_panels(chain, opened, lift),
+                    Root::Declared(opened) => {
+                        self.declared_panels(chain, opened, |message| lift(message))
+                    }
                 };
                 let panels = panels.into_iter();
                 panels
@@ -447,7 +452,7 @@ impl<R: Clone + PartialEq + Debug + 'static> WindowUi<R> {
                 UiEvent::Internal(WindowAction(Internal::NoFit { session, depth }))
             })
             .window(binding);
-        Mount { host }
+        Mount { host, lift }
     }
 
     /// The panels of the menu that is open from a source, made of what the
@@ -641,28 +646,96 @@ impl<'w, R: Clone + 'static> ChainRequest<'w, R> {
 }
 
 /// A mounted window root; an [`Element`] of the window's [`UiEvent`]s.
-pub struct Mount<'a, R, M> {
-    host: crate::popup::Host<'a, UiEvent<R, M>>,
+///
+/// `V` is the type of the messages that menus of the view and its dialogs are declared in
+/// ([`WindowUi::mount`]).
+pub struct Mount<'a, R, V, M> {
+    host: crate::window_layers::Host<'a, UiEvent<R, M>>,
+    lift: Rc<dyn Fn(V) -> M + 'a>,
 }
 
-impl<'a, R: Clone + 'static, M: Clone + 'a> Mount<'a, R, M> {
+impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R, V, M> {
+    /// `dialog` stands over the view, where there is one. The view under it is seen and
+    /// cannot be used; the menus of the dialog's own controls open as the view's do.
+    ///
+    /// The application says at each view which dialog is open, as it says everything
+    /// else, and the window finds by itself that one has opened, closed or taken the
+    /// place of another: it moves the focus there and back
+    /// ([`Dialog`](crate::view::Dialog)).
+    ///
+    /// **While it is open no key goes on to the application**, but Tab, by which the toolkit
+    /// moves the focus. What nobody in the dialog took is taken here, so the
+    /// application's own shortcuts rest until the person has answered: Ctrl+W does not
+    /// close the tab that the question is about. F11 is one of them.
+    ///
+    /// ```ignore
+    /// self.window
+    ///     .mount(self.view(), Vec::new(), Message::into_window)
+    ///     .dialog(self.question.as_ref().map(Question::dialog))
+    /// ```
+    pub fn dialog(self, dialog: Option<crate::view::Dialog<'a, V>>) -> Self {
+        let lift = self.lift.clone();
+        self.over(dialog.map(|dialog| dialog.layer().map(move |message| lift(message))))
+    }
+    /// The window's `toasts` stand over the view, at the top of its content, the newest
+    /// first; a dialog is over them. What becomes of them goes to the application as
+    /// `event`, for [`Toasts::update`](crate::toasts::Toasts::update).
+    ///
+    /// There is no time to pass in and no timer to set: the window counts how long each
+    /// has been seen. The time stands still while the pointer or the keyboard's focus is
+    /// on them, while a dialog is open and while the window is hidden. **That it is hidden
+    /// the window knows from [`WindowUi::read_suspension`] alone**: without it the time goes
+    /// on there, and a toast has gone before the person is back.
+    ///
+    /// While something is pressed on them, or the pointer or the focus is there, they keep
+    /// their places, and one that comes stands after the last.
+    ///
+    /// They never take the focus. Their buttons are the window's last stops for Tab, and
+    /// where one goes that has the focus, what had it before has it again. A press beside
+    /// them reaches the view.
+    ///
+    /// It is said at every view, whether or not there are any. Said twice, the second is in
+    /// place of the first.
+    ///
+    /// ```ignore
+    /// self.window
+    ///     .mount(self.view(), Vec::new(), Message::into_window)
+    ///     .toasts(&self.toasts, Message::Toast)
+    /// ```
+    pub fn toasts<Undo>(
+        self,
+        toasts: &'a crate::toasts::Toasts<Undo>,
+        event: impl Fn(crate::toasts::ToastEvent) -> V + 'a,
+    ) -> Self {
+        let lift = self.lift.clone();
+        let layer = crate::view::toasts::layer(toasts);
+        self.over(Some(layer.map(move |did| lift(event(did)))))
+    }
     /// While true, the root handles no key: Escape, Alt+H and keyboard
     /// openings all go to the protected input, such as an embedded browser
     /// page that receives keys only when the tree leaves them. An open chain
-    /// still owns the keyboard.
+    /// still owns the keyboard, and so does an open dialog ([`Self::dialog`]): nothing
+    /// is typed into a page under it.
     pub fn protected_keys(mut self, protected: bool) -> Self {
         self.host = self.host.protected_keys(protected);
         self
     }
-    /// Temporary adapter A1: see [`Host::open_sources`](crate::popup::Host::open_sources).
+    /// `layer` stands over the view, where there is one
+    pub(crate) fn over(mut self, layer: Option<crate::window_layers::Layer<'a, M>>) -> Self {
+        self.host = (self.host).over(layer.map(|layer| layer.map(UiEvent::Application)));
+        self
+    }
+    /// Temporary adapter A1: see `Host::open_sources` (`crate::window_layers`).
     pub fn open_sources(mut self, sources: impl IntoIterator<Item = Id>) -> Self {
         self.host = self.host.open_sources(sources);
         self
     }
 }
 
-impl<'a, R: Clone + 'static, M: Clone + 'a> From<Mount<'a, R, M>> for Element<'a, UiEvent<R, M>> {
-    fn from(mount: Mount<'a, R, M>) -> Self {
+impl<'a, R: Clone + 'static, V, M: Clone + 'a> From<Mount<'a, R, V, M>>
+    for Element<'a, UiEvent<R, M>>
+{
+    fn from(mount: Mount<'a, R, V, M>) -> Self {
         mount.host.into()
     }
 }
@@ -695,11 +768,26 @@ pub(crate) struct Context {
     /// A right press a menu target inside marked in this event, which
     /// the nearest enclosing context menu opens for
     claimed: Rc<Cell<bool>>,
+    /// To whom what is being gone through has lent the focus ([`focus_is_lent`])
+    lent: Rc<Cell<Lent>>,
+    /// The keys that are down in the window
+    keys: Rc<RefCell<crate::window_layers::Keys>>,
     /// What F10 opens: the first of the window's menu bar's menus, as the
     /// first menu bar traversed declares it
     first_menu: Rc<RefCell<Option<FirstMenu>>>,
     /// Which frames the window draws (`crate::frames`)
     frames: Rc<crate::frames::Frames>,
+}
+
+/// To whom a layer of a window has lent the focus
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Lent {
+    /// It has it, or anything in the layers beside it can
+    #[default]
+    No,
+    ToAMenu,
+    /// A dialog covers it, which can have lent it on to a menu
+    ToADialog,
 }
 
 /// What F10 queues: the opening of the window's first top menu
@@ -755,13 +843,19 @@ pub(crate) fn is_open(id: &Id) -> bool {
     current().is_some_and(|context| context.anchors.is_open(id))
 }
 
-/// Whether a menu is open in the current window. It has the focus then, on loan
-/// ([`Loan`](crate::popup::Loan)). What remembers which of its controls has the
-/// focus asks this where it finds that none has: while a menu is open nobody has
-/// gone away from the control it remembers. It is asked at each look and not kept,
+/// Whether a menu or a dialog is open over what asks, in the current window. It has the
+/// focus then, on loan ([`FocusEffect`](crate::focus::FocusEffect)). What is in the dialog
+/// itself has lent it to no one but a menu of the dialog's. What remembers which of its controls
+/// has the focus asks this where it finds that none has: while the focus is lent nobody
+/// has gone away from the control it remembers. It is asked at each look and not kept,
 /// so that nothing goes on believing in a menu that has closed.
-pub(crate) fn has_open_menu() -> bool {
-    current().is_some_and(|context| context.anchors.has_open())
+pub(crate) fn focus_is_lent() -> bool {
+    current().is_some_and(|context| context.lent.get() != Lent::No)
+}
+
+/// Whether a dialog covers what asks, in the current window
+pub(crate) fn is_covered() -> bool {
+    current().is_some_and(|context| context.lent.get() == Lent::ToADialog)
 }
 
 /// Open `root` in the current window unless it is the one open
@@ -802,13 +896,21 @@ pub(crate) fn take_right_press_claim() -> bool {
     current().is_some_and(|context| context.claimed.replace(false))
 }
 
-/// A deliberate keyboard navigation moved the keyboard's target to `id`:
-/// its information follows after the usual delay. Lists and other widgets
-/// with their own keyboard target call this when they move it; outside a
-/// window root it does nothing.
-pub fn keyboard_target(id: &Id) {
+/// A widget has moved the focus itself for a key that it had before, to the control
+/// `id` if that has a name. This is for a list, which moves the focus in a later frame,
+/// once the item it goes to is built. For a key that moves it at once nobody says
+/// anything: the window compares before and after, and what scrolls looks after a key.
+///
+/// What the widget is in brings the control into view ([`moves`](crate::focus::moves)),
+/// and the control's information follows after the usual delay, if it is in a window
+/// root
+pub(crate) fn focus_moved(id: Option<&Id>) {
+    crate::focus::count_a_move();
     if let Some(context) = current() {
-        context.anchors.keyboard_target(id);
+        match id {
+            Some(id) => context.anchors.keyboard_target(id),
+            None => context.anchors.leave_keyboard_target(),
+        }
     }
 }
 
@@ -867,6 +969,14 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     pub(crate) fn frames(&self) -> Rc<crate::frames::Frames> {
         self.context.frames.clone()
     }
+    /// The keys that are down in the window
+    pub(crate) fn keys(&self) -> std::cell::RefMut<'_, crate::window_layers::Keys> {
+        self.context.keys.borrow_mut()
+    }
+    /// To whom what is gone through next has lent the focus ([`focus_is_lent`])
+    pub(crate) fn lend(&self, lent: Lent) {
+        self.context.lent.set(lent);
+    }
     /// An event begins: no right press is claimed yet
     pub(crate) fn begin_event(&self) {
         self.context.claimed.set(false);
@@ -909,6 +1019,8 @@ impl<'a, Message: 'a> Binding<'a, Message> {
     {
         overlay::Element::new(Box::new(Scoped {
             inner: overlay,
+            is_lowest: true,
+            is_covered: false,
             context: self.context.clone(),
             publish: self.publish.clone(),
         }))
@@ -945,6 +1057,11 @@ pub(crate) fn forward_status<A, B>(from: &Shell<'_, A>, to: &mut Shell<'_, B>) {
 
 struct Scoped<'b, 'a, Message> {
     inner: overlay::Element<'b, Message, Theme, Renderer>,
+    /// The next to be given what this one does not take is the root
+    is_lowest: bool,
+    /// Something is over this one, as it said when it was last asked: the toolkit asks
+    /// before it hands on anything
+    is_covered: bool,
     context: Context,
     publish: Publish<'a, Message>,
 }
@@ -983,6 +1100,16 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         shell: &mut Shell<'_, Message>,
     ) {
         let _scope = self.context.enter();
+        let heard = (self.context.keys.borrow_mut()).over(event, !self.is_covered);
+        if heard == Heard::ByNoOne {
+            shell.capture_event();
+        }
+        if !heard.is_for_menus() {
+            let is_taken = shell.is_event_captured();
+            let mut keys = self.context.keys.borrow_mut();
+            keys.has_been_over(event, is_taken, self.is_lowest);
+            return;
+        }
         // The window's frame policy, for its popups' frames as for its own
         let begun = self.context.frames.begin(event, shell);
         if matches!(
@@ -1017,6 +1144,9 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         }
         self.context.frames.end(begun, shell);
         flush(&self.context, self.publish.as_ref(), shell);
+        let is_taken = shell.is_event_captured();
+        let mut keys = self.context.keys.borrow_mut();
+        keys.has_been_over(event, is_taken, self.is_lowest);
     }
     fn mouse_interaction(
         &self,
@@ -1035,9 +1165,13 @@ impl<'a, Message: 'a> overlay::Overlay<Message, Theme, Renderer> for Scoped<'_, 
         renderer: &Renderer,
     ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
         let _scope = self.context.enter();
-        let nested = self.inner.as_overlay_mut().overlay(layout, renderer)?;
+        let nested = self.inner.as_overlay_mut().overlay(layout, renderer);
+        self.is_covered = nested.is_some();
+        let nested = nested?;
         Some(overlay::Element::new(Box::new(Scoped {
             inner: nested,
+            is_lowest: false,
+            is_covered: false,
             context: self.context.clone(),
             publish: self.publish.clone(),
         })))

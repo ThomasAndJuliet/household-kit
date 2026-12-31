@@ -21,8 +21,9 @@
 //! - [`text_box`]: a text box that does what a text box does: [`TextBox`],
 //!   iced's text and caret with an undo history, its standard keys and
 //!   Shift+click, and its selection drawn dimmed while unfocused.
-//! - [`short_text_box`]: the one-line text box, [`ShortTextBox`] and its
-//!   widget, sharing the text box's history, steps and keys.
+//! - [`short_text_box`]: what is in a one-line box, [`ShortTextBox`],
+//!   sharing the text box's history, steps and keys; [`view::TextEntry`]
+//!   is the box.
 //! - [`button`]: the one button every look is, [`Button`]: Primary,
 //!   Secondary, Tertiary, Destructive, TertiaryDestructive, Icon and Plain
 //!   differ only in paint and side inset; height, width in its largest
@@ -85,11 +86,12 @@ struct Readme;
 mod forward;
 pub mod busy;
 pub mod button;
+mod characters;
 #[cfg(feature = "content")]
 pub mod content;
 pub mod dropdown;
+mod focus;
 pub mod focus_regions;
-pub mod form;
 pub mod frames;
 #[doc(hidden)]
 pub mod history;
@@ -99,16 +101,23 @@ mod keyboard_target;
 pub mod layout;
 mod level;
 pub mod list_navigation;
+mod list_state;
 pub mod look;
+mod mark;
+mod meaning;
 pub mod menu;
 pub mod menu_bar;
 pub mod menu_parts;
 pub mod menu_surface;
 pub mod navigation_style;
+mod one_stop;
 pub mod outlined_list;
 pub mod popup;
 mod press;
 mod pressable;
+mod problem;
+mod reason;
+mod said;
 mod scroll;
 pub mod scroll_intent;
 pub mod scroll_list;
@@ -133,11 +142,14 @@ pub mod tab_strip;
 pub mod tabs;
 
 pub mod text_box;
+mod text_entry;
 pub mod text_menu;
 mod text_style;
+pub mod toasts;
 mod tooltip;
 pub mod view;
 pub mod window;
+mod window_layers;
 
 pub use button::{Button, ButtonLook};
 pub use history::{Turn, Undoable};

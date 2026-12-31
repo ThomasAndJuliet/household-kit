@@ -49,7 +49,7 @@
 //! | Secondary | 2 px accent border drawn inside, accent semibold label | `SPACE_S` |
 //! | Tertiary | accent semibold underlined label, a wash on hover and press | `SPACE_S` |
 //! | Destructive | Primary's, in the theme's destructive colours | `SPACE_S` |
-//! | TertiaryDestructive | Tertiary's, in the destructive text colour | `SPACE_S` |
+//! | TertiaryDestructive | Tertiary's, in a failure's tone (`meaning.rs`) | `SPACE_S` |
 //! | Icon | libcosmic's icon button; the muted accent while selected (on) | none: always the square |
 //! | Plain | the Icon look's paint, a regular body-text-colour label (not accent, not underlined) | `SPACE_S` |
 //!
@@ -128,9 +128,10 @@ use cosmic::iced::{Alignment, Background, Color, Event, Length, Padding, Rectang
 use cosmic::widget;
 use cosmic::widget::tooltip::Position;
 use cosmic::{Element, Renderer, Theme, theme};
-use household_tones::Srgb;
+use household_tones::{Meaning, Srgb};
 
 use crate::forward::InChild;
+use crate::look::srgb;
 pub use crate::pressable::{Ink, Paint, State, Stroke};
 use crate::pressable::{Pressable, Said, ShownAs, Standing};
 use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
@@ -143,7 +144,7 @@ use std::rc::Rc;
 /// button, in the style a label of `look` is in, so 16 at an interface
 /// size of 14 and 2 more than the text at every size. An icon button's is
 /// the same, as its icon is an action's with the label left out.
-fn action_icon(look: ButtonLook) -> u16 {
+pub(crate) fn action_icon(look: ButtonLook) -> u16 {
     label_style(look).letter_sized()
 }
 /// Secondary's border, drawn inside its box (15 Oct)
@@ -178,7 +179,7 @@ pub enum ButtonLook {
     /// destructive colours
     Destructive,
     /// A rare destructive action kept out of the way: Tertiary in the
-    /// theme's destructive text colour
+    /// tone of a failure
     TertiaryDestructive,
     /// An icon alone (rule 4), its name in its tooltip
     Icon,
@@ -206,6 +207,32 @@ impl ButtonLook {
             | Self::Tertiary
             | Self::TertiaryDestructive => SPACE_S,
         }
+    }
+
+    /// Whether a button of this look has a fill or a border at rest
+    fn has_a_box(self) -> bool {
+        match self {
+            Self::Primary | Self::Secondary | Self::Destructive => true,
+            Self::Plain | Self::Tertiary | Self::TertiaryDestructive | Self::Icon => false,
+        }
+    }
+
+    /// How far a button's box reaches past what is seen of it: past its content
+    /// where the look has neither a fill nor a border at rest, and nowhere where
+    /// it has. `alone` is whether its content is its icon in the square, which
+    /// `square` is the side of.
+    ///
+    /// What is seen of an icon is its picture, all of it, with the room that the
+    /// drawing in it leaves at its edges: that differs from icon to icon.
+    pub(crate) fn seen_within(self, alone: bool, square: f32) -> crate::view::SeenWithin {
+        let inset = if self.has_a_box() {
+            0.0
+        } else if alone {
+            (square - f32::from(action_icon(self))) / 2.0
+        } else {
+            self.inset()
+        };
+        crate::view::SeenWithin::sides(inset, inset)
     }
 
     /// The thickest border this look ever draws, in any state: Secondary's
@@ -327,7 +354,7 @@ pub fn paint(
         State::Rest | State::Disabled => None,
     };
     let colour: Color = if look == ButtonLook::TertiaryDestructive {
-        cosmic.destructive_text_color().into()
+        crate::meaning::tones(Meaning::Failure, page, theme).text
     } else {
         cosmic.accent_text_color().into()
     };
@@ -436,10 +463,6 @@ pub(crate) fn fade(on: Color, ground: Color) -> Color {
     )
 }
 
-fn srgb(c: Color) -> Srgb {
-    Srgb::new(c.r, c.g, c.b)
-}
-
 fn with_alpha(c: Srgb, a: f32) -> Color {
     Color {
         r: c.r,
@@ -469,6 +492,8 @@ fn on_disabled_fill(fill: Color) -> Color {
 pub struct Button<'a, M> {
     look: ButtonLook,
     label: String,
+    /// What assistive technology calls it, where that is more than the label
+    called: Option<String>,
     other_labels: Vec<String>,
     content: Option<Element<'a, M>>,
     other_contents: Vec<Element<'a, M>>,
@@ -482,6 +507,8 @@ pub struct Button<'a, M> {
     /// Why it cannot be pressed, where the caller said it for assistive
     /// technology (`Button::reason`)
     reason: Option<String>,
+    /// What it does is being done now (`Button::under_way`)
+    under_way: bool,
     on_press: Option<M>,
     offered: Option<Box<dyn Fn() -> bool + 'a>>,
     id: Option<widget::Id>,
@@ -501,6 +528,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         Self {
             look,
             label: label.into(),
+            called: None,
             other_labels: Vec::new(),
             content: None,
             other_contents: Vec::new(),
@@ -510,6 +538,7 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             selected: None,
             opens: None,
             reason: None,
+            under_way: false,
             on_press: None,
             offered: None,
             id: None,
@@ -634,7 +663,8 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
 
     /// The other labels this button shows in its own states (Copy, then
     /// Copied): it is laid out as wide as the widest, whichever it shows,
-    /// so its size never changes with its state
+    /// so its size never changes with its state. A shorter one is in the middle
+    /// of that width, or at its start where the look has no box at rest
     pub fn other_labels<S: Into<String>>(mut self, labels: impl IntoIterator<Item = S>) -> Self {
         self.other_labels = labels.into_iter().map(Into::into).collect();
         self
@@ -700,6 +730,13 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// What assistive technology calls it, in place of the label: the label and
+    /// what its icon marks
+    pub(crate) fn called(mut self, name: String) -> Self {
+        self.called = Some(name);
+        self
+    }
+
     /// Why it cannot be pressed, for assistive technology alone: what shows the
     /// button shows the reason
     pub(crate) fn reason(mut self, reason: Option<String>) -> Self {
@@ -707,8 +744,19 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         self
     }
 
+    /// What it does is being done now: the busy mark stands in the room of its
+    /// leading element, or of its label where it has none, and the button is as
+    /// large as it was. Assistive technology is told that it is busy. Whether it can
+    /// be pressed meanwhile is the caller's to say
+    pub(crate) fn under_way(mut self, under_way: bool) -> Self {
+        self.under_way = under_way;
+        self
+    }
+
     /// A fixed or filling width, the content centred in it, in place of
-    /// the content's own
+    /// the content's own. What is centred is as wide as the widest of the labels
+    /// ([`Button::other_labels`]): a shorter one in a look without a box begins
+    /// where that does
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -845,9 +893,10 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             .on_press_maybe(self.on_press)
             .joined(self.joined)
             .said(Said {
-                name: Some(self.label),
+                name: Some(self.called.unwrap_or(self.label)),
                 standing,
                 reason: self.reason,
+                under_way: self.under_way,
             });
         if let Some(offered) = self.offered {
             button = button.offered_while(offered);
@@ -867,19 +916,37 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
     /// label that may be cut, the flag and the tip of [`Button::assemble`]
     #[allow(clippy::type_complexity)]
     fn content(&mut self) -> (Element<'a, M>, Option<(Rc<Cell<bool>>, Tip<'a, M>)>) {
+        let look = self.look;
+        let busy = || Element::from(crate::busy::spinner(label_style(look)));
+        let mark_for_label = self.under_way && self.leading.is_none();
+        if self.under_way {
+            // In the room of all that stood there, a count beside the icon too
+            self.leading = self.leading.take().map(|leading| {
+                Element::new(Widest {
+                    labels: vec![busy(), leading],
+                    stands: Alignment::Center,
+                    has_a_cut: false,
+                    reserve: 0.0,
+                    is_cut: Rc::default(),
+                })
+            });
+        }
         if self.is_compact()
             && let Some(leading) = self.leading.take()
         {
             return (leading, None);
         }
-        let look = self.look;
         let mut parts: Vec<Element<'a, M>> = Vec::with_capacity(3);
         parts.extend(self.leading.take());
         // An icon alone (a part with no label): no label to
         // make a gap for, so the icon is all the content
         let icon_only = self.content.is_none() && self.label.is_empty() && !parts.is_empty();
         let labelled = self.content.is_none() && !icon_only;
-        let shown = labelled.then(|| label(look, true, self.label.clone()));
+        let shown = labelled.then(|| match mark_for_label {
+            // In the middle of what room there is
+            true => widget::container(busy()).center_x(Length::Fill).into(),
+            false => label(look, true, self.label.clone()),
+        });
         let is_cut = Rc::new(Cell::new(false));
         let cut = labelled.then(|| (is_cut.clone(), Tip::text(self.label.clone())));
         // The row has already set aside the gap before the icon, so only
@@ -890,9 +957,23 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
             0.0
         };
         if !icon_only {
+            let mut labels = self.forms(false);
+            if mark_for_label {
+                labels.insert(0, busy());
+            }
+            let has_a_cut = shown.is_some();
+            labels.extend(shown);
+            // A word without a box round it is in line with what is above it,
+            // whichever of its words it is. The busy mark is no word
+            let stands = if look.has_a_box() || mark_for_label {
+                Alignment::Center
+            } else {
+                Alignment::Start
+            };
             parts.push(Element::new(Widest {
-                labels: self.forms(false),
-                cut: shown,
+                labels,
+                stands,
+                has_a_cut,
                 reserve,
                 is_cut,
             }));
@@ -1148,46 +1229,47 @@ impl<M> Widget<M, Theme, Renderer> for Whole<'_, M> {
 }
 
 /// The first of `labels`, laid out in the room of the largest of them
-/// all and centred in it: how a button is as wide in every state. Only
-/// the first is drawn or seen by operations; the others are measured.
+/// all, where it `stands` from side to side: how a button is as wide in every state. Only
+/// the first is drawn, hears events (a busy mark turns by them) and is seen by
+/// operations; the others are measured.
 ///
-/// Given less room than the largest wants, and a `cut` form (the label
-/// filling its room, ending in an ellipsis), it takes all the room and draws
+/// Given less room than the largest wants, and a cut form, the last of `labels`
+/// where it `has_a_cut` (the label filling its room, ending in an ellipsis), which
+/// is not measured with them, it takes all the room and draws
 /// that form instead, saying so in `is_cut`; a button's natural width stays
 /// the full label's, and only a parent giving less cuts it. `reserve` is room
 /// the row keeps after it (a trailing icon)
 struct Widest<'a, M> {
     labels: Vec<Element<'a, M>>,
-    cut: Option<Element<'a, M>>,
+    stands: Alignment,
+    has_a_cut: bool,
     reserve: f32,
     is_cut: Rc<Cell<bool>>,
 }
 
 impl<M> Widest<'_, M> {
-    /// The tree of the cut form, after the labels'
-    fn cut_tree<'t>(&self, tree: &'t Tree) -> Option<&'t Tree> {
-        tree.children.get(self.labels.len())
+    /// How many of the labels are measured: all but the cut form
+    fn measured(&self) -> usize {
+        self.labels.len() - usize::from(self.has_a_cut)
+    }
+
+    /// The place among the labels of the one that is shown
+    fn shown(&self) -> usize {
+        if self.is_cut.get() {
+            self.measured()
+        } else {
+            0
+        }
     }
 }
 
 impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
     fn children(&self) -> Vec<Tree> {
-        self.labels
-            .iter()
-            .chain(self.cut.iter())
-            .map(|label| Tree::new(label))
-            .collect()
+        self.labels.iter().map(Tree::new).collect()
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        // This leaves a tree for each label and none after them, so the cut
-        // form's, which sits there, is made anew
         tree.diff_children(self.labels.as_mut_slice());
-        if let Some(cut) = self.cut.as_mut() {
-            let mut cut_tree = Tree::new(&*cut);
-            cut_tree.diff(cut);
-            tree.children.push(cut_tree);
-        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -1200,11 +1282,12 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let n = self.labels.len();
+        let n = self.measured();
         let open = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, limits.max().height));
         let mut nodes = self
             .labels
             .iter_mut()
+            .take(n)
             .zip(tree.children.iter_mut())
             .map(|(label, tree)| label.as_widget_mut().layout(tree, renderer, &open));
         let Some(shown) = nodes.next() else {
@@ -1218,8 +1301,9 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         });
         let size = Size::new(size.width.ceil(), size.height);
         let room = limits.max().width - self.reserve;
+        // Past the measured ones there is the cut form or nothing
         if let (Some(cut), true) = (
-            self.cut.as_mut(),
+            self.labels.get_mut(n),
             size.width > room + 0.01 && room.is_finite(),
         ) && let Some(cut_tree) = tree.children.get_mut(n)
         {
@@ -1237,7 +1321,7 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
             );
         }
         self.is_cut.set(false);
-        let shown = shown.align(Alignment::Center, Alignment::Center, size);
+        let shown = shown.align(self.stands, Alignment::Center, size);
         layout::Node::with_children(size, vec![shown])
     }
 
@@ -1254,14 +1338,35 @@ impl<M> Widget<M, Theme, Renderer> for Widest<'_, M> {
         let Some(layout) = layout.children().next() else {
             return;
         };
-        let shown = match (self.is_cut.get(), self.cut.as_ref(), self.cut_tree(tree)) {
-            (true, Some(cut), Some(state)) => Some((cut, state)),
-            _ => self.labels.first().zip(tree.children.first()),
-        };
-        if let Some((label, state)) = shown {
+        let shown = self.shown();
+        if let Some((label, state)) = self.labels.get(shown).zip(tree.children.get(shown)) {
             label
                 .as_widget()
                 .draw(state, renderer, theme, style, layout, cursor, viewport);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        let shown = self.shown();
+        if let (Some(shown), Some(state), Some(layout)) = (
+            self.labels.get_mut(shown),
+            tree.children.get_mut(shown),
+            layout.children().next(),
+        ) {
+            let shown = shown.as_widget_mut();
+            shown.update(
+                state, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
         }
     }
 

@@ -248,7 +248,7 @@ fn every_structure(tip: &Tips) -> View<'static, u8> {
                 tip(Switch::new(false, |_| 1_u8).into(), "The switch").named("control"),
             ],
         );
-        item(tip(line.grows(), "The row"), name)
+        tip(line.grows(), "The row").named(name)
     };
     let page = |beside: bool| {
         let card = column(
@@ -594,12 +594,10 @@ fn a_named_scroller_with_a_tip_keeps_its_place_across_stages() {
 /// its own and with a tip.
 fn card_of(names: &'static [&'static str]) -> Element<'static, ()> {
     let made = |name: &'static str| {
-        item(
-            scroller(block(100.0, 3000.0))
-                .up_to(Extent::lines(5))
-                .tooltip(name),
-            name,
-        )
+        scroller(block(100.0, 3000.0))
+            .up_to(Extent::lines(5))
+            .tooltip(name)
+            .named(name)
     };
     stages(
         none(),

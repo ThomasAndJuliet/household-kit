@@ -20,7 +20,7 @@ use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{
     Clipboard, Layout, Renderer, Shell, Widget, layout, mouse, overlay, renderer,
 };
-use cosmic::iced::{Event, Rectangle, Size, Vector};
+use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
 
 /// A wrapped widget's hooks, called with its wrapper's `children`, the first
 /// of which is this widget's tree
@@ -143,6 +143,20 @@ pub(crate) trait InChild<M, T, R: Renderer>: Widget<M, T, R> {
 
 impl<M, T, R: Renderer, W: Widget<M, T, R> + ?Sized> InChild<M, T, R> for W {}
 
+/// `content` as it is, of which assistive technology is told nothing: what is
+/// drawn beside something that says it
+struct Untold<'a, M> {
+    content: cosmic::Element<'a, M>,
+}
+
+/// [`Untold`]
+pub(crate) fn untold<'a, M: 'a>(
+    content: impl Into<cosmic::Element<'a, M>>,
+) -> cosmic::Element<'a, M> {
+    let content = content.into();
+    cosmic::Element::new(Untold { content })
+}
+
 /// Bring the first of a wrapper's `children` up to date with its `content`,
 /// and make it anew where it is missing: this is where the hooks of
 /// [`InChild`] get the tree they look for. For a wrapper that does more in
@@ -258,6 +272,10 @@ macro_rules! forward_widget {
                 $crate::forward::InChild::drag_destinations_in(self.content.as_widget(), &tree.children, layout, renderer, dnd_rectangles);
             }
     };
+}
+
+impl<M> Widget<M, cosmic::Theme, cosmic::Renderer> for Untold<'_, M> {
+    forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, diff, size, layout, operate, update, draw, mouse_interaction, overlay, drag_destinations);
 }
 
 #[cfg(test)]

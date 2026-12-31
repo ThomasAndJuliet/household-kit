@@ -3,11 +3,12 @@
 //! An outlined list in a form. The caller supplies its rows and empty content.
 //! An invalid list follows the form-field error treatment in household rule 24b.
 
-use cosmic::iced::{Background, Color, Length};
+use cosmic::iced::{Background, Length};
 use cosmic::{Element, theme, widget};
 
 use crate::look::{Look, State};
 use crate::spacing::SPACE_XXXS;
+use household_tones::Meaning;
 
 /// A list with the normal field outline or, when invalid, an error outline and tint.
 pub fn outlined_list<'a, Message: 'a>(
@@ -25,9 +26,10 @@ pub fn outlined_list<'a, Message: 'a>(
         .class(theme::Container::custom(move |theme| {
             let mut border = Look::normal().border(theme, State::Rest);
             let background = invalid.then(|| {
-                let error: Color = theme.cosmic().destructive_text_color().into();
-                border.color = error;
-                Background::Color(Color { a: 0.08, ..error })
+                let page = crate::look::page(theme);
+                let failure = crate::meaning::tones(Meaning::Failure, page, theme);
+                border.color = failure.contour;
+                Background::Color(failure.fill)
             });
             cosmic::iced::widget::container::Style {
                 border,
@@ -45,7 +47,7 @@ mod tests {
     use cosmic::Theme;
     use cosmic::iced::advanced::renderer::{Headless, Style};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    use cosmic::iced::{Size, mouse};
+    use cosmic::iced::{Color, Size, mouse};
 
     #[test]
     fn validation_changes_the_outline_and_tints_the_list() {

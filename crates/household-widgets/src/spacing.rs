@@ -50,6 +50,9 @@
 //! | [`InputCard`](Kind::InputCard) | `SPACE_XS` | `SPACE_XS` |
 //! | [`InformationCard`](Kind::InformationCard) | `SPACE_XS` above and below, `SPACE_S` at the sides | `SPACE_XXXS` |
 //! | [`Popup`](Kind::Popup) | `SPACE_XXXS` above and below, the surface's 1 px border at the sides | none between rows |
+//! | [`Dialog`](Kind::Dialog) | `SPACE_S` | `SPACE_XS` |
+//! | [`LowDialog`](Kind::LowDialog) | `SPACE_XXS` | `SPACE_XXS` |
+//! | [`Toast`](Kind::Toast) | `SPACE_XXS` above and below, `SPACE_S` at the sides | `SPACE_XXS` |
 //! | [`DenseRow`](Kind::DenseRow) | `SPACE_XXXS` / `SPACE_XXS` | `SPACE_XXS` |
 //! | [`ListRow`](Kind::ListRow) | `SPACE_XXS` / `SPACE_XS` | `SPACE_XXS` |
 //! | [`MenuRow`](Kind::MenuRow) | half a control's room about its line above and below (6); `SPACE_XXS` at the sides | `SPACE_XXS` |
@@ -69,7 +72,7 @@
 //! | [`SettingUnder`](Kind::SettingUnder) | `SPACE_XXS` below, `SPACE_M` at the sides | `SPACE_XXXS` |
 //! | [`PanelSettingUnder`](Kind::PanelSettingUnder) | `SPACE_XXS` below and at the sides | `SPACE_XXXS` |
 //!
-//! **Surfaces.** Two kinds paint their box, and the paint is a value in
+//! **Surfaces.** Six kinds paint their box, and the paint is a value in
 //! this table too ([`Kind::surface`], `surface`): a container of the kind
 //! draws it, and no application styles a container to make one.
 //!
@@ -77,8 +80,13 @@
 //! |---|---|---|---|
 //! | [`Page`](Kind::Page) | the household's page tone | square | none |
 //! | [`SettingsCard`](Kind::SettingsCard) | the household's card tone | small | the theme's divider |
+//! | [`Card`](Kind::Card) | the household's card tone | small | none |
+//! | [`Popup`](Kind::Popup), [`Dialog`](Kind::Dialog), [`LowDialog`](Kind::LowDialog) | COSMIC's own for a component | small | none |
 //!
-//! Neither draws a border. No other kind has a surface: what the other
+//! A pop-up is raised: it has a border, and a shadow for which what places
+//! it keeps room ([`Raised`](crate::surface::Raised)). The others draw no
+//! border, unless one is given a contour, which says something
+//! ([`Contour`](crate::surface::Contour)). No other kind has a surface: what the other
 //! boxes paint changes with the pointer, the keys or the window's focus,
 //! and belongs to the component that has that state.
 //!
@@ -170,7 +178,7 @@
 //! assert_eq!(toggle_height(), 26.0);
 //! ```
 
-use crate::surface::{Corners, Surface};
+use crate::surface::{Corners, Raised, Surface};
 use crate::text_style::TextStyle;
 use cosmic::iced::Padding;
 
@@ -178,6 +186,9 @@ use cosmic::iced::Padding;
 /// one scale"): the gap under a label's text, a popup's room above and
 /// below its rows
 pub const SPACE_XXXS: f32 = 4.0;
+/// What parts an icon from the mark beside it: less than any step, so that the
+/// two are seen as one thing. No container has it
+pub(crate) const HAIRLINE: f32 = 2.0;
 /// The step between an icon and its text, and between the parts of a row
 pub const SPACE_XXS: f32 = 8.0;
 /// The step between actions that belong together, and round a panel
@@ -204,6 +215,14 @@ pub enum Kind {
     InformationCard,
     /// A menu or popup's frame: rows run to its sides
     Popup,
+    /// A dialog: its title, its words and its actions
+    /// ([`view::Dialog`](crate::view::Dialog), which chooses it)
+    Dialog,
+    /// A dialog in a window that is too low for the room a [`Kind::Dialog`] has
+    LowDialog,
+    /// A toast: its words and what can be done with it (`crate::toasts`). Its surface is
+    /// not the kind's, as it can have a meaning
+    Toast,
     /// A row in a sidebar
     DenseRow,
     /// A row in a content list
@@ -264,6 +283,10 @@ pub enum Kind {
     /// The ground that a sample of content stands on, in a colour of the
     /// content's own ([`on_ground`](crate::view::on_ground))
     Sample,
+    /// A field of a form ([`view::Field`](crate::view::Field)): its label beside its control,
+    /// `SPACE_S` apart, and no inset. It is at least a control high, so that a label and a
+    /// lower control, a switch, are on one line
+    Field,
     /// What belongs to the thing over it and is set in under it: one indent,
     /// `SPACE_M`, at its start and no other inset. The settings that a setting
     /// discloses
@@ -287,11 +310,12 @@ impl Kind {
     pub fn inset(self) -> Padding {
         match self {
             Self::Page => Padding::from([0.0, SPACE_M]),
-            Self::Card => Padding::new(SPACE_S),
+            Self::Card | Self::Dialog => Padding::new(SPACE_S),
             Self::InputCard | Self::Header | Self::Panel => Padding::new(SPACE_XS),
             Self::InformationCard => Padding::from([SPACE_XS, SPACE_S]),
-            Self::Popup => Padding::from([SPACE_XXXS, crate::popup_surface::BORDER]),
-            Self::Toolbar => Padding::new(SPACE_XXS),
+            Self::Toast => Padding::from([SPACE_XXS, SPACE_S]),
+            Self::Popup => Padding::from([SPACE_XXXS, Raised::POPUP.border]),
+            Self::Toolbar | Self::LowDialog => Padding::new(SPACE_XXS),
             Self::DenseRow => Padding::from([SPACE_XXXS, SPACE_XXS]),
             Self::ListRow | Self::Sample => Padding::from([SPACE_XXS, SPACE_XS]),
             Self::MenuRow => Padding::from([control_line_inset(), SPACE_XXS]),
@@ -299,6 +323,7 @@ impl Kind {
             | Self::GroupSeparate
             | Self::SettingsSection
             | Self::SettingsCard
+            | Self::Field
             | Self::RowList => Padding::ZERO,
             Self::Tab => Padding::from([0.0, SPACE_S]),
             Self::SettingRow => Padding::from([SPACE_XXS, SPACE_M]),
@@ -314,14 +339,16 @@ impl Kind {
     pub fn gap(self) -> f32 {
         match self {
             Self::Page | Self::Card | Self::GroupSeparate => SPACE_M,
-            Self::InputCard | Self::GroupRelated | Self::Panel => SPACE_XS,
+            Self::InputCard | Self::Dialog | Self::GroupRelated | Self::Panel => SPACE_XS,
             Self::Toolbar => 0.0,
             Self::InformationCard
             | Self::RowList
             | Self::Indented
             | Self::SettingUnder
             | Self::PanelSettingUnder => SPACE_XXXS,
-            Self::DenseRow
+            Self::LowDialog
+            | Self::Toast
+            | Self::DenseRow
             | Self::ListRow
             | Self::Sample
             | Self::MenuRow
@@ -331,17 +358,19 @@ impl Kind {
             | Self::SettingRow
             | Self::PanelSettingRow => SPACE_XXS,
             Self::Popup => 0.0,
+            Self::Field => SPACE_S,
             Self::SettingsCard => LINE_WIDTH,
         }
     }
 
     /// What a container of this kind paints in its own box, where the
-    /// kind has a surface (`surface`): its fill, its corners and whether
-    /// a line is drawn in each gap between its parts. None for a kind
+    /// kind has a surface (`surface`): its fill, its corners, whether
+    /// a line is drawn in each gap between its parts and whether it is
+    /// raised. None for a kind
     /// whose box is not painted by its kind: a group, a row, and every
     /// box whose paint answers the pointer, the keys or the window's
-    /// focus, which the component with that state draws (a pop-up's
-    /// surface, an information card, the composer's box, a header).
+    /// focus, which the component with that state draws (an information
+    /// card, the composer's box, a header).
     ///
     /// A kind whose surface draws lines has no inset and no least height.
     /// The lines are drawn in the gaps between the kind's parts by the
@@ -356,16 +385,27 @@ impl Kind {
                 fill: household_tones::Surface::Page,
                 corners: Corners::Square,
                 lines: false,
+                raised: None,
+                contour: None,
             }),
             Self::SettingsCard => Some(Surface {
                 fill: household_tones::Surface::Card,
                 corners: Corners::Small,
                 lines: true,
+                raised: None,
+                contour: None,
             }),
-            Self::Card
-            | Self::InputCard
+            Self::Card => Some(Surface {
+                fill: household_tones::Surface::Card,
+                corners: Corners::Small,
+                lines: false,
+                raised: None,
+                contour: None,
+            }),
+            Self::Popup | Self::Dialog | Self::LowDialog => Some(Surface::POPUP),
+            Self::InputCard
             | Self::InformationCard
-            | Self::Popup
+            | Self::Toast
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow
@@ -380,6 +420,7 @@ impl Kind {
             | Self::PanelSettingRow
             | Self::RowList
             | Self::Sample
+            | Self::Field
             | Self::Indented
             | Self::SettingUnder
             | Self::PanelSettingUnder => None,
@@ -392,7 +433,7 @@ impl Kind {
     /// header is one height with a way back and without. And a row of one
     /// line with a switch in it, which is a toggle high and not a control, is
     /// as high as a row with a dropdown, and the rows of a card of
-    /// one-line settings are one height. It is read when a view is built,
+    /// one-line settings are one height. A form's field is the same. It is read when a view is built,
     /// as [`control_height`] is. None for every other kind, which is as
     /// high as its parts and its inset.
     ///
@@ -406,11 +447,15 @@ impl Kind {
                 let inset = self.inset();
                 Some(inset.top + control_height() + inset.bottom)
             }
+            Self::Field => Some(control_height()),
             Self::Page
             | Self::Card
             | Self::InputCard
             | Self::InformationCard
             | Self::Popup
+            | Self::Dialog
+            | Self::LowDialog
+            | Self::Toast
             | Self::DenseRow
             | Self::ListRow
             | Self::MenuRow

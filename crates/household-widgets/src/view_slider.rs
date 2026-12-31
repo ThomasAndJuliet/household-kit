@@ -175,7 +175,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Rail<'a, Message> {
         let (value, said) = self.now.0.clone();
         slider::Slider::new(self.steps, value, said, self.on_value.0.clone())
             .called(beside.name())
-            .reason(beside.unsaid(self.reason.0.words()))
+            .described(beside.description(self.reason.0.words()))
             .into()
     }
 

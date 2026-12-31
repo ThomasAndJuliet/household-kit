@@ -55,7 +55,7 @@
 use crate::allocation::fits;
 use crate::part::{Child, Sharing, is_amount};
 use crate::plan::{Failure, Placed, Plan, ranged_length, too_high, too_wide};
-use crate::{Host, Level, Measured, Point, Size, validate_measurement};
+use crate::{Host, Level, Measured, Point, Sides, Size, validate_measurement};
 use std::rc::Rc;
 
 /// The way a scroller scrolls: its content may be longer than it that way.
@@ -196,6 +196,21 @@ impl<'a, H: Host> Scroller<'a, H> {
         if fits(content, width) { 0.0 } else { H::BAR }
     }
 
+    /// The room beside what the scroller holds, where there is `room` beside the
+    /// scroller: down, all of it but the bar's (`Host::BAR_BESIDE`), and less than
+    /// nothing where the bar lies over what is scrolled. What it holds is cut at the
+    /// scroller's own box, so the bar of a scroller in it stands no further out than
+    /// the content reaches. Sideways, where the content is cut at the edge, none.
+    pub(crate) fn room_inside(&self, level: Level, room: Sides) -> Sides {
+        match self.way {
+            Way::Down => Sides {
+                start: room.start,
+                end: (room.end.max(0.0) - H::BAR_BESIDE).min(self.content.reach(level).end.reach),
+            },
+            Way::Sideways => Sides::NONE,
+        }
+    }
+
     /// The two ends as they are answered at `level` with `across`, the
     /// length the scroller has across its way, whatever they are.
     pub(crate) fn ends_asked(&self, level: Level, context: &H::Context, across: f32) -> Ends {
@@ -233,8 +248,14 @@ impl<'a, H: Host> Scroller<'a, H> {
     /// Ends that are none this scroller can have, and a content whose own
     /// measurement is no valid size, measure as no size, as an invalid
     /// part does. Nothing is planned here.
-    pub(crate) fn measure(&self, level: Level, context: &H::Context, sharing: Sharing) -> Measured {
-        let inner = self.content.query(level, context);
+    pub(crate) fn measure(
+        &self,
+        level: Level,
+        context: &H::Context,
+        sharing: Sharing,
+        room: Sides,
+    ) -> Measured {
+        let inner = (self.content).measured_in(level, context, self.room_inside(level, room));
         if validate_measurement(inner).is_err() {
             return Measured::INVALID;
         }
@@ -287,6 +308,9 @@ impl<'a, H: Host> Scroller<'a, H> {
     /// content stands at its start, centred or not: what scrolls sideways
     /// has no width left over.
     ///
+    /// The box is wider by what hangs over (`over`), so that what the scroller
+    /// holds is not cut where it hangs over `room`.
+    ///
     /// Ends that are none this scroller can have are invalid input, with
     /// an empty path. A failure planning the content comes up with the
     /// content's step, 0, in front (`Failure`).
@@ -296,6 +320,8 @@ impl<'a, H: Host> Scroller<'a, H> {
         context: &H::Context,
         sharing: Sharing,
         width: f32,
+        over: Sides,
+        room: Sides,
     ) -> Result<Plan, Failure> {
         let grows = self.grows_along(sharing.grow, sharing.grow_height);
         match self.way {
@@ -305,7 +331,7 @@ impl<'a, H: Host> Scroller<'a, H> {
                     .ok_or_else(Failure::invalid)?;
                 let content = self
                     .content
-                    .root_across_alone(level, context, width)
+                    .root_across_alone(level, context, width, self.room_inside(level, room))
                     .map_err(|failure| failure.in_child(0))?;
                 let box_width = if sharing.grow > 0.0 && width.is_finite() {
                     width
@@ -313,11 +339,11 @@ impl<'a, H: Host> Scroller<'a, H> {
                     content.span
                 };
                 let height = ends.length(grows, content.plan.size.height, f32::INFINITY);
-                let mut plan = Plan::leaf(Size::new(box_width, height));
+                let mut plan = Plan::leaf(Size::new(box_width + over.x(), height));
                 plan.minimum_height = ends.from;
                 plan.children.push(Placed {
                     index: 0,
-                    position: Point::new(content.before, 0.0),
+                    position: Point::new(content.box_from(over.start), 0.0),
                     plan: content.plan,
                 });
                 Ok(plan)
@@ -325,7 +351,7 @@ impl<'a, H: Host> Scroller<'a, H> {
             Way::Sideways => {
                 let content = self
                     .content
-                    .root_across(level, context, f32::INFINITY)
+                    .root_across(level, context, f32::INFINITY, self.room_inside(level, room))
                     .map_err(|failure| failure.in_child(0))?;
                 let ends = self
                     .ends(level, context, content.size.height, grows)

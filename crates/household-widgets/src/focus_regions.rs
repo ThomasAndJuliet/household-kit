@@ -11,7 +11,7 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 
-use crate::popup::Wanted;
+use crate::focus::{FocusEffect, LeavesTheFocus, Wanted, give_focus, leaves_the_focus};
 use crate::window::Owner;
 
 pub struct Group {
@@ -63,27 +63,20 @@ struct Probe {
     focused: Option<Id>,
     any_focused: bool,
 }
-impl Operation for Probe {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        operate(self);
-    }
+leaves_the_focus!(Probe);
+impl LeavesTheFocus for Probe {
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(wanted) = state.downcast_mut::<Wanted>() {
             wanted.0.clone_from(&self.owned);
         }
     }
-    fn focusable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        if state.is_focused() {
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, has_focus: bool) {
+        if has_focus {
             self.any_focused = true;
         }
         if let Some(id) = id.filter(|_| bounds.width > 0.0 && bounds.height > 0.0) {
             self.present.push(id.clone());
-            if state.is_focused() {
+            if has_focus {
                 self.focused = Some(id.clone());
             }
         }
@@ -116,9 +109,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
         viewport: &Rectangle,
     ) {
         let anchors = self.owner.resolve();
-        let menu_open = anchors
-            .as_ref()
-            .is_some_and(|anchors| !anchors.surfaces().is_empty());
+        let is_lent = crate::window::focus_is_lent();
         let target = |id: &Id| {
             if let Some(anchors) = &anchors {
                 anchors.keyboard_target(id);
@@ -168,18 +159,19 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Regions<'a, M> {
             state.owned = probe.focused.clone();
         } else if probe.any_focused {
             state.owned = None;
-        } else if !menu_open && let Some(previous) = state.owned.clone() {
+        } else if !is_lent && let Some(previous) = state.owned.clone() {
             if !probe.present.contains(&previous) {
                 // Responsive forms may replace a whole group with one
                 // control. Repair focus only when no other native target
-                // owns it and the old target genuinely disappeared.
+                // owns it and the old target genuinely disappeared. Nobody went
+                // to the control that stands in, so nothing scrolls to it.
                 if let Some(index) = group.current().copied()
                     && let Some(id) = state.groups[index]
                         .current()
                         .cloned()
                         .or_else(|| state.groups[index].navigate(Direction::First).cloned())
                 {
-                    let mut focus = operation::focusable::focus::<()>(id.clone());
+                    let mut focus = give_focus(Some(id.clone()), FocusEffect::GivesBack);
                     self.content.as_widget_mut().operate_in(
                         &mut tree.children,
                         layout,

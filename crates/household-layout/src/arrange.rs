@@ -2,15 +2,27 @@
 
 //! How a row, a column and a wrap are measured and planned.
 
-use crate::allocation::{Run, fits, share};
+use crate::allocation::{Gaps, Run, fits, share};
+use crate::measure::Asked;
+use crate::overhang::{Reach, gap, room_in_the_gap};
 use crate::part::{Child, Composition};
-use crate::plan::{Alone, Failure, Placed, Plan, too_wide, valid_measurement};
-use crate::{Arrangement, FIT_EPSILON, Host, Level, Measured, Point, Size, WidthCapacity};
+use crate::plan::{Failure, Placed, Plan, too_wide, valid_measurement};
+use crate::{Arrangement, FIT_EPSILON, Host, Level, Measured, Point, Sides, Size, WidthCapacity};
 
 /// A visible child of a composition, as planning carries it: its index among
 /// the declared children (which its placement records), the child, and its
 /// measurement at the level.
 type Visible<'c, 'a, H> = (usize, &'c Child<'a, H>, Measured);
+
+/// The width a composition is set out in: what it is given of its holder's, how
+/// far its box hangs over at each side, and how much room there is beside it
+/// (`crate::overhang`).
+#[derive(Clone, Copy)]
+struct Line {
+    width: f32,
+    over: Sides,
+    room: Sides,
+}
 
 /// How high one row of placements is, a row's or one of a wrap's: as high
 /// as its tallest placement, and its floor of height is its highest
@@ -36,7 +48,67 @@ impl RowExtent {
     }
 }
 
+/// The parts of a row that are beside one another, as what hangs over in it
+/// has them (`crate::overhang`): how far each reaches, in their order. Empty
+/// where nothing in any does, and then every gap is the row's own and the room
+/// beside a part is of no use to it.
+struct Beside {
+    spacing: f32,
+    reaches: Vec<Reach>,
+}
+
+impl Beside {
+    fn of<'c, 'a: 'c, H: Host + 'c>(
+        children: impl Iterator<Item = &'c Child<'a, H>> + Clone,
+        level: Level,
+        spacing: f32,
+    ) -> Self {
+        let reaches = if children.clone().any(Child::may_reach) {
+            children.map(|child| child.reach(level)).collect()
+        } else {
+            Vec::new()
+        };
+        Self { spacing, reaches }
+    }
+
+    /// The room beside the part numbered `index`, in a row with `room` beside
+    /// it: the row's at an end of it, and its own of the gap towards another.
+    fn room(&self, index: usize, room: Sides) -> Sides {
+        let Some(reach) = self.reaches.get(index) else {
+            return Sides::NONE;
+        };
+        let before = index.checked_sub(1).and_then(|at| self.reaches.get(at));
+        let after = self.reaches.get(index + 1);
+        Sides {
+            start: before.map_or(room.start, |before| {
+                room_in_the_gap(self.spacing, before.end, reach.start).1
+            }),
+            end: after.map_or(room.end, |after| {
+                room_in_the_gap(self.spacing, reach.end, after.start).0
+            }),
+        }
+    }
+
+    fn gaps(&self) -> Gaps<'_> {
+        Gaps::new(self.spacing, &self.reaches)
+    }
+}
+
 impl<'a, H: Host> Composition<'a, H> {
+    /// The room beside the child numbered `step` among those declared, where the
+    /// composition has `room` (`Child::room_inside`).
+    pub(crate) fn room_inside(&self, level: Level, step: usize, room: Sides) -> Sides {
+        match self.arrangement {
+            Arrangement::Column | Arrangement::Wrap => room,
+            Arrangement::Row => {
+                let is_shown = |child: &&Child<'a, H>| !child.is_hidden(level);
+                let at = self.children.iter().take(step).filter(is_shown).count();
+                let visible = self.children.iter().filter(is_shown);
+                Beside::of(visible, level, self.spacing).room(at, room)
+            }
+        }
+    }
+
     /// What the arrangement measures from its visible children, each
     /// measured once at the level. A child's minimum width here is the width
     /// it cannot go below (`WidthCapacity::least`). Spacing goes between
@@ -47,12 +119,32 @@ impl<'a, H: Host> Composition<'a, H> {
     /// The row and the wrap prefer the same size; they differ in the
     /// minimum width, which for a row counts every gap and for a wrap counts
     /// none.
-    pub(crate) fn measure(&self, level: Level, context: &H::Context) -> Measured {
-        let measured: Vec<_> = self
-            .children
-            .iter()
-            .filter(|child| !child.is_hidden(level))
-            .map(|child| (child, child.query(level, context)))
+    ///
+    /// `room` is the room beside the composition, and each child is measured
+    /// with the room it has beside it there. A wrap's child can be alone on
+    /// its row, so its least width is asked with the wrap's room at both sides.
+    pub(crate) fn measure(&self, level: Level, context: &H::Context, room: Sides) -> Measured {
+        let visible = self.children.iter().filter(|child| !child.is_hidden(level));
+        let beside = Beside::of(visible.clone(), level, self.spacing);
+        let gaps = beside.gaps();
+        // Each with its measurement where it stands on one line with the others,
+        // and with the one it has with all of the room
+        let measured: Vec<_> = visible
+            .enumerate()
+            .map(|(index, child)| {
+                let asked = child.asked(level, context);
+                let (on_a_line, alone) = match self.arrangement {
+                    Arrangement::Column => (None, Some(asked.in_room(room))),
+                    Arrangement::Row => (Some(asked.in_room(beside.room(index, room))), None),
+                    Arrangement::Wrap => {
+                        let on_a_line = asked.in_room(beside.room(index, room));
+                        let alone = child.may_reach().then(|| asked.in_room(room));
+                        (Some(on_a_line), alone)
+                    }
+                };
+                let size = on_a_line.or(alone).unwrap_or(Measured::INVALID);
+                (child, size, alone.unwrap_or(size))
+            })
             .collect();
         let mut result = Measured {
             preferred: Size::ZERO,
@@ -66,11 +158,11 @@ impl<'a, H: Host> Composition<'a, H> {
             // Side by side on one line: the widths and the gaps add up, in
             // the minimum as in the preferred; the height is the tallest.
             Arrangement::Row => {
-                for (child, size) in &measured {
+                for (index, (child, size, _)) in measured.iter().enumerate() {
                     let least = child.width_capacity(*size).least();
-                    preferred.push(size.preferred.width);
+                    preferred.push_after(gaps.before(index), size.preferred.width);
                     result.preferred.height = result.preferred.height.max(size.preferred.height);
-                    minimum.push(least);
+                    minimum.push_after(gaps.before(index), least);
                     result.minimum.height = result.minimum.height.max(size.minimum.height);
                 }
                 result.preferred.width = preferred.total();
@@ -82,9 +174,9 @@ impl<'a, H: Host> Composition<'a, H> {
             // floor, not the height of the rows at that width: `wrap_across`
             // measures rows.
             Arrangement::Wrap => {
-                for (child, size) in &measured {
-                    let least = child.width_capacity(*size).least();
-                    preferred.push(size.preferred.width);
+                for (index, (child, size, alone)) in measured.iter().enumerate() {
+                    let least = child.width_capacity(*alone).least();
+                    preferred.push_after(gaps.before(index), size.preferred.width);
                     result.preferred.height = result.preferred.height.max(size.preferred.height);
                     result.minimum.width = result.minimum.width.max(least);
                     result.minimum.height = result.minimum.height.max(size.minimum.height);
@@ -94,7 +186,7 @@ impl<'a, H: Host> Composition<'a, H> {
             // Stacked: the width is the widest; the heights and the gaps add
             // up, in the minimum as in the preferred.
             Arrangement::Column => {
-                for (child, size) in &measured {
+                for (child, size, _) in &measured {
                     let least = child.width_capacity(*size).least();
                     result.preferred.width = result.preferred.width.max(size.preferred.width);
                     result.minimum.width = result.minimum.width.max(least);
@@ -121,16 +213,24 @@ impl<'a, H: Host> Composition<'a, H> {
     /// gaps between them, as `share` finds for a row's widths, a column's
     /// heights or a wrap's rows) is the composition's own, with an empty
     /// path.
+    ///
+    /// The composition hangs over by `over` in the `room` beside it
+    /// (`crate::overhang`): its box is wider by that than what it takes of its
+    /// holder, `width` at the most, and its children are set out from where
+    /// that starts.
     pub(crate) fn plan_across(
         &self,
         level: Level,
         context: &H::Context,
         width: f32,
+        over: Sides,
+        room: Sides,
     ) -> Result<Plan, Failure> {
+        let line = Line { width, over, room };
         match self.arrangement {
-            Arrangement::Column => self.column_across(level, context, width),
-            Arrangement::Row => self.row_across(level, context, width),
-            Arrangement::Wrap => self.wrap_across(level, context, width),
+            Arrangement::Column => self.column_across(level, context, line),
+            Arrangement::Row => self.row_across(level, context, line),
+            Arrangement::Wrap => self.wrap_across(level, context, line),
         }
     }
 
@@ -164,17 +264,20 @@ impl<'a, H: Host> Composition<'a, H> {
     /// one is measured first, and then each measurement is checked in order,
     /// so the first that is not a valid size fails the plan with
     /// `InvalidInput` before anything is allocated: that child's failure.
+    /// `room` says how much room the visible child of a number has beside it.
     fn measure_visible(
         &self,
         level: Level,
         context: &H::Context,
+        room: impl Fn(usize) -> Sides,
     ) -> Result<Vec<Visible<'_, 'a, H>>, Failure> {
         let visible: Vec<_> = self
             .children
             .iter()
             .enumerate()
             .filter(|(_, child)| !child.is_hidden(level))
-            .map(|(index, child)| (index, child, child.query(level, context)))
+            .enumerate()
+            .map(|(at, (index, child))| (index, child, child.measured_in(level, context, room(at))))
             .collect();
         for (index, _, size) in &visible {
             valid_measurement(*size).map_err(|failure| failure.in_child(*index))?;
@@ -199,25 +302,26 @@ impl<'a, H: Host> Composition<'a, H> {
         &self,
         level: Level,
         context: &H::Context,
-        width: f32,
+        Line { width, over, room }: Line,
     ) -> Result<Plan, Failure> {
-        let visible = self.measure_visible(level, context)?;
+        let visible = self.measure_visible(level, context, |_| room)?;
         let mut result = Plan::leaf(Size::ZERO);
         for (index, child, measured) in visible {
             // The child's width alone: its floor against the column's
             // width. The column is as wide as the widest span of a child:
             // a centred child narrower than the column stands in the
             // middle of the column's width, and spans it.
-            let Alone { before, span, plan } = child
-                .across_alone(level, context, measured, width)
+            let alone = child
+                .across_alone(level, context, measured, width, room)
                 .map_err(|failure| failure.in_child(index))?;
-            result.size.width = result.size.width.max(span);
+            result.size.width = result.size.width.max(alone.span);
             result.children.push(Placed {
                 index,
-                position: Point::new(before, 0.0),
-                plan,
+                position: Point::new(alone.box_from(over.start), 0.0),
+                plan: alone.plan,
             });
         }
+        result.size.width += over.x();
         self.column_along(level, context, f32::INFINITY, result)
     }
 
@@ -308,8 +412,11 @@ impl<'a, H: Host> Composition<'a, H> {
     /// is shared among the children, with the gaps between them, by their
     /// capacities: a shortage by weight, a surplus by growth, and each
     /// child is planned at its width with unbounded height (`place_row`).
-    fn row_across(&self, level: Level, context: &H::Context, width: f32) -> Result<Plan, Failure> {
-        let visible = self.measure_visible(level, context)?;
+    fn row_across(&self, level: Level, context: &H::Context, line: Line) -> Result<Plan, Failure> {
+        let Line { width, room, .. } = line;
+        let children = self.children.iter().filter(|child| !child.is_hidden(level));
+        let beside = Beside::of(children, level, self.spacing);
+        let visible = self.measure_visible(level, context, |at| beside.room(at, room))?;
         for (index, child, measured) in &visible {
             let minimum = child.width_capacity(*measured).least();
             if !fits(minimum, width) {
@@ -318,7 +425,7 @@ impl<'a, H: Host> Composition<'a, H> {
         }
         let mut result = Plan::leaf(Size::ZERO);
         if !visible.is_empty() {
-            let extent = self.place_row(level, context, visible, width, &mut result)?;
+            let extent = self.place_row(level, context, visible, &beside, line, &mut result)?;
             result.size.height = extent.height;
             result.minimum_height = extent.minimum_height;
         }
@@ -379,30 +486,67 @@ impl<'a, H: Host> Composition<'a, H> {
     /// children as a row's is, each child planned with unbounded height
     /// (`place_row`), and the rows are stacked. The plan's floor of height
     /// is the rows' floors and the gaps between them.
-    fn wrap_across(&self, level: Level, context: &H::Context, width: f32) -> Result<Plan, Failure> {
-        let visible = self.measure_visible(level, context)?;
-        // `row` is the row being filled, with `used` its floors and gaps
-        // so far; it joins `rows` when the next child does not fit beside
-        // it, and after the last child. A row is never empty in `rows`.
+    ///
+    /// **What hangs over.** The first part of each row and the last have the
+    /// wrap's room beside them, and the others what they reach. Which is last
+    /// is not known until the next does not fit, so a part is put into its row
+    /// as the last, and its measurement is taken anew when another comes after it
+    /// (`Asked`: a leaf is asked once all the same).
+    fn wrap_across(&self, level: Level, context: &H::Context, line: Line) -> Result<Plan, Failure> {
+        let Line { width, room, .. } = line;
+        let mut visible = Vec::new();
+        for (index, child) in self.children.iter().enumerate() {
+            if child.is_hidden(level) {
+                continue;
+            }
+            let asked = child.asked(level, context);
+            let alone = asked.in_room(room);
+            valid_measurement(alone).map_err(|failure| failure.in_child(index))?;
+            visible.push((index, child, asked, alone));
+        }
+        // `row` is the row being filled, with `used` the floors and gaps of
+        // all in it but the last; it joins `rows` when the next child does
+        // not fit beside it, and after the last child. A row is never empty in
+        // `rows`.
         let mut rows: Vec<Vec<Visible<'_, 'a, H>>> = Vec::new();
         let mut row: Vec<Visible<'_, 'a, H>> = Vec::new();
         let mut used = Run::new(self.spacing);
-        for (index, child, measured) in visible {
-            let minimum = child.width_capacity(measured).least();
-            if !fits(minimum, width) {
-                return Err(too_wide(minimum, width).in_child(index));
+        // The last in the row: the gap before it and its room there, how far it
+        // reaches, and itself, to be measured with another after it.
+        let mut last: Option<(f32, f32, Reach, Asked<'_, 'a, H>)> = None;
+        for (index, child, asked, alone) in visible {
+            let least = |measured: Measured| child.width_capacity(measured).least();
+            if !fits(least(alone), width) {
+                return Err(too_wide(least(alone), width).in_child(index));
             }
+            let reach = child.reach(level);
             // The row with this child beside the ones before it.
-            let mut with = used;
-            with.push(minimum);
-            if !row.is_empty() && !fits(with.total(), width) {
+            if let (Some((before, start, reached, last_asked)), Some((_, last_child, measured))) =
+                (&last, row.last_mut())
+            {
+                let (end, start_here) = room_in_the_gap(self.spacing, reached.end, reach.start);
+                let inside = last_asked.in_room(Sides { start: *start, end });
+                let mut with = used;
+                with.push_after(*before, last_child.width_capacity(inside).least());
+                let settled = with;
+                let gap = gap(self.spacing, reached.end, reach.start);
+                let at_the_end = asked.in_room(Sides {
+                    start: start_here,
+                    end: room.end,
+                });
+                with.push_after(gap, least(at_the_end));
+                if fits(with.total(), width) {
+                    *measured = inside;
+                    used = settled;
+                    last = Some((gap, start_here, reach, asked));
+                    row.push((index, child, at_the_end));
+                    continue;
+                }
                 rows.push(std::mem::take(&mut row));
                 used = Run::new(self.spacing);
-                used.push(minimum);
-            } else {
-                used = with;
             }
-            row.push((index, child, measured));
+            last = Some((self.spacing, room.start, reach, asked));
+            row.push((index, child, alone));
         }
         if !row.is_empty() {
             rows.push(row);
@@ -412,7 +556,8 @@ impl<'a, H: Host> Composition<'a, H> {
         let (mut heights_run, mut floors) = (Run::new(self.spacing), Run::new(self.spacing));
         for row in rows {
             let (top, start) = (heights_run.begin(), result.children.len());
-            let extent = self.place_row(level, context, row, width, &mut result)?;
+            let beside = Beside::of(row.iter().map(|(_, child, _)| *child), level, self.spacing);
+            let extent = self.place_row(level, context, row, &beside, line, &mut result)?;
             // The row was placed from 0 down: it stands at `top`.
             for placed in result.children.iter_mut().skip(start) {
                 placed.position.y += top;
@@ -517,6 +662,10 @@ impl<'a, H: Host> Composition<'a, H> {
     /// (`Child::plan_across`). The children are set side by side from the
     /// left, on the row's line (`set_on_line`).
     ///
+    /// `beside` has the gaps and the room beside each. A child is placed by
+    /// what it takes of the row, and its box starts before that by what hangs
+    /// over.
+    ///
     /// Width that no child takes is left after the last child, unless a
     /// child is centred (`Child::centre_width`): then half of it goes
     /// before the first centred child and half after the last, and the row
@@ -532,9 +681,11 @@ impl<'a, H: Host> Composition<'a, H> {
         level: Level,
         context: &H::Context,
         row: Vec<Visible<'_, 'a, H>>,
-        width: f32,
+        beside: &Beside,
+        Line { width, over, room }: Line,
         result: &mut Plan,
     ) -> Result<RowExtent, Failure> {
+        let gaps = beside.gaps();
         let capacities: Vec<_> = row
             .iter()
             .map(|(_, child, measured)| child.width_capacity(*measured))
@@ -542,9 +693,15 @@ impl<'a, H: Host> Composition<'a, H> {
         let grows: Vec<_> = row.iter().map(|(_, child, _)| child.sharing.grow).collect();
         // The row's children together against its width: a shortage here is
         // the composition's own.
-        let caps: Vec<_> = row.iter().map(|(_, child, _)| child.sharing.cap).collect();
-        let widths =
-            share(width, self.spacing, &capacities, &grows, &caps).map_err(Failure::of_width)?;
+        let caps: Vec<_> = row
+            .iter()
+            .enumerate()
+            .map(|(at, (_, child, measured))| {
+                let width = measured.preferred.width;
+                child.cap_in(level, context, width, beside.room(at, room))
+            })
+            .collect();
+        let widths = share(width, gaps, &capacities, &grows, &caps).map_err(Failure::of_width)?;
         // The first and the last centred child, counted in this row, where
         // the row can have width left over: no child that grows is below
         // its cap.
@@ -562,11 +719,12 @@ impl<'a, H: Host> Composition<'a, H> {
             });
         let start = result.children.len();
         let mut along = Run::new(self.spacing);
-        for ((index, child, _), allocated) in row.into_iter().zip(widths) {
+        for (at, ((index, child, _), allocated)) in row.into_iter().zip(widths).enumerate() {
             let geometry = child
-                .plan_across(level, context, allocated)
+                .plan_across(level, context, allocated, beside.room(at, room))
                 .map_err(|failure| failure.in_child(index))?;
-            let position = Point::new(along.push(geometry.size.width), 0.0);
+            let seen = over.start + along.push_after(gaps.before(at), geometry.taken());
+            let position = Point::new(seen - geometry.over.start, 0.0);
             result.children.push(Placed {
                 index,
                 position,
@@ -594,7 +752,7 @@ impl<'a, H: Host> Composition<'a, H> {
         let extent = RowExtent::of(row);
         self.set_on_line(row, extent.height);
         result.rows.push((start..result.children.len()).collect());
-        result.size.width = result.size.width.max(row_width);
+        result.size.width = result.size.width.max(row_width + over.x());
         Ok(extent)
     }
 

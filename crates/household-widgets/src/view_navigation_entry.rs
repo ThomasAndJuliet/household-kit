@@ -6,7 +6,7 @@
 
 use super::label::is_cut;
 use super::{
-    Beside, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, Width, measures, unnamed,
+    Beside, Icon, Leaf, Mistake, On, Reason, TextStyle, TipText, Value, Width, measures, unnamed,
 };
 use crate::layout::Level;
 use crate::navigation_style::{NavigationButton, Prominence};
@@ -15,7 +15,7 @@ use cosmic::Element;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Length};
-use cosmic::widget::{self, icon};
+use cosmic::widget;
 use std::borrow::Cow;
 
 /// An entry of a navigation: it goes to a fixed place of the page, a section
@@ -40,8 +40,9 @@ use std::borrow::Cow;
 ///
 /// Its words are on one line. Where a list is narrower than an entry's words
 /// they end in an ellipsis, and the entry's tip says them whole, as a
-/// [`Label`](super::Label) of one line does, before what the view says of it
-/// and the reason.
+/// [`Label`](super::Label) of one line does, before what its icon says, what the
+/// view says of it and the reason. A count that the icon marks is cut into the
+/// icon where a view has a stage for less room ([`Icon`]).
 ///
 /// ```
 /// use household_widgets::view::{Kind, NavigationEntry, Part, column, wrap};
@@ -70,7 +71,7 @@ use std::borrow::Cow;
 #[derive(Clone, Debug, Value)]
 pub struct NavigationEntry<'a, Message> {
     words: Cow<'a, str>,
-    icon: Option<icon::Handle>,
+    icon: Option<Icon>,
     current: bool,
     press: On<Message>,
     /// Why it cannot be pressed, where it cannot.
@@ -99,9 +100,10 @@ impl<'a, Message> NavigationEntry<'a, Message> {
         self
     }
 
-    /// With `icon` before the words, letter-sized.
-    pub fn icon(mut self, icon: impl Into<icon::Handle>) -> Self {
-        self.icon = Some(icon.into());
+    /// With `icon` before the words, letter-sized. The words say where the entry
+    /// goes, so the icon is a silent one unless it says more than that.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -127,15 +129,15 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
         self.view_beside(form, &Beside::default())
     }
 
-    fn view_beside(&self, _: Level, beside: &Beside) -> Element<'a, Message> {
+    fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
         let words = STYLE
             .text(self.words.clone())
             .wrapping(Wrapping::None)
             .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
-        let icon = self.icon.clone().map(|handle| {
-            // The button gives it the colour of the words.
-            icon::icon(handle).size(STYLE.letter_sized())
-        });
+        // The button gives it the colour of the words.
+        let icon = self.icon.as_ref();
+        let name = icon.map_or_else(|| self.words.to_string(), |icon| icon.names(&self.words));
+        let icon = icon.map(|icon| icon.draw(STYLE.letter_sized(), form));
         let content = widget::row::with_capacity(2)
             .push_maybe(icon)
             .push(words)
@@ -151,7 +153,7 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
             .width(width)
             .height(height)
             .on_press_maybe(self.press.get().filter(|_| !self.reason.disables()))
-            .name(self.words.clone());
+            .name(name);
         match beside.unsaid(self.reason.words()) {
             Some(reason) => entry.reason(reason),
             None => entry,
@@ -159,12 +161,15 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
         .into()
     }
 
-    fn tip(&self, _: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
+    fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
         let icon = self.icon.as_ref();
-        let icon = icon.map_or(0.0, |_| f32::from(STYLE.letter_sized()) + SPACE_XXS);
+        let icon = icon.map_or(0.0, |icon| {
+            icon.width(STYLE.letter_sized(), form) + SPACE_XXS
+        });
         let needs = SPACE_XS + icon + STYLE.width_of(&self.words) + SPACE_XS;
         Some(TipText::lines([
             is_cut(needs, width).then_some(&*self.words),
+            self.icon.as_ref().and_then(Icon::says).as_deref(),
             said.as_ref().and_then(TipText::words),
             self.reason.words(),
         ]))
@@ -173,7 +178,12 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.words));
         mistakes.extend(self.reason.mistake());
+        mistakes.extend(self.icon.as_ref().and_then(Icon::mistake));
         mistakes
+    }
+
+    fn forms(&self) -> &'static [Level] {
+        self.icon.as_ref().map_or(&[Level::Preferred], Icon::forms)
     }
 
     fn width(&self) -> Width {
