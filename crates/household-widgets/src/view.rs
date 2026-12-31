@@ -192,6 +192,9 @@ pub use navigation_entry::NavigationEntry;
 #[path = "view_notice.rs"]
 mod notice;
 pub use notice::Notice;
+#[path = "view_nothing_yet.rs"]
+mod nothing_yet;
+pub use nothing_yet::NothingYet;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;

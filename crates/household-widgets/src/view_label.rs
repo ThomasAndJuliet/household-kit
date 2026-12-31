@@ -211,6 +211,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
 pub(crate) struct Text<'a> {
     style: TextStyle,
     text: Cow<'a, str>,
+    centred: bool,
     words: Unmeasured<SearchWords>,
 }
 
@@ -220,8 +221,15 @@ impl<'a> Text<'a> {
         Self {
             style,
             text: text.into(),
+            centred: false,
             words: Unmeasured::default(),
         }
+    }
+
+    /// Centres each line horizontally within the text's own box.
+    pub(crate) fn centred(mut self) -> Self {
+        self.centred = true;
+        self
     }
 
     /// With `words` marked in it ([`Label::marking`]).
@@ -233,7 +241,12 @@ impl<'a> Text<'a> {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Text<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let text = self.style.text(self.text.clone());
+        let mut text = self.style.text(self.text.clone());
+        if self.centred {
+            text = text
+                .width(Length::Fill)
+                .align_x(cosmic::iced::alignment::Horizontal::Center);
+        }
         marked(text, &self.text, &self.words.0)
     }
 

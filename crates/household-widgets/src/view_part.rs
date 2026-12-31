@@ -400,6 +400,14 @@ impl<'a, Message: 'a> Part<'a, Message> {
         self
     }
 
+    /// Hides this part (and its container's gap beside it) at `at` and every
+    /// tighter level, so a view's stages can drop decorative chrome before
+    /// words when room runs out.
+    pub(super) fn hidden_from(mut self, at: Level) -> Self {
+        self.child = self.child.hidden_when(move |level| level >= at);
+        self
+    }
+
     /// This part, of whose control the field it is in says `field`.
     pub(super) fn in_a_field(mut self, field: InAField) -> Self {
         self.child = self.child.in_a_field(field);
@@ -1014,6 +1022,17 @@ pub fn row_top_aligned<'a, Message: 'a>(
     parts: impl IntoIterator<Item = Part<'a, Message>>,
 ) -> Part<'a, Message> {
     container(Arranged::RowTopAligned, kind, parts)
+}
+
+/// Parts one under another, with no inset and `gap` between them, appearing as
+/// one component to the specification rather than a named container kind.
+pub(super) fn stacked<'a, Message: 'a>(
+    gap: f32,
+    parts: impl IntoIterator<Item = Part<'a, Message>>,
+) -> Part<'a, Message> {
+    let (children, inside) = children(parts);
+    let child = layout::arranged_child(Arranged::Column, children, gap, None);
+    Part::holding(child, Made::Component, inside)
 }
 
 /// Parts one under another, in `kind`'s inset and `kind`'s gap apart.
