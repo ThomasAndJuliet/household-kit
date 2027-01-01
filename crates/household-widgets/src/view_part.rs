@@ -341,6 +341,10 @@ pub struct Part<'a, Message> {
     /// note ([`Words`]), and is declared on it by `into_child` and not
     /// before.
     child: Child<'a, Message>,
+    /// Whether this part already holds its own bounded vertical scroller
+    /// (such as [`CommandBox`](super::CommandBox)), so a card holding it
+    /// avoids wrapping it in a second scroller in its primary stage.
+    scrolls_itself: bool,
 }
 
 // Written by hand: a derived `Clone` would ask for `Message: Clone`.
@@ -348,6 +352,7 @@ impl<Message> Clone for Part<'_, Message> {
     fn clone(&self) -> Self {
         Self {
             child: self.child.clone(),
+            scrolls_itself: self.scrolls_itself,
         }
     }
 }
@@ -357,7 +362,21 @@ impl<'a, Message: 'a> Part<'a, Message> {
     /// so far.
     fn new(mut child: Child<'a, Message>, words: Words) -> Self {
         *child.words_mut() = words;
-        Self { child }
+        Self {
+            child,
+            scrolls_itself: false,
+        }
+    }
+
+    /// Marks this part as already containing its own bounded vertical scroller.
+    pub(super) fn marking_own_scroller(mut self) -> Self {
+        self.scrolls_itself = true;
+        self
+    }
+
+    /// Whether this part already contains its own bounded vertical scroller.
+    pub(super) fn has_own_scroller(&self) -> bool {
+        self.scrolls_itself
     }
 
     /// A leaf's part, with the component's own answer about its width.
@@ -1147,6 +1166,36 @@ pub(super) fn decorated_row_stop<'a, Message: 'a>(
     Part::holding(child, made, inside)
 }
 
+/// `part` with `padding` round it and no painted surface (used where an outer
+/// widget such as `RequestPlace` paints the surface itself).
+pub(super) fn padded<'a, Message: 'a>(
+    padding: cosmic::iced::Padding,
+    part: Part<'a, Message>,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let made = part.words().made;
+    let child = layout::inset_child(part.into_child(), padding, None, None);
+    Part::holding(child, made, inside)
+}
+
+/// `part` at least `height` tall, centred vertically when shorter, with no
+/// inset and no chrome of its own (keeps an answer row one height across
+/// states).
+pub(super) fn at_least_height<'a, Message: 'a>(
+    height: f32,
+    part: Part<'a, Message>,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let made = part.words().made;
+    let child = layout::inset_child(
+        part.into_child(),
+        cosmic::iced::Padding::ZERO,
+        Some(height),
+        None,
+    );
+    Part::holding(child, made, inside)
+}
+
 /// `part` at least `width` wide (raising its preferred offer to `width` when
 /// its content is narrower) and `height` tall, centred vertically when its own
 /// content is lower, and growing taller when its content wraps past `height`:
@@ -1216,6 +1265,9 @@ pub(super) fn row_text_block<'a, Message: 'a>(
 pub struct Scroller<'a, Message, Axis> {
     content: Part<'a, Message>,
     floor: Option<Extent<Axis>>,
+    /// When true, a non-growing scroller stays as short as its content rather
+    /// than rising to `floor` ([`Scroller::down_to`]).
+    shrink_only: bool,
     /// The most it takes along its axis ([`Scroller::up_to`]).
     most: Option<Extent<Axis>>,
     /// The list it scrolls, where it is a list's
@@ -1263,6 +1315,7 @@ pub fn scroller<'a, Message: 'a>(
     Scroller {
         content: part.into(),
         floor: None,
+        shrink_only: false,
         most: None,
         list: None,
     }
@@ -1286,6 +1339,7 @@ pub fn sideways<'a, Message: 'a>(
     Scroller {
         content: part.into(),
         floor: None,
+        shrink_only: false,
         most: None,
         list: None,
     }
@@ -1297,6 +1351,18 @@ impl<'a, Message: 'a, Axis> Scroller<'a, Message, Axis> {
     /// (`Extent::characters(12)`); a named measure or ems for either.
     pub fn ranges_from(mut self, floor: impl Into<Extent<Axis>>) -> Self {
         self.floor = Some(floor.into());
+        self.shrink_only = false;
+        self
+    }
+
+    /// How far a non-growing scroller may shrink along the axis it scrolls
+    /// when room is tight, without raising a shorter content up to `floor`.
+    /// Use beside [`up_to`](Scroller::up_to) when a box should be as short as
+    /// its text (such as a one-line command) yet still compress down to
+    /// `floor` when its content is taller and room runs short.
+    pub fn down_to(mut self, floor: impl Into<Extent<Axis>>) -> Self {
+        self.floor = Some(floor.into());
+        self.shrink_only = true;
         self
     }
 }
@@ -1348,9 +1414,15 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
         let followed = self.content.inside();
         let content = self.content.into_child();
         let from = move |_, _: &Renderer, _| floor.pixels();
-        let child = match most {
-            None => Child::scroller(content, Way::Down, from),
-            Some(most) => {
+        let child = match (self.shrink_only, most) {
+            (true, most) => Child::scroller_down_to(
+                content,
+                Way::Down,
+                from,
+                most.map(|most| move |_, _: &Renderer, _| most.pixels()),
+            ),
+            (false, None) => Child::scroller(content, Way::Down, from),
+            (false, Some(most)) => {
                 Child::scroller_between(content, Way::Down, from, move |_, _, _| most.pixels())
             }
         };
@@ -1439,9 +1511,18 @@ impl<'a, Message: 'a> Scroller<'a, Message, Wide> {
         // In height it is a holder of one part, and passes on what the
         // part does (`Words::takes_height`).
         let inside = self.content.inside();
-        let child = Child::scroller(self.content.into_child(), Way::Sideways, move |_, _, _| {
-            floor.pixels()
-        });
+        let child = if self.shrink_only {
+            Child::scroller_down_to(
+                self.content.into_child(),
+                Way::Sideways,
+                move |_, _, _| floor.pixels(),
+                None::<fn(Level, &Renderer, f32) -> f32>,
+            )
+        } else {
+            Child::scroller(self.content.into_child(), Way::Sideways, move |_, _, _| {
+                floor.pixels()
+            })
+        };
         // In width it takes what is left: that is what ranging in width
         // is, and it is the strip's own word, whatever its content does
         // (`Words::grows` reads the word before what is inside). A view's

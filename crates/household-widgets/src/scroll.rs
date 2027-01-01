@@ -3,12 +3,15 @@
 //! What scrolls: its bar has a lane of its own and does not cover the content, and
 //! what takes the focus in it is brought into view ([`Follows`]).
 
-use crate::focus::{FocusProbe, Follow, Held, Look, RevealTarget};
+use crate::focus::{
+    FocusProbe, Follow, Held, LeavesTheFocus, Look, RevealTarget, leaves_the_focus,
+};
 use crate::forward::InChild;
-use cosmic::iced::advanced::widget::{Operation, Tree, tree};
+use crate::text_style::TextStyle;
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
+use cosmic::iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar};
+use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme, widget};
 
 pub(crate) const SCROLLBAR_WIDTH: f32 = 8.0;
@@ -195,6 +198,133 @@ impl<Message> Widget<Message, Theme, Renderer> for HorizontalScroll<'_, Message>
             node.children().to_vec(),
         )
     }
+}
+
+/// How far a key moves a scrollable body whose text has nothing in it that
+/// Tab could go to (a dialog's words, a command box, a request card's body).
+#[derive(Clone, Copy)]
+pub(crate) enum Turn {
+    /// By so many lines, up where that is less than nothing
+    Lines(f32),
+    /// By what is seen, less a line to go on from
+    Pages(f32),
+    ToTheBeginning,
+    ToTheEnd,
+}
+
+impl Turn {
+    pub(crate) fn by(event: &Event) -> Option<Self> {
+        use keyboard::{Event::KeyPressed, Key, key::Named};
+        let Event::Keyboard(KeyPressed {
+            key: Key::Named(key),
+            modifiers,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        if modifiers.control() || modifiers.alt() || modifiers.logo() {
+            return None;
+        }
+        Some(match key {
+            Named::ArrowUp => Self::Lines(-2.0),
+            Named::ArrowDown => Self::Lines(2.0),
+            Named::PageUp => Self::Pages(-1.0),
+            Named::PageDown => Self::Pages(1.0),
+            Named::Home => Self::ToTheBeginning,
+            Named::End => Self::ToTheEnd,
+            _ => return None,
+        })
+    }
+}
+
+/// Finds what scrolls in a dialog or card, and moves the innermost scrollable
+/// that can go in the requested direction.
+#[derive(Default)]
+struct Words {
+    /// How much of each is seen, how far it can be moved, and how far it is. What is in
+    /// another comes before that
+    found: Vec<(f32, f32, f32)>,
+    /// The number of the one to move, and to where
+    to: Option<(usize, f32)>,
+    met: usize,
+}
+
+impl Words {
+    /// Which one `turn` moves, and to where: the innermost that can go that way
+    fn turned(&self, turn: Turn) -> Option<(usize, f32)> {
+        let line = TextStyle::Interface.line();
+        let found = self.found.iter().enumerate();
+        let mut turned = found.map(|(at, &(seen, most, now))| {
+            let to = match turn {
+                Turn::Lines(lines) => now + lines * line,
+                Turn::Pages(pages) => now + pages * (seen - line).max(line),
+                Turn::ToTheBeginning => 0.0,
+                Turn::ToTheEnd => most,
+            };
+            (at, now, to.clamp(0.0, most))
+        });
+        let moved = turned.find(|(_, now, to)| (to - now).abs() > f32::EPSILON);
+        moved.map(|(at, _, to)| (at, to))
+    }
+}
+
+leaves_the_focus!(Words);
+impl LeavesTheFocus for Words {
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        moved: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        match self.to {
+            Some((at, y)) if at == self.met => {
+                state.scroll_to(AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                });
+            }
+            Some(_) => {}
+            None => {
+                let most = (content.height - bounds.height).max(0.0);
+                self.found.push((bounds.height, most, moved.y));
+            }
+        }
+        self.met += 1;
+    }
+}
+
+/// If `event` is an uncaptured vertical scroll key (Up, Down, Page Up, Page
+/// Down, Home, End without modifiers), moves the innermost scrollable inside
+/// `content` that can advance in that direction, captures the event and asks
+/// for a redraw. Returns whether a scrollable moved.
+pub(crate) fn scroll_by_key<Message>(
+    content: &mut dyn Widget<Message, Theme, Renderer>,
+    children: &mut [Tree],
+    layout: Layout<'_>,
+    renderer: &Renderer,
+    event: &Event,
+    shell: &mut Shell<'_, Message>,
+) -> bool {
+    if shell.is_event_captured() {
+        return false;
+    }
+    let Some(turn) = Turn::by(event) else {
+        return false;
+    };
+    let mut words = Words::default();
+    content.operate_in(children, layout, renderer, &mut words);
+    words.to = words.turned(turn);
+    if words.to.is_some() {
+        words.met = 0;
+        content.operate_in(children, layout, renderer, &mut words);
+        shell.capture_event();
+        crate::frames::redraw(shell, crate::frames::Kind::Change);
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]

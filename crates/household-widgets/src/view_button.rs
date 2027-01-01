@@ -170,10 +170,39 @@ impl<Message> ActionButton<Message> {
         self
     }
 
+    /// Transforms the message this button sends, keeping its look, label,
+    /// icon, disabled reason and under-way state.
+    pub fn map<B>(self, f: impl FnOnce(Message) -> B) -> ActionButton<B> {
+        ActionButton {
+            look: self.look,
+            label: self.label,
+            other_labels: self.other_labels,
+            icon: self.icon,
+            opens_a_menu: self.opens_a_menu,
+            press: self.press.map(f),
+            reason: self.reason,
+            under_way: self.under_way,
+            id: self.id,
+        }
+    }
+
     /// The control that `id` is
     pub(super) fn known_as(mut self, id: Id) -> Self {
         self.id = Unmeasured(Some(id));
         self
+    }
+
+    /// The reply before a request card binds it to the request.
+    pub(super) fn reply(&self) -> Option<Message>
+    where
+        Message: Clone,
+    {
+        self.press.get()
+    }
+
+    /// The words shown on the button.
+    pub(super) fn label(&self) -> &str {
+        &self.label
     }
 
     /// As the one main action, or the one that cannot be undone, if it is that

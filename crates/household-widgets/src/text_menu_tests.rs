@@ -134,6 +134,7 @@ fn custom_snapshot_is_local_and_selection_sets_group_order() {
         disabled_reason: None,
         destructive: false,
         detail: None,
+        copy: None,
     });
     let (menu, snapshot) = resolved_menu(context(), &words(), custom.clone(), None, icon);
     // With text selected, Copy first (household rule 28)
@@ -589,6 +590,7 @@ fn custom_rc_choice_is_delivered_only_to_its_source_once() {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         })
     };
     let a = text_menu(

@@ -88,6 +88,9 @@ pub type End<'a, H> = Rc<dyn Fn(Level, &<H as Host>::Context, f32) -> f32 + 'a>;
 pub struct Ranges<'a, H: Host> {
     from: End<'a, H>,
     up_to: Option<End<'a, H>>,
+    /// When true, a scroller that does not grow is never longer than its
+    /// content: `from` is only how far it may shrink when room is tight.
+    shrink_only: bool,
 }
 
 impl<'a, H: Host> Ranges<'a, H> {
@@ -96,6 +99,17 @@ impl<'a, H: Host> Ranges<'a, H> {
         Self {
             from: Rc::new(from),
             up_to: None,
+            shrink_only: false,
+        }
+    }
+
+    /// A range whose floor `from` is what a non-growing scroller may shrink
+    /// down to when room is tight, without raising a shorter content up to it.
+    pub fn down_to(from: impl Fn(Level, &H::Context, f32) -> f32 + 'a) -> Self {
+        Self {
+            from: Rc::new(from),
+            up_to: None,
+            shrink_only: true,
         }
     }
 
@@ -112,6 +126,7 @@ impl<'a, H: Host> Ranges<'a, H> {
 pub(crate) struct Ends {
     from: f32,
     up_to: Option<f32>,
+    shrink_only: bool,
 }
 
 impl Ends {
@@ -132,6 +147,17 @@ impl Ends {
             .then_some((self.from, up_to))
     }
 
+    /// The effective floor for a scroller whose content is `content` long:
+    /// when `shrink_only` is set on a non-growing scroller, a shorter content
+    /// is never raised up to `from`.
+    fn floor(self, grows: bool, content: f32) -> f32 {
+        if !grows && self.shrink_only {
+            self.from.min(content)
+        } else {
+            self.from
+        }
+    }
+
     /// The length of a scroller's box along its way, for a scroller with
     /// these ends whose content is `content` long, in a `room` that long
     /// (unbounded where nothing limits it): the rule for everything that
@@ -139,7 +165,7 @@ impl Ends {
     /// its content's length up to its upper end.
     fn length(self, grows: bool, content: f32, room: f32) -> f32 {
         let wanted = self.up_to.map_or(content, |up_to| content.min(up_to));
-        ranged_length(grows, self.from, wanted, room)
+        ranged_length(grows, self.floor(grows, content), wanted, room)
     }
 }
 
@@ -221,6 +247,7 @@ impl<'a, H: Host> Scroller<'a, H> {
                 .up_to
                 .as_ref()
                 .map(|up_to| up_to(level, context, across)),
+            shrink_only: self.range.shrink_only,
         }
     }
 
@@ -269,14 +296,20 @@ impl<'a, H: Host> Scroller<'a, H> {
                     inner.preferred.width,
                     ends.length(grows, inner.preferred.height, f32::INFINITY),
                 ),
-                minimum: Size::new(self.content.width_capacity(inner).least(), ends.from),
+                minimum: Size::new(
+                    self.content.width_capacity(inner).least(),
+                    ends.floor(grows, inner.preferred.height),
+                ),
             },
             Way::Sideways => {
                 let width = ends.length(grows, inner.preferred.width, f32::INFINITY);
                 let bar = Self::bar(width, inner.preferred.width);
                 Measured {
                     preferred: Size::new(width, inner.preferred.height + bar),
-                    minimum: Size::new(ends.from, inner.minimum.height + bar),
+                    minimum: Size::new(
+                        ends.floor(grows, inner.preferred.width),
+                        inner.minimum.height + bar,
+                    ),
                 }
             }
         }
@@ -340,7 +373,7 @@ impl<'a, H: Host> Scroller<'a, H> {
                 };
                 let height = ends.length(grows, content.plan.size.height, f32::INFINITY);
                 let mut plan = Plan::leaf(Size::new(box_width + over.x(), height));
-                plan.minimum_height = ends.from;
+                plan.minimum_height = ends.floor(grows, content.plan.size.height);
                 plan.children.push(Placed {
                     index: 0,
                     position: Point::new(content.box_from(over.start), 0.0),
@@ -356,8 +389,9 @@ impl<'a, H: Host> Scroller<'a, H> {
                 let ends = self
                     .ends(level, context, content.size.height, grows)
                     .ok_or_else(Failure::invalid)?;
-                if !fits(ends.from, width) {
-                    return Err(too_wide(ends.from, width));
+                let floor = ends.floor(grows, content.size.width);
+                if !fits(floor, width) {
+                    return Err(too_wide(floor, width));
                 }
                 let length = ends.length(grows, content.size.width, width);
                 let bar = Self::bar(length, content.size.width);

@@ -1213,6 +1213,22 @@ impl<'a, Message: 'a> Child<'a, Message> {
         Self::from_part(Part::scroller(content.part, way, range))
     }
 
+    /// `Child::scroller` whose floor is only what a non-growing scroller may
+    /// shrink down to (`household_layout::Ranges::down_to`), never raising a
+    /// shorter content up to it.
+    pub(crate) fn scroller_down_to(
+        content: Self,
+        way: household_layout::Way,
+        from: impl Fn(Level, &Renderer, f32) -> f32 + 'a,
+        up_to: Option<impl Fn(Level, &Renderer, f32) -> f32 + 'a>,
+    ) -> Self {
+        let mut range = household_layout::Ranges::down_to(from);
+        if let Some(up_to) = up_to {
+            range = range.up_to(up_to);
+        }
+        Self::from_part(Part::scroller(content.part, way, range))
+    }
+
     /// Give this part a name (`view::Part::named`). The name is kept in the
     /// part's note and read by nothing in measuring or planning, so it
     /// does not change what was prepared: a plan made before is still this

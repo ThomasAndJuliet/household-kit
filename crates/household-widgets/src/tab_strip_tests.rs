@@ -243,6 +243,7 @@ fn item(tab: TabId) -> MenuItem<Ev> {
         disabled_reason: None,
         destructive: false,
         detail: None,
+        copy: None,
     }
 }
 

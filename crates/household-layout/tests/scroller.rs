@@ -1680,3 +1680,54 @@ fn a_scroller_down_has_no_room_for_its_bar() {
     let down = barred(Way::Down);
     assert_eq!(in_a_room(&down, 900.0, 100.0).0, Size::new(300.0, 100.0));
 }
+
+// A non-growing scroller built with `Ranges::down_to` is never longer than its
+// content: its floor is only what it may shrink down to when room is tight.
+#[test]
+fn a_down_to_scroller_is_never_longer_than_its_content() {
+    let short = Child::scroller(
+        fixed(200.0, 20.0),
+        Way::Down,
+        Ranges::down_to(|_, _, _| 60.0).up_to(|_, _, _| 220.0),
+    );
+    assert_eq!(measured(&short), sizes((200.0, 20.0), (200.0, 20.0)));
+    assert_eq!(
+        shape(&planned(&short, 400.0, 300.0)),
+        ((200.0, 20.0), 20.0, [0.0, 0.0, 200.0, 20.0])
+    );
+    assert_eq!(
+        blame(&named("short", short), 400.0, 15.0),
+        (no_fit(20.0, 15.0), vec![], "short")
+    );
+
+    let tall = Child::scroller(
+        fixed(200.0, 500.0),
+        Way::Down,
+        Ranges::down_to(|_, _, _| 60.0).up_to(|_, _, _| 220.0),
+    );
+    assert_eq!(measured(&tall), sizes((200.0, 220.0), (200.0, 60.0)));
+    assert_eq!(
+        shape(&planned(&tall, 400.0, 300.0)),
+        ((200.0, 220.0), 60.0, [0.0, 0.0, 200.0, 500.0])
+    );
+    assert_eq!(
+        shape(&planned(&tall, 400.0, 80.0)),
+        ((200.0, 80.0), 60.0, [0.0, 0.0, 200.0, 500.0])
+    );
+    assert_eq!(
+        blame(&named("tall", tall), 400.0, 50.0),
+        (no_fit(60.0, 50.0), vec![], "tall")
+    );
+
+    // Sideways follows the same rule.
+    let narrow = Child::scroller(
+        fixed(40.0, 30.0),
+        Way::Sideways,
+        Ranges::down_to(|_, _, _| 100.0).up_to(|_, _, _| 250.0),
+    );
+    assert_eq!(measured(&narrow), sizes((40.0, 30.0), (40.0, 30.0)));
+    assert_eq!(
+        shape(&planned(&narrow, 300.0, 200.0)),
+        ((40.0, 30.0), 30.0, [0.0, 0.0, 40.0, 30.0])
+    );
+}

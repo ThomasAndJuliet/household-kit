@@ -178,6 +178,9 @@ pub struct MenuItem<M> {
     /// menu's rows are libcosmic's, 36 high, and two lines do not fit in
     /// one. Give no second line to a row of that menu.
     pub detail: Option<String>,
+    /// Whole text written to the clipboard when this row is activated (for
+    /// example a `CommandBox`'s context-menu Copy action).
+    pub copy: Option<String>,
 }
 
 impl<M> MenuItem<M> {
@@ -192,6 +195,7 @@ impl<M> MenuItem<M> {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         }
     }
     /// A row for something that is on or off, with a check while it is `on`. To
@@ -275,6 +279,12 @@ impl<M> MenuItem<M> {
     /// the tail group, set apart by a divider (M3).
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+    /// Writes `text` to the clipboard when this row activates, before
+    /// publishing its message.
+    pub(crate) fn copies(mut self, text: impl Into<String>) -> Self {
+        self.copy = Some(text.into());
         self
     }
 }
@@ -402,6 +412,7 @@ impl<M> Menu<M> {
                             disabled_reason: i.disabled_reason,
                             destructive: i.destructive,
                             detail: i.detail,
+                            copy: i.copy,
                         }),
                         Row::Divider => Row::Divider,
                         Row::Folder(label, menu) => Row::Folder(label, go(menu, f)),
@@ -944,6 +955,7 @@ mod tests {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         }
     }
 

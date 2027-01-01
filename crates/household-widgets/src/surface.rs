@@ -181,6 +181,35 @@ pub(crate) fn shade(theme: &Theme) -> Color {
     theme.cosmic().shade.into()
 }
 
+/// The colours of a neutral surface `tone` with an optional meaning `contour`
+/// (in logical pixels, drawn inside the box's edge) and small corners: used by
+/// request cards (elevated surface with a warning contour) and command boxes
+/// (inset code well with no contour).
+pub(crate) fn contoured(
+    tone: household_tones::Surface,
+    contour: Option<(Meaning, f32)>,
+    theme: &Theme,
+) -> Paint {
+    let cosmic = theme.cosmic();
+    let Filled { fill, on } = filled(tone, theme);
+    let mut highlight: Color = cosmic.palette.neutral_5.into();
+    highlight.a = HIGHLIGHT;
+    let border = contour.map(|(meaning, width)| {
+        let tones = crate::meaning::tones(meaning, fill, theme);
+        (tones.contour, width)
+    });
+    Paint {
+        fill,
+        radius: cosmic.radius_s(),
+        line: None,
+        border,
+        shadow: Shadow::default(),
+        highlight,
+        text: on,
+        icon: on,
+    }
+}
+
 /// The colours of a box that carries `meaning` on `ground` in `theme`: its
 /// tinted fill, its 1 px contour inside its edge, small corners, and the
 /// colours for text and for icons on it, all from one call to
