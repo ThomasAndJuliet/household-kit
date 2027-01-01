@@ -11,7 +11,7 @@ use crate::view::icon::UntoldIcon;
 use crate::view::part::{announced, at_least, line, row_text_block};
 use crate::view::row_action::complete_menu;
 use crate::view::{
-    Extent, Figures, IntoPart, Kind, Part, RowAction, RowName, TextStyle, measures, own_root,
+    Extent, Figures, Icon, IntoPart, Kind, Part, RowAction, RowName, TextStyle, measures, own_root,
 };
 use cosmic::Element;
 use cosmic::iced::Point;
@@ -27,7 +27,7 @@ use std::rc::Rc;
 ///
 /// The time gives way to Pin and Archive on hover, focus or selection.
 /// With less room it stands beside the place, and the actions stay in the
-/// row's menu alone. A pin beside the title is the caller's choice of icon.
+/// row's menu alone. A pinned conversation shows a pin in place of its icon.
 ///
 /// ```
 /// use household_widgets::view::{ConversationRow, Part};
@@ -42,7 +42,7 @@ pub struct Conversation<'a, Message> {
     when: Cow<'a, str>,
     place: Option<Cow<'a, str>>,
     message: Option<Cow<'a, str>>,
-    pin: Option<RowAction<Message>>,
+    pin: Option<(bool, Message)>,
     archive: Option<Message>,
     archived: bool,
 }
@@ -82,13 +82,11 @@ impl<'a, Message> ConversationRow<'a, Message> {
         self
     }
 
-    /// Offer Pin, or Unpin where already pinned.
+    /// Offer Pin, or Unpin where already `pinned`. A pinned conversation
+    /// shows a pin in place of its icon, with the icon's mark, and is called
+    /// "Pinned" to assistive technology.
     pub fn pin(mut self, pinned: bool, message: Message) -> Self {
-        self.contents.pin = Some(RowAction::new(
-            icon::from_name("pin-symbolic"),
-            if pinned { "Unpin" } else { "Pin" },
-            message,
-        ));
+        self.contents.pin = Some((pinned, message));
         self
     }
 
@@ -110,6 +108,17 @@ const ARCHIVE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" he
 
 impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ConversationRow<'a, Message> {
     fn into_part(mut self) -> Part<'a, Message> {
+        let pin = self.contents.pin.take().map(|(pinned, message)| {
+            let picture = icon::Handle::from(icon::from_name("pin-symbolic"));
+            if pinned {
+                let pin = Icon::new(picture.clone(), "Pinned");
+                self.icon = Some(match self.icon.take() {
+                    Some(icon) => icon.replaced_by(pin),
+                    None => pin,
+                });
+            }
+            RowAction::new(picture, if pinned { "Unpin" } else { "Pin" }, message)
+        });
         let title = self.label();
         let c = &mut self.contents;
         let archived = c.archived;
@@ -132,7 +141,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ConversationRow<'a,
                 message,
             )
         });
-        let actions: Vec<_> = c.pin.take().into_iter().chain(archive).collect();
+        let actions: Vec<_> = pin.into_iter().chain(archive).collect();
         let menu = complete_menu(self.menu.take(), None, &actions);
         let tip = Rc::new(RefCell::new(RowTip::default()));
         let time = Figures::new(c.when.clone()).into_part(true, faded);

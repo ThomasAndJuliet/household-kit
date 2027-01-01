@@ -1309,6 +1309,26 @@ mod tests {
         assert_eq!(button.x + button.width, place.x + place.width);
     }
 
+    // A pin takes the place of the icon and not of its mark.
+    #[cfg(feature = "a11y")]
+    #[test]
+    fn rows_and_headings_pinned_conversation_says_so() {
+        use crate::view::{Mark, part_tests::told};
+        for (pinned, name) in [
+            (false, "Garden plans, Agent, needs an answer, 2 h"),
+            (true, "Garden plans, Pinned, needs an answer, 2 h"),
+        ] {
+            let row = ConversationRow::new("Garden plans", "2 h", Msg::Open)
+                .icon(
+                    Icon::new(icon::from_name("system-run-symbolic"), "Agent")
+                        .mark(Some(Mark::waiting("needs an answer"))),
+                )
+                .pin(pinned, Msg::Star);
+            let heard = told(&row.into(), Size::new(340.0, 120.0));
+            assert!(heard.iter().any(|node| node.label() == Some(name)));
+        }
+    }
+
     fn pixels_in(rgba: &[u8], room: Size, rect: cosmic::iced::Rectangle) -> Vec<u8> {
         let w = room.width.round() as usize;
         let h = room.height.round() as usize;
