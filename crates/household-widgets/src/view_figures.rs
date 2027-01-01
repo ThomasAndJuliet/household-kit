@@ -363,11 +363,12 @@ impl<'a, Message: 'a> Leaf<'a, Message> for FiguresLeaf<'a> {
     }
 }
 
-/// A count with an optional failure count in the failure tone: `"1 failed  8"`
-/// when `failed > 0`, or `"8"` alone.
+/// A count with an optional failure count in the failure tone.
 ///
-/// Used at the end of a small disclosure row (`ListRow::expands`) and beside
-/// a group heading.
+/// At the end of a small disclosure row (`ListRow::expands`) the failures come
+/// first, `"1 failed  8"`, so that the counts of several rows stand under one
+/// another. Beside a group heading the count follows the words it belongs to,
+/// `"8  1 failed"`.
 ///
 /// ```
 /// use household_widgets::view::Tally;
@@ -386,8 +387,8 @@ impl Tally {
         Self { count, failed: 0 }
     }
 
-    /// With `failed` of those items having failed (shown before the count in
-    /// the failure tone when non-zero).
+    /// With `failed` of those items having failed (shown in the failure tone
+    /// when non-zero).
     pub fn failed(mut self, failed: usize) -> Self {
         self.failed = failed;
         self
@@ -454,7 +455,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
             return count;
         }
         let failed_text = untold(
-            TextStyle::Caption
+            style
                 .text(format!("{} failed", self.tally.failed))
                 .wrapping(Wrapping::None),
         );
@@ -463,9 +464,11 @@ impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
         } else {
             meaning::tinted(Meaning::Failure, meaning::window_ground, failed_text)
         };
-        widget::row::with_capacity(2)
-            .push(failed)
-            .push(count)
+        let in_order = match self.look {
+            TallyLook::Heading => [count, failed],
+            TallyLook::Caption | TallyLook::Disabled => [failed, count],
+        };
+        widget::row::with_children(in_order)
             .spacing(SPACE_XXS)
             .align_y(Alignment::Center)
             .into()
