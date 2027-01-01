@@ -1,5 +1,5 @@
 # page	View: Left panel
-# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
+# source	44b43316fc445759ef9be425615fb18cc87f8c231d24e073620e2c33edecad09
 # tool	figcraft-cli 0.21.0
 frame	header	1	Preferred	362x46	Stage=1	-	Toolbar	ownRoot=true;share=grows	-
 part	header/toggle	0	7	32	32	-	share=fixed	-
