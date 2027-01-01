@@ -3936,6 +3936,7 @@ mod kit_menu {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         });
         request.menu_panels(
             menu,

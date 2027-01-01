@@ -51,6 +51,7 @@ fn item(label: &'static str) -> MenuItem<Ev> {
         disabled_reason: None,
         destructive: false,
         detail: None,
+        copy: None,
     }
 }
 

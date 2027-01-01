@@ -28,6 +28,7 @@ fn item(label: &str) -> MenuItem<Message> {
         disabled_reason: None,
         destructive: false,
         detail: None,
+        copy: None,
     }
 }
 fn icon(name: &'static str) -> widget::icon::Handle {

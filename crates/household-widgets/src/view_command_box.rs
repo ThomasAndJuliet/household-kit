@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The command box ([`CommandBox`]): monospace text in an inset rounded well
-//! that wraps cleanly, ranges from three lines up to a bounded height and
-//! scrolls inside itself by pointer and keyboard.
+//! that wraps cleanly, stays as short as its text up to a bounded height and
+//! shrinks down to one line when room is tight.
+//!
+//! Keyboard scrolling belongs to the container that holds focus (such as
+//! [`RequestPlace`](super::RequestPlace)), not to the box itself, so a command
+//! box never steals arrow or page keys from another control in the window.
 //!
 //! No Copy button is drawn on the box. Calling [`CommandBox::copy`] attaches a
 //! context menu with a single Copy action that writes the whole command text
@@ -12,7 +16,6 @@ use super::part::decorated;
 use super::{Extent, IntoPart, Kind, Leaf, Level, Menu, MenuItem, Part, TextStyle, Value, Width};
 use super::{leaf, scroller};
 use crate::forward::InChild;
-use crate::scroll::scroll_by_key;
 use crate::surface;
 use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -21,17 +24,14 @@ use cosmic::widget::icon;
 use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
 
-/// The least height of a command box's text area (section 7.1 of the design).
-pub(super) const COMMAND_FLOOR_LINES: u16 = 3;
-
 /// The greatest height of a command box's text area before it scrolls inside
 /// itself: 11 lines (220 px at interface size 14, scaling with the type scale),
 /// matching the application's bounded approval detail cap so a card in a
 /// scrolling column cannot push its answers out of sight (L7).
 pub(super) const COMMAND_CAP_LINES: u16 = 11;
 
-/// A monospace command shown whole in an inset rounded well, scrolling inside
-/// itself from three lines up to eleven lines by pointer and keyboard.
+/// A monospace command shown whole in an inset rounded well, as high as its
+/// text up to eleven lines and shrinking down to one line when room is tight.
 ///
 /// Wrapping follows [`TextStyle::Monospace`] (`WordOrGlyph`: wraps at spaces
 /// and breaks long unbroken tokens inside words so nothing clips).
@@ -79,7 +79,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for CommandBox<'a, Mess
             .shrinks_to(Extent::characters(8))
             .grows();
         let body = scroller(code)
-            .ranges_from(Extent::lines(COMMAND_FLOOR_LINES))
+            .down_to(Extent::lines(1))
             .up_to(Extent::lines(COMMAND_CAP_LINES))
             .into_part()
             .grows();
@@ -90,9 +90,10 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for CommandBox<'a, Mess
         .marking_own_scroller();
         match (copy, full_text) {
             (Some(message), Some(full)) => {
-                let item =
-                    MenuItem::new("Copy", message).icon(icon::from_name("edit-copy-symbolic"));
-                let menu = Menu::new().copy_item(item, full);
+                let item = MenuItem::new("Copy", message)
+                    .icon(icon::from_name("edit-copy-symbolic"))
+                    .copies(full);
+                let menu = Menu::new().item(item);
                 boxed.named_if_not("command").menu(menu)
             }
             _ => boxed,
@@ -122,8 +123,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for CommandText<'a> {
     }
 }
 
-/// Paints the command box's inset neutral surface and handles vertical
-/// keyboard scrolling over its inner scroller.
+/// Paints the command box's inset neutral surface.
 struct CommandSurface<'a, Message> {
     content: Element<'a, Message>,
 }
@@ -138,42 +138,12 @@ impl<Message> Widget<Message, Theme, Renderer> for CommandSurface<'_, Message> {
         size,
         layout,
         operate,
+        update,
         mouse_interaction,
         overlay,
         drag_destinations,
         a11y_nodes
     );
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget_mut().update_in(
-            &mut tree.children,
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-        scroll_by_key(
-            self.content.as_widget_mut(),
-            &mut tree.children,
-            layout,
-            renderer,
-            event,
-            shell,
-        );
-    }
 
     fn draw(
         &self,
@@ -240,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn command_box_ranges_from_three_lines_to_cap_and_has_no_problems() {
+    fn command_box_is_as_high_as_its_text_up_to_cap_and_has_no_problems() {
         let short = "echo ok";
         let long = (1..=60)
             .map(|i| format!("cargo test --locked case_{i:02}"))
@@ -263,10 +233,7 @@ mod tests {
 
         let short_box = named(&boxes_in(&short_part, 340.0, 500.0), "cmd");
         let long_box = named(&boxes_in(&long_part, 340.0, 500.0), "cmd");
-        assert_eq!(
-            short_box.height,
-            f32::from(COMMAND_FLOOR_LINES) * line + inset_y
-        );
+        assert_eq!(short_box.height, line + inset_y);
         assert_eq!(
             long_box.height,
             f32::from(COMMAND_CAP_LINES) * line + inset_y
@@ -274,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn command_box_scrolls_by_keyboard_and_context_menu_copies_whole_text() {
+    fn command_box_does_not_steal_keys_and_context_menu_copies_whole_text() {
         #[derive(Clone, Debug, PartialEq)]
         enum Msg {
             Copied,
@@ -294,17 +261,14 @@ mod tests {
         let mut window = Mounted::new(Size::new(320.0, 260.0));
         window.frame(&view, Instant::now());
 
-        let mut before = ScrollY::default();
-        window.operate(&view, &mut before);
-        assert_eq!(before.0, Some(0.0));
-
-        // Keyboard scrolling advances the command box
+        // Without focus in a holding place, arrow/page keys do not scroll the box
         let _ = window.key(&view, Named::PageDown);
         let mut after = ScrollY::default();
         window.operate(&view, &mut after);
-        assert!(
-            after.0.unwrap_or(0.0) > 0.0,
-            "PageDown should scroll the command box: {after:?}"
+        assert_eq!(
+            after.0,
+            Some(0.0),
+            "CommandBox alone must not consume window-wide PageDown: {after:?}"
         );
 
         // Right-clicking opens the Copy menu; activating Copy writes the whole

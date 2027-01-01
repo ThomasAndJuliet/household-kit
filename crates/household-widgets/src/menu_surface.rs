@@ -1047,7 +1047,11 @@ impl<M: Clone + 'static> Content<M> {
                 row.selected(selected)
             };
             let row = row.said_to_be(standing).into();
-            let row = match shown.menu.copy_text_at(at) {
+            let copy_text = match &rows[at] {
+                Row::Item(item) => item.copy.as_deref(),
+                Row::Folder(_, _) | Row::More(_, _) | Row::Divider => None,
+            };
+            let row = match copy_text {
                 Some(text) => Element::new(Copies {
                     content: row,
                     text: text.to_owned(),
@@ -1438,6 +1442,7 @@ mod presentation_tests {
                 disabled_reason: None,
                 destructive: false,
                 detail: None,
+                copy: None,
             });
             let surface = MenuSurface::new(menu, icon, Anchors::default(), "width-policy".into());
             let surface = if let Some(width) = width {
@@ -1497,6 +1502,7 @@ mod presentation_tests {
                 disabled_reason: None,
                 destructive: false,
                 detail: None,
+                copy: None,
             };
             let menu = Menu::new()
                 .item(item("First", MenuMark::Radio(true)))
@@ -1574,6 +1580,7 @@ mod presentation_tests {
                 disabled_reason: None,
                 destructive: false,
                 detail: None,
+                copy: None,
             };
             let mut surface = MenuSurface::new(
                 Menu::new().item(item),
@@ -1711,6 +1718,7 @@ mod presentation_tests {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         };
         let content = Content {
             menu: Menu::new().folder("Effort", Menu::new().item(item)),
@@ -1786,6 +1794,7 @@ mod presentation_tests {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         };
         let mut inner = Menu::new();
         for n in 0..12 {
@@ -1861,6 +1870,7 @@ mod presentation_tests {
             disabled_reason: None,
             destructive: false,
             detail: None,
+            copy: None,
         };
         fn icon(name: &'static str) -> widget::icon::Handle {
             widget::icon::from_name(name).handle()
@@ -2032,6 +2042,7 @@ mod presentation_tests {
                 disabled_reason: None,
                 destructive: false,
                 detail: None,
+                copy: None,
             };
             let trigger = anchors.trigger("source", widget::space().width(40).height(20));
             let panels = MenuSurface::new(
