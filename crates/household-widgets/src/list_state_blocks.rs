@@ -578,6 +578,11 @@ impl Items {
         Some(group.items.clone())
     }
 
+    /// The ids of the groups in their order, of those also that show nothing.
+    pub(super) fn group_ids(&self) -> Vec<&Name> {
+        self.groups.iter().map(|group| &group.id).collect()
+    }
+
     /// The block that has the item of this number, and where in it.
     fn spot(&self, number: usize) -> Option<(&Block, usize)> {
         let at = self.blocks.partition_point(|(first, _)| *first <= number);

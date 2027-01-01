@@ -504,6 +504,139 @@ mod headings {
         assert!(over_words == over_nothing, "only the heading is seen");
     }
 
+    // Each time a group is the place: a link went to it, or a heading pushes another.
+    #[test]
+    fn the_next_group_takes_the_place_of_one_that_shows_nothing_or_went() {
+        for is_gone in [false, true] {
+            let mut state = ListState::new();
+            let absent = Cell::new(false);
+            state.reveal_group("oak");
+            let show = || {
+                let oak = Group::new(Kind::RowList, "oak")
+                    .sticky_heading(Button("oak".into(), 20))
+                    .items_where(
+                        0..18,
+                        |n| format!("oak-{n}"),
+                        |_| !absent.get(),
+                        |n| Button(format!("oak-{n}"), 24),
+                    );
+                let oak = (!(is_gone && absent.get())).then_some(oak);
+                let groups = [Some(group("ash", 20)), oak, Some(group("elm", 20))];
+                of_groups(&state, groups.into_iter().flatten())
+            };
+            let mut window = Mounted::new(ROOM);
+            assert_eq!(look(&mut window, &show, None).at("oak").y, 0.0);
+            absent.set(true);
+            let without = look(&mut window, &show, None);
+            assert!(without.tops[0] > 300.0, "{is_gone}");
+            assert_eq!(without.at("elm").y, 0.0, "{is_gone}");
+            absent.set(false);
+            let again = look(&mut window, &show, None);
+            let first = if is_gone { "elm" } else { "oak" };
+            assert_eq!(again.at(first).y, 0.0, "{is_gone}");
+        }
+    }
+
+    // A plain heading, and one too tall to stay, 5 pixels of which are above the view.
+    #[test]
+    fn a_heading_that_scrolls_away_stays_where_it_was_pressed() {
+        let tall = ROOM.height as u16 / 3 + 10;
+        for (sticky, height) in [(false, 20), (true, tall)] {
+            let state = ListState::new();
+            let folded = Cell::new(false);
+            let show = || {
+                let oak = group("oak", height);
+                let heading = Button("oak".into(), height);
+                let oak = if sticky { oak } else { oak.heading(heading) };
+                let groups = [group("ash", 20), oak.folded(folded.get()), group("elm", 20)];
+                of_groups(&state, groups)
+            };
+            let mut window = Mounted::new(ROOM);
+            let start = look(&mut window, &show, None).at("oak").y;
+            let before = look(&mut window, &show, Some(start + 5.0));
+            assert_eq!(before.at("oak").y, -5.0);
+            for fold in [true, false] {
+                folded.set(fold);
+                let now = look(&mut window, &show, None);
+                assert_eq!(now.at("oak").y, -5.0, "{height} {fold}");
+            }
+        }
+    }
+
+    // The heading pressed is in the second column, and the place is in the first.
+    #[test]
+    fn folding_in_the_second_column_keeps_its_heading() {
+        let state = ListState::new();
+        let folded = Cell::new(false);
+        let show = || {
+            page(
+                list(&state, |_| String::new())
+                    .groups([
+                        group("ash", 20),
+                        group("oak", 20).folded(folded.get()),
+                        group("elm", 20),
+                    ])
+                    .in_two_columns("oak", width()),
+            )
+        };
+        let mut window = Mounted::new(Size::new(660.0, ROOM.height));
+        let before = look(&mut window, &show, Some(100.0));
+        assert_eq!(before.at("oak").y, 0.0);
+        folded.set(true);
+        assert_eq!(look(&mut window, &show, None).at("oak").y, 0.0);
+    }
+
+    #[test]
+    fn rows_added_above_leave_what_is_read_under_the_heading() {
+        let state = ListState::new();
+        let first = Cell::new(5);
+        let show = || {
+            let oak = Group::new(Kind::RowList, "oak")
+                .sticky_heading(Button("oak".into(), 30))
+                .items(
+                    first.get()..30,
+                    |n| format!("oak-{n}"),
+                    |n| Button(format!("oak-{n}"), 24),
+                );
+            of_groups(&state, [oak])
+        };
+        let mut window = Mounted::new(ROOM);
+        let before = look(&mut window, &show, Some(143.0));
+        first.set(0);
+        let after = look(&mut window, &show, None);
+        assert!(after.tops[0] > before.tops[0]);
+        assert_eq!(after.at("oak-12").y, before.at("oak-12").y);
+        assert_eq!(after.at("oak").y, 0.0);
+    }
+
+    // What is above the list scrolls away first. Then the heading stays at the top of the
+    // page, and a jump to the start goes back to the list and not to the page's top.
+    #[test]
+    fn a_heading_stays_in_a_page_that_scrolls_whole() {
+        let state = RefCell::new(ListState::new());
+        let title = Cell::new(60);
+        let show = || {
+            let groups = [group("ash", 20), group("oak", 20)];
+            let list = list(&state.borrow(), |_| String::new()).groups(groups);
+            page(list.in_a_page(width(), |list| {
+                let title = Button("title".into(), title.get()).into_part();
+                crate::view::column(Kind::RowList, [title, list])
+            }))
+        };
+        let mut window = Mounted::new(ROOM);
+        let start = look(&mut window, &show, None).at("ash").y;
+        assert!(start >= 60.0);
+        assert_eq!(
+            look(&mut window, &show, Some(30.0)).at("ash").y,
+            start - 30.0
+        );
+        assert_eq!(look(&mut window, &show, Some(200.0)).at("ash").y, 0.0);
+        state.borrow_mut().to_start();
+        assert_eq!(look(&mut window, &show, None).at("ash").y, 0.0);
+        title.set(90);
+        assert_eq!(look(&mut window, &show, None).at("ash").y, 0.0);
+    }
+
     // A name that is being changed in a row of the group: the box lets go of the
     // keyboard at a press on the heading over its rows, as at one anywhere else. The
     // wheel over the heading is no row's.
@@ -590,5 +723,49 @@ mod headings {
         let covered = shown.at("oak-8").center();
         assert!((0.0..40.0).contains(&covered.y));
         assert_eq!(press(covered), [] as [&str; 0]);
+    }
+
+    // Folded by Enter on its heading: the focus stays there, and the heading too. The
+    // row that was in hand before gives its turn on, but not the keyboard.
+    #[test]
+    fn folding_by_the_keyboard_leaves_the_focus_on_the_heading() {
+        use cosmic::iced::keyboard::key::Named;
+        for last in [false, true] {
+            let mut state = ListState::new();
+            state.reveal("oak-9", Reveal::Start);
+            let state = RefCell::new(state);
+            let folded = Cell::new(false);
+            let show = || {
+                let oak = group("oak", 20).folded(folded.get());
+                let elm = (!last).then(|| group("elm", 20));
+                page(
+                    list(&state.borrow(), |_| String::new())
+                        .one_stop()
+                        .groups([group("ash", 20), oak].into_iter().chain(elm))
+                        .in_one_column(width()),
+                )
+            };
+            let mut window = Mounted::new(ROOM);
+            look(&mut window, &show, None);
+            state.borrow_mut().focus_in_hand("oak-9", RowFocus::Row);
+            let in_row = look(&mut window, &show, None);
+            assert_eq!(in_row.focused, Some(widget::Id::new("oak-9")));
+            let heading = widget::Id::new("oak");
+            window.operate(
+                &show,
+                &mut operation::focusable::focus::<()>(heading.clone()),
+            );
+            let before = look(&mut window, &show, None);
+            assert_eq!(before.focused, Some(heading.clone()));
+            assert_eq!(before.at("oak").y, 0.0);
+            assert_eq!(window.key(&show, Named::Enter), ["oak"]);
+            folded.set(true);
+            let after = look(&mut window, &show, None);
+            assert_eq!(after.focused, Some(heading), "last: {last}");
+            if !last {
+                assert_eq!(after.at("oak").y, 0.0);
+            }
+            assert!(ROOM.height > after.at("oak").y);
+        }
     }
 }

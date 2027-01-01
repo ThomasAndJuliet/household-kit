@@ -24,6 +24,16 @@
 //! one before it or after it gives the place on to one in the view that has not, where
 //! that one is seen ([`Reader::passed_on`]).
 //!
+//! **Where the place goes when what has it is no longer shown** is one rule, for a row
+//! and for a group's heading ([`Reader::place_among`], [`Reader::top_of_place`]):
+//!
+//! - hidden, it is still the place. What is shown next after it stands for it, or else
+//!   what was last before it, until it is shown again;
+//! - gone from the list, it gives the place on to the one that came next after it and is
+//!   still there, or else to the last before it;
+//! - a group that is folded while it is read has its heading left, and that is the place,
+//!   where the heading is seen ([`Reader::at_a_fold`]).
+//!
 //! **The lengths that are kept** ([`Place`]) were taken among the boxes of an
 //! earlier layout: how far into its item the view began, or how far down the
 //! page above the list. Among the boxes of this one each counts only as far as
@@ -525,7 +535,9 @@ pub(super) enum Place {
     /// from the very top. A reader there stays there whatever becomes longer or
     /// comes first, a page's title or a new item.
     Head(f32),
-    /// A heading can be the only thing left of a folded group.
+    /// The view begins so many pixels below the top of the heading of this group, or
+    /// above it where that is less than nothing: what a link to a group goes to, and all
+    /// that there is of a folded one.
     Heading(Name, f32),
     /// The view begins so many pixels below the top of this item. That is less
     /// than nothing where it begins above the item, at its group's heading.
@@ -680,13 +692,7 @@ impl Reader {
     /// be at the top of the view. What was gone to is then what is being read,
     /// until the reader moves away.
     pub(crate) fn groups_read(&self, top: f32) -> Vec<Name> {
-        let read = match &self.place {
-            Place::Head(_) | Place::End => None,
-            Place::At { item, .. } => self
-                .shown_for(item)
-                .and_then(|item| self.boxes.groups.get(item.group)),
-            Place::Heading(id, _) => self.boxes.groups.iter().find(|g| &g.id == id),
-        };
+        let read = self.group_read();
         let columns = self.boxes.groups.chunk_by(|a, b| a.column == b.column);
         columns
             .filter_map(|column| {
@@ -698,6 +704,18 @@ impl Reader {
             .collect()
     }
 
+    /// The group that has the place. None where the view begins above the list, or is at
+    /// its end.
+    fn group_read(&self) -> Option<&GroupBox> {
+        match &self.place {
+            Place::Head(_) | Place::End => None,
+            Place::At { item, .. } => self
+                .shown_for(item)
+                .and_then(|item| self.boxes.groups.get(item.group)),
+            Place::Heading(id, _) => self.group_for(id),
+        }
+    }
+
     /// The list was laid out with its items at `boxes`, in a view `page` high that can begin at `most` at the furthest. The answer
     /// is where it must begin: where the place stands now, or where a jump
     /// that waited goes.
@@ -707,16 +725,7 @@ impl Reader {
         for piece in built {
             boxes.items.laid_out(piece.items.start, piece.length);
         }
-        // The row that used to anchor the view has gone on folding. Pin
-        // the heading itself, also on opening again after end clamping.
-        let folded = self.boxes.groups.iter().find(|old| {
-            old.heading.as_ref().is_some_and(|(h, _)| h.shift() > 0.0)
-                && boxes.groups.iter().any(|g| g.id == old.id && g.folded())
-        });
-        self.place = match folded {
-            Some(group) => Place::Heading(group.id.clone(), 0.0),
-            None => self.place_among(&boxes.items),
-        };
+        self.place = self.place_among(&boxes.items);
         self.boxes = boxes;
         self.page = Some(page);
         self.most = most;
@@ -777,8 +786,10 @@ impl Reader {
         match jump {
             Jump::Top => Some((0.0..0.0, Place::Head(0.0), Reveal::Start)),
             Jump::Start => {
-                let start = self.boxes.start().filter(|start| *start < top)?;
-                Some((start..start, Place::Head(start), Reveal::Start))
+                let first = self.boxes.groups.first()?;
+                let start = Some(first.reach.start).filter(|start| *start < top)?;
+                let place = Place::Heading(first.id.clone(), 0.0);
+                Some((start..start, place, Reveal::Start))
             }
             Jump::Item(key, reveal) => {
                 let mut reach = self.boxes.reach(&key)?;
@@ -821,12 +832,13 @@ impl Reader {
         match &self.place {
             Place::Head(down) => self.boxes.start().map_or(*down, |start| down.min(start)),
             Place::End => self.most,
-            Place::Heading(id, into) => self
-                .boxes
-                .groups
-                .iter()
-                .find(|g| &g.id == id)
-                .map_or(0.0, |g| g.reach.start + into),
+            Place::Heading(id, into) => self.group_for(id).map_or(0.0, |shown| {
+                let reaches = match &shown.heading {
+                    Some((_, reach)) if shown.id == *id => reach.end - reach.start,
+                    _ => 0.0,
+                };
+                shown.reach.start + into.min(reaches)
+            }),
             Place::At { item, into } => self.shown_for(item).map_or(0.0, |shown| {
                 let is_it = self.boxes.items.key(shown.number) == Some(item);
                 let reaches = if is_it { shown.length } else { 0.0 };
@@ -853,25 +865,79 @@ impl Reader {
         shown.or_else(|| self.boxes.last())
     }
 
-    /// The place in a list of these `items`: where the item being read is not
-    /// among them, the first that came after it and is takes its place, or else
-    /// the last that came before. One that has moved among them passes it on.
+    /// The group shown that stands for the one of this id, as [`Self::shown_for`] says
+    /// of an item.
+    fn group_for(&self, id: &Name) -> Option<&GroupBox> {
+        let shown = |id: &Name| self.boxes.groups.iter().find(|group| group.id == *id);
+        shown(id).or_else(|| {
+            let all = self.boxes.items.group_ids();
+            let at = all.iter().position(|one| *one == id)?;
+            nearest_to(at, all.len(), |number| shown(all.get(number)?))
+        })
+    }
+
+    /// The place in a list of these `items`: where the row or the group that has it is
+    /// not among them, the first that came after it and is takes its place, or else
+    /// the last that came before. An item that has moved among them passes it on, and a
+    /// group that was folded has its heading ([`Self::at_a_fold`]).
     pub(super) fn place_among(&self, items: &Items) -> Place {
-        let Place::At { item, into } = &self.place else {
-            return self.place.clone();
-        };
-        if items.has(item) {
-            let passed_on = self.passed_on(item, items);
-            return passed_on.unwrap_or_else(|| self.place.clone());
+        if let Some(heading) = self.at_a_fold() {
+            return heading;
         }
         let old = &self.boxes.items;
-        let at = old.number(item).unwrap_or(0);
-        let mut near = (at..old.len()).chain((0..at).rev());
-        near.find_map(|number| old.key(number).filter(|key| items.has(key)))
-            .map_or(Place::Head(0.0), |key| Place::At {
-                item: key.clone(),
-                into: into.min(0.0),
-            })
+        let next = match &self.place {
+            Place::Head(_) | Place::End => return self.place.clone(),
+            Place::Heading(id, into) => {
+                let all = old.group_ids();
+                let at = all.iter().position(|one| *one == id);
+                let Some(at) = at.filter(|_| items.of_group(id).is_none()) else {
+                    return self.place.clone();
+                };
+                let is_there = |id: &&&Name| items.of_group(id).is_some();
+                nearest_to(at, all.len(), |number| all.get(number).filter(is_there))
+                    .map(|id| Place::Heading((*id).clone(), into.min(0.0)))
+            }
+            Place::At { item, .. } if items.has(item) => self
+                .passed_on(item, items)
+                .or_else(|| Some(self.place.clone())),
+            Place::At { item, into } => {
+                let at = old.number(item).unwrap_or(0);
+                let is_there = |key: &&Name| items.has(key);
+                nearest_to(at, old.len(), |number| old.key(number).filter(is_there)).map(|key| {
+                    Place::At {
+                        item: key.clone(),
+                        into: into.min(0.0),
+                    }
+                })
+            }
+        };
+        next.unwrap_or_default()
+    }
+
+    /// The heading of a group that the last view folded while it was read, in any column,
+    /// as the place: as far from the top of the view as it was seen, which for one that
+    /// stayed in view is at the top. So the heading that was pressed stays under the
+    /// pointer. Where the heading of the group that has the place was scrolled away, it
+    /// comes to the top.
+    fn at_a_fold(&self) -> Option<Place> {
+        if self.folded.is_empty() || matches!(self.place, Place::Head(_)) {
+            return None;
+        }
+        let top = self.top_of_place().clamp(0.0, self.most);
+        let read = self.group_read().map(|group| &group.id);
+        self.groups_read(top).into_iter().find_map(|id| {
+            let group = self.boxes.groups.iter().find(|group| group.id == id)?;
+            let (heading, reach) = group.heading.as_ref()?;
+            if group.folded() || !self.folded.contains_key(&id) {
+                return None;
+            }
+            let into = top - (reach.start + heading.shift());
+            if into < reach.end - reach.start {
+                Some(Place::Heading(id, into))
+            } else {
+                (read == Some(&id)).then_some(Place::Heading(id, 0.0))
+            }
+        })
     }
 
     /// The place given on by `item`, which has it and has moved among `items`: to the
@@ -925,6 +991,12 @@ impl Reader {
         let after = (number + 1..old.len()).find_map(now);
         before.is_some_and(|before| before > here) || after.is_some_and(|after| after < here)
     }
+}
+
+/// What `find` has for the number nearest to `at` of so many, those after it before
+/// those that come before it.
+fn nearest_to<T>(at: usize, count: usize, find: impl Fn(usize) -> Option<T>) -> Option<T> {
+    (at..count).chain((0..at).rev()).find_map(find)
 }
 
 #[cfg(test)]
