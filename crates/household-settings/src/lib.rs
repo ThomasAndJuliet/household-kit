@@ -24,7 +24,8 @@
 //! - [`Store::watch`] keeps one inotify watch per folder (the `notify`
 //!   crate) on its own thread and calls back when a file changes; the app
 //!   turns that into a message and reloads off the UI thread.
-//! - A file that cannot be read keeps the values last read from it, and
+//! - A file that cannot be read keeps the values last read from it, as a
+//!   single setting does whose value cannot be taken, and
 //!   [`Store::problems`] says what is wrong, in words for the page.
 //! - [`Store::move_file`] moves a file to a new place and keeps the old one
 //!   beside where it was, as a backup.
@@ -540,9 +541,11 @@ impl Problem {
                 format!("line {line} is not written as a setting")
             }
             ProblemKind::Syntax { line: None } => "it is not written as settings".to_string(),
-            ProblemKind::WrongKind { key, line, wanted } => not_held(key, *line, wanted.words()),
+            ProblemKind::WrongKind { key, line, wanted } => {
+                return not_held(&file, key, *line, wanted.words());
+            }
             ProblemKind::NotAllowed { key, line } => {
-                not_held(key.name, *line, &key.holds.to_string())
+                return not_held(&file, key.name, *line, &key.holds.to_string());
             }
             ProblemKind::Unreadable => "it could not be opened".to_string(),
             ProblemKind::FolderMissing => {
@@ -556,12 +559,13 @@ impl Problem {
     }
 }
 
-/// What is wrong where a file gives `key` something else than `wanted`
-fn not_held(key: &str, line: Option<usize>, wanted: &str) -> String {
-    match line {
-        Some(line) => format!("line {line} gives {key} something other than {wanted}"),
-        None => format!("{key} should be {wanted}"),
-    }
+/// What is wrong where `file` gives `key` something else than `wanted`, which
+/// holds up that one setting and no other
+fn not_held(file: &str, key: &str, line: Option<usize>, wanted: &str) -> String {
+    let place = line.map_or_else(|| "a line".to_string(), |line| format!("line {line}"));
+    format!(
+        "In {file}, {place} gives {key} something other than {wanted}. That setting stays as it was until the line is fixed."
+    )
 }
 
 /// A write that failed
@@ -661,7 +665,7 @@ fn expand(path: &str, home: Option<&Path>) -> PathBuf {
 /// One file as last read
 #[derive(Clone, Debug, Default)]
 struct FileState {
-    /// The shared keys it sets, as last read without a problem
+    /// The shared keys it sets, each as last read without a problem
     values: BTreeMap<&'static str, Value>,
     /// Whether this app reads the shared file (the app file only)
     use_shared: Option<bool>,
@@ -1443,7 +1447,8 @@ fn read_into(state: &mut FileState, path: &Path, which: Which, app_file: bool) {
 }
 
 /// A file's text taken into `state`, or its problem noted with the values
-/// kept as they were
+/// kept as they were. A value that its key does not take holds up that key
+/// alone: the others are taken, and the first such value is the problem
 fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, text: &str) {
     state.exists = true;
     let doc = match text.parse::<DocumentMut>() {
@@ -1460,6 +1465,7 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
         }
     };
     let mut values = BTreeMap::new();
+    let mut problem = None;
     for key in KEYS {
         let Some(item) = doc.get(key.name) else {
             continue;
@@ -1489,13 +1495,15 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
                         format!("{found}, which must be {}", key.holds),
                     ),
                 };
-                state.problem = Some(Problem {
+                problem.get_or_insert(Problem {
                     which: Some(which),
                     path: path.to_path_buf(),
                     kind,
                     detail,
                 });
-                return;
+                if let Some(kept) = state.values.remove(key.name) {
+                    values.insert(key.name, kept);
+                }
             }
         }
     }
@@ -1507,7 +1515,7 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
     } else {
         None
     };
-    state.problem = None;
+    state.problem = problem;
 }
 
 /// The folder's lock, held until dropped; waits at most [`LOCK_DEADLINE`]
@@ -1810,7 +1818,10 @@ mod tests {
                 wanted: Kind::Int
             }
         );
-        assert!(p.sentence("Terminal").starts_with("Could not read the shared file: line 2 gives paper-size something other than a whole number."));
+        assert_eq!(
+            p.sentence("Terminal"),
+            "In the shared file, line 2 gives paper-size something other than a whole number. That setting stays as it was until the line is fixed."
+        );
         // Fixed: read again, the problem gone
         fs::write(&path, "prose-size = 15\n").unwrap();
         s.reload();
@@ -2494,7 +2505,7 @@ mod tests {
         let mut s = home.store("terminal");
         s.set("theme", Value::Text("dark".into())).unwrap();
         let path = home.default_dir().join(SHARED_FILE);
-        let text = "prose-size = 18\ntheme = \"purple\"\n";
+        let text = "prose-size = 18\ntheme = \"purple\"\npaper-size = 24\n";
         fs::write(&path, text).unwrap();
         // Before it is read again: the file is looked at as it is now, and not
         // carried to another place
@@ -2516,9 +2527,17 @@ mod tests {
         );
         assert_eq!(
             p.sentence("Terminal"),
-            "Could not read the shared file: line 2 gives theme something other than system, light or dark. The apps keep the settings they had until it is fixed."
+            "In the shared file, line 2 gives theme something other than system, light or dark. That setting stays as it was until the line is fixed."
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        // It holds up no other setting, and with nothing read before it is the
+        // default that stands
+        assert_eq!((s.int("prose-size"), s.int("paper-size")), (18, 24));
+        let s2 = home.store("terminal");
+        assert_eq!(
+            (s2.text("theme"), s2.int("prose-size"), s2.int("paper-size")),
+            ("system".into(), 18, 24)
+        );
         // A value that is allowed mends it
         s.set("theme", Value::Text("light".into())).unwrap();
         assert!(s.problems().is_empty());
