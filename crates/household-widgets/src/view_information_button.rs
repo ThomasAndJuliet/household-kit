@@ -672,24 +672,7 @@ mod tests {
     // without .tip() uses its own words.
     #[test]
     fn long_words_in_narrow_button_end_in_ellipsis_and_tip_has_them_whole() {
-        use cosmic::iced::Rectangle;
         use cosmic::iced::keyboard::{self, Key, Modifiers};
-
-        let pixels_in = |rgba: &[u8], room: Size, rect: Rectangle| -> Vec<u8> {
-            let w = room.width as usize;
-            let x0 = (rect.x.max(0.0) as usize).min(w);
-            let x1 = ((rect.x + rect.width).ceil().max(0.0) as usize).min(w);
-            let h = room.height as usize;
-            let y0 = (rect.y.max(0.0) as usize).min(h);
-            let y1 = ((rect.y + rect.height).ceil().max(0.0) as usize).min(h);
-            let mut out = Vec::new();
-            for y in y0..y1 {
-                let start = (y * w + x0) * 4;
-                let end = (y * w + x1) * 4;
-                out.extend_from_slice(&rgba[start..end]);
-            }
-            out
-        };
 
         const LONG_WORDS: &str = "Reading tones.rs and checking every single contrast ratio";
         let renderer = renderer();
@@ -709,86 +692,73 @@ mod tests {
             narrow_box.width <= narrow_room.width,
             "narrow button must shrink: {narrow_box:?}"
         );
-        let inner_width = narrow_box.width - Kind::DenseRow.inset().x();
-        assert!(
-            TextStyle::Interface.is_cut_in(LONG_WORDS, inner_width, 1),
-            "long words must be cut with ellipsis at inner width {inner_width}"
-        );
+        // Leave room for two letters and an ellipsis. Clipping the third
+        // letter or putting the ellipsis first would give different pixels.
+        let width = TextStyle::Interface.width_of("MM…") + Kind::DenseRow.inset().x();
+        let drawn = |words: &'static str| {
+            let view = || -> Element<'static, u8> {
+                stages(
+                    Vec::<Part<'static, u8>>::new(),
+                    InformationButton::new(words, false, 1_u8).into_part(),
+                )
+                .into()
+            };
+            let mut window = Mounted::new(Size::new(width.ceil() + 1.0, control_height()));
+            window.frame(&view, Instant::now());
+            window.drawn(&view)
+        };
+        assert!(drawn("MMMMMMMM") == drawn("MM…"), "expected a final …");
 
         // Hover tip on narrow button with NO caller tip shows the cut words;
         // on wide button with NO caller tip there is no tip.
-        let hover_state = |room: Size, part_fn: &dyn Fn() -> Part<'static, u8>| {
+        let has_tip = |room: Size| {
             let view = || -> Element<'static, u8> {
-                stages(Vec::<Part<'static, u8>>::new(), part_fn()).into()
+                stages(
+                    Vec::<Part<'static, u8>>::new(),
+                    InformationButton::new(LONG_WORDS, false, 1_u8).into_part(),
+                )
+                .into()
             };
             let mut window = Mounted::new(room);
             window.frame(&view, Instant::now());
             window.point(&view, Point::new(20.0, 16.0));
             window.wait(&view);
-            (window.informing(), window.drawn(&view))
+            window.informing().is_some()
         };
-        let no_tip_long = || InformationButton::new(LONG_WORDS, false, 1_u8).into_part();
-        let (wide_info, _) = hover_state(wide_room, &no_tip_long);
-        assert!(
-            wide_info.is_none(),
-            "uncut words without .tip() need no tip"
-        );
-        let (narrow_info, _) = hover_state(narrow_room, &no_tip_long);
-        assert!(
-            narrow_info.is_some(),
-            "cut words must appear in the button's tip"
-        );
+        assert!(!has_tip(wide_room), "uncut words need no tip");
+        assert!(has_tip(narrow_room), "the tip must show the cut words");
 
-        // With caller's .tip("Show activity"), the narrow hover card matches a
-        // button whose explicit tip is "Show activity\n<full words>" and
-        // differs from one with only "Show activity".
-        let tip_card = |part_fn: &dyn Fn() -> Part<'static, u8>| {
-            let (_, px) = hover_state(Size::new(360.0, 160.0), part_fn);
-            pixels_in(
-                &px,
-                Size::new(360.0, 160.0),
-                Rectangle::new(Point::new(0.0, 36.0), Size::new(360.0, 120.0)),
-            )
+        // A card is centred on its source. Give the reference words to
+        // the same button so that both cards have exactly the same anchor.
+        let tip_card = |part: Part<'static, u8>| {
+            let room = Size::new(360.0, 160.0);
+            let view = || stages(Vec::<Part<'static, u8>>::new(), part.clone().named("b"));
+            let bounds = named(&view().shown(&renderer, room).boxes(), "b");
+            Mounted::said_of(&|| view().into(), room, bounds)
         };
-        let cut_with_tip = || {
+        let check_tip = |part: Part<'static, u8>, expected: &'static str| {
+            let reference = part.clone().telling(move |_| Some(expected.into()));
+            let without = part.clone().telling(|_| None);
+            let actual = tip_card(part);
+            assert!(actual != tip_card(without), "missing tip: {expected}");
+            assert!(actual == tip_card(reference), "expected tip: {expected}");
+        };
+        check_tip(
             InformationButton::new(LONG_WORDS, false, 1_u8)
                 .tip("Show activity")
-                .caps_at(super::super::measures::RAIL)
-        };
-        let expected_tip = || {
-            InformationButton::new("Reading", false, 1_u8)
-                .tip(format!("Show activity\n{LONG_WORDS}"))
-                .caps_at(super::super::measures::RAIL)
-        };
-        let caller_only_tip = || {
-            InformationButton::new("Reading", false, 1_u8)
-                .tip("Show activity")
-                .caps_at(super::super::measures::RAIL)
-        };
-        assert_eq!(
-            tip_card(&cut_with_tip),
-            tip_card(&expected_tip),
-            "narrow button tip must hold caller tip followed by full cut words"
+                .caps_at(super::super::measures::RAIL),
+            "Show activity\nReading tones.rs and checking every single contrast ratio",
         );
-        assert_ne!(tip_card(&cut_with_tip), tip_card(&caller_only_tip));
 
-        // Gauge value in tip: plain ring always includes it; value_beside
-        // includes it when narrow (on ring, button edge, and Alt+H) and omits
-        // it when wide.
         let share = Share::of(62.0, 100.0).expect("share");
-        let plain_ring =
-            move || InformationButton::new(Gauge::ring(share, "Context"), false, 1_u8).into_part();
-        let mut window = Mounted::new(Size::new(200.0, 120.0));
-        let plain_view = move || -> Element<'static, u8> {
-            stages(Vec::<Part<'static, u8>>::new(), plain_ring()).into()
-        };
-        window.frame(&plain_view, Instant::now());
-        window.point(&plain_view, Point::new(16.0, 16.0));
-        window.wait(&plain_view);
-        assert!(
-            window.informing().is_some(),
-            "plain ring button must show gauge value in tip"
-        );
+        for gauge in [Gauge::ring(share, "Context"), Gauge::bar(share, "Context")] {
+            check_tip(
+                InformationButton::new(gauge, false, 1_u8)
+                    .tip("Show usage")
+                    .into_part(),
+                "Show usage\nContext: 62 %",
+            );
+        }
 
         let beside_view = move || -> Element<'static, u8> {
             stages(
@@ -847,20 +817,9 @@ mod tests {
         );
 
         // Icon alone without .tip() uses the icon's own words as its tooltip.
-        let icon_view = || -> Element<'static, u8> {
-            stages(
-                Vec::<Part<'static, u8>>::new(),
-                InformationButton::new(Icon::new(sample_icon(), "Files"), false, 1_u8).into_part(),
-            )
-            .into()
-        };
-        let mut icon_w = Mounted::new(Size::new(120.0, 120.0));
-        icon_w.frame(&icon_view, Instant::now());
-        icon_w.point(&icon_view, Point::new(18.0, 16.0));
-        icon_w.wait(&icon_view);
-        assert!(
-            icon_w.informing().is_some(),
-            "icon-only button without .tip() must use the icon's own words"
+        check_tip(
+            InformationButton::new(Icon::new(sample_icon(), "Files"), false, 1_u8).into_part(),
+            "Files",
         );
 
         // Standard and compact heights follow the line at 14, 16 and 18 px.
