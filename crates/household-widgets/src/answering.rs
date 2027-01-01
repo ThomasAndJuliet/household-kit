@@ -43,6 +43,8 @@ pub(crate) const DOUBLE_CLICK_DISTANCE: f32 = 6.0;
 pub(crate) struct Frame<T> {
     pub(crate) boxes: Vec<(T, Rectangle)>,
     pub(crate) scrolled: Vector,
+    /// The visible part of the page, in the same coordinates as the boxes.
+    pub(crate) viewport: Rectangle,
 }
 
 impl<T> Default for Frame<T> {
@@ -50,6 +52,7 @@ impl<T> Default for Frame<T> {
         Self {
             boxes: Vec::new(),
             scrolled: Vector::ZERO,
+            viewport: Rectangle::default(),
         }
     }
 }
@@ -57,6 +60,9 @@ impl<T> Default for Frame<T> {
 impl<T> Frame<T> {
     fn under(&self, at: Point) -> Option<&T> {
         let point = at + self.scrolled;
+        if !self.viewport.contains(point) {
+            return None;
+        }
         self.boxes
             .iter()
             .find(|(_, b)| b.contains(point))
@@ -103,7 +109,9 @@ impl<T: Clone + PartialEq> Guard<T> {
     pub(crate) fn drawn(&mut self, frame: Frame<T>, at: Instant) {
         if frame.boxes == self.shown.boxes {
             self.shift_scroll(frame.scrolled - self.shown.scrolled);
-            return;
+            if self.shown.viewport == frame.viewport {
+                return;
+            }
         }
         let previous = std::mem::replace(&mut self.shown, frame);
         self.before
@@ -120,9 +128,8 @@ impl<T: Clone + PartialEq> Guard<T> {
         now: Instant,
         over: bool,
     ) -> Decision {
-        if current.boxes == self.shown.boxes {
-            self.shift_scroll(current.scrolled - self.shown.scrolled);
-        }
+        // A wheel event and a down can arrive together. Only a drawing
+        // moves what the person has seen, never the down itself.
         let Some(target) = current.under(at) else {
             self.press = over.then_some(LastPress {
                 target: None,
@@ -215,6 +222,7 @@ mod tests {
                 (Target::Card(key), rect(0.0, top, 260.0, 148.0)),
             ],
             scrolled,
+            viewport: rect(0.0, scrolled.y, 330.0, 360.0),
         }
     }
 
@@ -410,137 +418,94 @@ mod tests {
         }
     }
 
-    /// Uncompressed whole-history oracle for the specification sentence:
-    /// every drawn interval `(end, boxes_in_screen_coords)` is kept forever
-    /// without pruning or sharing `Guard`'s representation.
-    type ScreenBoxes = Vec<(Target, Rectangle)>;
-
-    struct WholeHistory {
-        /// `(until_ms, screen_boxes)` in chronological order; the last entry
-        /// has `until_ms = None` and is what is currently on screen.
-        intervals: Vec<(Option<u64>, ScreenBoxes)>,
-        /// Content boxes and scroll offset of the currently shown frame.
-        shown_boxes: ScreenBoxes,
-        shown_scrolled: Vector,
-        /// Every press that was not itself refused as a double click.
-        anchors: Vec<(Option<Target>, Point, u64)>,
+    // A diary of every drawing, including repeats. Keep a fixed point
+    // of reference on the page: on a scroll it moves with the paper.
+    // No earlier entry is edited or discarded. Times are milliseconds.
+    #[derive(Default)]
+    struct Diary {
+        drawings: Vec<(u64, Frame<Target>, Vector)>,
+        origin: Vector,
+        click: Option<(u64, Point, Option<Target>)>,
     }
 
-    impl WholeHistory {
-        fn new() -> Self {
-            Self {
-                intervals: vec![(None, Vec::new())],
-                shown_boxes: Vec::new(),
-                shown_scrolled: Vector::ZERO,
-                anchors: Vec::new(),
-            }
-        }
+    fn visible(frame: &Frame<Target>, screen: Point) -> Option<&Target> {
+        frame.boxes.iter().find_map(|(name, bounds)| {
+            let visible = bounds.intersection(&frame.viewport)?;
+            (visible - frame.scrolled).contains(screen).then_some(name)
+        })
+    }
 
-        fn screen_boxes(frame: &Frame<Target>) -> Vec<(Target, Rectangle)> {
-            frame
-                .boxes
-                .iter()
-                .map(|(t, b)| {
-                    (
-                        t.clone(),
-                        Rectangle {
-                            x: b.x - frame.scrolled.x,
-                            y: b.y - frame.scrolled.y,
-                            width: b.width,
-                            height: b.height,
-                        },
-                    )
-                })
-                .collect()
-        }
-
-        fn under(boxes: &[(Target, Rectangle)], at: Point) -> Option<&Target> {
-            boxes.iter().find(|(_, b)| b.contains(at)).map(|(t, _)| t)
-        }
-
-        fn shift(&mut self, by: Vector) {
-            if by == Vector::ZERO {
-                return;
-            }
-            self.shown_scrolled += by;
-            for (_, boxes) in &mut self.intervals {
-                for (_, b) in boxes {
-                    b.x -= by.x;
-                    b.y -= by.y;
-                }
-            }
-            for (_, at, _) in &mut self.anchors {
-                *at -= by;
-            }
-        }
-
+    impl Diary {
         fn record_draw(&mut self, frame: &Frame<Target>, t: u64) {
-            if frame.boxes == self.shown_boxes {
-                self.shift(frame.scrolled - self.shown_scrolled);
-                return;
+            if let Some((_, previous, _)) = self.drawings.last()
+                && previous.boxes == frame.boxes
+            {
+                self.origin += previous.scrolled - frame.scrolled;
             }
-            if let Some(last) = self.intervals.last_mut() {
-                last.0 = Some(t);
-            }
-            self.intervals.push((None, Self::screen_boxes(frame)));
-            self.shown_boxes = frame.boxes.clone();
-            self.shown_scrolled = frame.scrolled;
+            self.drawings.push((t, frame.clone(), self.origin));
         }
 
-        /// Check the one-sentence rule directly against the entire history:
-        /// a press counts iff what is under it now has been drawn there,
-        /// nothing else of the place's (or the page beneath when `over`)
-        /// stood there in the last 200 ms, and it is not a double click from
-        /// something else.
         fn decide(&mut self, current: &Frame<Target>, at: Point, t: u64, over: bool) -> Decision {
-            if current.boxes == self.shown_boxes {
-                self.shift(current.scrolled - self.shown_scrolled);
-            }
-            let current_screen = Self::screen_boxes(current);
-            let Some(target) = Self::under(&current_screen, at).cloned() else {
-                if over {
-                    self.anchors.push((None, at, t));
-                } else {
-                    self.anchors.clear();
-                }
+            let page = at - self.origin;
+            let Some(want) = visible(current, at) else {
+                self.click = over.then_some((t, page, None));
                 return Decision::Allow;
             };
-
-            let drawn_there = self
-                .intervals
-                .last()
-                .and_then(|(_, boxes)| Self::under(boxes, at))
-                == Some(&target);
-
-            let something_else = self.intervals.iter().any(|(until, boxes)| {
-                let in_last_200ms = match until {
-                    None => false,
-                    Some(end) => t.saturating_sub(*end) < 200,
-                };
-                if !in_last_200ms {
-                    return false;
-                }
-                match Self::under(boxes, at) {
-                    Some(other) => *other != target,
-                    None => over,
-                }
-            });
-
-            let blocked = !drawn_there || something_else;
-            let doubles = self.anchors.last().is_some_and(|(prev, prev_at, when)| {
-                prev.as_ref() != Some(&target)
-                    && t.saturating_sub(*when) <= 300
-                    && prev_at.distance(at) < DOUBLE_CLICK_DISTANCE
-            });
-            if !doubles {
-                self.anchors
-                    .push(((!blocked).then(|| target.clone()), at, t));
+            // Group clicks before deciding the second one. A rejected
+            // second click is still part of the first one's group.
+            if let Some((start, point, previous)) = &self.click
+                && t - start <= 300
+                && page.distance(*point) < 6.0
+                && previous.as_ref() != Some(want)
+            {
+                return Decision::Refuse;
             }
-            if !blocked && !doubles {
+
+            // Start at the last drawing. Read back to and including the
+            // drawing on screen 200 ms ago. Before the first, only the
+            // underlying page (if any) was visible.
+            let mut first = true;
+            let mut safe = false;
+            for (since, frame, origin) in self.drawings.iter().rev() {
+                let stood = visible(frame, page + *origin);
+                if stood != Some(want) && (first || over || stood.is_some()) {
+                    safe = false;
+                    break;
+                }
+                first = false;
+                safe = t - since >= 200 || !over;
+                if t - since >= 200 {
+                    break;
+                }
+            }
+            self.click = Some((t, page, safe.then(|| want.clone())));
+            if safe {
                 Decision::Allow
             } else {
                 Decision::Refuse
             }
+        }
+    }
+
+    #[test]
+    fn only_a_drawing_can_reveal_a_clipped_or_scrolled_answer() {
+        let start = Instant::now();
+        let card = card_frame(1, 0.0, Vector::ZERO);
+        let mut clipped = card.clone();
+        clipped.viewport.height = ALLOW_PT.y - 1.0;
+        let scrolled = card_frame(1, 0.0, Vector::new(0.0, 40.0));
+        for (old, new) in [(clipped, &card), (card.clone(), &scrolled)] {
+            let mut guard = Guard::default();
+            guard.drawn(old, start);
+            assert_eq!(
+                guard.press(new, ALLOW_PT, start + ms(500), false),
+                Decision::Refuse
+            );
+            guard.drawn(new.clone(), start + ms(510));
+            assert_eq!(
+                guard.press(new, ALLOW_PT, start + ms(811), false),
+                Decision::Allow
+            );
         }
     }
 
@@ -551,7 +516,7 @@ mod tests {
             let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
             let over = seed % 2 == 0;
             let mut guard: Guard<Target> = Guard::default();
-            let mut oracle = WholeHistory::new();
+            let mut oracle = Diary::default();
             let mut t = 0_u64;
             let mut scrolled = Vector::ZERO;
             let mut current = empty_frame();
@@ -566,6 +531,7 @@ mod tests {
                             Frame {
                                 boxes: Vec::new(),
                                 scrolled,
+                                viewport: Rectangle::default(),
                             }
                         } else {
                             let id = (rng.range(3) + 1) as u32;
@@ -588,6 +554,7 @@ mod tests {
                         let dy = ((rng.range(5) as i64) - 2) as f32 * 25.0;
                         scrolled.y = (scrolled.y + dy).max(0.0);
                         current.scrolled = scrolled;
+                        current.viewport.y = scrolled.y;
                         if rng.range(2) == 0 {
                             oracle.record_draw(&current, t);
                             guard.drawn(current.clone(), now);

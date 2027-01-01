@@ -192,6 +192,14 @@ impl<Message> ActionButton<Message> {
         self
     }
 
+    /// The reply before a request card binds it to the request.
+    pub(super) fn reply(&self) -> Option<Message>
+    where
+        Message: Clone,
+    {
+        self.press.get()
+    }
+
     /// The words shown on the button.
     pub(super) fn label(&self) -> &str {
         &self.label

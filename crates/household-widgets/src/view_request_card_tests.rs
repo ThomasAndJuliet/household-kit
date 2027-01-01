@@ -38,7 +38,7 @@ fn quill() -> Icon {
     Icon::silent(icon::from_svg_bytes(QUILL_SVG).symbolic(true))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Reply {
     Allow,
     Deny,
@@ -349,6 +349,11 @@ fn focus_catches_on_frame_second_enter_grants_nothing_and_tab_enters_next() {
 
     // Next Tab goes straight to request 2's first control (Allow)
     let _ = window.tab(&view, false);
+    let mut held = crate::window::fixture::key_down(Named::Enter);
+    if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut held {
+        *repeat = true;
+    }
+    assert!(window.send(&view, &[held]).is_empty());
     assert_eq!(
         window.key(&view, Named::Enter),
         [Msg::Answered(2, Reply::Allow)]
@@ -940,6 +945,273 @@ fn finding_3_reordered_answers_while_held_do_not_send_wrong_answer() {
     );
 }
 
+#[test]
+fn a_refused_down_cancels_an_earlier_press_whose_release_was_taken() {
+    let extra = Cell::new(false);
+    let build = |extra| {
+        let card = open_card(1, if extra { "one\ntwo\nthree" } else { "one" }, "1 min");
+        RequestPlace::new("ask", Some(card)).into_part()
+    };
+    let view = || stages(Vec::<Part<'static, Msg>>::new(), build(extra.get())).into();
+    let room = Size::new(360.0, 300.0);
+    let mut window = Mounted::new(room);
+    let button = |extra| {
+        part_box(
+            &boxes_in(&build(extra), room.width, room.height),
+            "answer-Allow",
+        )
+        .center()
+    };
+    window.frame(&view, Instant::now());
+    window.point(&view, button(false));
+    window.send(
+        &view,
+        &[Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))],
+    );
+    // An overlay took the release. The answer has moved since then.
+    extra.set(true);
+    window.point(&view, button(true));
+    assert_ne!(button(false), button(true));
+    assert_eq!(window.click(&view), []);
+    window.frame(&view, Instant::now());
+    window.pass(ms(310));
+    assert_eq!(window.click(&view), [Msg::Answered(1, Reply::Allow)]);
+}
+
+#[test]
+fn batched_fingers_use_their_own_positions_and_only_their_own_lifts() {
+    let build = || RequestPlace::new("ask", Some(open_card(1, "one", "1 min"))).into_part();
+    let view = || stages(Vec::<Part<'static, Msg>>::new(), build()).into();
+    let room = Size::new(360.0, 300.0);
+    let mut window = Mounted::new(room);
+    let boxes = boxes_in(&build(), room.width, room.height);
+    let allow = part_box(&boxes, "answer-Allow").center();
+    let deny = part_box(&boxes, "answer-Deny").center();
+    window.frame(&view, Instant::now());
+    window.point(&view, allow);
+    let down = |n, position| {
+        Event::Touch(touch::Event::FingerPressed {
+            id: touch::Finger(n),
+            position,
+        })
+    };
+    let up = |n, position| {
+        Event::Touch(touch::Event::FingerLifted {
+            id: touch::Finger(n),
+            position,
+        })
+    };
+    assert_eq!(
+        window.send_at_once(
+            &view,
+            &[down(1, deny), down(2, allow), up(2, deny), up(1, deny)]
+        ),
+        [Msg::Answered(1, Reply::Deny)]
+    );
+}
+
+#[test]
+fn an_unequal_request_with_the_same_hash_inherits_no_press_or_focus() {
+    #[derive(Clone, PartialEq, Eq)]
+    struct Key(u32);
+    impl Hash for Key {
+        fn hash<H: Hasher>(&self, _: &mut H) {}
+    }
+    let id = Cell::new(1);
+    let build = || {
+        let card = RequestCard::new(Key(id.get()), "Builder", "now").open(
+            [ActionButton::primary("Allow", Reply::Allow)],
+            |key, reply| Msg::Answered(key.0, reply),
+        );
+        RequestPlace::new("ask", Some(card)).into_part()
+    };
+    let view = || stages(Vec::<Part<'static, Msg>>::new(), build()).into();
+    let mut window = Mounted::new(Size::new(360.0, 300.0));
+    let at = part_box(&boxes_in(&build(), 360.0, 300.0), "answer-Allow").center();
+    window.frame(&view, Instant::now());
+    window.point(&view, at);
+    window.send(
+        &view,
+        &[Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))],
+    );
+    id.set(2);
+    window.frame(&view, Instant::now());
+    assert_eq!(
+        window.send(
+            &view,
+            &[Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left
+            ))]
+        ),
+        []
+    );
+    assert_eq!(window.click(&view), []);
+    window.pass(ms(310));
+    assert_eq!(window.click(&view), [Msg::Answered(2, Reply::Allow)]);
+    window.tab(&view, false);
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Answered(2, Reply::Allow)]
+    );
+    id.set(3);
+    assert_eq!(window.key(&view, Named::Enter), []);
+}
+
+#[test]
+fn a_changed_reply_or_newly_enabled_answer_must_be_seen_first() {
+    let enabled = Cell::new(false);
+    let changed = Cell::new(false);
+    let build = || {
+        let reply = if changed.get() {
+            Reply::Always
+        } else {
+            Reply::Allow
+        };
+        let button = ActionButton::primary("Send", reply)
+            .disabled((!enabled.get()).then_some("Type an answer"));
+        let card = RequestCard::new(1_u32, "Builder", "now").open([button], Msg::Answered);
+        RequestPlace::new("ask", Some(card)).into_part()
+    };
+    let view = || stages(Vec::<Part<'static, Msg>>::new(), build()).into();
+    let mut window = Mounted::new(Size::new(360.0, 300.0));
+    let at = part_box(&boxes_in(&build(), 360.0, 300.0), "answer-Send").center();
+    window.frame(&view, Instant::now());
+    window.point(&view, at);
+    enabled.set(true);
+    assert_eq!(window.click(&view), []);
+    window.frame(&view, Instant::now());
+    window.pass(ms(310));
+    window.send(
+        &view,
+        &[Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))],
+    );
+    changed.set(true);
+    assert_eq!(
+        window.send(
+            &view,
+            &[Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left
+            ))]
+        ),
+        []
+    );
+    assert_eq!(window.click(&view), []);
+    window.frame(&view, Instant::now());
+    window.pass(ms(310));
+    assert_eq!(window.click(&view), [Msg::Answered(1, Reply::Always)]);
+}
+
+#[test]
+fn removing_only_the_focused_answer_leaves_tab_at_the_card() {
+    let first = Cell::new(true);
+    let view = || {
+        let before = ActionButton::secondary("Before", Msg::Outside).into_part();
+        let card = RequestCard::new(1_u32, "Builder", "now").open(
+            first
+                .get()
+                .then(|| ActionButton::primary("Allow", Reply::Allow))
+                .into_iter()
+                .chain([ActionButton::secondary("Deny", Reply::Deny)]),
+            Msg::Answered,
+        );
+        stages(
+            Vec::<Part<'static, Msg>>::new(),
+            column(
+                Kind::GroupRelated,
+                [before, RequestPlace::new("ask", Some(card)).into_part()],
+            )
+            .grows(),
+        )
+        .into()
+    };
+    let mut window = Mounted::new(Size::new(360.0, 300.0));
+    window.frame(&view, Instant::now());
+    window.tab(&view, false);
+    window.tab(&view, false);
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Answered(1, Reply::Allow)]
+    );
+    first.set(false);
+    window.frame(&view, Instant::now());
+    assert_eq!(window.key(&view, Named::Enter), []);
+    window.tab(&view, false);
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Answered(1, Reply::Deny)]
+    );
+}
+
+#[test]
+fn scrolling_or_unclipping_an_answer_needs_a_drawing_but_no_delay() {
+    use super::super::review_tests::Offsets;
+    let build = || {
+        let card = open_card(1, "line\n".repeat(30), "1 min");
+        let place = RequestPlace::new("ask", Some(card)).into_part();
+        scroller(column(Kind::GroupRelated, [place]).grows())
+            .into_part()
+            .named("feed")
+    };
+    let view = || stages(Vec::<Part<'static, Msg>>::new(), build()).into();
+    let room = Size::new(360.0, 260.0);
+    let at = part_box(&boxes_in(&build(), room.width, room.height), "answer-Allow").center();
+    assert!(at.y > room.height);
+    for resize in [false, true] {
+        let mut window = Mounted::new(room);
+        window.frame(&view, Instant::now());
+        let target = if resize {
+            window.resize(Size::new(room.width, at.y + 60.0));
+            at
+        } else {
+            window.operate(
+                &view,
+                &mut Offsets {
+                    to: vec![0.0, 0.0, 1000.0],
+                    found: vec![],
+                },
+            );
+            let mut offsets = ScrollOffsets::default();
+            window.operate(&view, &mut offsets);
+            let by = *offsets.0.last().expect("outer scroller");
+            assert!(by > 0.0 && by < at.y, "{offsets:?}");
+            at - Vector::new(0.0, by)
+        };
+        window.point(&view, target);
+        assert_eq!(window.click(&view), [], "resize={resize}");
+        window.frame(&view, Instant::now());
+        // A separate point on the button is outside the double-click radius.
+        assert_eq!(
+            window.press(&view, target + Vector::new(10.0, 0.0), mouse::Button::Left),
+            [Msg::Answered(1, Reply::Allow)],
+            "resize={resize}"
+        );
+    }
+}
+
+#[test]
+fn a_redraw_timestamp_cannot_prolong_the_wait_for_a_deliberate_press() {
+    let current = Cell::new(1);
+    let build =
+        || RequestPlace::new("ask", Some(open_card(current.get(), "one", "1 min"))).into_part();
+    let view = || stages(Vec::<Part<'static, Msg>>::new(), build()).into();
+    let mut window = Mounted::new(Size::new(360.0, 300.0));
+    let at = part_box(&boxes_in(&build(), 360.0, 300.0), "answer-Allow").center();
+    window.frame(&view, Instant::now());
+    current.set(2);
+    window.frame(&view, Instant::now() + Duration::from_secs(60));
+    window.pass(ms(200));
+    assert_eq!(
+        window.press(&view, at, mouse::Button::Left),
+        [Msg::Answered(2, Reply::Allow)]
+    );
+}
+
 /// Finding 4: a request not yet drawn (from unseen or from an empty place)
 /// cannot be answered by a pointer press between layout and its first draw.
 #[test]
@@ -1058,9 +1330,9 @@ fn finding_5_command_box_scrolls_by_key_only_when_focus_is_in_place() {
     let mut offsets = ScrollOffsets::default();
     window.operate(&view, &mut offsets);
     assert_eq!(
-        offsets.0.first().copied(),
-        Some(0.0),
-        "CommandBox must not scroll while focus is in the list after the card: {offsets:?}"
+        offsets.0.get(1),
+        Some(&0.0),
+        "the command follows the header and must not scroll: {offsets:?}"
     );
     assert_eq!(window.key(&view, Named::Enter), [Msg::OpenRow("second")]);
 
@@ -1199,7 +1471,8 @@ fn touch_press_respects_guard_and_answers_once_settled() {
     // First drawn request answers on touch immediately
     assert_eq!(tap(&mut window, 1), [Msg::Answered(1, Reply::Allow)]);
 
-    // Replacement refuses touch within 200 ms
+    // The first tap must not mask a broken settling rule as a double click.
+    window.pass(ms(400));
     current.set(2);
     window.frame(&view, Instant::now());
     window.pass(ms(100));
@@ -1311,15 +1584,73 @@ fn answers_row_words_are_capped_and_ask_again_keeps_its_room() {
 
 #[cfg(feature = "a11y")]
 #[test]
+fn an_accessibility_click_names_only_the_answer_that_was_announced() {
+    use cosmic::iced::advanced::{Layout, layout};
+    use iced_accessibility::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+
+    let renderer = renderer();
+    let mut tree = Tree::empty();
+    let room = Size::new(360.0, 300.0);
+    let mut previous = None;
+    for key in [1, 2] {
+        let place = RequestPlace::new("ask", Some(open_card(key, "one", "1 min"))).into_part();
+        let view = stages(Vec::<Part<'static, Msg>>::new(), place);
+        let mut element: Element<'_, Msg> = view.into();
+        tree.diff(&mut element);
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, room),
+        );
+        let layout = Layout::new(&node);
+        let nodes = element
+            .as_widget()
+            .a11y_nodes(layout, &tree, mouse::Cursor::Unavailable);
+        let allow = nodes
+            .children()
+            .iter()
+            .find(|n| n.node().role() == Role::Button && n.node().label() == Some("Allow"))
+            .unwrap();
+        let current = NodeId::from(allow.id().clone());
+        let mut click = |target: NodeId| {
+            let mut messages = Vec::new();
+            let request = ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: target,
+                data: None,
+            };
+            element.as_widget_mut().update(
+                &mut tree,
+                &Event::A11y(Id::from(target.0), request),
+                layout,
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(room),
+            );
+            messages
+        };
+        if let Some(old) = previous {
+            assert_eq!(click(old), []);
+        }
+        assert_eq!(click(current), [Msg::Answered(key, Reply::Allow)]);
+        previous = Some(current);
+    }
+}
+
+#[cfg(feature = "a11y")]
+#[test]
 fn assistive_technology_announces_request_and_each_state_once_politely() {
     use cosmic::iced::advanced::widget::Tree;
     use cosmic::iced::advanced::{Layout, layout};
     use iced_accessibility::accesskit::{Live, Role};
 
-    let inspect = |place: RequestPlace<'static, u32, Msg>| {
+    let mut tree = Tree::empty();
+    let mut inspect = |place: RequestPlace<'static, u32, Msg>| {
         let mut element: Element<'_, Msg> =
             stages(Vec::<Part<'_, Msg>>::new(), place.into_part()).into();
-        let mut tree = Tree::new(&element);
         tree.diff(&mut element);
         let limits = layout::Limits::new(Size::ZERO, Size::new(360.0, 300.0));
         let node = element
@@ -1334,7 +1665,12 @@ fn assistive_technology_announces_request_and_each_state_once_politely() {
             told.root()
                 .iter()
                 .chain(told.children())
-                .map(|node| (node.id().clone(), node.node().clone()))
+                .map(|node| {
+                    (
+                        iced_accessibility::accesskit::NodeId::from(node.id().clone()),
+                        node.node().clone(),
+                    )
+                })
                 .collect::<Vec<_>>(),
         )
     };
@@ -1351,7 +1687,7 @@ fn assistive_technology_announces_request_and_each_state_once_politely() {
         "ask",
         Some(open_card(7, "echo hi", "2 min")),
     ));
-    let group_id = open_nodes[0].0.clone();
+    let group_id = open_nodes[0].0;
     let group_label = open_nodes[0].1.label().map(str::to_owned);
     assert_eq!(open_nodes[0].1.role(), Role::Group);
     assert_eq!(open_nodes[0].1.live(), Some(Live::Polite));
@@ -1364,6 +1700,7 @@ fn assistive_technology_announces_request_and_each_state_once_politely() {
         .find(|(_, n)| n.role() == Role::Button && n.label() == Some("Allow"))
         .expect("Allow button in AT tree");
     assert_eq!(allow.1.live(), Some(Live::Off));
+    let allow_id = allow.0;
 
     // Each state change (failure, sent, not_known, settled) is announced once,
     // politely, with a stable id across `since` ticks, while the outer Group's
@@ -1453,6 +1790,17 @@ fn assistive_technology_announces_request_and_each_state_once_politely() {
             "{name}: status node id must stay stable across since ticks"
         );
     }
+    let (_, next) = inspect(RequestPlace::new(
+        "ask",
+        Some(open_card(8, "echo hi", "1 min")),
+    ));
+    assert_ne!(next[0].0, group_id);
+    let next_allow = next
+        .iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some("Allow"))
+        .unwrap()
+        .0;
+    assert_ne!(next_allow, allow_id);
 }
 
 /// Renders light and dark evidence sheets showing all states (open, one-line
