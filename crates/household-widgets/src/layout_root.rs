@@ -393,7 +393,6 @@ impl<'a, Message: 'a> Root<'a, Message> {
         // stage asks it (`layout_answers.rs`). A view laid out inside a
         // leaf's view while a pass is under way joins that pass.
         let _pass = answers::Pass::open(renderer);
-        let _samples = listed::Samples::open();
         // A tree that was not made for this widget has no place yet for what
         // the view shows.
         if Rendered::kept_in(tree).is_none() {

@@ -826,11 +826,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         let offset = layout.virtual_offset();
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
-            let mut slots = super::listed::NaturalSlots(false);
-            if self.heading.is_some() {
-                operation.custom(None, layout.bounds(), &mut slots);
+            let mut said = super::listed::HeadingAt::default();
+            if let Some(heading) = &self.heading {
+                operation.custom(None, heading.cover(layout.bounds()), &mut said);
             }
-            let heading = self.heading.as_deref().filter(|_| !slots.0);
+            let heading = self.heading.as_deref().filter(|_| !said.as_laid_out);
             for ((held, tree), (child, _, _)) in self
                 .held
                 .iter_mut()

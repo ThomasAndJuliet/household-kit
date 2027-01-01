@@ -125,9 +125,28 @@ pub(super) struct Question {
 thread_local! {
     /// The last number given to a leaf on this thread.
     static MADE: Cell<u64> = const { Cell::new(0) };
-    /// The answers of the pass under way on this thread, or none outside a
-    /// pass.
-    static PASS: RefCell<Option<HashMap<Question, Size>>> = const { RefCell::new(None) };
+    /// The last number given to a pass on this thread.
+    static OPENED: Cell<u64> = const { Cell::new(0) };
+    /// The pass under way on this thread, or none outside one.
+    static PASS: RefCell<Option<Answers>> = const { RefCell::new(None) };
+}
+
+/// What is known of a pass while it is under way.
+struct Answers {
+    /// Its number, which no other pass on this thread has ([`pass`]).
+    number: u64,
+    given: HashMap<Question, Size>,
+}
+
+impl Answers {
+    fn new() -> Self {
+        let number = OPENED.get().wrapping_add(1);
+        OPENED.set(number);
+        Self {
+            number,
+            given: HashMap::new(),
+        }
+    }
 }
 
 /// The widgets' leaf: its view factory, the number it is known by, and,
@@ -264,10 +283,17 @@ impl<'a, Message> LeafView<'a, Message> {
     }
 }
 
+/// The number of the pass under way on this thread, or none outside one. What
+/// is measured of a part is good for as long as this is the same.
+pub(super) fn pass() -> Option<u64> {
+    PASS.try_with(|pass| Some(pass.try_borrow().ok()?.as_ref()?.number))
+        .ok()
+        .flatten()
+}
+
 /// Whether a pass is under way on this thread.
 fn in_pass() -> bool {
-    PASS.try_with(|pass| pass.try_borrow().is_ok_and(|pass| pass.is_some()))
-        .unwrap_or(false)
+    pass().is_some()
 }
 
 // Answers kept between passes, for leaves that are values.
@@ -449,7 +475,7 @@ pub(crate) fn drop_kept() {
 fn answered(question: &Question) -> Option<Size> {
     PASS.try_with(|pass| {
         let pass = pass.try_borrow().ok()?;
-        pass.as_ref()?.get(question).copied()
+        pass.as_ref()?.given.get(question).copied()
     })
     .ok()
     .flatten()
@@ -464,7 +490,7 @@ fn keep(question: Question, size: Size) {
         if let Ok(mut pass) = pass.try_borrow_mut()
             && let Some(answers) = pass.as_mut()
         {
-            answers.insert(question, size);
+            answers.given.insert(question, size);
         }
     });
 }
@@ -480,7 +506,7 @@ pub(super) fn forget() {
         if let Ok(mut pass) = pass.try_borrow_mut()
             && let Some(answers) = pass.as_mut()
         {
-            answers.clear();
+            *answers = Answers::new();
         }
     });
 }
@@ -504,7 +530,7 @@ impl Pass {
         let opened = PASS
             .try_with(|pass| match pass.try_borrow_mut() {
                 Ok(mut pass) if pass.is_none() => {
-                    *pass = Some(HashMap::new());
+                    *pass = Some(Answers::new());
                     true
                 }
                 Ok(_) | Err(_) => false,

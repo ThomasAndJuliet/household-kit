@@ -172,18 +172,6 @@ impl Boxes {
         }
     }
 
-    pub(crate) fn over_heading(&self, point: Point) -> bool {
-        self.groups.iter().any(|group| {
-            self.columns
-                .get(group.column)
-                .is_some_and(|x| x.contains(&point.x))
-                && group
-                    .heading
-                    .as_ref()
-                    .is_some_and(|(mode, reach)| reach.contains(&(point.y - mode.shift())))
-        })
-    }
-
     pub(super) fn reserve(&self, key: &Name, page: f32) -> f32 {
         self.of_key(key)
             .and_then(|item| self.groups.get(item.group))

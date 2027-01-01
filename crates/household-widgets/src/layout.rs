@@ -175,6 +175,8 @@ mod listed;
 mod navigation;
 #[path = "layout_older.rs"]
 mod older;
+#[path = "layout_row_widths.rs"]
+mod row_widths;
 #[path = "layout_scroller.rs"]
 mod scroller;
 #[cfg(feature = "a11y")]
