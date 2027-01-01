@@ -1,7 +1,8 @@
-//! The household's shared settings. No app depends on this crate yet:
-//! Cerea, cosmic-term and CosmicDiscord each keep a copy of their own
-//! (`src/household_settings.rs`), so a fix made in one has to be carried to the
-//! others by hand.
+//! The household's shared settings. Praetorium (cosmic-term) depends on this
+//! crate. Cerea and CosmicDiscord each still keep a copy of their own
+//! (`household_settings.rs`), made before the keys had limits, so a change here
+//! does not reach them, and a file that one of them wrote can hold a value that
+//! this crate refuses.
 //!
 //! One folder holds `shared.toml`, read by every household app, and one file
 //! per app (`terminal.toml`, `cerea.toml`, …). A setting is looked up in the
@@ -14,6 +15,10 @@
 //! every app reads: the shared file's place, and each app's file's place
 //! where it is not the default.
 //!
+//! - Each shared key says what it allows ([`Holds`]). A value that it does not
+//!   allow is refused before a file is opened for writing
+//!   ([`WriteError::NotAllowed`]); one that a file holds already is a problem
+//!   like any other in that file. One function decides for both.
 //! - Writes take the folder's lock, go to a temporary file and are renamed
 //!   into place, and keep the file's comments and layout (`toml_edit`).
 //! - [`Store::watch`] keeps one inotify watch per folder (the `notify`
@@ -77,15 +82,6 @@ pub enum Value {
 }
 
 impl Value {
-    fn kind(&self) -> Kind {
-        match self {
-            Value::Bool(_) => Kind::Bool,
-            Value::Int(_) => Kind::Int,
-            Value::Float(_) => Kind::Float,
-            Value::Text(_) => Kind::Text,
-        }
-    }
-
     fn to_item(&self) -> Item {
         match self {
             Value::Bool(b) => toml_edit::value(*b),
@@ -95,23 +91,14 @@ impl Value {
         }
     }
 
-    /// `item` as a value of `kind`: an integer is taken where a number with
-    /// a fraction is wanted, and a whole number written with a fraction
-    /// where an integer is
-    fn from_item(item: &Item, kind: Kind) -> Option<Value> {
+    /// What `item` holds, if it is a value of one of the four types
+    fn from_item(item: &Item) -> Option<Value> {
         let v = item.as_value()?;
-        match kind {
-            Kind::Bool => v.as_bool().map(Value::Bool),
-            Kind::Int => v
-                .as_integer()
-                .or_else(|| v.as_float().filter(|x| x.fract() == 0.0).map(|x| x as i64))
-                .map(Value::Int),
-            Kind::Float => v
-                .as_float()
-                .or_else(|| v.as_integer().map(|n| n as f64))
-                .map(Value::Float),
-            Kind::Text => v.as_str().map(|s| Value::Text(s.to_string())),
-        }
+        v.as_bool()
+            .map(Value::Bool)
+            .or_else(|| v.as_integer().map(Value::Int))
+            .or_else(|| v.as_float().map(Value::Float))
+            .or_else(|| v.as_str().map(|s| Value::Text(s.to_string())))
     }
 }
 
@@ -136,38 +123,177 @@ impl Kind {
     }
 }
 
-/// A default, as a constant
+/// What a shared key holds: the values that it allows, and its household
+/// default among them. Its [`Display`](std::fmt::Display) says what is allowed
+/// in words that follow "must be": "a whole number from 6 to 96"
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Fixed {
-    Bool(bool),
-    Int(i64),
-    Float(f64),
+pub enum Holds {
+    /// On or off; the default
+    Switch(bool),
+    /// A whole number from `lowest` to `highest`, or without an upper end
+    Whole {
+        default: i64,
+        lowest: i64,
+        highest: Option<i64>,
+    },
+    /// A number, with a fraction or without, from `lowest` to `highest`
+    Number {
+        default: f64,
+        lowest: f64,
+        highest: f64,
+    },
+    /// One of a list, which begins with the default
+    Choice {
+        default: &'static str,
+        others: &'static [&'static str],
+    },
+    /// Any text, the empty one too, which means the app's own; the default
     Text(&'static str),
 }
 
-impl Fixed {
-    pub fn value(self) -> Value {
+/// Why a key does not take a value
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Refused {
+    /// It is not the kind of value that the key holds
+    WrongKind,
+    /// It is, but not one that the key allows
+    NotAllowed,
+}
+
+impl Holds {
+    /// The household default
+    pub fn default(self) -> Value {
         match self {
-            Fixed::Bool(b) => Value::Bool(b),
-            Fixed::Int(n) => Value::Int(n),
-            Fixed::Float(x) => Value::Float(x),
-            Fixed::Text(s) => Value::Text(s.to_string()),
+            Holds::Switch(default) => Value::Bool(default),
+            Holds::Whole { default, .. } => Value::Int(default),
+            Holds::Number { default, .. } => Value::Float(default),
+            Holds::Choice { default, .. } | Holds::Text(default) => {
+                Value::Text(default.to_string())
+            }
+        }
+    }
+
+    pub fn kind(self) -> Kind {
+        match self {
+            Holds::Switch(_) => Kind::Bool,
+            Holds::Whole { .. } => Kind::Int,
+            Holds::Number { .. } => Kind::Float,
+            Holds::Choice { .. } | Holds::Text(_) => Kind::Text,
+        }
+    }
+
+    /// `value` as this holds it, if it is allowed: what decides for a value
+    /// read from a file and for one to be written. A whole number is taken
+    /// where a number with a fraction is wanted, and a whole number written
+    /// with a fraction (`16.0`) where a whole one is
+    fn take(self, value: Value) -> Result<Value, Refused> {
+        let allowed = match (self, &value) {
+            (Holds::Switch(_), Value::Bool(_)) | (Holds::Text(_), Value::Text(_)) => true,
+            (
+                Holds::Whole {
+                    lowest, highest, ..
+                },
+                Value::Int(n),
+            ) => *n >= lowest && highest.is_none_or(|highest| *n <= highest),
+            (Holds::Whole { .. }, Value::Float(x)) if x.fract() == 0.0 => {
+                let n = whole(*x).ok_or(Refused::NotAllowed)?;
+                return self.take(Value::Int(n));
+            }
+            // What is not finite is in no such range
+            (
+                Holds::Number {
+                    lowest, highest, ..
+                },
+                Value::Float(x),
+            ) => (lowest..=highest).contains(x),
+            (Holds::Number { .. }, Value::Int(n)) => return self.take(Value::Float(*n as f64)),
+            (Holds::Choice { default, others }, Value::Text(s)) => {
+                s == default || others.contains(&s.as_str())
+            }
+            _ => return Err(Refused::WrongKind),
+        };
+        if allowed {
+            Ok(value)
+        } else {
+            Err(Refused::NotAllowed)
         }
     }
 }
 
-/// A shared key: its name in the files, its household default, and what it
-/// holds
-#[derive(Clone, Copy, Debug)]
+/// `x`, which has no fraction, as an integer, unless it is too large for one:
+/// `as` alone would give the nearest there is
+fn whole(x: f64) -> Option<i64> {
+    // -2^63 is an f64 exactly; the largest i64 is not, but one more, 2^63, is
+    let least = i64::MIN as f64;
+    (least..-least).contains(&x).then_some(x as i64)
+}
+
+impl std::fmt::Display for Holds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = self.kind().words();
+        match self {
+            Holds::Switch(_) | Holds::Text(_) => write!(f, "{kind}"),
+            Holds::Whole {
+                lowest,
+                highest: Some(highest),
+                ..
+            } => write!(f, "{kind} from {lowest} to {highest}"),
+            Holds::Whole {
+                lowest,
+                highest: None,
+                ..
+            } => write!(f, "{kind} from {lowest} up"),
+            Holds::Number {
+                lowest, highest, ..
+            } => write!(f, "{kind} from {lowest} to {highest}"),
+            Holds::Choice { default, others } => {
+                write!(f, "{default}")?;
+                if let Some((last, between)) = others.split_last() {
+                    for choice in between {
+                        write!(f, ", {choice}")?;
+                    }
+                    write!(f, " or {last}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A shared key: its name in the files, what it holds, and what it is for
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Key {
     pub name: &'static str,
-    pub default: Fixed,
+    pub holds: Holds,
+    /// What it is for. What it allows is not repeated here: `holds` says it
     pub about: &'static str,
 }
 
 impl Key {
-    pub fn kind(&self) -> Kind {
-        self.default.value().kind()
+    /// `value` as this key holds it, to be written; the refusal says what is
+    /// allowed
+    fn checked(&'static self, value: Value) -> Result<Value, WriteError> {
+        self.holds
+            .take(value)
+            .map_err(|_| WriteError::NotAllowed(self))
+    }
+}
+
+/// A text size in pixels
+const fn size(default: i64) -> Holds {
+    Holds::Whole {
+        default,
+        lowest: 6,
+        highest: Some(96),
+    }
+}
+
+/// A line spacing, as a multiple of the text's size
+const fn line_spacing(default: f64) -> Holds {
+    Holds::Number {
+        default,
+        lowest: 0.5,
+        highest: 4.0,
     }
 }
 
@@ -184,82 +310,95 @@ impl Key {
 pub const KEYS: &[Key] = &[
     Key {
         name: "theme",
-        default: Fixed::Text("system"),
-        about: "Light or dark: system, light or dark",
+        holds: Holds::Choice {
+            default: "system",
+            others: &["light", "dark"],
+        },
+        about: "Light or dark",
     },
     Key {
         name: "interface-size",
-        default: Fixed::Int(14),
+        holds: size(14),
         about: "Interface text: labels, buttons, menus, settings, in pixels",
     },
     Key {
         name: "interface-line-spacing",
-        default: Fixed::Float(1.2),
+        holds: line_spacing(1.2),
         about: "Interface text's line spacing",
     },
     Key {
         name: "prose-size",
-        default: Fixed::Int(16),
+        holds: size(16),
         about: "Prose an app sets itself (the Text view, Cerea, messages), in pixels",
     },
     Key {
         name: "prose-line-spacing",
-        default: Fixed::Float(1.5),
+        holds: line_spacing(1.5),
         about: "Prose's line spacing",
     },
     Key {
         name: "paper-size",
-        default: Fixed::Int(20),
+        holds: size(20),
         about: "The Paper view's prose, in pixels",
     },
     Key {
         name: "paper-line-spacing",
-        default: Fixed::Float(1.5),
+        holds: line_spacing(1.5),
         about: "The Paper view's line spacing",
     },
     Key {
         name: "caption-size",
-        default: Fixed::Int(12),
+        holds: size(12),
         about: "Captions and subtext, in pixels",
     },
     Key {
         name: "command-size",
-        default: Fixed::Int(14),
+        holds: size(14),
         about: "Commands and code the agent runs, monospace, in pixels",
     },
     Key {
         name: "command-line-spacing",
-        default: Fixed::Float(1.2),
+        holds: line_spacing(1.2),
         about: "Commands' line spacing",
     },
     Key {
         name: "code-font",
-        default: Fixed::Text("Noto Sans Mono"),
-        about: "The monospace font for code and terminals",
+        holds: Holds::Text("Noto Sans Mono"),
+        about: "The monospace font for code and terminals; empty for the app's own",
     },
     Key {
         name: "spelling-language",
-        default: Fixed::Text("en-GB"),
-        about: "The spelling to expect, as a language tag",
+        holds: Holds::Text("en-GB"),
+        about: "The spelling to expect, as a language tag; empty for the app's own",
     },
     Key {
         name: "date-format",
-        default: Fixed::Text("system"),
-        about: "Dates: system, iso or day-month-year",
+        holds: Holds::Choice {
+            default: "system",
+            others: &["iso", "day-month-year"],
+        },
+        about: "How dates are written",
     },
     Key {
         name: "time-format",
-        default: Fixed::Text("system"),
-        about: "Times: system, 24-hour or 12-hour",
+        holds: Holds::Choice {
+            default: "system",
+            others: &["24-hour", "12-hour"],
+        },
+        about: "How times are written",
     },
     Key {
         name: "tooltip-delay",
-        default: Fixed::Int(500),
+        holds: Holds::Whole {
+            default: 500,
+            lowest: 0,
+            highest: None,
+        },
         about: "How long the pointer rests before a tooltip shows, in milliseconds",
     },
     Key {
         name: "reduce-motion",
-        default: Fixed::Bool(false),
+        holds: Holds::Switch(false),
         about: "Fewer animations",
     },
 ];
@@ -363,6 +502,11 @@ pub enum ProblemKind {
         line: Option<usize>,
         wanted: Kind,
     },
+    /// A shared key holding a value of its kind that it does not allow
+    NotAllowed {
+        key: &'static Key,
+        line: Option<usize>,
+    },
     /// The file is there but cannot be read
     Unreadable,
     /// The chosen folder is not there (an unplugged disk, a renamed folder)
@@ -396,13 +540,10 @@ impl Problem {
                 format!("line {line} is not written as a setting")
             }
             ProblemKind::Syntax { line: None } => "it is not written as settings".to_string(),
-            ProblemKind::WrongKind { key, line, wanted } => match line {
-                Some(line) => format!(
-                    "line {line} gives {key} something other than {}",
-                    wanted.words()
-                ),
-                None => format!("{key} should be {}", wanted.words()),
-            },
+            ProblemKind::WrongKind { key, line, wanted } => not_held(key, *line, wanted.words()),
+            ProblemKind::NotAllowed { key, line } => {
+                not_held(key.name, *line, &key.holds.to_string())
+            }
             ProblemKind::Unreadable => "it could not be opened".to_string(),
             ProblemKind::FolderMissing => {
                 return format!(
@@ -415,9 +556,20 @@ impl Problem {
     }
 }
 
+/// What is wrong where a file gives `key` something else than `wanted`
+fn not_held(key: &str, line: Option<usize>, wanted: &str) -> String {
+    match line {
+        Some(line) => format!("line {line} gives {key} something other than {wanted}"),
+        None => format!("{key} should be {wanted}"),
+    }
+}
+
 /// A write that failed
 #[derive(Debug)]
 pub enum WriteError {
+    /// The shared key does not take the value: nothing was written, and no
+    /// file was opened for writing
+    NotAllowed(&'static Key),
     /// Another app held the lock past [`LOCK_DEADLINE`]
     Busy,
     /// The file there cannot be read, so writing would lose what is in it
@@ -428,6 +580,7 @@ pub enum WriteError {
 impl std::fmt::Display for WriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            WriteError::NotAllowed(key) => write!(f, "{} must be {}", key.name, key.holds),
             WriteError::Busy => write!(
                 f,
                 "another app is saving its settings: try again in a moment"
@@ -751,7 +904,7 @@ impl Store {
         {
             return (v.clone(), Source::Shared);
         }
-        (key.default.value(), Source::Default)
+        (key.holds.default(), Source::Default)
     }
 
     /// The value the shared file gives, or the default: what "Use shared"
@@ -759,7 +912,7 @@ impl Store {
     pub fn shared_value(&self, name: &str) -> Value {
         match (self.shared.values.get(name), key(name)) {
             (Some(v), _) => v.clone(),
-            (None, Some(k)) => k.default.value(),
+            (None, Some(k)) => k.holds.default(),
             (None, None) => Value::Bool(false),
         }
     }
@@ -819,8 +972,13 @@ impl Store {
         self.set_in(which, name, value)
     }
 
-    /// Set a key in one file
+    /// Set a key in one file. A shared key is asked first whether it takes
+    /// the value; any other name is an app's own, and written as it is
     pub fn set_in(&mut self, which: Which, name: &str, value: Value) -> Result<(), WriteError> {
+        let value = match key(name) {
+            Some(key) => key.checked(value)?,
+            None => value,
+        };
         let item = value.to_item();
         self.edit(which, |doc| {
             set_item(doc, name, item);
@@ -901,24 +1059,24 @@ impl Store {
     /// First run: the app's settings from before (`current`, read from
     /// wherever it kept them) become this app's own only where they differ
     /// from what the shared file gives, so nothing changes on screen. Does
-    /// nothing once this app's file exists; returns whether it ran
+    /// nothing once this app's file exists; returns whether it ran. If a
+    /// shared key does not take its value, neither file is made
     pub fn migrate(&mut self, current: &[(&str, Value)]) -> Result<bool, WriteError> {
         if self.own.exists || self.own.problem.is_some() {
             return Ok(false);
         }
+        let current = current
+            .iter()
+            .filter_map(|(n, v)| key(n).map(|k| Ok((k.name, k.checked(v.clone())?))))
+            .collect::<Result<Vec<(&'static str, Value)>, WriteError>>()?;
         // The first app to come fills the shared file with its own values:
         // they are shared, not this app's own
         if !self.shared.exists && self.shared.problem.is_none() && self.use_shared() {
-            let values: BTreeMap<&'static str, Value> = current
-                .iter()
-                .filter_map(|(n, v)| key(n).map(|k| (k.name, v.clone())))
-                .collect();
-            self.create_shared(&values)?;
+            self.create_shared(&current.iter().cloned().collect())?;
         }
-        let differ: Vec<(String, Value)> = current
-            .iter()
-            .filter(|(n, v)| key(n).is_some() && *v != self.shared_value(n))
-            .map(|(n, v)| (n.to_string(), v.clone()))
+        let differ: Vec<(&'static str, Value)> = current
+            .into_iter()
+            .filter(|(n, v)| *v != self.shared_value(n))
             .collect();
         let app = self.app;
         self.edit(Which::App, |doc| {
@@ -928,7 +1086,7 @@ impl Store {
                 ));
             }
             for (name, value) in differ {
-                set_item(doc, &name, value.to_item());
+                set_item(doc, name, value.to_item());
             }
         })?;
         Ok(true)
@@ -992,10 +1150,16 @@ impl Store {
         if target == from {
             return Ok(Vec::new());
         }
-        if how == Move::Carry
-            && let Some(problem) = self.problem(which)
-        {
-            return Err(WriteError::Unreadable(problem.clone()));
+        if how == Move::Carry {
+            // As it is now, not as it was last read: what it says goes to the
+            // new place only if it can be used there
+            match which {
+                Which::Shared => read_into(&mut self.shared, &from, which, false),
+                Which::App => read_into(&mut self.own, &from, which, true),
+            }
+            if let Some(problem) = self.problem(which) {
+                return Err(WriteError::Unreadable(problem.clone()));
+            }
         }
         fs::create_dir_all(to)?;
         let mut backups = Vec::new();
@@ -1166,14 +1330,14 @@ impl std::fmt::Debug for Watch {
     }
 }
 
-/// A whole shared file: every key with what it holds, its value, and the
-/// line commented where the value is the default
-pub fn listing(values: &BTreeMap<&'static str, Value>) -> String {
+/// A whole shared file: every key with what it is for, what it allows and its
+/// value, and the line commented where the value is the default
+fn listing(values: &BTreeMap<&'static str, Value>) -> String {
     let mut text = String::from(
         "# The household's shared settings, read by every household app.\n# A line starting with # is the default: take the # away to change it.\n",
     );
     for key in KEYS {
-        let default = key.default.value();
+        let default = key.holds.default();
         let value = values
             .get(key.name)
             .cloned()
@@ -1182,7 +1346,7 @@ pub fn listing(values: &BTreeMap<&'static str, Value>) -> String {
         doc.insert(key.name, value.to_item());
         let line = doc.to_string();
         let mark = if value == default { "# " } else { "" };
-        text.push_str(&format!("\n# {}\n{mark}{}", key.about, line));
+        text.push_str(&format!("\n# {} ({})\n{mark}{line}", key.about, key.holds));
     }
     text
 }
@@ -1300,21 +1464,36 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
         let Some(item) = doc.get(key.name) else {
             continue;
         };
-        match Value::from_item(item, key.kind()) {
-            Some(v) => {
+        let taken = match Value::from_item(item) {
+            Some(value) => key.holds.take(value),
+            None => Err(Refused::WrongKind),
+        };
+        match taken {
+            Ok(v) => {
                 values.insert(key.name, v);
             }
-            None => {
+            Err(refused) => {
                 let line = line_of_key(text, key.name);
+                let found = format!("{} = {}", key.name, item.to_string().trim());
+                let (kind, detail) = match refused {
+                    Refused::WrongKind => (
+                        ProblemKind::WrongKind {
+                            key: key.name,
+                            line,
+                            wanted: key.holds.kind(),
+                        },
+                        found,
+                    ),
+                    Refused::NotAllowed => (
+                        ProblemKind::NotAllowed { key, line },
+                        format!("{found}, which must be {}", key.holds),
+                    ),
+                };
                 state.problem = Some(Problem {
                     which: Some(which),
                     path: path.to_path_buf(),
-                    kind: ProblemKind::WrongKind {
-                        key: key.name,
-                        line,
-                        wanted: key.kind(),
-                    },
-                    detail: format!("{} = {}", key.name, item.to_string().trim()),
+                    kind,
+                    detail,
                 });
                 return;
             }
@@ -2016,7 +2195,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let mut s = Store::open_in(dir, Some(home), APPS[i % APPS.len()].id);
                     for n in 0..10 {
-                        s.set_in(Which::Shared, name, Value::Int(100 + n)).unwrap();
+                        s.set_in(Which::Shared, name, Value::Int(20 + n)).unwrap();
                     }
                 })
             })
@@ -2026,7 +2205,7 @@ mod tests {
         }
         let s = home.store("terminal");
         for name in names {
-            assert_eq!(s.int(name), 109, "{name}");
+            assert_eq!(s.int(name), 29, "{name}");
         }
     }
 
@@ -2128,16 +2307,221 @@ mod tests {
     }
 
     #[test]
-    fn every_key_has_a_default_of_its_kind_and_a_unique_name() {
+    fn every_key_has_a_name_of_its_own() {
         let mut names: Vec<_> = KEYS.iter().map(|k| k.name).collect();
         names.sort();
         names.dedup();
         assert_eq!(names.len(), KEYS.len());
         assert!(!KEYS.iter().any(|k| k.name == USE_SHARED));
-        assert_eq!(key("interface-size").unwrap().default, Fixed::Int(14));
-        assert_eq!(key("prose-size").unwrap().default, Fixed::Int(16));
-        assert_eq!(key("paper-size").unwrap().default, Fixed::Int(20));
-        assert_eq!(key("caption-size").unwrap().default, Fixed::Int(12));
-        assert_eq!(key("command-size").unwrap().default, Fixed::Int(14));
+        let sizes = [
+            "interface-size",
+            "prose-size",
+            "paper-size",
+            "caption-size",
+            "command-size",
+        ];
+        assert_eq!(
+            sizes.map(|name| key(name).unwrap().holds.default()),
+            [14, 16, 20, 12, 14].map(Value::Int)
+        );
+    }
+
+    #[test]
+    fn every_default_is_allowed() {
+        let home = Home::new("defaults");
+        let mut s = home.store("terminal");
+        for key in KEYS {
+            s.set_in(Which::Shared, key.name, key.holds.default())
+                .unwrap();
+            assert!(s.problems().is_empty(), "{}", key.name);
+            assert_eq!(
+                (s.get(key.name), s.source(key.name)),
+                (key.holds.default(), Source::Shared)
+            );
+        }
+    }
+
+    /// Every file in `dir`, with its bytes
+    fn contents(dir: &Path) -> BTreeMap<OsString, Vec<u8>> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| (e.file_name(), fs::read(e.path()).unwrap()))
+            .collect()
+    }
+
+    /// Whichever way a value comes that its key does not allow, the folder is
+    /// as it was: an empty one stays empty, with no lock in it
+    #[test]
+    fn a_refused_write_leaves_the_folder_as_it_was() {
+        let home = Home::new("refused");
+        let dir = home.default_dir();
+        let text = "# Robin's\nprose-size = 17  # was 16\n";
+        for filled in [false, true] {
+            if filled {
+                fs::write(dir.join(SHARED_FILE), text).unwrap();
+            }
+            for key in KEYS {
+                let refused = match key.holds {
+                    Holds::Switch(_) => Value::Int(1),
+                    Holds::Whole { lowest, .. } => Value::Int(lowest - 1),
+                    Holds::Number { highest, .. } => Value::Float(highest + 0.1),
+                    Holds::Choice { .. } => Value::Text("purple".into()),
+                    Holds::Text(_) => Value::Bool(true),
+                };
+                let mut s = home.store("terminal");
+                let before = contents(&dir);
+                for result in [
+                    s.set(key.name, refused.clone()),
+                    s.set_in(Which::Shared, key.name, refused.clone()),
+                    s.set_in(Which::App, key.name, refused.clone()),
+                    s.migrate(&[
+                        ("reduce-motion", Value::Bool(true)),
+                        (key.name, refused.clone()),
+                    ])
+                    .map(|_| ()),
+                ] {
+                    let error = result.expect_err(key.name);
+                    assert!(
+                        matches!(error, WriteError::NotAllowed(k) if k == key),
+                        "{error:?}"
+                    );
+                    assert_eq!(
+                        error.to_string(),
+                        format!("{} must be {}", key.name, key.holds)
+                    );
+                }
+                assert_eq!(contents(&dir), before, "{}", key.name);
+            }
+        }
+        // The words, once for each way of saying them
+        let words = |name: &str| key(name).unwrap().holds.to_string();
+        assert_eq!(words("interface-size"), "a whole number from 6 to 96");
+        assert_eq!(words("prose-line-spacing"), "a number from 0.5 to 4");
+        assert_eq!(words("tooltip-delay"), "a whole number from 0 up");
+        assert_eq!(words("theme"), "system, light or dark");
+        // A name that is no shared key is the app's own, and written
+        let mut s = home.store("terminal");
+        s.set_in(Which::App, "sidebar-size", Value::Int(5000))
+            .unwrap();
+        assert!(
+            fs::read_to_string(s.path(Which::App))
+                .unwrap()
+                .contains("sidebar-size = 5000")
+        );
+    }
+
+    /// A value is read from a file exactly if it can be written to one, and
+    /// is the same value then. The values are those at and beside each limit,
+    /// of every type, and the numbers that no limit should let through
+    #[test]
+    fn reading_and_writing_allow_the_same() {
+        let (files, writes) = (Home::new("agree-read"), Home::new("agree-write"));
+        let path = files.default_dir().join(SHARED_FILE);
+        let mut values = vec![Value::Bool(true), Value::Bool(false)];
+        values.extend([i64::MIN, -1, 0, 1, 4, 5, 6, 96, 97, i64::MAX].map(Value::Int));
+        values.extend(
+            [
+                -1.0,
+                -0.0,
+                0.49,
+                0.5,
+                1.25,
+                4.0,
+                4.01,
+                5.0,
+                6.0,
+                6.5,
+                96.0,
+                97.0,
+                9_223_372_036_854_775_808.0,
+                1e300,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NAN,
+            ]
+            .map(Value::Float),
+        );
+        values.extend(
+            ["", "system", "dark", "Dark", "iso", "12-hour", "purple"]
+                .map(|s| Value::Text(s.into())),
+        );
+        let mut allowed = BTreeMap::new();
+        for key in KEYS {
+            for value in &values {
+                let mut doc = DocumentMut::new();
+                doc.insert(key.name, value.to_item());
+                fs::create_dir_all(files.default_dir()).unwrap();
+                fs::write(&path, doc.to_string()).unwrap();
+                let read = files.store("terminal");
+                let mut written = writes.store("terminal");
+                let result = written.set_in(Which::Shared, key.name, value.clone());
+                assert_eq!(
+                    result.is_ok(),
+                    read.problems().is_empty(),
+                    "{} = {value:?}: {result:?}",
+                    key.name
+                );
+                if result.is_ok() {
+                    assert_eq!(read.get(key.name), written.get(key.name), "{value:?}");
+                    assert_eq!(
+                        writes.store("terminal").get(key.name),
+                        read.get(key.name),
+                        "{value:?}"
+                    );
+                    *allowed.entry(key.name).or_insert(0) += 1;
+                }
+            }
+        }
+        // That they agree does not say that they are right: how many of the
+        // values above each kind of key allows
+        let count = |name: &str| allowed[name];
+        // 6 and 96, each written both ways
+        assert_eq!(count("paper-size"), 4);
+        // 1 and 4; 0.5, 1.25 and 4.0
+        assert_eq!(count("paper-line-spacing"), 5);
+        // The seven from 0 and the largest; -0.0, 4.0, 5.0, 6.0, 96.0, 97.0
+        assert_eq!(count("tooltip-delay"), 14);
+        assert_eq!(count("theme"), 2);
+        assert_eq!(count("date-format"), 2);
+        assert_eq!(count("code-font"), 7);
+        assert_eq!(count("reduce-motion"), 2);
+    }
+
+    #[test]
+    fn a_value_that_is_not_allowed_in_a_file_is_a_problem_with_its_line() {
+        let home = Home::new("not-allowed");
+        let mut s = home.store("terminal");
+        s.set("theme", Value::Text("dark".into())).unwrap();
+        let path = home.default_dir().join(SHARED_FILE);
+        let text = "prose-size = 18\ntheme = \"purple\"\n";
+        fs::write(&path, text).unwrap();
+        // Before it is read again: the file is looked at as it is now, and not
+        // carried to another place
+        let place = home.0.join("elsewhere");
+        assert!(matches!(
+            s.move_file(Which::Shared, &place, Move::Carry),
+            Err(WriteError::Unreadable(_))
+        ));
+        assert!(!place.exists());
+        s.reload();
+        assert_eq!(s.text("theme"), "dark", "the last good value");
+        let p = s.problem(Which::Shared).expect("a problem");
+        assert_eq!(
+            p.kind,
+            ProblemKind::NotAllowed {
+                key: key("theme").unwrap(),
+                line: Some(2)
+            }
+        );
+        assert_eq!(
+            p.sentence("Terminal"),
+            "Could not read the shared file: line 2 gives theme something other than system, light or dark. The apps keep the settings they had until it is fixed."
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        // A value that is allowed mends it
+        s.set("theme", Value::Text("light".into())).unwrap();
+        assert!(s.problems().is_empty());
+        assert_eq!((s.text("theme"), s.int("prose-size")), ("light".into(), 18));
     }
 }
