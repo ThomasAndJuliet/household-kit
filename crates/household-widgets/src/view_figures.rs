@@ -14,6 +14,7 @@ use super::{
 use crate::forward::untold;
 use crate::meaning;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS};
+use crate::surface::Ground;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Length};
@@ -28,8 +29,8 @@ pub(crate) struct MeaningLine<'a> {
     meaning: Meaning,
     words: Cow<'a, str>,
     style: TextStyle,
-    /// When true, [`meaning::tinted`] derives the text and icon tones on the
-    /// window's ground; when false, the enclosing surface (an emphasised
+    /// When true, [`meaning::tinted`] derives the text and icon tones on what
+    /// the line stands on; when false, the enclosing surface (an emphasised
     /// notice banner or a disabled list row) supplies the colours.
     tinted: bool,
     /// Clamp to one ellipsized line with the full text in the tip when cut.
@@ -72,7 +73,7 @@ impl<'a> MeaningLine<'a> {
         }
     }
 
-    /// Tint the icon and words with the meaning's tones on the window's ground.
+    /// Tint the icon and words with the meaning's tones on what it stands on.
     pub(crate) fn tinted(mut self) -> Self {
         self.tinted = true;
         self
@@ -123,7 +124,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MeaningLine<'a> {
             .spacing(self.gap())
             .into();
         if self.tinted {
-            meaning::tinted(self.meaning, meaning::window_ground, content)
+            meaning::tinted(self.meaning, Ground::here(), content)
         } else {
             content
         }
@@ -462,7 +463,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
         let failed = if matches!(self.look, TallyLook::Disabled) {
             failed_text
         } else {
-            meaning::tinted(Meaning::Failure, meaning::window_ground, failed_text)
+            meaning::tinted(Meaning::Failure, Ground::here(), failed_text)
         };
         let in_order = match self.look {
             TallyLook::Heading => [count, failed],

@@ -25,6 +25,7 @@ use super::{
 use crate::forward::{InChild, untold};
 use crate::meaning;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS};
+use crate::surface::Ground;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{
     Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay, renderer, svg,
@@ -304,6 +305,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for RingLeaf<'a> {
             id: Id::unique(),
             content,
             tone: (!self.in_holders_colour).then_some(self.tone),
+            ground: Ground::here(),
             name: self.name.to_string(),
             percent: self.percent,
         })
@@ -331,6 +333,7 @@ struct MeterWrap<'a, Message> {
     id: Id,
     content: Element<'a, Message>,
     tone: Option<ShareTone>,
+    ground: Ground,
     #[cfg_attr(
         not(feature = "a11y"),
         expect(dead_code, reason = "assistive technology alone is told it")
@@ -380,7 +383,7 @@ impl<Message> Widget<Message, Theme, Renderer> for MeterWrap<'_, Message> {
         let tinted;
         let active_style = match self.tone {
             Some(tone) => {
-                let colour = meaning::share_colour(tone, meaning::window_ground(theme), theme);
+                let colour = meaning::share_colour(tone, self.ground.colour(theme), theme);
                 tinted = renderer::Style {
                     icon_color: colour,
                     text_color: colour,
@@ -427,6 +430,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for BarLeaf<'a> {
             id: Id::unique(),
             fraction: self.fraction.0,
             tone: (!self.in_holders_colour).then_some(self.tone),
+            ground: Ground::here(),
             name: self.name.to_string(),
             percent: self.percent,
         })
@@ -453,6 +457,7 @@ struct BarWidget {
     id: Id,
     fraction: f64,
     tone: Option<ShareTone>,
+    ground: Ground,
     #[cfg_attr(
         not(feature = "a11y"),
         expect(dead_code, reason = "assistive technology alone is told it")
@@ -525,7 +530,7 @@ impl<Message> Widget<Message, Theme, Renderer> for BarWidget {
         };
         if fill_width > 0.0 {
             let colour = match self.tone {
-                Some(tone) => meaning::share_colour(tone, meaning::window_ground(theme), theme),
+                Some(tone) => meaning::share_colour(tone, self.ground.colour(theme), theme),
                 None => style.text_color,
             };
             let fill_radius = (fill_width / 2.0).min(SPACE_XXXS);

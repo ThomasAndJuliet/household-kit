@@ -294,6 +294,8 @@ thread_local! {
 }
 
 impl Ground {
+    pub(crate) const POPUP: Self = Self::of(household_tones::Surface::Popup);
+
     pub(crate) const fn of(surface: household_tones::Surface) -> Self {
         Self(Some(surface))
     }
@@ -317,6 +319,15 @@ impl Ground {
     /// The surface: the page where nobody said.
     pub(crate) fn surface(self) -> household_tones::Surface {
         self.0.unwrap_or(household_tones::Surface::Page)
+    }
+
+    /// The colour that a meaning's tones are chosen against: the surface's, or the
+    /// theme's container where nobody said.
+    pub(crate) fn colour(self, theme: &Theme) -> Color {
+        match self.0 {
+            Some(surface) => filled(surface, theme).fill,
+            None => theme.current_container().base.into(),
+        }
     }
 }
 

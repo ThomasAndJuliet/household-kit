@@ -9,6 +9,7 @@
 
 use crate::forward::InChild;
 use crate::look::{opaque, srgb};
+use crate::surface::Ground;
 use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use cosmic::iced::{Color, Event, Length, Rectangle, Size, Vector};
@@ -46,17 +47,6 @@ pub(crate) fn tones(meaning: Meaning, ground: Color, theme: &Theme) -> Tones {
     }
 }
 
-/// The window's container ground: what subtle notices and text entry statuses
-/// choose their meaning tones against.
-pub(crate) fn window_ground(theme: &Theme) -> Color {
-    theme.current_container().base.into()
-}
-
-/// A pop-up's ground: what toasts choose their meaning tones against.
-pub(crate) fn popup_ground(theme: &Theme) -> Color {
-    crate::surface::Surface::POPUP.paint(theme).fill
-}
-
 /// The colour for a [`ShareTone`] on `ground` in `theme`: the theme's accent
 /// text colour below 75 %, warning from 75 %, failure from 95 %.
 pub(crate) fn share_colour(tone: ShareTone, ground: Color, theme: &Theme) -> Color {
@@ -81,14 +71,14 @@ pub(crate) fn track_colour(theme: &Theme) -> Color {
 }
 
 /// Draws `content` with the theme's text and icon tones for `meaning` on
-/// `ground(theme)`: one place for notices, toasts and text entry statuses.
+/// `ground`: one place for notices, toasts and text entry statuses.
 pub(crate) fn tinted<'a, Message: 'a>(
     meaning: Meaning,
-    ground: fn(&Theme) -> Color,
+    ground: Ground,
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     inked(content, move |theme, holder| {
-        let tones = tones(meaning, ground(theme), theme);
+        let tones = tones(meaning, ground.colour(theme), theme);
         renderer::Style {
             icon_color: tones.icon,
             text_color: tones.text,

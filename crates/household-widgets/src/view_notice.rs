@@ -10,7 +10,7 @@
 //! it is the main thing to know. It takes at most one action, which moves
 //! under the words when width is tight, aligned with the notice's words.
 //!
-//! Its tones are chosen on the window's ground (`theme.current_container().base`).
+//! Its tones are chosen on the surface that it stands on.
 
 use super::figures::MeaningLine;
 use super::part::{announced, decorated};
@@ -30,7 +30,7 @@ use std::borrow::Cow;
 /// A status notice: a [`Meaning`] and its words, subtle or
 /// [`emphasised`](Self::emphasised), with at most one [`action`](Self::action).
 ///
-/// Its tones are chosen on the window's ground (`theme.current_container().base`).
+/// Its tones are chosen on the surface that it stands on.
 ///
 /// It cannot be made without a meaning and words:
 ///
@@ -147,6 +147,7 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for Notice<'a, Message> {
                 content,
                 meaning,
                 emphasised,
+                ground: surface::Ground::here(),
                 said: said.clone(),
             })
         };
@@ -173,6 +174,7 @@ struct Banner<'a, Message> {
     content: Element<'a, Message>,
     meaning: Meaning,
     emphasised: bool,
+    ground: surface::Ground,
     #[cfg_attr(
         not(feature = "a11y"),
         expect(dead_code, reason = "assistive technology alone is told it")
@@ -216,7 +218,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Banner<'_, Message> {
     ) {
         let handed;
         let inner_style = if self.emphasised {
-            let paint = surface::of_meaning(self.meaning, meaning::window_ground(theme), theme);
+            let paint = surface::of_meaning(self.meaning, self.ground.colour(theme), theme);
             surface::draw(renderer, &paint, layout.bounds(), None, &[]);
             handed = paint.handed_on(style);
             &handed

@@ -345,7 +345,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Under {
             false => untold(words),
         };
         match self.meaning {
-            Some(meaning) => crate::meaning::tinted(meaning, crate::meaning::window_ground, words),
+            Some(meaning) => crate::meaning::tinted(meaning, crate::surface::Ground::here(), words),
             None => words,
         }
     }
