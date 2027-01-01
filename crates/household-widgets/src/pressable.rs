@@ -199,6 +199,8 @@ pub(crate) enum Standing {
     /// It shows and hides something of the page, which is there now or is not.
     /// A button with a menu says so of the menu by itself
     Opens(bool),
+    /// A heading in the page outline, optionally opening a group.
+    Heading { level: usize, open: Option<bool> },
     /// It opens a list to choose from, and shows what is chosen: a combo box
     /// to assistive technology, with this for its value, and not a button
     Shows(String),
@@ -1168,17 +1170,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         };
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
-        let mut node = Node::new(if self.passive {
-            Role::ListItem
-        } else {
-            match self.said.standing {
-                Standing::Shows(_) => Role::ComboBox,
-                Standing::OneOf(_) => Role::RadioButton,
-                Standing::Ticked(_) => Role::CheckBox,
-                Standing::Plain
-                | Standing::Chosen(_)
-                | Standing::Current(_)
-                | Standing::Opens(_) => Role::Button,
+        let mut node = Node::new(match self.said.standing {
+            Standing::Heading { .. } => Role::Heading,
+            _ if self.passive => Role::ListItem,
+            Standing::Shows(_) => Role::ComboBox,
+            Standing::OneOf(_) => Role::RadioButton,
+            Standing::Ticked(_) => Role::CheckBox,
+            Standing::Plain | Standing::Chosen(_) | Standing::Current(_) | Standing::Opens(_) => {
+                Role::Button
             }
         });
         node.set_bounds(Rect::new(
@@ -1201,6 +1200,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 Ticks::Some => Toggled::Mixed,
             }),
             Standing::Opens(open) => node.set_expanded(open),
+            Standing::Heading { level, open } => {
+                node.set_level(level);
+                if let Some(open) = open {
+                    node.set_expanded(open);
+                }
+            }
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
         }

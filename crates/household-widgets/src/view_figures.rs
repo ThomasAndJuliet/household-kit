@@ -406,26 +406,46 @@ impl Tally {
     pub(crate) fn into_part<'a, Message: 'a>(self, disabled: bool) -> Part<'a, Message> {
         TallyLeaf {
             tally: self,
-            disabled,
+            look: if disabled {
+                TallyLook::Disabled
+            } else {
+                TallyLook::Caption
+            },
+        }
+        .into()
+    }
+
+    /// The count beside a full-size heading uses the weight of the words.
+    pub(super) fn beside_heading<'a, Message: 'a>(self) -> Part<'a, Message> {
+        TallyLeaf {
+            tally: self,
+            look: TallyLook::Heading,
         }
         .into()
     }
 }
 
+#[derive(Clone, Copy, Debug, Hash)]
+enum TallyLook {
+    Caption,
+    Heading,
+    Disabled,
+}
+
 #[derive(Clone, Copy, Debug, Value)]
 struct TallyLeaf {
     tally: Tally,
-    disabled: bool,
+    look: TallyLook,
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let count_tone = if self.disabled {
-            TextTone::Inherit
-        } else {
-            TextTone::Muted
+        let (style, count_tone) = match self.look {
+            TallyLook::Caption => (TextStyle::Caption, TextTone::Muted),
+            TallyLook::Heading => (TextStyle::InterfaceEmphasised, TextTone::Inherit),
+            TallyLook::Disabled => (TextStyle::Caption, TextTone::Inherit),
         };
-        let count_text = TextStyle::Caption
+        let count_text = style
             .text(self.tally.count.to_string())
             .wrapping(Wrapping::None)
             .class(count_tone.class());
@@ -438,7 +458,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
                 .text(format!("{} failed", self.tally.failed))
                 .wrapping(Wrapping::None),
         );
-        let failed = if self.disabled {
+        let failed = if matches!(self.look, TallyLook::Disabled) {
             failed_text
         } else {
             meaning::tinted(Meaning::Failure, meaning::window_ground, failed_text)
@@ -515,7 +535,7 @@ mod tests {
 
         let tally = TallyLeaf {
             tally: Tally::new(8).failed(1),
-            disabled: false,
+            look: TallyLook::Caption,
         };
         assert_eq!(check::<(), _>(&tally, &renderer), []);
         assert_eq!(Tally::new(8).failed(1).a11y_words(), "8, 1 failed");

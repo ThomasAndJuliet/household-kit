@@ -169,6 +169,9 @@ pub use disclosure::{Disclosure, DisclosureWords, chevron};
 #[path = "view_gauge.rs"]
 mod gauge;
 pub use gauge::Gauge;
+#[path = "view_group_heading.rs"]
+mod group_heading;
+pub use group_heading::GroupHeading;
 #[path = "view_icon.rs"]
 mod icon;
 #[path = "view_information_button.rs"]
