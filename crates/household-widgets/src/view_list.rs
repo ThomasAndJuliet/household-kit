@@ -174,7 +174,8 @@ use super::{
     Width,
 };
 use crate::list_state::{
-    Block, Built, InList, ItemOf, Items, KeptOf, LeftOut, ListAction, ListState, Rows, ScrolledList,
+    Block, Built, Heading, InList, ItemOf, Items, KeptOf, LeftOut, ListAction, ListState, Rows,
+    ScrolledList,
 };
 use cosmic::Element;
 use std::collections::HashMap;
@@ -316,25 +317,48 @@ impl<'a, Message: 'a, Shape> NewList<'a, Message, Shape> {
         list.groups = groups.iter().map(|group| group.id.clone()).collect();
         // The application's code says what the keys are and what is shown, and makes
         // the items' parts: with nothing of the reader borrowed.
-        let (before, mut kept) = {
+        let (before, mut kept, mut folded) = {
             let mut reader = list.reader.borrow_mut();
-            (reader.latest.clone(), std::mem::take(&mut reader.kept))
+            (
+                reader.latest.clone(),
+                std::mem::take(&mut reader.kept),
+                std::mem::take(&mut reader.folded),
+            )
         };
         let mut now = HashMap::new();
+        // Keep filtered blocks of folded groups separately. They decide
+        // whether a heading exists, but have no place in the sequence that
+        // can be visited, counted or built, even in a whole list.
+        let mut closed = HashMap::new();
         let given = groups.iter().map(|group| {
             let (blocks, keeps) = group.blocks(kept.remove(&group.id).unwrap_or_default());
             now.insert(group.id.clone(), keeps);
-            (group.id.clone(), blocks)
+            if group.folded {
+                let old = folded.remove(&group.id).unwrap_or_default();
+                let items = Items::after(&old, vec![(group.id.clone(), blocks)]);
+                closed.insert(group.id.clone(), items);
+                (group.id.clone(), Vec::new())
+            } else {
+                (group.id.clone(), blocks)
+            }
         });
         let given = given.collect();
         // Those that are built wherever the reader is.
         let mut always = Vec::new();
         let mut at = 0;
-        for given in groups.iter().flat_map(|group| &group.items) {
+        list.has_rows = groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .any(|g| matches!(g, Given::Rows(_)));
+        for given in groups
+            .iter()
+            .filter(|g| !g.folded)
+            .flat_map(|group| &group.items)
+        {
             let its = at..at + given.len();
             at = its.end;
             match given {
-                Given::Rows(_) => list.has_rows = true,
+                Given::Rows(_) => {}
                 Given::Whole(items) => {
                     list.given_whole += items.len();
                     always.push(its);
@@ -347,6 +371,12 @@ impl<'a, Message: 'a, Shape> NewList<'a, Message, Shape> {
             reader.reconcile_in_hand(&before, &items);
         }
         (reader.latest, reader.kept) = (items.clone(), now);
+        let visible_folds: std::collections::HashSet<_> = closed
+            .iter()
+            .filter(|(_, items)| items.first_shown(0..items.len()).is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        reader.folded = closed;
         let every = 0..items.len();
         let built = if list.leaves_out() {
             reader.choose(&items, always)
@@ -357,6 +387,12 @@ impl<'a, Message: 'a, Shape> NewList<'a, Message, Shape> {
         list.items = items;
         let mut from = 0;
         let parts = groups.into_iter().map(|group| {
+            if group.folded {
+                return visible_folds
+                    .contains(&group.id)
+                    .then(|| group.folded_part())
+                    .flatten();
+            }
             let its = from..from + group.items.iter().map(Given::len).sum::<usize>();
             from = its.end;
             group.into_part(&list, its, &built)
@@ -468,6 +504,8 @@ pub struct Group<'a, Message, R = ()> {
     stages: Option<usize>,
     kind: Kind,
     id: Name,
+    folded: bool,
+    sticky: bool,
     heading: Option<Part<'a, Message>>,
     frame: Option<(Kind, Name)>,
     highlighted: Option<Name>,
@@ -582,6 +620,8 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
             stages,
             kind,
             id: id.into(),
+            folded: false,
+            sticky: false,
             heading: None,
             frame: None,
             highlighted: None,
@@ -591,7 +631,27 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
 
     /// With `heading` over the items.
     pub fn heading(mut self, heading: impl Into<Part<'a, Message>>) -> Self {
+        self.sticky = false;
         self.heading = Some(heading.into());
+        self
+    }
+
+    /// Keep this heading at the top of its column until the next group
+    /// pushes it out. A heading taller than a third of the list scrolls
+    /// away as usual. The list's own vertical scroller supplies the
+    /// offset, even across a separate layout root or a sideways scroller.
+    /// For a whole page that moves together, use [List::in_a_page].
+    pub fn sticky_heading(mut self, heading: impl Into<Part<'a, Message>>) -> Self {
+        self.sticky = true;
+        self.heading = Some(heading.into());
+        self
+    }
+
+    /// Show only the heading while folded. Give the same rows either way:
+    /// the filter still decides whether the group is present, and no
+    /// folded row is built or offered to the keyboard.
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
         self
     }
 
@@ -619,6 +679,8 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
             stages: self.stages,
             kind: self.kind,
             id: self.id,
+            sticky: self.sticky,
+            folded: self.folded,
             heading: self.heading,
             frame: self.frame,
             highlighted: self.highlighted,
@@ -768,6 +830,13 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
         (blocks.concat(), kept)
     }
 
+    fn folded_part(mut self) -> Option<Part<'a, Message>> {
+        let id = self.id.clone();
+        let heading = self.heading.take()?;
+        self.heading = Some(in_list(heading, InList::Heading(Heading::Folded)));
+        Some(in_list(self.arranged(Vec::new()), InList::Group(id)))
+    }
+
     /// The part of the item of this number among the group's. None where it is hidden,
     /// or was asked for before.
     fn take(&mut self, number: usize) -> Option<Vec<Part<'a, Message>>> {
@@ -794,6 +863,14 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
         built: &Built,
     ) -> Option<Part<'a, Message>> {
         list.items.first_shown(its.clone())?;
+        self.heading = self.heading.map(|heading| {
+            let mode = if self.sticky {
+                Heading::Sticky(Rc::default())
+            } else {
+                Heading::Plain
+            };
+            in_list(heading, InList::Heading(mode))
+        });
         let gap = self.holds_the_items().gap();
         let mut columns = vec![Vec::new(); self.stages.unwrap_or(1)];
         let mut sample = None;
@@ -859,6 +936,9 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// what is in it by its key, among the others of the group. A group that
     /// shows no item is its heading alone.
     pub(crate) fn alone(mut self) -> Part<'a, Message> {
+        if self.folded {
+            return self.arranged(Vec::new());
+        }
         let (blocks, _) = self.blocks(Vec::new());
         let all = Items::after(&Items::default(), vec![(self.id.clone(), blocks)]);
         let shown = (0..all.len()).filter(|number| all.is_shown(*number));

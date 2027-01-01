@@ -120,6 +120,61 @@ pub(super) struct Placing<'a, Message> {
     faults: Faults,
     /// The surface it draws in its box, where its part has one.
     painted: Option<Painted>,
+    heading: Option<Box<Moving>>,
+    /// A departing heading can still be in the gap before the next group.
+    group_gap: f32,
+}
+
+// A group always puts its heading first. Iced needs a reference to a Node
+// to position a Layout. Keep just the heading geometry from layout, never
+// a second widget, tree, or measurement.
+struct Moving {
+    shift: Rc<std::cell::Cell<f32>>,
+    node: layout::Node,
+    ground: household_tones::Surface,
+}
+
+impl Moving {
+    fn cover(&self, parent: Rectangle) -> Rectangle {
+        let slot = self.node.bounds();
+        Rectangle {
+            y: parent.y + slot.y + self.shift.get(),
+            height: slot.height,
+            ..parent
+        }
+    }
+}
+
+// Use the same positions and occlusion for every way into the tree.
+// The list's internal control survey alone needs the unscrolled slots.
+fn positions<'n>(
+    heading: Option<&'n Moving>,
+    layout: Layout<'n>,
+    cursor: mouse::Cursor,
+) -> impl Iterator<Item = (Layout<'n>, bool, mouse::Cursor)> {
+    let moving = heading.filter(|h| h.shift.get() > 0.0);
+    let covered = moving.is_some_and(|h| cursor.is_over(h.cover(layout.bounds())));
+    layout.children().enumerate().map(move |(i, child)| {
+        if i == 0
+            && let Some(h) = moving
+        {
+            let at = layout.position();
+            return (
+                Layout::with_offset(Vector::new(at.x, at.y + h.shift.get()), &h.node),
+                true,
+                cursor,
+            );
+        }
+        (
+            child,
+            false,
+            if covered {
+                mouse::Cursor::Unavailable
+            } else {
+                cursor
+            },
+        )
+    })
 }
 
 /// The surface a placing widget draws in its box (`Placing::painting`).
@@ -460,7 +515,27 @@ impl<'a, Message> Placing<'a, Message> {
             not_its_parts,
             faults,
             painted: None,
+            heading: None,
+            group_gap: 0.0,
         }
+    }
+
+    pub(super) fn with_group_gap(mut self, gap: f32) -> Self {
+        self.group_gap = gap;
+        self
+    }
+
+    pub(super) fn with_heading(
+        mut self,
+        shift: Rc<std::cell::Cell<f32>>,
+        ground: household_tones::Surface,
+    ) -> Self {
+        self.heading = Some(Box::new(Moving {
+            shift,
+            ground,
+            node: layout::Node::default(),
+        }));
+        self
     }
 
     /// This widget, drawing `surface` in its box before what it holds,
@@ -575,7 +650,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         }
         // Each thing held: laid out by its kind, compared with what its
         // plan allows, and put at its place.
-        let nodes = self
+        let nodes: Vec<_> = self
             .held
             .iter_mut()
             .zip(&mut tree.children)
@@ -597,6 +672,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
                 node.move_to(held.position)
             })
             .collect();
+        if let (Some(h), Some(node)) = (&mut self.heading, nodes.first()) {
+            h.node.clone_from(node);
+        }
         layout::Node::with_children(self.size, nodes)
     }
 
@@ -633,12 +711,35 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
             paint.handed_on(style)
         });
         let style = handed_on.as_ref().unwrap_or(style);
-        for ((held, tree), child) in self.held.iter().zip(&tree.children).zip(layout.children()) {
-            if held
-                .box_in(layout.bounds())
-                .intersection(viewport)
-                .is_some()
-            {
+        let heading = self.heading.as_deref();
+        let mut children = self
+            .held
+            .iter()
+            .zip(&tree.children)
+            .zip(positions(heading, layout, cursor));
+        let last = heading.and_then(|_| children.next());
+        for ((held, tree), (child, moved, cursor)) in children.chain(last) {
+            let area = match heading {
+                Some(h) if moved => h.cover(bounds),
+                _ => held.box_in(bounds),
+            };
+            let reach = Rectangle {
+                height: area.height + self.group_gap,
+                ..area
+            };
+            if reach.intersection(viewport).is_some() {
+                if moved && let Some(h) = heading {
+                    use cosmic::iced::advanced::Renderer as _;
+                    let mut fill = crate::surface::filled(h.ground, theme).fill;
+                    fill.a = 1.0;
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: area,
+                            ..Default::default()
+                        },
+                        fill,
+                    );
+                }
                 held.element.as_widget().draw(
                     tree,
                     renderer,
@@ -666,17 +767,28 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         viewport: &Rectangle,
     ) {
         let offset = layout.virtual_offset();
-        for ((held, tree), child) in self
+        for ((held, tree), (child, _, here)) in self
             .held
             .iter_mut()
             .zip(&mut tree.children)
-            .zip(layout.children())
+            .zip(positions(self.heading.as_deref(), layout, cursor))
         {
+            if cursor.position().is_some()
+                && here.position().is_none()
+                && matches!(
+                    event,
+                    Event::Mouse(
+                        mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }
+                    ) | Event::Touch(cosmic::iced::touch::Event::FingerPressed { .. })
+                )
+            {
+                continue;
+            }
             held.element.as_widget_mut().update(
                 tree,
                 event,
                 child.with_virtual_offset(offset),
-                cursor,
+                here,
                 renderer,
                 clipboard,
                 shell,
@@ -714,16 +826,21 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         let offset = layout.virtual_offset();
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
-            for ((held, tree), child) in self
+            let mut slots = super::listed::NaturalSlots(false);
+            if self.heading.is_some() {
+                operation.custom(None, layout.bounds(), &mut slots);
+            }
+            let heading = self.heading.as_deref().filter(|_| !slots.0);
+            for ((held, tree), (child, _, _)) in self
                 .held
                 .iter_mut()
                 .zip(&mut tree.children)
-                .zip(layout.children())
+                .zip(positions(heading, layout, mouse::Cursor::Unavailable))
             {
                 if !self.faults.operated_on() {
                     return;
                 }
-                let bounds = held.box_in(layout.bounds());
+                let bounds = Rectangle::new(child.position(), held.size);
                 for published in &held.published {
                     for region in &published.regions {
                         let mut bounds = bounds;
@@ -768,12 +885,15 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         self.held
             .iter()
             .zip(&tree.children)
-            .zip(layout.children())
-            .map(|((held, tree), child)| {
+            .zip(positions(self.heading.as_deref(), layout, cursor))
+            .map(|((held, tree), (child, _, here))| {
+                if cursor.position().is_some() && here.position().is_none() {
+                    return mouse::Interaction::default();
+                }
                 held.element.as_widget().mouse_interaction(
                     tree,
                     child.with_virtual_offset(offset),
-                    cursor,
+                    here,
                     viewport,
                     renderer,
                 )
@@ -796,8 +916,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
             .held
             .iter_mut()
             .zip(&mut tree.children)
-            .zip(layout.children())
-            .filter_map(|((held, tree), child)| {
+            .zip(positions(
+                self.heading.as_deref(),
+                layout,
+                mouse::Cursor::Unavailable,
+            ))
+            .filter_map(|((held, tree), (child, _, _))| {
                 held.element.as_widget_mut().overlay(
                     tree,
                     child.with_virtual_offset(offset),
@@ -818,7 +942,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         destinations: &mut cosmic::iced::advanced::clipboard::DndDestinationRectangles,
     ) {
         let offset = layout.virtual_offset();
-        for ((held, tree), child) in self.held.iter().zip(&tree.children).zip(layout.children()) {
+        for ((held, tree), (child, _, _)) in self.held.iter().zip(&tree.children).zip(positions(
+            self.heading.as_deref(),
+            layout,
+            mouse::Cursor::Unavailable,
+        )) {
             held.element.as_widget().drag_destinations(
                 tree,
                 child.with_virtual_offset(offset),
@@ -841,13 +969,23 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
             self.held
                 .iter()
                 .zip(&tree.children)
-                .zip(layout.children())
-                .map(|((held, tree), child)| {
-                    held.element.as_widget().a11y_nodes(
-                        child.with_virtual_offset(offset),
-                        tree,
-                        cursor,
-                    )
+                .zip(positions(self.heading.as_deref(), layout, cursor))
+                .enumerate()
+                .map(|(index, ((held, tree), (child, _, cursor)))| {
+                    // Native buttons publish Layout::bounds directly. Give the
+                    // heading window coordinates, consuming the virtual offset once.
+                    let child = if index == 0
+                        && let Some(h) = self.heading.as_deref()
+                    {
+                        let at = layout.position();
+                        Layout::with_offset(
+                            Vector::new(at.x, at.y + h.shift.get()) - offset,
+                            &h.node,
+                        )
+                    } else {
+                        child.with_virtual_offset(offset)
+                    };
+                    held.element.as_widget().a11y_nodes(child, tree, cursor)
                 }),
         )
     }

@@ -50,13 +50,25 @@ impl Drop for Samples {
 
 /// Widths that should agree between rows. A named slot ends the descent:
 /// the text or controls inside it can differ without changing its width.
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 struct RowWidths {
     slots: Vec<(Option<crate::said::Width>, f32)>,
     least: f32,
 }
 
 impl RowWidths {
+    // Measured text need not end on a whole pixel. Use the same
+    // tolerance as the planner after adding the deficits to the floors.
+    fn agrees_with(&self, other: &Self) -> bool {
+        (self.least - other.least).abs() <= FIT_EPSILON
+            && self.slots.len() == other.slots.len()
+            && self
+                .slots
+                .iter()
+                .zip(&other.slots)
+                .all(|((a, x), (b, y))| a == b && (x - y).abs() <= FIT_EPSILON)
+    }
+
     fn of<Message>(part: &Part<'_, Message>, level: Level, renderer: &Renderer) -> Self {
         let mut widths = Self::default();
         widths.least = widths.measure(part, level, renderer, Sides::NONE);
@@ -213,6 +225,10 @@ fn collect<'a, Message: 'a>(
         }
         Some(InList::Column { .. }) => found.column(corner.x..corner.x + plan.size.width),
         Some(InList::Group(id)) => found.group(id.clone(), reach()),
+        Some(InList::Heading(mode)) => {
+            found.heading(mode.clone(), reach());
+            return;
+        }
         Some(InList::Together) => {}
         None => {}
     }
@@ -376,7 +392,9 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         {
             last.scrolled.top = now.top;
             last.due = true;
-            self.list.reader.borrow_mut().moved_to(now.top);
+            let mut reader = self.list.reader.borrow_mut();
+            reader.position_headings(now.top);
+            reader.moved_to(now.top);
         }
     }
 
@@ -843,8 +861,16 @@ struct FindControls {
     inside: Vec<(widget::Id, usize)>,
 }
 
+pub(super) struct NaturalSlots(pub(super) bool);
+
 leaves_the_focus!(FindControls);
 impl LeavesTheFocus for FindControls {
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(slots) = state.downcast_mut::<NaturalSlots>() {
+            slots.0 = true;
+        }
+    }
+
     fn focusable(&mut self, _: Option<&widget::Id>, bounds: Rectangle, has_focus: bool) {
         if has_focus {
             self.found.focused = Some(self.found.boxes.len());
@@ -946,6 +972,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         let (follow, sent, settled_layout_gen) = before.map_or_else(Default::default, |before| {
             (before.follow, before.sent, before.settled_layout_gen)
         });
+        self.boxes
+            .position_headings(scrolled.top, scrolled.view.height);
         last.0 = Some(LastLayout {
             scrolled,
             due: true,
@@ -974,6 +1002,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             self.content
                 .as_widget_mut()
                 .operate_in(children, layout, renderer, operation);
+            if self.boxes.has_sticky
+                && let Some(last) = last.as_mut()
+            {
+                self.read(last, children, layout, renderer);
+            }
             if look == Look::Note {
                 let controls = self.controls(children, layout, renderer);
                 self.list.reader.borrow_mut().focus_moved(&controls, false);
@@ -1056,6 +1089,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
                 }
             }
         }
+        if self.boxes.has_sticky
+            && let Some(last) = last.as_mut()
+        {
+            self.read(last, children, layout, renderer);
+        }
     }
 
     fn update(
@@ -1104,7 +1142,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
                     None => 0.0,
                 };
                 let in_content = Point::new(point.x, point.y + scroll_top);
-                pressed_row = self.row_at(children, layout, renderer, in_content);
+                if !self
+                    .boxes
+                    .over_heading(in_content - Vector::new(layout.bounds().x, layout.bounds().y))
+                {
+                    pressed_row = self.row_at(children, layout, renderer, in_content);
+                }
             }
         }
         if !swallowed {
@@ -1702,7 +1745,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     Some(InList::Item(item, _)) => outer.items.push((item.key.clone(), path())),
                     Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
                     Some(InList::Column { .. }) => outer.has_a_column = true,
-                    Some(InList::LeftOut(_) | InList::Together) | None => {}
+                    Some(InList::LeftOut(_) | InList::Together | InList::Heading(_)) | None => {}
                 }
             }
             let Some(list) = &visit.part.note().list else {
@@ -1801,7 +1844,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                             }
                             let widths = RowWidths::of(part, level, renderer);
                             if let Some(first) = &sample {
-                                if first != &widths {
+                                if !first.agrees_with(&widths) {
                                     found.push((
                                         self.names_at(level, path),
                                         Mistake::DifferentRowWidth {
@@ -1925,7 +1968,10 @@ mod together {
         );
         [
             line,
-            Label::new(label).shrinks_to(measures::RAIL).named("narrow"),
+            row(
+                Kind::RowList,
+                [Label::new(label).shrinks_to(measures::RAIL).named("narrow")],
+            ),
         ]
     }
 
@@ -1934,8 +1980,9 @@ mod together {
         names: &'a imbl::Vector<String>,
         made: &'a Cell<usize>,
     ) -> View<'a, ()> {
-        let group =
-            Group::alike(Kind::RowList, "wood").rows(Rows::of(names, |s| s.clone()), |name| {
+        let group = Group::alike(Kind::RowList, "wood")
+            .sticky_heading(block(80.0, 20.0))
+            .rows(Rows::of(names, |s| s.clone()), |name| {
                 made.set(made.get() + 1);
                 arrangements(name, 40.0)
             });
@@ -2026,5 +2073,401 @@ mod together {
             counts
         };
         assert_eq!(cost(10), cost(10_000));
+    }
+}
+
+#[cfg(test)]
+mod headings {
+    use super::*;
+    use crate::view::{
+        ColumnWidth, Group, IntoPart, Kind, Leaf, ListState, Part as Row, Reveal, Rows, Value,
+        list, measures, row, stages,
+    };
+    use crate::window::fixture::{Mounted, blank};
+
+    const ROOM: Size = Size::new(340.0, 150.0);
+
+    #[derive(Clone, Value)]
+    struct Button(String, u16);
+
+    impl<'a> Leaf<'a, String> for Button {
+        fn view(&self, _: Level) -> Element<'a, String> {
+            let button = blank(
+                widget::Id::new(self.0.clone()),
+                100.0,
+                f32::from(self.1),
+                Some(self.0.clone()),
+            );
+            if self.0.contains('-') {
+                cosmic::iced::widget::mouse_area(button)
+                    .on_enter("over a row".into())
+                    .on_scroll(|_| "row wheel".into())
+                    .into()
+            } else {
+                button
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Look {
+        scroll: Option<f32>,
+        tops: Vec<f32>,
+        stops: Vec<(widget::Id, Rectangle)>,
+        focused: Option<widget::Id>,
+    }
+
+    impl Operation for Look {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+
+        fn scrollable(
+            &mut self,
+            _: Option<&widget::Id>,
+            _: Rectangle,
+            _: Rectangle,
+            at: Vector,
+            state: &mut dyn operation::Scrollable,
+        ) {
+            self.tops.push(at.y);
+            if let Some(y) = self.scroll {
+                state.scroll_to(AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                });
+            }
+        }
+
+        fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(all) = state.downcast_mut::<SeeAllRows>() {
+                all.0 = true;
+            }
+        }
+
+        fn focusable(
+            &mut self,
+            id: Option<&widget::Id>,
+            bounds: Rectangle,
+            state: &mut dyn operation::Focusable,
+        ) {
+            if let Some(id) = id {
+                self.stops.push((id.clone(), bounds));
+                if state.is_focused() {
+                    self.focused = Some(id.clone());
+                }
+            }
+        }
+    }
+
+    impl Look {
+        fn at(&self, name: &str) -> Rectangle {
+            let found: Vec<_> = self
+                .stops
+                .iter()
+                .filter(|(id, _)| id == &widget::Id::new(name.to_owned()))
+                .collect();
+            assert_eq!(found.len(), 1, "{name} in {:?}", self.stops);
+            found[0].1 - Vector::new(0.0, self.tops[0])
+        }
+    }
+
+    type Page<'a> = dyn Fn() -> Element<'static, String> + 'a;
+
+    fn look(window: &mut Mounted, page: &Page<'_>, scroll: Option<f32>) -> Look {
+        if scroll.is_some() {
+            window.operate(
+                page,
+                &mut Look {
+                    scroll,
+                    ..Look::default()
+                },
+            );
+        }
+        for _ in 0..3 {
+            window.frame(page, std::time::Instant::now());
+        }
+        let mut read = Look::default();
+        window.operate(page, &mut read);
+        read
+    }
+
+    fn group(name: &'static str, height: u16) -> Group<'static, String> {
+        Group::new(Kind::RowList, name)
+            .sticky_heading(Button(name.into(), height))
+            .items(
+                0..18,
+                move |n| format!("{name}-{n}"),
+                move |n| Button(format!("{name}-{n}"), 24),
+            )
+    }
+
+    fn width() -> ColumnWidth {
+        ColumnWidth::between(measures::RAIL, measures::SEARCH)
+    }
+
+    fn page(part: impl Into<Row<'static, String>>) -> Element<'static, String> {
+        stages([] as [Row<'_, String>; 0], part.into()).into()
+    }
+
+    #[test]
+    fn pushed_to_the_next_group_and_too_tall_to_stick() {
+        let state = ListState::new();
+        let show = || {
+            page(
+                list(&state, |_| String::new())
+                    .groups([group("ash", 50), group("oak", 51)])
+                    .in_one_column(width()),
+            )
+        };
+        let mut window = Mounted::new(ROOM);
+        let at = look(&mut window, &show, Some(100.0));
+        assert_eq!(at.at("ash").y, 0.0);
+        let next = at.at("oak").y + at.tops[0];
+        let pushed = look(&mut window, &show, Some(next - 10.0));
+        assert_eq!(pushed.at("ash").y, -40.0);
+        assert_eq!(pushed.at("oak").y, 10.0);
+        assert_eq!(
+            look(&mut window, &show, Some(next + 90.0)).at("oak").y,
+            -90.0
+        );
+    }
+
+    #[test]
+    fn each_column_and_each_list_has_its_own_heading() {
+        let mut window = Mounted::new(Size::new(660.0, ROOM.height));
+        let mut left = ListState::new();
+        let right = ListState::new();
+        let both = || {
+            page(
+                list(&left, |_| String::new())
+                    .groups([group("ash", 20), group("oak", 30)])
+                    .in_two_columns("oak", width()),
+            )
+        };
+        let shown = look(&mut window, &both, Some(100.0));
+        assert_eq!(shown.at("ash").y, 0.0);
+        assert_eq!(shown.at("oak").y, 0.0);
+        assert!(shown.at("ash").x < shown.at("oak").x);
+        left.reveal("ash-8", Reveal::Start);
+        let beside = || {
+            page(row(
+                Kind::GroupSeparate,
+                [(&left, "ash"), (&right, "oak")].map(|(state, name)| {
+                    list(state, |_| String::new())
+                        .groups([group(name, 20)])
+                        .in_one_column(width())
+                        .grows()
+                        .named(name)
+                }),
+            ))
+        };
+        let shown = look(&mut window, &beside, None);
+        assert!(shown.tops[0] > 100.0);
+        assert_eq!(shown.tops[1], 0.0);
+        assert_eq!(shown.at("ash").y, 0.0);
+        assert_eq!(shown.at("oak").y + shown.tops[0], 0.0);
+
+        // A root boundary does not change the owner. The outer list
+        // scrolls its whole row, the inner one just its own items.
+        let mut outer = ListState::new();
+        let mut inner = ListState::new();
+        outer.reveal("nested", Reveal::Start);
+        inner.reveal("fir-7", Reveal::Start);
+        let nested = || {
+            let inside = list(&inner, |_| String::new())
+                .groups([group("fir", 16)])
+                .in_one_column(width())
+                .up_to(crate::view::Extent::lines(4));
+            let root = crate::view::own_root([] as [Row<'_, String>; 0], inside.named("inside"));
+            let holder = Group::new(Kind::RowList, "holder")
+                .sticky_heading(Button("holder".into(), 24))
+                .items(["nested"], |s| *s, move |_| root.clone());
+            page(
+                list(&outer, |_| String::new())
+                    .groups([group("ash", 20), holder, group("elm", 20)])
+                    .in_one_column(width()),
+            )
+        };
+        let shown = look(&mut window, &nested, None);
+        let [inner_top, outer_top] = shown.tops[..] else {
+            panic!("two scrollers")
+        };
+        assert!(inner_top > 100.0 && outer_top > 400.0);
+        assert_eq!(shown.at("holder").y + inner_top - outer_top, 0.0);
+        assert_eq!(shown.at("fir").y - outer_top, 24.0);
+        assert_eq!(shown.at("fir-7").y - outer_top, 40.0);
+    }
+
+    #[test]
+    fn folding_and_opening_at_the_heading_and_filtering_everything() {
+        let state = ListState::new();
+        let folded = Cell::new(false);
+        let show = || {
+            page(
+                list(&state, |_| String::new())
+                    .groups([
+                        group("ash", 20),
+                        group("oak", 20).folded(folded.get()),
+                        group("elm", 20),
+                    ])
+                    .in_one_column(width()),
+            )
+        };
+        let mut window = Mounted::new(ROOM);
+        let start = look(&mut window, &show, None).at("oak").y;
+        assert_eq!(
+            look(&mut window, &show, Some(start + 170.0)).at("oak").y,
+            0.0
+        );
+        folded.set(true);
+        let closed = look(&mut window, &show, None);
+        assert_eq!(closed.tops[0], start);
+        assert!(closed.at("elm").y < ROOM.height);
+        folded.set(false);
+        let again = look(&mut window, &show, None);
+        assert_eq!(again.tops[0], start);
+        assert_eq!(again.at("oak").y, 0.0);
+
+        let rows = imbl::vector!["one", "two"];
+        for visible in [true, false] {
+            for sticky in [true, false] {
+                let built = Cell::new(0);
+                let heading = Button("oak".into(), 20);
+                let group = Group::new(Kind::RowList, "oak");
+                let group = if sticky {
+                    group.sticky_heading(heading)
+                } else {
+                    group.heading(heading)
+                };
+                let group = group
+                    .rows(
+                        Rows::of(&rows, |n| *n).shown_by(&visible, |v, _| *v),
+                        |_| {
+                            built.set(built.get() + 1);
+                            Button("row".into(), 24)
+                        },
+                    )
+                    .folded(true);
+                let list = list(&state, |_| String::new()).whole().groups([group]);
+                let view = stages([] as [Row<'_, String>; 0], list.in_one_column(width()));
+                let boxes = view.shown(&crate::test_renderer::renderer(), ROOM).boxes();
+                assert_eq!(
+                    boxes.iter().any(|(path, _)| path.ends_with("/oak")),
+                    visible,
+                    "{boxes:?}"
+                );
+                assert_eq!(built.get(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_uncovered_row_keeps_its_place_when_a_heading_grows() {
+        let state = ListState::new();
+        let height = Cell::new(20);
+        let show = || {
+            page(
+                list(&state, |_| String::new())
+                    .groups([group("oak", height.get())])
+                    .in_one_column(width()),
+            )
+        };
+        let mut window = Mounted::new(ROOM);
+        let before = look(&mut window, &show, Some(143.0));
+        height.set(40);
+        let after = look(&mut window, &show, None);
+        assert_eq!(before.at("oak-5").y - 20.0, after.at("oak-5").y - 40.0);
+        assert_eq!(after.at("oak").y, 0.0);
+    }
+
+    #[test]
+    fn a_search_hit_named_focus_and_an_arrow_clear_the_heading() {
+        let state = RefCell::new(ListState::new());
+        let show = || {
+            page(
+                list(&state.borrow(), |_| String::new())
+                    .one_stop()
+                    .groups([group("oak", 40)])
+                    .in_one_column(width()),
+            )
+        };
+        let mut window = Mounted::new(ROOM);
+        state.borrow_mut().reveal("oak-12", Reveal::Start);
+        assert_eq!(look(&mut window, &show, None).at("oak-12").y, 40.0);
+        state.borrow_mut().reveal("oak-11", Reveal::Nearest);
+        assert_eq!(look(&mut window, &show, None).at("oak-11").y, 40.0);
+        let id = widget::Id::new("oak-9");
+        state
+            .borrow_mut()
+            .focus_in_hand("oak-9", RowFocus::Control(id.clone()));
+        let focused = look(&mut window, &show, None);
+        assert_eq!(focused.focused, Some(id));
+        assert_eq!(focused.at("oak-9").y, 40.0);
+        window.key(&show, cosmic::iced::keyboard::key::Named::ArrowUp);
+        let up = look(&mut window, &show, None);
+        assert_eq!(up.focused, Some(widget::Id::new("oak-8")));
+        assert_eq!(up.at("oak-8").y, 40.0);
+    }
+
+    #[test]
+    fn one_button_at_the_top_over_a_row() {
+        let mut state = ListState::new();
+        state.reveal("oak-9", Reveal::Start);
+        let show = || {
+            page(
+                list(&state, |_| String::new())
+                    .one_stop()
+                    .groups([group("oak", 40)])
+                    .in_one_column(width()),
+            )
+        };
+        let mut window = Mounted::new(ROOM);
+        let shown = look(&mut window, &show, None);
+        assert!(shown.tops[0] > 150.0);
+        let at = shown.at("oak").center();
+        assert!(shown.at("oak-8").contains(at));
+        assert!(
+            window
+                .point(&show, shown.at("oak-9").center())
+                .iter()
+                .any(|m| m == "over a row")
+        );
+        assert!(!window.point(&show, at).iter().any(|m| m == "over a row"));
+        assert_eq!(window.click(&show), ["oak"]);
+        assert_eq!(look(&mut window, &show, None).tops, shown.tops);
+        #[cfg(feature = "a11y")]
+        {
+            use iced_accessibility::accesskit::{Node, NodeId, Role};
+            let _context = crate::window::Context::default().enter();
+            let mut view = show();
+            let mut tree = Tree::new(&view);
+            let node = view.as_widget_mut().layout(
+                &mut tree,
+                &crate::test_renderer::renderer(),
+                &layout::Limits::new(Size::ZERO, ROOM),
+            );
+            let nodes: Vec<(NodeId, Node)> = view
+                .as_widget()
+                .a11y_nodes(Layout::new(&node), &tree, mouse::Cursor::Unavailable)
+                .into();
+            let buttons: Vec<_> = nodes
+                .iter()
+                .filter(|(_, n)| n.role() == Role::Button)
+                .filter_map(|(_, n)| n.bounds())
+                .filter(|b| b.y1 - b.y0 == 40.0)
+                .collect();
+            assert_eq!(buttons.len(), 1);
+            assert_eq!(buttons[0].y0, 0.0);
+        }
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -8.0 },
+        });
+        assert!(
+            !window
+                .send(&show, &[wheel])
+                .iter()
+                .any(|m| m == "row wheel")
+        );
     }
 }

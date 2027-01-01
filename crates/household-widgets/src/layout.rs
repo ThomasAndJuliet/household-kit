@@ -511,6 +511,7 @@ impl GeometryPlan {
 #[derive(Clone, Copy)]
 struct Rendering<'r> {
     faults: &'r Faults,
+    ground: household_tones::Surface,
     /// None outside a view: a list of the layout module, a pop-up and a
     /// part's own view have no key, and everything there keeps its state
     /// by its place in the tree of widgets.
@@ -700,6 +701,7 @@ impl<'r> Rendering<'r> {
         };
         Rendering {
             faults: self.faults,
+            ground: note.surface.map_or(self.ground, |s| s.fill),
             keys: self.keys.map(|keys| keys.within(known, alike)),
             #[cfg(feature = "a11y")]
             items: (self.keys).and(note.list.as_ref().map(|list| &list.items).or(self.items)),
@@ -2001,6 +2003,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
         let alike = alike.as_deref().unwrap_or_default();
         let rendering = Rendering {
             faults,
+            ground: household_tones::Surface::Page,
             keys: view.map(|view| Keys::of_a_view(view, alike)),
             #[cfg(feature = "a11y")]
             items: None,
@@ -2356,6 +2359,22 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                     }
                 });
                 let placing = Placing::of(plan.size, at.clone(), parts, rendering.faults());
+                let heading = plan
+                    .children
+                    .first()
+                    .and_then(|first| composition.children().get(first.index))
+                    .and_then(|part| part.note().in_list.as_ref());
+                let placing = if matches!(note.in_list, Some(InList::Column { .. })) {
+                    placing.with_group_gap(composition.spacing())
+                } else {
+                    placing
+                };
+                let placing = match heading {
+                    Some(InList::Heading(crate::list_state::Heading::Sticky(shift))) => {
+                        placing.with_heading(shift.clone(), rendering.ground)
+                    }
+                    _ => placing,
+                };
                 let placing = match note.surface {
                     Some(surface) => placing.painting(
                         surface,
