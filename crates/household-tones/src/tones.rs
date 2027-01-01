@@ -95,6 +95,26 @@ pub fn muted_accent(accent: Srgb, dark: bool) -> Srgb {
     lch.to_srgb()
 }
 
+/// The more muted accent's OKLab lightness, on a light theme and a dark one
+pub const MORE_MUTED_LIGHTNESS: (f32, f32) = (0.62, 0.58);
+/// How much of the muted accent's chroma the more muted one has
+pub const MORE_MUTED_CHROMA: f32 = 0.7;
+
+/// The more muted form of an accent or of a colour with a meaning, for what
+/// has the colour but is not in hand: a side bar at rest. Its hue, at a set
+/// lightness ([`MORE_MUTED_LIGHTNESS`]) nearer the page's than the muted
+/// accent's ([`muted_accent`]), with less chroma ([`MORE_MUTED_CHROMA`])
+pub fn more_muted_accent(accent: Srgb, dark: bool) -> Srgb {
+    let mut lch = accent.to_oklch();
+    lch.l = if dark {
+        MORE_MUTED_LIGHTNESS.1
+    } else {
+        MORE_MUTED_LIGHTNESS.0
+    };
+    lch.chroma = (lch.chroma * MUTED_CHROMA_GAIN).min(MUTED_CHROMA) * MORE_MUTED_CHROMA;
+    lch.to_srgb()
+}
+
 /// Text and icons on the muted accent: white or black, whichever has the
 /// higher WCAG 2 ratio on it (at least 4.5:1 for every accent, tested)
 pub fn on_muted(muted: Srgb) -> Srgb {
@@ -227,6 +247,22 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The values that the design's card of bright colours has
+    #[test]
+    fn the_more_muted_accent_is_the_designs() {
+        for (colour, wanted, dark) in [
+            ("#00525a", "#5b9097", false),
+            ("#00572c", "#639371", false),
+            ("#ab7d01", "#9c8253", false),
+            ("#63d0df", "#3e8791", true),
+            ("#f25f5c", "#a16965", true),
+        ] {
+            let got = more_muted_accent(rgb(colour), dark).to_rgb8();
+            let near = (got.iter().zip(rgb(wanted).to_rgb8())).all(|(a, b)| a.abs_diff(b) <= 2);
+            assert!(near, "{colour}: {got:?}, not {wanted}");
         }
     }
 
