@@ -114,57 +114,54 @@ impl<'a> Gauge<'a> {
         &self.name
     }
 
-    /// Builds this gauge with no inner tooltip of its own, calling
-    /// `on_hidden_value` during rendering whenever the formatted percentage is
-    /// not drawn on screen (always for a plain ring or bar, and for a
-    /// [`value_beside`](Self::value_beside) ring when width drops the value).
+    /// Hand the value to the enclosing part's tip when it is not drawn.
     pub(crate) fn into_part_reporting<Message: 'a>(
         self,
         on_hidden_value: impl Fn(&str) + 'a,
     ) -> Part<'a, Message> {
+        let tip = format_value_tip(&self.name, self.share.percent());
+        self.when_value_hidden(|part| {
+            part.telling(move |_| {
+                on_hidden_value(&tip);
+                None
+            })
+        })
+    }
+
+    /// The bar and the bare ring need a tip. The stage with a printed value
+    /// does not. Leave the choice of stage to the layout engine.
+    fn when_value_hidden<Message: 'a>(
+        self,
+        with_tip: impl FnOnce(Part<'a, Message>) -> Part<'a, Message>,
+    ) -> Part<'a, Message> {
         let percent = self.share.percent();
         let tone = self.share.tone();
-        let tip = format_value_tip(&self.name, percent);
         match self.form {
             Form::Ring => {
-                let ring_only = leaf(RingLeaf {
+                let ring = RingLeaf {
                     percent,
                     tone,
                     in_holders_colour: self.in_holders_colour,
                     show_value: false,
-                    suppress_tip: true,
-                    name: self.name.clone(),
-                })
-                .telling_in(move |_, _, _| {
-                    on_hidden_value(&tip);
-                    None
-                });
+                    name: self.name,
+                };
                 if self.value_beside {
-                    let with_value = leaf(RingLeaf {
-                        percent,
-                        tone,
-                        in_holders_colour: self.in_holders_colour,
+                    let with_value = RingLeaf {
                         show_value: true,
-                        suppress_tip: true,
-                        name: self.name,
-                    });
-                    own_root([with_value], ring_only)
+                        ..ring.clone()
+                    };
+                    own_root([leaf(with_value)], with_tip(leaf(ring)))
                 } else {
-                    ring_only
+                    with_tip(leaf(ring))
                 }
             }
-            Form::Bar => leaf(BarLeaf {
+            Form::Bar => with_tip(leaf(BarLeaf {
                 fraction: Unmeasured(self.share.fraction()),
                 percent,
                 tone,
                 in_holders_colour: self.in_holders_colour,
-                suppress_tip: true,
                 name: self.name,
-            })
-            .telling_in(move |_, _, _| {
-                on_hidden_value(&tip);
-                None
-            }),
+            })),
         }
     }
 }
@@ -179,41 +176,7 @@ fn format_value_tip(name: &str, percent: u8) -> String {
 
 impl<'a, Message: 'a> IntoPart<'a, Message> for Gauge<'a> {
     fn into_part(self) -> Part<'a, Message> {
-        let percent = self.share.percent();
-        let tone = self.share.tone();
-        match self.form {
-            Form::Ring => {
-                let ring_only = RingLeaf {
-                    percent,
-                    tone,
-                    in_holders_colour: self.in_holders_colour,
-                    show_value: false,
-                    suppress_tip: false,
-                    name: self.name.clone(),
-                };
-                if self.value_beside {
-                    let with_value = RingLeaf {
-                        percent,
-                        tone,
-                        in_holders_colour: self.in_holders_colour,
-                        show_value: true,
-                        suppress_tip: false,
-                        name: self.name,
-                    };
-                    own_root([leaf(with_value)], leaf(ring_only))
-                } else {
-                    leaf(ring_only)
-                }
-            }
-            Form::Bar => leaf(BarLeaf {
-                fraction: Unmeasured(self.share.fraction()),
-                percent,
-                tone,
-                in_holders_colour: self.in_holders_colour,
-                suppress_tip: false,
-                name: self.name,
-            }),
-        }
+        self.when_value_hidden(std::convert::identity)
     }
 }
 
@@ -309,7 +272,6 @@ struct RingLeaf<'a> {
     tone: ShareTone,
     in_holders_colour: bool,
     show_value: bool,
-    suppress_tip: bool,
     name: Cow<'a, str>,
 }
 
@@ -348,9 +310,6 @@ impl<'a, Message: 'a> Leaf<'a, Message> for RingLeaf<'a> {
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
-        if self.suppress_tip {
-            return None;
-        }
         if self.show_value {
             return said;
         }
@@ -459,7 +418,6 @@ struct BarLeaf<'a> {
     percent: u8,
     tone: ShareTone,
     in_holders_colour: bool,
-    suppress_tip: bool,
     name: Cow<'a, str>,
 }
 
@@ -475,9 +433,6 @@ impl<'a, Message: 'a> Leaf<'a, Message> for BarLeaf<'a> {
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
-        if self.suppress_tip {
-            return None;
-        }
         let own = format_value_tip(&self.name, self.percent);
         Some(TipText::lines([
             Some(own.as_str()),
@@ -640,7 +595,6 @@ mod tests {
                 tone: share.tone(),
                 in_holders_colour: false,
                 show_value,
-                suppress_tip: false,
                 name: Cow::Borrowed("Context"),
             };
             assert_eq!(check::<(), _>(&ring, &renderer), []);
@@ -650,7 +604,6 @@ mod tests {
             percent: share.percent(),
             tone: share.tone(),
             in_holders_colour: false,
-            suppress_tip: false,
             name: Cow::Borrowed("Weekly limit"),
         };
         assert_eq!(check::<(), _>(&bar, &renderer), []);
@@ -695,7 +648,6 @@ mod tests {
             tone: ShareTone::Accent,
             in_holders_colour: false,
             show_value: false,
-            suppress_tip: false,
             name: Cow::Borrowed("Weekly allowance"),
         };
         assert_eq!(
@@ -834,17 +786,17 @@ mod tests {
             "1 % ring must show a visible mark over 0 %: max diff = {}",
             pixel_diff(&ring_1, &ring_0)
         );
-        // 95 % and 99.6 % (99 %) leave a visible gap compared to the full 100 % ring.
-        assert!(
-            pixel_diff(&ring_95, &ring_100) > 80,
-            "95 % ring must show a visible gap compared to 100 %: max diff = {}",
-            pixel_diff(&ring_95, &ring_100)
-        );
-        assert!(
-            pixel_diff(&ring_99, &ring_100) > 80,
-            "99.6 % ring must show a visible gap compared to 100 %: max diff = {}",
-            pixel_diff(&ring_99, &ring_100)
-        );
+        // A difference at the outer edge can be antialiasing alone. Look
+        // through the middle of the stroke just before twelve o'clock.
+        fn gap(ring: &[u8]) -> &[u8] {
+            &ring[(20 + 8) * 4..(20 + 10) * 4]
+        }
+        for ring in [&ring_95, &ring_99] {
+            assert!(
+                pixel_diff(gap(ring), gap(&ring_100)) > 160,
+                "a partial ring must leave a clear gap between its ends"
+            );
+        }
 
         let draw_bar = |percent: f64| -> Vec<u8> {
             let share = Share::of(percent, 100.0).expect("share");
