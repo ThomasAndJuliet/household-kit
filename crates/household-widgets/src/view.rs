@@ -212,6 +212,8 @@ mod pressed;
 mod preview;
 #[path = "view_radio.rs"]
 mod radio;
+#[path = "view_request_card.rs"]
+mod request_card;
 #[path = "view_row_action.rs"]
 mod row_action;
 pub use crate::press::RowSelect;
@@ -220,6 +222,7 @@ pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use preview::{Ground, Swatches, on_ground};
 pub use radio::Radio;
+pub use request_card::{OpenRequest, ReadyRequest, RequestCard, RequestPlace};
 pub use row_action::{RowAction, RowToggle};
 
 #[path = "view_search_box.rs"]
@@ -390,6 +393,11 @@ impl<Message> On<Message> {
     /// Sends `message`.
     pub fn message(message: Message) -> Self {
         Self(Some(message))
+    }
+
+    /// Transforms the message, if set.
+    pub fn map<B>(self, f: impl FnOnce(Message) -> B) -> On<B> {
+        On(self.0.map(f))
     }
 
     /// Sends nothing: the control is not active.

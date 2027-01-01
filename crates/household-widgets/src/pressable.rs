@@ -513,7 +513,7 @@ pub(crate) fn has_focus(tree: &Tree) -> bool {
 
 /// Whether this `tree` or any [`Pressable`] nested inside it holds the
 /// keyboard's focus.
-fn any_has_focus(tree: &Tree) -> bool {
+pub(crate) fn any_has_focus(tree: &Tree) -> bool {
     let here = tree.tag == tree::Tag::of::<Kept>()
         && match &tree.state {
             tree::State::Some(state) => state

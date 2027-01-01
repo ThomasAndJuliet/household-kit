@@ -1101,6 +1101,36 @@ pub(super) fn decorated_row_stop<'a, Message: 'a>(
     Part::holding(child, Made::Frame(kind), inside)
 }
 
+/// `part` with `padding` round it and no painted surface (used where an outer
+/// widget such as `RequestPlace` paints the surface itself).
+pub(super) fn padded<'a, Message: 'a>(
+    padding: cosmic::iced::Padding,
+    part: Part<'a, Message>,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let made = part.words().made;
+    let child = layout::inset_child(part.into_child(), padding, None, None);
+    Part::holding(child, made, inside)
+}
+
+/// `part` at least `height` tall, centred vertically when shorter, with no
+/// inset and no chrome of its own (keeps an answer row one height across
+/// states).
+pub(super) fn at_least_height<'a, Message: 'a>(
+    height: f32,
+    part: Part<'a, Message>,
+) -> Part<'a, Message> {
+    let inside = part.inside();
+    let made = part.words().made;
+    let child = layout::inset_child(
+        part.into_child(),
+        cosmic::iced::Padding::ZERO,
+        Some(height),
+        None,
+    );
+    Part::holding(child, made, inside)
+}
+
 /// `part` at least `width` wide (raising its preferred offer to `width` when
 /// its content is narrower) and `height` tall, centred vertically when its own
 /// content is lower, and growing taller when its content wraps past `height`:
