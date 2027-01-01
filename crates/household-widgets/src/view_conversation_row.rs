@@ -139,8 +139,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ConversationRow<'a,
         let end = if actions.is_empty() {
             time.clone()
         } else {
-            let controls = line(Kind::Toolbar, actions.into_iter().map(RowAction::into_part));
-            time_or_controls(c.when.clone(), controls, self.selected, faded)
+            time_or_controls(c.when.clone(), actions, self.selected, faded)
         };
 
         let arrangement = |narrow: bool| {
@@ -208,9 +207,9 @@ fn in_the_ink_of_the_words<'a, Message: 'a>(icon: Part<'a, Message>) -> Part<'a,
 
 /// The buttons set the size and keep their trees even while the time shows.
 /// A wider time sets the minimum, so revealing either never moves the title.
-fn time_or_controls<'a, Message: 'a>(
+fn time_or_controls<'a, Message: Clone + 'a>(
     when: Cow<'a, str>,
-    controls: Part<'a, Message>,
+    actions: Vec<RowAction<Message>>,
     selected: bool,
     faded: bool,
 ) -> Part<'a, Message> {
@@ -218,7 +217,18 @@ fn time_or_controls<'a, Message: 'a>(
     // The button boxes reach the edge. Align the time with the picture
     // inside the last button and with the time on the narrow detail line.
     let inset = Kind::DenseRow.inset().right;
-    let slot = at_least(width + inset, control_height(), controls).fixed();
+    let least = width + inset;
+    let buttons = actions.len() as f32 * control_height();
+    let controls = line(Kind::Toolbar, actions.into_iter().map(RowAction::into_part));
+    // Buttons narrower than the time end where it does. Others begin the
+    // place themselves: the room round the first picture is then part of the
+    // gap after the title, which space before it would add to.
+    let controls = if buttons < least {
+        right_aligned_line(controls)
+    } else {
+        controls
+    };
+    let slot = at_least(least, control_height(), controls).fixed();
     announced(slot, move |content| {
         let mut time = OneLine::default();
         time.set(TextStyle::Caption, &when, width);

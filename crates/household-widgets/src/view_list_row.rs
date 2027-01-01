@@ -1289,6 +1289,26 @@ mod tests {
         }
     }
 
+    // A button alone is narrower than "40 min", and stands where that ends.
+    #[test]
+    fn rows_and_headings_one_button_ends_where_a_longer_time_does() {
+        let row = || {
+            ConversationRow::new("Garden plans", "40 min", Msg::Open)
+                .archive(Msg::Edit)
+                .named("row")
+        };
+        let room = Size::new(340.0, 120.0);
+        let view = stages(Vec::<Part<'_, Msg>>::new(), row());
+        let place = named(&view.shown(&renderer(), room).boxes(), "row/end");
+        let view =
+            || -> Element<'static, Msg> { stages(Vec::<Part<'_, Msg>>::new(), row()).into() };
+        let mut window = Mounted::new(room);
+        window.tab(&view, false);
+        let button = window.tab(&view, false).expect("the Archive button");
+        assert!(button.width < place.width);
+        assert_eq!(button.x + button.width, place.x + place.width);
+    }
+
     fn pixels_in(rgba: &[u8], room: Size, rect: cosmic::iced::Rectangle) -> Vec<u8> {
         let w = room.width.round() as usize;
         let h = room.height.round() as usize;
