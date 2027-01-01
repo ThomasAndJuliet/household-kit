@@ -101,6 +101,91 @@ pub const READS: f64 = 45.0;
 /// are drawn
 const FILL: f32 = 0.10;
 
+/// The tone of a [`Share`] of a whole: accent below 75 %, warning from 75 %,
+/// failure from 95 %.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShareTone {
+    /// Below [`Self::WARNING_FROM`] %: drawn in the theme's accent tone.
+    Accent,
+    /// From [`Self::WARNING_FROM`] % up to [`Self::FAILURE_FROM`] %: warning.
+    Warning,
+    /// From [`Self::FAILURE_FROM`] % up: failure.
+    Failure,
+}
+
+impl ShareTone {
+    /// Whole-percent threshold from which a share carries [`Meaning::Warning`].
+    pub const WARNING_FROM: u8 = 75;
+    /// Whole-percent threshold from which a share carries [`Meaning::Failure`].
+    pub const FAILURE_FROM: u8 = 95;
+
+    /// The [`Meaning`] for this tone, or `None` when the theme's accent holds.
+    pub const fn meaning(self) -> Option<Meaning> {
+        match self {
+            Self::Accent => None,
+            Self::Warning => Some(Meaning::Warning),
+            Self::Failure => Some(Meaning::Failure),
+        }
+    }
+}
+
+/// A share of a whole in `0.0..=1.0`, for gauges and limits.
+///
+/// [`Share::of`] refuses a zero or negative total, a negative amount or any
+/// non-finite number, and stops at the whole (`1.0`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Share(f64);
+
+impl Share {
+    /// The share `used` of `total`, clamped to `1.0`. Returns `None` when
+    /// `total <= 0.0`, `used < 0.0`, or either number is not finite.
+    pub fn of(used: f64, total: f64) -> Option<Self> {
+        if !used.is_finite() || !total.is_finite() || total <= 0.0 || used < 0.0 {
+            return None;
+        }
+        if used == 0.0 {
+            return Some(Self(0.0));
+        }
+        // Even when division underflows, a positive amount needs a visible mark.
+        Some(Self((used / total).clamp(0.0_f64.next_up(), 1.0)))
+    }
+
+    /// The fraction of the whole, in `0.0..=1.0`.
+    pub const fn fraction(self) -> f64 {
+        self.0
+    }
+
+    /// The whole percentage, in `0..=100`: `0` only when nothing is used and
+    /// `100` only when all is used (`0.4 %` says `1`, `99.6 %` says `99`).
+    pub fn percent(self) -> u8 {
+        if self.0 <= 0.0 {
+            0
+        } else if self.0 >= 1.0 {
+            100
+        } else {
+            (self.0 * 100.0).round().clamp(1.0, 99.0) as u8
+        }
+    }
+
+    /// Formatted as a number with a space before the sign: `"62 %"`.
+    pub fn label(self) -> String {
+        format!("{} %", self.percent())
+    }
+
+    /// The tone for this share: accent below 75 %, warning from 75 %, failure
+    /// from 95 %.
+    pub fn tone(self) -> ShareTone {
+        let percent = self.percent();
+        if percent >= ShareTone::FAILURE_FROM {
+            ShareTone::Failure
+        } else if percent >= ShareTone::WARNING_FROM {
+            ShareTone::Warning
+        } else {
+            ShareTone::Accent
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +256,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn share_of_nothing_or_non_finite_gives_none_and_stops_at_whole() {
+        assert_eq!(Share::of(10.0, 0.0), None);
+        assert_eq!(Share::of(0.0, 0.0), None);
+        assert_eq!(Share::of(10.0, -5.0), None);
+        assert_eq!(Share::of(-1.0, 10.0), None);
+        assert_eq!(Share::of(f64::NAN, 100.0), None);
+        assert_eq!(Share::of(10.0, f64::NAN), None);
+        assert_eq!(Share::of(f64::INFINITY, 100.0), None);
+        assert_eq!(Share::of(10.0, f64::INFINITY), None);
+        assert_eq!(Share::of(10.0, f64::NEG_INFINITY), None);
+
+        let zero = Share::of(0.0, 100.0).expect("zero of positive");
+        assert_eq!(zero.percent(), 0);
+        assert_eq!(zero.label(), "0 %");
+        assert_eq!(zero.tone(), ShareTone::Accent);
+
+        let mid = Share::of(62.0, 100.0).expect("62 percent");
+        assert_eq!(mid.percent(), 62);
+        assert_eq!(mid.label(), "62 %");
+        assert_eq!(mid.tone(), ShareTone::Accent);
+
+        let over = Share::of(140.0, 100.0).expect("clamps to whole");
+        assert_eq!(over.fraction(), 1.0);
+        assert_eq!(over.percent(), 100);
+        assert_eq!(over.label(), "100 %");
+        assert_eq!(over.tone(), ShareTone::Failure);
+
+        // 0 % only when nothing is used; 100 % only when all is used.
+        let tiny = Share::of(0.4, 100.0).expect("tiny share");
+        assert_eq!(tiny.percent(), 1);
+        assert_eq!(tiny.label(), "1 %");
+        let smallest = Share::of(0.0_f64.next_up(), 2.0).expect("positive share");
+        assert_eq!(smallest.percent(), 1);
+
+        let almost_full = Share::of(99.6, 100.0).expect("almost full");
+        assert_eq!(almost_full.percent(), 99);
+        assert_eq!(almost_full.label(), "99 %");
+        assert_eq!(almost_full.tone(), ShareTone::Failure);
+    }
+
+    #[test]
+    fn share_tone_changes_at_75_and_95_percent() {
+        let tone_at = |p: f64| Share::of(p, 100.0).expect("valid share").tone();
+        assert_eq!(tone_at(74.0), ShareTone::Accent);
+        assert_eq!(tone_at(75.0), ShareTone::Warning);
+        assert_eq!(tone_at(94.0), ShareTone::Warning);
+        assert_eq!(tone_at(95.0), ShareTone::Failure);
+        assert_eq!(ShareTone::Accent.meaning(), None);
+        assert_eq!(ShareTone::Warning.meaning(), Some(Meaning::Warning));
+        assert_eq!(ShareTone::Failure.meaning(), Some(Meaning::Failure));
     }
 }

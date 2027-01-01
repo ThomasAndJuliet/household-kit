@@ -272,3 +272,27 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Icon {
         self.mistake().into_iter().collect()
     }
 }
+
+/// An [`Icon`] drawn at letter size (`TextStyle::Interface.letter_sized()`),
+/// untold to assistive technology and with no tooltip of its own, for a row or
+/// disclosure control that speaks the icon's words itself and owns its tip.
+#[derive(Clone, Debug, Value)]
+pub(crate) struct UntoldIcon(pub(crate) Icon);
+
+impl<'a, Message: 'a> Leaf<'a, Message> for UntoldIcon {
+    fn view(&self, form: Level) -> Element<'a, Message> {
+        self.0.draw(TextStyle::Interface.letter_sized(), form)
+    }
+
+    fn forms(&self) -> &'static [Level] {
+        self.0.forms()
+    }
+
+    fn tip(&self, _: Level, _: f32, _: Option<TipText>) -> Option<TipText> {
+        None
+    }
+
+    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
+        self.0.mistake().into_iter().collect()
+    }
+}

@@ -893,14 +893,37 @@ fn queue<R: 'static>(action: Internal<R>) {
     }
 }
 
-/// Mark this right press as one a context menu opens for, though the
-/// marking widget takes it: a target inside a larger surface that tells the
-/// app what was right-clicked (and keeps the press from the selection under
-/// it), whose surrounding menu then shows that thing's actions. The nearest
-/// enclosing [`context_menu`] or [`context_root`] opens; a menu inside
-/// that opened itself has already taken the press. False outside a window
-/// root, or when another target inside took this press first.
-pub fn claim_right_press() -> bool {
+/// Take a right press on a target inside a surrounding [`context_menu`] or
+/// [`context_root`] and claim it for that enclosing menu: if the event is not
+/// yet captured and no inner target has claimed this press, publish `message`
+/// (when given), capture the event on `shell`, and mark the press so the
+/// nearest enclosing menu still opens (keeping the press from any selection
+/// underneath without losing the menu).
+///
+/// The claim cannot be called on its own, so taking the press and claiming it
+/// cannot come apart:
+///
+/// ```compile_fail,E0603
+/// household_widgets::window::claim_right_press();
+/// ```
+///
+/// Returns `false` and does nothing if another widget already captured the
+/// event, if another target inside already claimed this right press, or
+/// outside a window root.
+pub fn take_right_press<M>(shell: &mut Shell<'_, M>, message: impl Into<Option<M>>) -> bool {
+    if shell.is_event_captured() || !claim_right_press() {
+        return false;
+    }
+    if let Some(message) = message.into() {
+        shell.publish(message);
+    }
+    shell.capture_event();
+    true
+}
+
+/// Private to [`take_right_press`]: marks this right press as claimed for the
+/// nearest enclosing [`context_menu`] or [`context_root`].
+fn claim_right_press() -> bool {
     match current() {
         Some(context) if !context.claimed.get() => {
             context.claimed.set(true);

@@ -163,11 +163,17 @@ pub use dialog::Dialog;
 #[path = "view_disclosure.rs"]
 mod disclosure;
 pub use disclosure::{Disclosure, DisclosureWords, chevron};
+#[path = "view_gauge.rs"]
+mod gauge;
+pub use gauge::Gauge;
 #[path = "view_icon.rs"]
 mod icon;
+#[path = "view_information_button.rs"]
+mod information_button;
 pub use crate::mark::Mark;
-pub use household_tones::Meaning;
+pub use household_tones::{Meaning, Share, ShareTone};
 pub use icon::Icon;
+pub use information_button::{InformationButton, ReadOnly};
 #[path = "view_label.rs"]
 mod label;
 // Public so that the path Clippy is given, `view::measure::Measure::named`,
@@ -192,6 +198,9 @@ pub use navigation_entry::NavigationEntry;
 #[path = "view_notice.rs"]
 mod notice;
 pub use notice::Notice;
+#[path = "view_nothing_yet.rs"]
+mod nothing_yet;
+pub use nothing_yet::NothingYet;
 pub use switch::Switch;
 #[path = "view_list.rs"]
 pub(crate) mod list;
@@ -203,6 +212,9 @@ pub use list_row::{ListRow, RowDetail, RowName, RowValue};
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
+#[path = "view_plan_steps.rs"]
+mod plan_steps;
+pub use plan_steps::{PlanStep, PlanSteps, StepState};
 #[path = "view_pressed.rs"]
 mod pressed;
 #[path = "view_preview.rs"]

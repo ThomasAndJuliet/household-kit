@@ -13,8 +13,8 @@
 //! on one that is disabled does nothing. The keyboard comes to the whole, and then to
 //! each control in it.
 
-use super::part::{announced, decorated, decorated_row_stop};
-use super::{Kind, Part, Reason, RowSelect, TipText, unnamed};
+use super::part::{Insets, announced, decorated, decorated_row_stop};
+use super::{Part, Reason, RowSelect, TipText, unnamed};
 use crate::pressable::{Paint, Pressable, RevealOnRow, Said, Standing, State};
 use cosmic::{Element, Theme};
 use std::rc::Rc;
@@ -113,14 +113,16 @@ impl<'a, M> Pressed<'a, M> {
     }
 }
 
-/// `part` in `kind`'s inset, pressed as a whole
+/// `part` in `insets` (a [`Kind`](super::Kind) or explicit [`Insets`]), pressed
+/// as a whole.
 pub(crate) fn pressed<'a, M: Clone + 'a>(
     part: impl Into<Part<'a, M>>,
-    kind: Kind,
+    insets: impl Into<Insets>,
     press: Pressed<'a, M>,
 ) -> Part<'a, M> {
-    let reason = press.reason.clone();
+    let insets = insets.into();
     let is_row_stop = press.row_stop;
+    let reason = press.reason.clone();
     let mistake = unnamed(Some(&press.name)).pop().or(reason.mistake());
     let build = move |content: Element<'a, M>, always_stop: bool| {
         let press = press.clone();
@@ -155,9 +157,9 @@ pub(crate) fn pressed<'a, M: Clone + 'a>(
         widget.into()
     };
     let wrapped = if is_row_stop {
-        decorated_row_stop(kind, part.into(), build)
+        decorated_row_stop(insets, part.into(), build)
     } else {
-        decorated(kind, part.into(), move |content| build(content, false))
+        decorated(insets, part.into(), move |content| build(content, false))
     };
     wrapped
         .telling(move |said| {

@@ -4,9 +4,9 @@
 //! (`crate::view::list`): that it is an item, and which one of those the list
 //! shows. How many there are is said by the list's scroller (`listed::Listed`).
 use super::*;
-use crate::forward::InChild;
+use crate::forward::{InChild, list_item_node};
 use crate::list_state::Items;
-use iced_accessibility::accesskit::{Node, Rect, Role};
+use iced_accessibility::accesskit::Role;
 use iced_accessibility::{A11yNode, A11yTree};
 
 /// What is held for an item of a list. It adds one node round those of what is in
@@ -56,15 +56,7 @@ impl<Message> Widget<Message, Theme, Renderer> for ToldAsAnItem<'_, Message> {
             only.node_mut().set_position_in_set(place);
             return content;
         }
-        let bounds = layout.bounds();
-        let mut node = Node::new(Role::ListItem);
-        node.set_bounds(Rect::new(
-            f64::from(bounds.x),
-            f64::from(bounds.y),
-            f64::from(bounds.x + bounds.width),
-            f64::from(bounds.y + bounds.height),
-        ));
-        node.set_position_in_set(place);
+        let node = list_item_node(layout.bounds(), place, None);
         A11yTree::node_with_child_tree(A11yNode::new(node, self.id.clone()), content)
     }
 

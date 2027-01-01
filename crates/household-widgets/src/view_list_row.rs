@@ -24,18 +24,19 @@
 //! detail is 46 px, and a two-line name + detail is 66 px.
 
 use super::figures::{Figures, Outcome, Tally, outcome_part};
+use super::icon::UntoldIcon;
 use super::label::{Lines, TextTone};
 use super::part::{line, line_top_aligned, row_text_block, unconverted};
 use super::pressed::{Pressed, pressed, reveal_on_row};
 use super::row_action::{RowAction, RowToggle, complete_menu};
 use super::{
-    Beside, Extent, Icon, IntoPart, Kind, Leaf, Level, Menu, MenuButton, Mistake, Part, Reason,
-    RowSelect, TextStyle, TipText, Value, chevron, own_root,
+    Extent, Icon, IntoPart, Kind, Menu, MenuButton, Part, Reason, RowSelect, TextStyle, TipText,
+    chevron, own_root,
 };
 use crate::layout;
 use crate::menu_parts::{RowContour, row_paint};
 use crate::pressable::{Ink, Paint, Standing, State};
-use cosmic::{Element, Theme};
+use cosmic::Theme;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -154,7 +155,7 @@ impl<'a> RowDetail<'a> {
 
     /// Whether this is a plain detail with no text in either part. A blank
     /// [`Outcome`] is kept so [`View::problems`](super::View::problems)
-    /// reports [`Mistake::StatusWithNoWords`].
+    /// reports [`Mistake::StatusWithNoWords`](super::Mistake::StatusWithNoWords).
     fn is_empty_plain(&self) -> bool {
         match &self.0 {
             DetailKind::Plain { first, second } => {
@@ -491,30 +492,6 @@ impl<'a, Message> ListRow<'a, Message> {
     }
 }
 
-/// Leading row icon (or disclosure chevron) drawn untold so the row's own
-/// assistive-technology label is not duplicated by an inner `Role::Image`, and
-/// without an inner tooltip that would shadow the row's unified tip.
-#[derive(Clone, Debug, Value)]
-struct RowIcon(Icon);
-
-impl<'a, Message: 'a> Leaf<'a, Message> for RowIcon {
-    fn view(&self, form: Level) -> Element<'a, Message> {
-        self.0.draw(TextStyle::Interface.letter_sized(), form)
-    }
-
-    fn forms(&self) -> &'static [Level] {
-        self.0.forms()
-    }
-
-    fn tip(&self, _: Level, _: f32, _: Option<TipText>) -> Option<TipText> {
-        None
-    }
-
-    fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
-        self.0.mistake().into_iter().collect()
-    }
-}
-
 /// Pieces collected from whichever stage rendered inside a [`ListRow`] so the
 /// row presents one unified tooltip (cut text, dropped lower figure, icon
 /// words, application tooltip, disabled reason — reason last).
@@ -668,7 +645,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
                 end.push(MenuButton::more(more_name.clone()).into());
             }
             if let Some(open) = chevron_open {
-                let icon: Part<'a, Message> = RowIcon(Icon::silent(chevron(open))).into();
+                let icon: Part<'a, Message> = UntoldIcon(Icon::silent(chevron(open))).into();
                 end.push(on_first_line(icon, top_aligned));
             }
             end
@@ -679,12 +656,12 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
          -> (Option<Part<'a, Message>>, Part<'a, Message>) {
             let Some(msg) = starts_msg.clone() else {
                 let icon_part =
-                    raw_icon.map(|icon| on_first_line(RowIcon(icon).into(), top_aligned));
+                    raw_icon.map(|icon| on_first_line(UntoldIcon(icon).into(), top_aligned));
                 return (icon_part, name_part);
             };
             let inner = match raw_icon {
                 Some(icon) => {
-                    let icon_part: Part<'a, Message> = RowIcon(icon).into();
+                    let icon_part: Part<'a, Message> = UntoldIcon(icon).into();
                     if top_aligned {
                         line_top_aligned(Kind::DenseRow, [first_line_box(icon_part), name_part])
                     } else {
@@ -881,7 +858,7 @@ mod tests {
     use super::*;
     use crate::test_renderer::renderer;
     use crate::view::part_tests::named;
-    use crate::view::{InterfaceSize, View, column, stages};
+    use crate::view::{InterfaceSize, Mistake, View, column, stages};
     use crate::window::fixture::Mounted;
     use cosmic::Element;
     use cosmic::iced::keyboard::{self, Modifiers, key::Named};

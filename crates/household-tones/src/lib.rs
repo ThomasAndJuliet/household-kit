@@ -49,6 +49,6 @@ pub use borders::*;
 pub use color::{Oklab, Oklch, Srgb, Srgba};
 pub use fill::*;
 pub use fonts::{Level, TextUse, level, max_lc, passes, passes_for, required_lc, required_lc_for};
-pub use meaning::{InTheme, Meaning, ThemeColours, Tones};
+pub use meaning::{InTheme, Meaning, Share, ShareTone, ThemeColours, Tones};
 pub use roles::{Arrangement, FixedRole, Mode, Role, Surface};
 pub use tones::*;

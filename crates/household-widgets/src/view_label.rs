@@ -115,6 +115,30 @@ impl<'a> Label<'a> {
         self.words = Unmeasured(words.clone());
         self
     }
+
+    /// Whether this label is clamped to one ellipsized line.
+    pub(crate) fn is_one_line(&self) -> bool {
+        self.one_line
+    }
+
+    /// Plain words for assistive technology when this label stands inside a
+    /// read-only button ([`InformationButton`](super::InformationButton)).
+    pub(crate) fn a11y_words(&self) -> String {
+        let mut parts = Vec::with_capacity(3);
+        let head = match &self.icon {
+            Some(icon) => icon.names(&self.text),
+            None => self.text.to_string(),
+        };
+        if !head.trim().is_empty() {
+            parts.push(head);
+        }
+        if let Some(description) = &self.description
+            && !description.trim().is_empty()
+        {
+            parts.push(description.to_string());
+        }
+        parts.join(", ")
+    }
 }
 
 /// The style that a label's icon stands beside
@@ -211,6 +235,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
 pub(crate) struct Text<'a> {
     style: TextStyle,
     text: Cow<'a, str>,
+    centred: bool,
     words: Unmeasured<SearchWords>,
 }
 
@@ -220,8 +245,15 @@ impl<'a> Text<'a> {
         Self {
             style,
             text: text.into(),
+            centred: false,
             words: Unmeasured::default(),
         }
+    }
+
+    /// Centres each line horizontally within the text's own box.
+    pub(crate) fn centred(mut self) -> Self {
+        self.centred = true;
+        self
     }
 
     /// With `words` marked in it ([`Label::marking`]).
@@ -233,7 +265,12 @@ impl<'a> Text<'a> {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Text<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let text = self.style.text(self.text.clone());
+        let mut text = self.style.text(self.text.clone());
+        if self.centred {
+            text = text
+                .width(Length::Fill)
+                .align_x(cosmic::iced::alignment::Horizontal::Center);
+        }
         marked(text, &self.text, &self.words.0)
     }
 

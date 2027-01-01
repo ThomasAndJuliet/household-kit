@@ -400,6 +400,14 @@ impl<'a, Message: 'a> Part<'a, Message> {
         self
     }
 
+    /// Hides this part (and its container's gap beside it) at `at` and every
+    /// tighter level, so a view's stages can drop decorative chrome before
+    /// words when room runs out.
+    pub(super) fn hidden_from(mut self, at: Level) -> Self {
+        self.child = self.child.hidden_when(move |level| level >= at);
+        self
+    }
+
     /// This part, of whose control the field it is in says `field`.
     pub(super) fn in_a_field(mut self, field: InAField) -> Self {
         self.child = self.child.in_a_field(field);
@@ -1016,6 +1024,17 @@ pub fn row_top_aligned<'a, Message: 'a>(
     container(Arranged::RowTopAligned, kind, parts)
 }
 
+/// Parts one under another, with no inset and `gap` between them, appearing as
+/// one component to the specification rather than a named container kind.
+pub(super) fn stacked<'a, Message: 'a>(
+    gap: f32,
+    parts: impl IntoIterator<Item = Part<'a, Message>>,
+) -> Part<'a, Message> {
+    let (children, inside) = children(parts);
+    let child = layout::arranged_child(Arranged::Column, children, gap, None);
+    Part::holding(child, Made::Component, inside)
+}
+
 /// Parts one under another, in `kind`'s inset and `kind`'s gap apart.
 pub fn column<'a, Message: 'a>(
     kind: Kind,
@@ -1053,33 +1072,79 @@ pub fn frame<'a, Message: 'a>(kind: Kind, part: impl Into<Part<'a, Message>>) ->
     Part::holding(in_inset(kind, part.into_child()), Made::Frame(kind), inside)
 }
 
+/// The inset and optional least height of a decorated box: either a [`Kind`]'s
+/// own (keeping its surface and `Made::Frame(kind)`) or explicit padding and
+/// least height (for a control such as a compact
+/// [`InformationButton`](super::InformationButton)).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Insets {
+    padding: cosmic::iced::Padding,
+    least_height: Option<f32>,
+    kind: Option<Kind>,
+}
+
+impl Insets {
+    /// Explicit padding and optional least height, with no container surface.
+    pub(crate) const fn new(padding: cosmic::iced::Padding, least_height: Option<f32>) -> Self {
+        Self {
+            padding,
+            least_height,
+            kind: None,
+        }
+    }
+}
+
+impl From<Kind> for Insets {
+    fn from(kind: Kind) -> Self {
+        Self {
+            padding: kind.inset(),
+            least_height: kind.least_height(),
+            kind: Some(kind),
+        }
+    }
+}
+
+fn inset_part<'a, Message: 'a>(
+    insets: Insets,
+    part: Part<'a, Message>,
+) -> (Child<'a, Message>, Made, Inside) {
+    let inside = part.inside();
+    match insets.kind {
+        Some(kind) => (frame(kind, part).into_child(), Made::Frame(kind), inside),
+        None => (
+            layout::inset_child(part.into_child(), insets.padding, insets.least_height, None),
+            Made::Component,
+            inside,
+        ),
+    }
+}
+
 /// The container of one part, as [`frame`] is, with a widget of the toolkit's
 /// round it that `decorate` makes: for a component whose box has a paint that
-/// is no kind's (`preview::on_ground`), or is pressed (`pressed`). The inset and
-/// the least height are the frame's own, so `decorate` puts nothing that takes
-/// room round what it is given.
+/// is no kind's (`preview::on_ground`), or is pressed (`pressed`). `insets` is
+/// either a [`Kind`] or explicit [`Insets`]. The inset and the least height are
+/// the frame's own, so `decorate` puts nothing that takes room round what it is
+/// given.
 pub(super) fn decorated<'a, Message: 'a>(
-    kind: Kind,
+    insets: impl Into<Insets>,
     part: Part<'a, Message>,
     decorate: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
 ) -> Part<'a, Message> {
-    let framed = frame(kind, part);
-    let inside = framed.inside();
-    let child = layout::framed_child(framed.into_child(), 0.0, decorate);
-    Part::holding(child, Made::Frame(kind), inside)
+    let (inset, made, inside) = inset_part(insets.into(), part);
+    let child = layout::framed_child(inset, 0.0, decorate);
+    Part::holding(child, made, inside)
 }
 
 /// [`decorated`] for a row's primary target: `decorate` is told whether the
 /// row stands inside a `.one_stop()` list (`layout::framed_row_stop`).
 pub(super) fn decorated_row_stop<'a, Message: 'a>(
-    kind: Kind,
+    insets: impl Into<Insets>,
     part: Part<'a, Message>,
     decorate: impl Fn(Element<'a, Message>, bool) -> Element<'a, Message> + 'a,
 ) -> Part<'a, Message> {
-    let framed = frame(kind, part);
-    let inside = framed.inside();
-    let child = layout::framed_row_stop(framed.into_child(), 0.0, decorate);
-    Part::holding(child, Made::Frame(kind), inside)
+    let (inset, made, inside) = inset_part(insets.into(), part);
+    let child = layout::framed_row_stop(inset, 0.0, decorate);
+    Part::holding(child, made, inside)
 }
 
 /// `part` at least `width` wide (raising its preferred offer to `width` when
