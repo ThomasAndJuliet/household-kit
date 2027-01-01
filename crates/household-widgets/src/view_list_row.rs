@@ -851,8 +851,9 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
     }
 }
 
-/// A selected conversation accents the title alone. An archived one
-/// keeps its hover and press washes even though the ink is faded.
+/// A conversation's buttons keep the holder's icon ink: a selected one
+/// accents the title alone. An archived one fades its words, and keeps its
+/// hover and press washes.
 enum RowInk {
     Standard,
     Conversation,
@@ -873,15 +874,18 @@ impl<'a, Message: Clone + 'static, Contents> Row<'a, Message, Contents> {
         let reason_for_tip = self.reason.clone();
         let look = move |state: State, theme: &Theme| {
             let mut paint = row_paint(selected, false, RowContour::Rounded, state, theme);
+            if state == State::Disabled {
+                return paint;
+            }
             match ink {
-                RowInk::Conversation if state != State::Disabled => paint.icon = Ink::HolderIcons,
-                RowInk::Archived if state != State::Disabled => {
+                RowInk::Standard => {}
+                RowInk::Conversation => paint.icon = Ink::HolderIcons,
+                RowInk::Archived => {
                     let faded =
                         row_paint(selected, false, RowContour::Rounded, State::Disabled, theme);
                     paint.text = faded.text;
-                    paint.icon = faded.icon;
+                    paint.icon = Ink::HolderIcons;
                 }
-                _ => {}
             }
             paint
         };

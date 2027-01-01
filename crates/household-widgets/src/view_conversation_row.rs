@@ -3,6 +3,7 @@
 //! A conversation is a list row whose time makes room for its actions.
 
 use super::{Row, RowInk, RowTip, Target, caption, right_aligned_line};
+use crate::meaning;
 use crate::pressable::RevealOnRow;
 use crate::spacing::control_height;
 use crate::text_style::OneLine;
@@ -14,6 +15,7 @@ use crate::view::{
 };
 use cosmic::Element;
 use cosmic::iced::Point;
+use cosmic::iced::advanced::renderer;
 use cosmic::widget::icon;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -163,7 +165,14 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ConversationRow<'a,
             if let Some(message) = &c.message {
                 lines.push(caption(message.clone(), faded, true, 3, &tip));
             }
-            let icon = self.icon.clone().map(|icon| UntoldIcon(icon).into());
+            let icon = self.icon.clone().map(|icon| {
+                let icon = UntoldIcon(icon).into_part();
+                if faded {
+                    in_the_ink_of_the_words(icon)
+                } else {
+                    icon
+                }
+            });
             let block = row_text_block(lines);
             // Even a short title in a narrow panel leaves the actions in
             // the menu. Reserve a label's reading width beside them.
@@ -184,6 +193,17 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ConversationRow<'a,
         };
         self.finish(content, label, tip, menu, ink)
     }
+}
+
+/// The leading icon fades with the words, while the buttons, which an
+/// archived conversation still has, keep the ink of icons that work.
+fn in_the_ink_of_the_words<'a, Message: 'a>(icon: Part<'a, Message>) -> Part<'a, Message> {
+    announced(icon, |icon| {
+        meaning::inked(icon, |_, row| renderer::Style {
+            icon_color: row.text_color,
+            ..*row
+        })
+    })
 }
 
 /// The buttons set the size and keep their trees even while the time shows.
