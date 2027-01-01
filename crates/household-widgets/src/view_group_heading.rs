@@ -16,51 +16,82 @@ use crate::pressable::{Standing, State};
 use cosmic::Theme;
 use std::borrow::Cow;
 
-/// A group title, optionally followed by a count and an action. With
-/// [`folds`](Self::folds) the heading opens or closes the group.
+/// The title of a group of rows, optionally followed by a count. Its
+/// constructor chooses what it is:
+///
+/// - [`GroupHeading::new`]: a title and nothing to press;
+/// - [`GroupHeading::with_action`]: a title with a control of its own;
+/// - [`GroupHeading::folds`]: a title that opens and closes the group;
+/// - [`GroupHeading::divider`]: a quiet word between rows that already show
+///   what the group is.
+///
+/// A small line that opens is a row, [`ListRow::expands`](super::ListRow::expands).
 ///
 /// ```
 /// use household_widgets::view::{ActionButton, GroupHeading, Part, Tally};
 ///
-/// let projects: Part<'_, _> = GroupHeading::new("Projects")
-///     .tally(Tally::new(4))
-///     .action(ActionButton::tertiary("Add", "add")).into();
-/// let finished: Part<'_, _> = GroupHeading::new("Finished")
-///     .tally(Tally::new(8).failed(1)).folds(false, "toggle").into();
+/// let projects: Part<'_, _> = GroupHeading::with_action(
+///     "Projects", ActionButton::tertiary("Add", "add"),
+/// ).tally(Tally::new(4)).into();
+/// let finished: Part<'_, _> = GroupHeading::folds("Finished", false, "toggle")
+///     .tally(Tally::new(8).failed(1)).into();
 /// ```
 pub struct GroupHeading<'a, Message> {
     words: Cow<'a, str>,
     level: usize,
-    small: bool,
     icon: Option<Icon>,
     tally: Option<Tally>,
-    action: Option<Part<'a, Message>>,
-    fold: Option<(bool, Message)>,
+    form: Form<'a, Message>,
+}
+
+enum Form<'a, Message> {
+    Divider,
+    Title,
+    WithAction(Box<Part<'a, Message>>),
+    Folds { open: bool, message: Message },
 }
 
 impl<'a, Message: 'a> GroupHeading<'a, Message> {
-    /// A heading at level two, below the page's title.
+    /// A group title.
     pub fn new(words: impl Into<Cow<'a, str>>) -> Self {
-        Self {
-            words: words.into(),
-            level: 2,
-            small: false,
-            icon: None,
-            tally: None,
-            action: None,
-            fold: None,
-        }
+        Self::of(Form::Title, words)
     }
 
-    /// The heading's level for assistive technology, counting from one.
-    pub fn level(mut self, level: usize) -> Self {
-        self.level = level.max(1);
-        self
+    /// A group title with an independent control at its end, or below the
+    /// words with less room.
+    pub fn with_action(
+        words: impl Into<Cow<'a, str>>,
+        action: impl Into<Part<'a, Message>>,
+    ) -> Self {
+        Self::of(Form::WithAction(Box::new(action.into())), words)
+    }
+
+    /// A group title that is pressed to open or close the group: `message`
+    /// asks the application to change `open`.
+    pub fn folds(words: impl Into<Cow<'a, str>>, open: bool, message: Message) -> Self {
+        Self::of(Form::Folds { open, message }, words)
     }
 
     /// A quiet divider where the rows themselves identify the group.
-    pub fn small(mut self) -> Self {
-        self.small = true;
+    pub fn divider(words: impl Into<Cow<'a, str>>) -> Self {
+        Self::of(Form::Divider, words)
+    }
+
+    fn of(form: Form<'a, Message>, words: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            words: words.into(),
+            // Below the page's title
+            level: 2,
+            icon: None,
+            tally: None,
+            form,
+        }
+    }
+
+    /// The heading's level for assistive technology, counting from one. It
+    /// is two unless given.
+    pub fn level(mut self, level: usize) -> Self {
+        self.level = level.max(1);
         self
     }
 
@@ -75,18 +106,6 @@ impl<'a, Message: 'a> GroupHeading<'a, Message> {
         self.tally = Some(tally);
         self
     }
-
-    /// An independent control at the end, or below the words with less room.
-    pub fn action(mut self, action: impl Into<Part<'a, Message>>) -> Self {
-        self.action = Some(action.into());
-        self
-    }
-
-    /// Pressing the heading asks the application to change `open`.
-    pub fn folds(mut self, open: bool, message: Message) -> Self {
-        self.fold = Some((open, message));
-        self
-    }
 }
 
 impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for GroupHeading<'a, Message> {
@@ -98,20 +117,24 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for GroupHeading<'a, Message
         if let Some(tally) = self.tally {
             label = format!("{label}, {}", tally.a11y_words());
         }
-        let open = self.fold.as_ref().map(|(open, _)| *open);
+        let small = matches!(self.form, Form::Divider);
+        let open = match &self.form {
+            Form::Folds { open, .. } => Some(*open),
+            Form::Divider | Form::Title | Form::WithAction(_) => None,
+        };
         let look = |state: State, theme: &Theme| {
             row_paint(false, false, RowContour::Rounded, state, theme)
         };
-        let press = match self.fold {
-            Some((_, message)) => Pressed::new(label, message, look),
-            None => Pressed::passive(label, look),
+        let press = match &self.form {
+            Form::Folds { message, .. } => Pressed::new(label, message.clone(), look),
+            Form::Divider | Form::Title | Form::WithAction(_) => Pressed::passive(label, look),
         }
         .standing(Standing::Heading {
             level: self.level,
             open,
         });
 
-        let words = if self.small {
+        let words = if small {
             Lines::new(self.words, TextStyle::Caption).tone(TextTone::Muted)
         } else {
             Lines::new(self.words, TextStyle::PageTitle)
@@ -129,7 +152,7 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for GroupHeading<'a, Message
                 .telling(move |_| tip.clone().map(Into::into))
         });
         let count = self.tally.map(|tally| {
-            let count = if self.small {
+            let count = if small {
                 tally.into_part(false)
             } else {
                 tally.beside_heading()
@@ -157,9 +180,9 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for GroupHeading<'a, Message
                 None => pressed(text, Kind::RowList, press.clone()),
             }
         };
-        let body = match self.action {
-            None => heading(true),
-            Some(action) => {
+        let body = match self.form {
+            Form::Divider | Form::Title | Form::Folds { .. } => heading(true),
+            Form::WithAction(action) => {
                 let action = action.named_if_not("action");
                 own_root(
                     [line(
@@ -175,7 +198,7 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for GroupHeading<'a, Message
         // margin, keeping its word in line with the heading.
         match open {
             Some(_) => pressed(body, Kind::DenseRow, press),
-            None if self.small => padded(Kind::DenseRow.inset(), body),
+            None if small => padded(Kind::DenseRow.inset(), body),
             None => frame(Kind::DenseRow, body),
         }
         .grows()
@@ -199,9 +222,8 @@ mod tests {
     #[test]
     fn rows_and_headings_action_moves_below_and_failures_stay_whole() {
         let title = "Finished projects";
-        let heading = GroupHeading::new(title)
-            .tally(Tally::new(8).failed(1))
-            .action(ActionButton::tertiary("Clear", ()));
+        let heading = GroupHeading::with_action(title, ActionButton::tertiary("Clear", ()))
+            .tally(Tally::new(8).failed(1));
         let view = stages(Vec::<Part<'_, ()>>::new(), heading.named("group"));
         let boxes = |width| {
             let room = Size::new(width, 120.0);
