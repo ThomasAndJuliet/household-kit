@@ -192,6 +192,30 @@ pub(crate) fn told_list<'a, M: 'a>(
     }
 }
 
+/// Builds one `Role::ListItem` accessibility node with `bounds`, 0-based
+/// `position_in_set`, and optional `label`, shared by [`told_list_item`] and
+/// [`crate::layout::told::ToldAsAnItem`].
+#[cfg(feature = "a11y")]
+pub(crate) fn list_item_node(
+    bounds: Rectangle,
+    position_in_set: usize,
+    label: Option<&str>,
+) -> iced_accessibility::accesskit::Node {
+    use iced_accessibility::accesskit::{Node, Rect, Role};
+    let mut node = Node::new(Role::ListItem);
+    node.set_bounds(Rect::new(
+        f64::from(bounds.x),
+        f64::from(bounds.y),
+        f64::from(bounds.x + bounds.width),
+        f64::from(bounds.y + bounds.height),
+    ));
+    node.set_position_in_set(position_in_set);
+    if let Some(label) = label {
+        node.set_label(label.to_owned());
+    }
+    node
+}
+
 /// Wraps `content` (whose inner text should be [`untold`]) in a `Role::ListItem`
 /// node with 0-based `position_in_set` and `label` for assistive technology.
 pub(crate) fn told_list_item<'a, M: 'a>(
@@ -406,17 +430,7 @@ impl<M> Widget<M, cosmic::Theme, cosmic::Renderer> for ToldListItem<'_, M> {
         _tree: &Tree,
         _cursor: mouse::Cursor,
     ) -> iced_accessibility::A11yTree {
-        use iced_accessibility::accesskit::{Node, Rect, Role};
-        let bounds = layout.bounds();
-        let mut node = Node::new(Role::ListItem);
-        node.set_bounds(Rect::new(
-            f64::from(bounds.x),
-            f64::from(bounds.y),
-            f64::from(bounds.x + bounds.width),
-            f64::from(bounds.y + bounds.height),
-        ));
-        node.set_position_in_set(self.position_in_set);
-        node.set_label(self.label.clone());
+        let node = list_item_node(layout.bounds(), self.position_in_set, Some(&self.label));
         iced_accessibility::A11yTree::leaf(node, self.id.clone())
     }
 }

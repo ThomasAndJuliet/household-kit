@@ -13,10 +13,9 @@
 //! on one that is disabled does nothing. The keyboard comes to the whole, and then to
 //! each control in it.
 
-use super::part::{announced, decorated, decorated_row_stop, decorated_sized};
-use super::{Kind, Part, Reason, RowSelect, TipText, unnamed};
+use super::part::{Insets, announced, decorated, decorated_row_stop};
+use super::{Part, Reason, RowSelect, TipText, unnamed};
 use crate::pressable::{Paint, Pressable, RevealOnRow, Said, Standing, State};
-use cosmic::iced::Padding;
 use cosmic::{Element, Theme};
 use std::rc::Rc;
 
@@ -114,81 +113,55 @@ impl<'a, M> Pressed<'a, M> {
     }
 }
 
-/// `part` in `kind`'s inset, pressed as a whole
+/// `part` in `insets` (a [`Kind`](super::Kind) or explicit [`Insets`]), pressed
+/// as a whole.
 pub(crate) fn pressed<'a, M: Clone + 'a>(
     part: impl Into<Part<'a, M>>,
-    kind: Kind,
+    insets: impl Into<Insets>,
     press: Pressed<'a, M>,
 ) -> Part<'a, M> {
+    let insets = insets.into();
     let is_row_stop = press.row_stop;
-    finish_pressed(part.into(), press, move |inner, build| {
-        if is_row_stop {
-            decorated_row_stop(kind, inner, build)
-        } else {
-            decorated(kind, inner, move |content| build(content, false))
-        }
-    })
-}
-
-/// `part` in `padding` and optional `least_height`, pressed as a whole (for
-/// controls such as compact [`InformationButton`](super::InformationButton)).
-pub(crate) fn pressed_sized<'a, M: Clone + 'a>(
-    part: impl Into<Part<'a, M>>,
-    padding: Padding,
-    least_height: Option<f32>,
-    press: Pressed<'a, M>,
-) -> Part<'a, M> {
-    finish_pressed(part.into(), press, move |inner, build| {
-        decorated_sized(padding, least_height, inner, move |content| {
-            build(content, false)
-        })
-    })
-}
-
-fn finish_pressed<'a, M: Clone + 'a>(
-    part: Part<'a, M>,
-    press: Pressed<'a, M>,
-    wrap: impl FnOnce(
-        Part<'a, M>,
-        Box<dyn Fn(Element<'a, M>, bool) -> Element<'a, M> + 'a>,
-    ) -> Part<'a, M>,
-) -> Part<'a, M> {
     let reason = press.reason.clone();
     let mistake = unnamed(Some(&press.name)).pop().or(reason.mistake());
-    let build: Box<dyn Fn(Element<'a, M>, bool) -> Element<'a, M> + 'a> =
-        Box::new(move |content: Element<'a, M>, always_stop: bool| {
-            let press = press.clone();
-            let look = press.look;
-            let disabled = press.reason.disables();
-            let on_select = press
-                .on_select
-                .filter(|_| !disabled)
-                .map(|f| -> Box<dyn Fn(RowSelect) -> M + 'a> { Box::new(move |s| f(s)) });
-            let mut widget = Pressable::new(content, move |state, theme| look(state, theme))
-                .on_select_maybe(on_select)
-                .said(Said {
-                    name: Some(press.name),
-                    standing: press.standing,
-                    reason: press.reason.words().map(str::to_owned),
-                    ..Said::default()
-                });
-            match press.message {
-                Some(message) => {
-                    widget = widget.on_press_maybe((!disabled).then_some(message));
-                }
-                None => {
-                    widget = widget.passive(disabled);
-                }
+    let build = move |content: Element<'a, M>, always_stop: bool| {
+        let press = press.clone();
+        let look = press.look;
+        let disabled = press.reason.disables();
+        let on_select = press
+            .on_select
+            .filter(|_| !disabled)
+            .map(|f| -> Box<dyn Fn(RowSelect) -> M + 'a> { Box::new(move |s| f(s)) });
+        let mut widget = Pressable::new(content, move |state, theme| look(state, theme))
+            .on_select_maybe(on_select)
+            .said(Said {
+                name: Some(press.name),
+                standing: press.standing,
+                reason: press.reason.words().map(str::to_owned),
+                ..Said::default()
+            });
+        match press.message {
+            Some(message) => {
+                widget = widget.on_press_maybe((!disabled).then_some(message));
             }
-            if press.reveals {
-                widget = widget.reveals();
+            None => {
+                widget = widget.passive(disabled);
             }
-            if always_stop {
-                widget = widget.always_a_stop();
-            }
-            widget.into()
-        });
-    wrap(part, build)
+        }
+        if press.reveals {
+            widget = widget.reveals();
+        }
+        if always_stop {
+            widget = widget.always_a_stop();
+        }
+        widget.into()
+    };
+    let wrapped = if is_row_stop {
+        decorated_row_stop(insets, part.into(), build)
+    } else {
+        decorated(insets, part.into(), move |content| build(content, false))
+    };
+    wrapped
         .telling(move |said| {
             let said = said.as_ref().and_then(TipText::words);
             Some(TipText::lines([said, reason.words()]))

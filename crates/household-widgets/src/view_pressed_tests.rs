@@ -5,7 +5,7 @@
 
 use super::super::part_tests::{block, named};
 use super::super::{
-    ActionButton, IntoPart, Level, Slider, Switch, View, column, frame, own_root, row, stages,
+    ActionButton, IntoPart, Kind, Level, Slider, Switch, View, column, frame, own_root, row, stages,
 };
 use super::*;
 use crate::button::{ButtonLook, paint};

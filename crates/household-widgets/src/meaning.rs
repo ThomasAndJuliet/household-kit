@@ -66,10 +66,18 @@ pub(crate) fn share_colour(tone: ShareTone, ground: Color, theme: &Theme) -> Col
     }
 }
 
-/// Neutral faint track fill shared by horizontal bars (`Gauge::bar`) and
-/// pending plan steps (`PlanSteps`).
+/// Neutral track fill shared by horizontal bars (`Gauge::bar`) and pending
+/// plan steps (`PlanSteps`). Light keeps the theme's pressed icon-button
+/// neutral; dark uses `palette.neutral_5` (the neutral the kit already draws
+/// for progress-bar tracks and neutral washes on dark panels, where
+/// `icon_button.pressed` is darker than a card).
 pub(crate) fn track_colour(theme: &Theme) -> Color {
-    theme.cosmic().icon_button.pressed.into()
+    let cosmic = theme.cosmic();
+    if cosmic.is_dark {
+        cosmic.palette.neutral_5.into()
+    } else {
+        cosmic.icon_button.pressed.into()
+    }
 }
 
 /// Draws `content` with the theme's text and icon tones for `meaning` on

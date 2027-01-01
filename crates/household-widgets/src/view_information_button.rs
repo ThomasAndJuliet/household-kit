@@ -20,8 +20,8 @@
 
 use super::figures::outcome_part;
 use super::label::Lines;
-use super::part::{line, stacked};
-use super::pressed::{Pressed, pressed, pressed_sized};
+use super::part::{Insets, line, stacked};
+use super::pressed::{Pressed, pressed};
 use super::{
     Beside, Figures, Gauge, Icon, IntoPart, Kind, Label, Leaf, Level, Mistake, Outcome, Part,
     Reason, Tally, TextStyle, TipText, Value, leaf,
@@ -341,10 +341,9 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for InformationButton<'a, Me
             .disabled(self.reason.clone());
         let wrapped = match self.height {
             HeightForm::Standard => pressed(content, Kind::DenseRow, press),
-            HeightForm::Compact => pressed_sized(
+            HeightForm::Compact => pressed(
                 content,
-                Padding::from([0.0, SPACE_XXS]),
-                Some(toggle_height()),
+                Insets::new(Padding::from([0.0, SPACE_XXS]), Some(toggle_height())),
                 press,
             ),
             HeightForm::Card => pressed(content, Kind::Notice, press),

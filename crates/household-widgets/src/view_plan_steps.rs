@@ -14,6 +14,7 @@
 //!   and when open a `Role::List` with one `Role::ListItem` per step naming
 //!   its state in words.
 
+use super::icon::UntoldIcon;
 use super::label::{Lines, TextTone};
 use super::part::{announced, line, row_text_block, stacked};
 use super::pressed::{Pressed, pressed};
@@ -284,18 +285,6 @@ impl<Message> Widget<Message, Theme, Renderer> for BarsWidget {
     }
 }
 
-/// Untold disclosure chevron at letter size.
-#[derive(Clone, Copy, Debug, Value)]
-struct ChevronLeaf {
-    open: bool,
-}
-
-impl<'a, Message: 'a> Leaf<'a, Message> for ChevronLeaf {
-    fn view(&self, form: Level) -> Element<'a, Message> {
-        Icon::silent(chevron(self.open)).draw(TextStyle::Interface.letter_sized(), form)
-    }
-}
-
 /// Compact summary count (`"3 of 12"`) shown when width is too narrow for bars.
 #[derive(Clone, Debug, Value)]
 struct SummaryLeaf(String);
@@ -436,7 +425,7 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for PlanSteps<'a, Message> {
             pressed(content, Kind::DenseRow, press)
         };
 
-        let chevron_part: Part<'a, Message> = leaf(ChevronLeaf { open: self.open });
+        let chevron_part: Part<'a, Message> = leaf(UntoldIcon(Icon::silent(chevron(self.open))));
         let narrow_toggle = make_press(
             line(
                 Kind::DenseRow,
@@ -527,8 +516,14 @@ mod tests {
             states: vec![StepState::Done, StepState::UnderWay, StepState::Pending],
         };
         assert_eq!(check::<(), _>(&bars, &renderer), []);
-        assert_eq!(check::<(), _>(&ChevronLeaf { open: false }, &renderer), []);
-        assert_eq!(check::<(), _>(&ChevronLeaf { open: true }, &renderer), []);
+        assert_eq!(
+            check::<(), _>(&UntoldIcon(Icon::silent(chevron(false))), &renderer),
+            []
+        );
+        assert_eq!(
+            check::<(), _>(&UntoldIcon(Icon::silent(chevron(true))), &renderer),
+            []
+        );
         assert_eq!(
             check::<(), _>(&SummaryLeaf("3 of 12".into()), &renderer),
             []
