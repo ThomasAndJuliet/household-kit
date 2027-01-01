@@ -4,8 +4,11 @@
 //! title, explanation and at most one action (section 7.4 of the widgets
 //! design, rule U3).
 //!
-//! When height is tight, a view's stages drop the icon at [`Level::Mild`]
-//! before any words are lost or scrolled.
+//! **Two stages are needed to drop the icon on short heights.** The icon hides
+//! itself from [`Level::Mild`] on; because `own_root` chooses by width alone,
+//! a caller whose height can shrink must place the block in two stages of its
+//! enclosing view (`stages([part.clone().at(Level::Preferred)], part.at(Level::Mild))`).
+//! Without a [`Level::Mild`] stage the icon is kept at every height.
 
 use super::part::stacked;
 use super::{
@@ -19,26 +22,28 @@ use std::borrow::Cow;
 /// An empty-state block: a centred picture, a title, an explanation and at
 /// most one [`ActionButton`] (U3).
 ///
-/// The picture is hidden from [`Level::Mild`] on, so when a view's stages run
-/// out of height the icon goes before any words do.
+/// The picture hides itself from [`Level::Mild`] on, so it drops before any
+/// words are lost or scrolled only when the caller puts the block in two
+/// stages of its enclosing view ([`Level::Preferred`] and [`Level::Mild`]):
 ///
 /// ```
 /// use cosmic::widget::icon;
-/// use household_widgets::view::{ActionButton, NothingYet, Part};
+/// use household_widgets::view::{ActionButton, IntoPart, Level, NothingYet, Part, View, stages};
 ///
 /// #[derive(Clone)]
 /// enum Message {
 ///     AddMachine,
 /// }
 ///
-/// fn empty_machines<'a>() -> Part<'a, Message> {
-///     NothingYet::new(
+/// fn empty_machines<'a>() -> View<'a, Message> {
+///     let block: Part<'a, Message> = NothingYet::new(
 ///         icon::from_name("computer-symbolic"),
 ///         "No machines yet",
 ///         "Add one to begin",
 ///     )
 ///     .action(ActionButton::primary("Add machine", Message::AddMachine))
-///     .into()
+///     .into_part();
+///     stages([block.clone().at(Level::Preferred)], block.at(Level::Mild))
 /// }
 /// ```
 #[derive(Clone, Debug)]
