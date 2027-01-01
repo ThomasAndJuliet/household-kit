@@ -313,6 +313,9 @@ pub enum Row<M> {
 #[derive(Clone)]
 pub struct Menu<M> {
     rows: Vec<Row<M>>,
+    /// Whole texts copied to the clipboard when the item at that row index is
+    /// activated (`Menu::copy_item`, used by `CommandBox::copy`).
+    copy_texts: Vec<(usize, String)>,
 }
 
 /// What an application gives a menu to be drawn with: the function that
@@ -323,7 +326,10 @@ pub type FindIcon = fn(&'static str) -> icon::Handle;
 
 impl<M> Default for Menu<M> {
     fn default() -> Self {
-        Self { rows: Vec::new() }
+        Self {
+            rows: Vec::new(),
+            copy_texts: Vec::new(),
+        }
     }
 }
 
@@ -358,6 +364,21 @@ impl<M> Menu<M> {
         self.rows.push(Row::More(label.into(), rest));
         self
     }
+    /// An item that writes `text` to the clipboard when activated, before
+    /// publishing its message.
+    pub(crate) fn copy_item(mut self, item: MenuItem<M>, text: String) -> Self {
+        let index = self.rows.len();
+        self.rows.push(Row::Item(item));
+        self.copy_texts.push((index, text));
+        self
+    }
+    /// The text written to the clipboard when the row at `index` activates.
+    pub(crate) fn copy_text_at(&self, index: usize) -> Option<&str> {
+        self.copy_texts
+            .iter()
+            .find(|(at, _)| *at == index)
+            .map(|(_, text)| text.as_str())
+    }
     /// The row as written, for the surface to rebuild a level.
     pub(crate) fn push(mut self, row: Row<M>) -> Self {
         self.rows.push(row);
@@ -366,7 +387,10 @@ impl<M> Menu<M> {
     pub fn append(mut self, other: Self) -> Self {
         if !other.is_empty() {
             self.rows.push(Row::Divider);
+            let offset = self.rows.len();
             self.rows.extend(other.rows);
+            self.copy_texts
+                .extend(other.copy_texts.into_iter().map(|(at, t)| (at + offset, t)));
         }
         self
     }
@@ -408,6 +432,7 @@ impl<M> Menu<M> {
                         Row::More(label, menu) => Row::More(label, go(menu, f)),
                     })
                     .collect(),
+                copy_texts: menu.copy_texts,
             }
         }
         go(self, &f)

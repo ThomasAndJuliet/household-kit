@@ -1047,6 +1047,13 @@ impl<M: Clone + 'static> Content<M> {
                 row.selected(selected)
             };
             let row = row.said_to_be(standing).into();
+            let row = match shown.menu.copy_text_at(at) {
+                Some(text) => Element::new(Copies {
+                    content: row,
+                    text: text.to_owned(),
+                }),
+                None => row,
+            };
             let row = if let Some(reason) = reason {
                 let text = reason_box(reason).expect("default text presentation");
                 crate::hover_card::hover_box_owned(
@@ -1199,6 +1206,13 @@ impl<M: Clone + 'static> Content<M> {
     }
 }
 
+/// A menu row that writes `text` to the standard clipboard whenever its
+/// wrapped row publishes a message, then forwards those messages unchanged.
+struct Copies<'a, M> {
+    content: Element<'a, M>,
+    text: String,
+}
+
 /// A menu row that publishes `message` once the pointer has rested on it
 /// for [`SUBMENU_DELAY`]; leaving it first cancels that
 struct Resting<'a, M> {
@@ -1213,7 +1227,7 @@ struct RestingState {
 }
 
 mod resting {
-    use super::{Resting, RestingState, SUBMENU_DELAY};
+    use super::{Copies, Resting, RestingState, SUBMENU_DELAY};
     use crate::forward::InChild;
     use cosmic::iced::advanced::widget::{Operation, Tree, tree};
     use cosmic::iced::advanced::{
@@ -1221,6 +1235,59 @@ mod resting {
     };
     use cosmic::iced::{Event, Length, Rectangle, Size, Vector};
     use cosmic::{Renderer, Theme};
+
+    impl<M> Widget<M, Theme, Renderer> for Copies<'_, M> {
+        forward_widget!(
+            M,
+            Theme,
+            Renderer;
+            children,
+            diff,
+            size,
+            layout,
+            operate,
+            draw,
+            mouse_interaction,
+            overlay,
+            drag_destinations,
+            a11y_nodes
+        );
+
+        fn update(
+            &mut self,
+            tree: &mut Tree,
+            event: &Event,
+            layout: Layout<'_>,
+            cursor: mouse::Cursor,
+            renderer: &Renderer,
+            clipboard: &mut dyn Clipboard,
+            shell: &mut Shell<'_, M>,
+            viewport: &Rectangle,
+        ) {
+            let mut published = Vec::new();
+            let mut own = Shell::new(&mut published);
+            self.content.as_widget_mut().update_in(
+                &mut tree.children,
+                event,
+                layout,
+                cursor,
+                renderer,
+                clipboard,
+                &mut own,
+                viewport,
+            );
+            crate::window::forward_status(&own, shell);
+            if !published.is_empty() {
+                clipboard.write(
+                    cosmic::iced::advanced::clipboard::Kind::Standard,
+                    self.text.clone(),
+                );
+                for message in published {
+                    shell.publish(message);
+                }
+            }
+        }
+    }
 
     impl<M: Clone> Widget<M, Theme, Renderer> for Resting<'_, M> {
         forward_widget!(M, Theme, Renderer; children, diff, size, layout, draw, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);

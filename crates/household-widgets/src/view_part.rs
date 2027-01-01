@@ -341,6 +341,10 @@ pub struct Part<'a, Message> {
     /// note ([`Words`]), and is declared on it by `into_child` and not
     /// before.
     child: Child<'a, Message>,
+    /// Whether this part already holds its own bounded vertical scroller
+    /// (such as [`CommandBox`](super::CommandBox)), so a card holding it
+    /// avoids wrapping it in a second scroller in its primary stage.
+    scrolls_itself: bool,
 }
 
 // Written by hand: a derived `Clone` would ask for `Message: Clone`.
@@ -348,6 +352,7 @@ impl<Message> Clone for Part<'_, Message> {
     fn clone(&self) -> Self {
         Self {
             child: self.child.clone(),
+            scrolls_itself: self.scrolls_itself,
         }
     }
 }
@@ -357,7 +362,21 @@ impl<'a, Message: 'a> Part<'a, Message> {
     /// so far.
     fn new(mut child: Child<'a, Message>, words: Words) -> Self {
         *child.words_mut() = words;
-        Self { child }
+        Self {
+            child,
+            scrolls_itself: false,
+        }
+    }
+
+    /// Marks this part as already containing its own bounded vertical scroller.
+    pub(super) fn marking_own_scroller(mut self) -> Self {
+        self.scrolls_itself = true;
+        self
+    }
+
+    /// Whether this part already contains its own bounded vertical scroller.
+    pub(super) fn has_own_scroller(&self) -> bool {
+        self.scrolls_itself
     }
 
     /// A leaf's part, with the component's own answer about its width.

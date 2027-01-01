@@ -157,6 +157,9 @@ pub use button::{ActionButton, IconButton, IconToggle};
 #[path = "view_choice.rs"]
 pub(crate) mod choice;
 pub use choice::Choice;
+#[path = "view_command_box.rs"]
+mod command_box;
+pub use command_box::CommandBox;
 #[path = "view_dialog.rs"]
 mod dialog;
 pub use dialog::Dialog;
