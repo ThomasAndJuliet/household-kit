@@ -546,15 +546,15 @@ impl<'a, Message: 'a> Part<'a, Message> {
 
     /// The column at one stage of a group. Its choice needs only a width.
     /// The real column is planned at that width, including its empty runs.
-    pub(super) fn measured_by_row(
+    pub(super) fn measured_by_rows(
         mut self,
-        row: Option<Self>,
+        group: crate::said::Name,
+        rows: Vec<Self>,
         inset: Option<cosmic::iced::Padding>,
     ) -> Self {
-        if let Some(row) = row {
-            let width = inset.map_or(0.0, |p| p.left + p.right);
-            self.child = self.child.measured_by_row(row.into_child(), width);
-        }
+        let rows = rows.into_iter().map(Self::into_child).collect();
+        let width = inset.map_or(0.0, |p| p.left + p.right);
+        self.child = self.child.measured_by_rows(group, rows, width);
         self
     }
 

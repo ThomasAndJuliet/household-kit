@@ -125,3 +125,30 @@ fn one_sample_per_stage_whatever_the_length() {
     };
     assert_eq!(cost(10), cost(10_000));
 }
+
+// It stops as the view is laid out in a window. What only asks about a view, as
+// `View::problems` does, goes on and says which row it is.
+#[test]
+fn a_development_build_stops_at_rows_that_differ() {
+    let stops = |end: f32| {
+        let show = || -> Element<'static, ()> {
+            let group = Group::alike(Kind::RowList, "wood").items(
+                [("ash", 40.0), ("elm", end)],
+                |(name, _)| *name,
+                |(name, end)| arrangements(name, end),
+            );
+            let list = list(&ListState::new(), |_| ()).groups([group]);
+            let column = ColumnWidth::between(measures::RAIL, measures::SEARCH);
+            stages([] as [Row<'_, ()>; 0], list.in_one_column(column)).into()
+        };
+        let mut window = crate::window::fixture::Mounted::new(Size::new(220.0, 100.0));
+        let frame = || window.frame(&show, std::time::Instant::now());
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(frame));
+        stopped
+            .err()
+            .map(|said| *said.downcast::<String>().expect("words"))
+    };
+    assert_eq!(stops(40.0), None);
+    let said = stops(60.0).expect("it stops");
+    assert!(said.contains("wood"), "{said}");
+}

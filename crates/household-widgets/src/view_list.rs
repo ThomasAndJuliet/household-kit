@@ -591,14 +591,39 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// Rows with one choice of arrangement for the group. In every stage the
     /// fixed parts must agree in width (use `.wide(measure)` for a value).
     /// Shrinking text counts its full named floor even for a short label.
-    /// Check that agreement with [`NewList::whole`] and [`super::View::problems`].
+    /// Rows that differ would change their arrangement as the list is scrolled: a
+    /// development build stops at a group that has such rows among those it builds.
+    /// [`super::View::problems`] looks at all of them in a list that is
+    /// [`whole`](NewList::whole), and in every arrangement.
+    ///
+    /// Here each name is on one line where there is room, and otherwise wraps:
     ///
     /// ```
-    /// use household_widgets::view::{Group, Kind, Label, ListState, list};
-    /// let state = ListState::new();
-    /// let group = Group::alike(Kind::RowList, "trees")
-    ///     .items(["Pine", "Oak"], |s| *s, |s| [Label::new(s), Label::new(s).one_line()]);
-    /// let _ = list(&state, |_| ()).groups([group]);
+    /// use household_widgets::view::{
+    ///     ColumnWidth, Group, IntoPart, Kind, Label, ListState, Part, View, list, measures, stages,
+    /// };
+    ///
+    /// fn trees(state: &ListState) -> View<'static, ()> {
+    ///     let group = Group::alike(Kind::RowList, "trees").items(
+    ///         ["Pine", "Oak"],
+    ///         |name| *name,
+    ///         |name| {
+    ///             [
+    ///                 Label::new(name).one_line().shrinks_to(measures::LABEL),
+    ///                 Label::new(name).shrinks_to(measures::RAIL),
+    ///             ]
+    ///         },
+    ///     );
+    ///     let list = list(state, |_| ()).whole().groups([group]);
+    ///     let column = ColumnWidth::between(measures::RAIL, measures::SEARCH);
+    ///     stages([] as [Part<'_, ()>; 0], list.in_one_column(column))
+    /// }
+    /// # #[cfg(feature = "spec")]
+    /// # for width in [100.0, 200.0] {
+    /// #     let renderer = household_widgets::spec::renderer().expect("a renderer");
+    /// #     let room = cosmic::iced::Size::new(width, 200.0);
+    /// #     assert_eq!(trees(&ListState::new()).problems(&renderer, room), []);
+    /// # }
     /// ```
     ///
     /// ```compile_fail
@@ -905,7 +930,13 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
                 let mut stages = columns
                     .into_iter()
                     .map(|parts| {
-                        let row = parts.get(at).cloned();
+                        // One row is measured for them all. A development build
+                        // compares the others with it.
+                        let rows = if cfg!(debug_assertions) {
+                            parts.clone()
+                        } else {
+                            parts.get(at).cloned().into_iter().collect()
+                        };
                         let body = match &self.frame {
                             Some((kind, name)) => column(*kind, parts)
                                 .highlighting(self.highlighted.clone())
@@ -913,7 +944,7 @@ impl<'a, Message: 'a, R> Group<'a, Message, R> {
                             None => super::part::stacked(gap, parts),
                         };
                         let inset = self.frame.as_ref().map(|(kind, _)| kind.inset());
-                        body.measured_by_row(row, inset).grows()
+                        body.measured_by_rows(id.clone(), rows, inset).grows()
                     })
                     .collect::<Vec<_>>();
                 let last = stages.pop()?;

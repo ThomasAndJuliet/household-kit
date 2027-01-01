@@ -4,12 +4,13 @@
 //! together (`crate::view::Group::alike`).
 //!
 //! Each arrangement is one column, and one of its rows is measured for them
-//! all ([`Child::measured_by_row`]). So the group's choice costs the same
+//! all ([`Child::measured_by_rows`]). So the group's choice costs the same
 //! however long it is. What is kept of a row's width, and what may differ
 //! between two rows, is said here ([`RowWidths`]). Nothing here knows of the
 //! list's scroller.
 
 use super::*;
+use crate::said::Name;
 use std::cell::RefCell;
 
 #[cfg(test)]
@@ -119,11 +120,23 @@ impl RowWidths {
 }
 
 impl<'a, Message: 'a> Child<'a, Message> {
-    /// This column of a group's rows, as wide as `row` needs, with `inset` beside
-    /// it. That does not depend on the width offered. It is kept for the layout
-    /// pass and no longer: fonts and the scale can change between two.
-    pub(crate) fn measured_by_row(self, row: Self, inset: f32) -> Self {
+    /// This column of the rows of `group`, as wide as the first of `rows` needs, with
+    /// `inset` beside it. That does not depend on the width offered. It is kept for the
+    /// layout pass and no longer: fonts and the scale can change between two.
+    ///
+    /// Which row is the first changes as the list is scrolled. So rows that differ would
+    /// change their arrangement at one width, under the reader's eyes. That is a
+    /// mistake in the view: a development build is given the other rows too, and
+    /// stops at the first group that has such a row, as it does at two parts of one
+    /// name (`alike`).
+    pub(crate) fn measured_by_rows(self, group: Name, rows: Vec<Self>, inset: f32) -> Self {
         let kept = RefCell::new(Vec::new());
+        let is_row = |row: &Self| matches!(row.part.note().in_list, Some(InList::Item(..)));
+        let mut rows = rows.into_iter().filter(is_row);
+        let Some(row) = rows.next() else {
+            return self;
+        };
+        let others: Vec<_> = rows.collect();
         self.in_list(InList::Together)
             .with_measurement(move |level, renderer| {
                 let pass = answers::pass();
@@ -137,7 +150,16 @@ impl<'a, Message: 'a> Child<'a, Message> {
                 }
                 #[cfg(test)]
                 PROBES.set(PROBES.get() + 1);
-                let width = RowWidths::of(&row.part, level, renderer).least + inset;
+                let widths = RowWidths::of(&row.part, level, renderer);
+                debug_assert!(
+                    is_speculative()
+                        || others.iter().all(|other| {
+                            widths.agrees_with(&RowWidths::of(&other.part, level, renderer))
+                        }),
+                    "the rows of the group {group:?} keep different widths in one arrangement: \
+                     give what differs a named width (`wide`), or let it shrink (`shrinks_to`)",
+                );
+                let width = widths.least + inset;
                 // A growing column in a vertical scroller takes the width offered
                 // and its actual planned height. No row height is a shared floor.
                 let size = Size::new(width, 0.0);
