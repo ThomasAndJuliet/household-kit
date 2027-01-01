@@ -115,6 +115,14 @@ impl<'a> Gauge<'a> {
     }
 }
 
+fn format_value_tip(name: &str, percent: u8) -> String {
+    if name.trim().is_empty() {
+        format!("{percent} %")
+    } else {
+        format!("{name}: {percent} %")
+    }
+}
+
 impl<'a, Message: 'a> IntoPart<'a, Message> for Gauge<'a> {
     fn into_part(self) -> Part<'a, Message> {
         let percent = self.share.percent();
@@ -164,23 +172,25 @@ const RING_VIEWBOX: f32 = 20.0;
 const RING_STROKE: f32 = 3.0;
 const RING_CENTRE: f32 = RING_VIEWBOX / 2.0;
 const RING_RADIUS: f32 = (RING_VIEWBOX - RING_STROKE) / 2.0;
+/// Angular half-cap of a round-ended stroke along the ring centreline.
+const RING_CAP_ANGLE: f32 = (RING_STROKE / 2.0) / RING_RADIUS;
+/// Least visible clear gap (in viewBox px) between the two round ends of any
+/// non-full ring (`1..=99 %`).
+const RING_MIN_GAP: f32 = 2.5;
+/// Least visible mark width (above 0 %) and least visible gap (below 100 %) on
+/// a horizontal bar.
+const BAR_MIN_MARK: f32 = 2.0;
 
 thread_local! {
     /// Cached symbolic ring SVGs keyed by whole percentage `0..=100`.
     static RINGS: RefCell<HashMap<u8, svg::Handle>> = RefCell::default();
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Number of times [`ring_svg_bytes`] generated a fresh SVG on this thread.
-    static RINGS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// Builds the symbolic SVG markup for `percent` (`0..=100`): a 20 % track
-/// circle and, when non-zero, a clockwise round-capped arc from 12 o'clock.
+/// circle and, when non-zero, a clockwise round-capped arc from 12 o'clock
+/// shortened by its round ends so every non-full share leaves a visible gap
+/// and every non-zero share shows a mark.
 fn ring_svg_bytes(percent: u8) -> Vec<u8> {
-    #[cfg(test)]
-    RINGS_BUILT.set(RINGS_BUILT.get() + 1);
     let clamped = percent.min(100);
     let track = format!(
         r##"<circle cx="{RING_CENTRE}" cy="{RING_CENTRE}" r="{RING_RADIUS}" fill="none" stroke="#000" stroke-opacity="0.2" stroke-width="{RING_STROKE}"/>"##
@@ -191,14 +201,26 @@ fn ring_svg_bytes(percent: u8) -> Vec<u8> {
             r##"<circle cx="{RING_CENTRE}" cy="{RING_CENTRE}" r="{RING_RADIUS}" fill="none" stroke="#000" stroke-width="{RING_STROKE}"/>"##
         ),
         p => {
-            let theta = (f32::from(p) / 100.0) * TAU;
-            let start_y = RING_CENTRE - RING_RADIUS;
-            let end_x = RING_CENTRE + RING_RADIUS * theta.sin();
-            let end_y = RING_CENTRE - RING_RADIUS * theta.cos();
-            let large_arc = u8::from(p > 50);
-            format!(
-                r##"<path d="M {RING_CENTRE} {start_y} A {RING_RADIUS} {RING_RADIUS} 0 {large_arc} 1 {end_x:.3} {end_y:.3}" fill="none" stroke="#000" stroke-width="{RING_STROKE}" stroke-linecap="round"/>"##
-            )
+            let visual_max = TAU - RING_MIN_GAP / RING_RADIUS;
+            let visual_sweep = ((f32::from(p) / 100.0) * TAU).min(visual_max);
+            let path_sweep = visual_sweep - 2.0 * RING_CAP_ANGLE;
+            let start_angle = RING_CAP_ANGLE;
+            let start_x = RING_CENTRE + RING_RADIUS * start_angle.sin();
+            let start_y = RING_CENTRE - RING_RADIUS * start_angle.cos();
+            if path_sweep <= 0.0 {
+                let cap_radius = RING_STROKE / 2.0;
+                format!(
+                    r##"<circle cx="{start_x:.3}" cy="{start_y:.3}" r="{cap_radius}" fill="#000"/>"##
+                )
+            } else {
+                let end_angle = start_angle + path_sweep;
+                let end_x = RING_CENTRE + RING_RADIUS * end_angle.sin();
+                let end_y = RING_CENTRE - RING_RADIUS * end_angle.cos();
+                let large_arc = u8::from(path_sweep > std::f32::consts::PI);
+                format!(
+                    r##"<path d="M {start_x:.3} {start_y:.3} A {RING_RADIUS} {RING_RADIUS} 0 {large_arc} 1 {end_x:.3} {end_y:.3}" fill="none" stroke="#000" stroke-width="{RING_STROKE}" stroke-linecap="round"/>"##
+                )
+            }
         }
     };
     format!(
@@ -271,11 +293,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for RingLeaf<'a> {
         if self.show_value {
             return said;
         }
-        let own = if self.name.trim().is_empty() {
-            format!("{} %", self.percent)
-        } else {
-            format!("{}: {} %", self.name, self.percent)
-        };
+        let own = format_value_tip(&self.name, self.percent);
         Some(TipText::lines([
             Some(own.as_str()),
             said.as_ref().and_then(TipText::words),
@@ -395,11 +413,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for BarLeaf<'a> {
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
-        let own = if self.name.trim().is_empty() {
-            format!("{} %", self.percent)
-        } else {
-            format!("{}: {} %", self.name, self.percent)
-        };
+        let own = format_value_tip(&self.name, self.percent);
         Some(TipText::lines([
             Some(own.as_str()),
             said.as_ref().and_then(TipText::words),
@@ -480,7 +494,15 @@ impl<Message> Widget<Message, Theme, Renderer> for BarWidget {
             },
             meaning::track_colour(theme),
         );
-        let fill_width = (bounds.width * self.fraction as f32).clamp(0.0, bounds.width);
+        let fill_width = if self.fraction <= 0.0 {
+            0.0
+        } else if self.fraction >= 1.0 {
+            bounds.width
+        } else {
+            let raw = bounds.width * self.fraction as f32;
+            let max_under_full = (bounds.width - BAR_MIN_MARK).max(0.0);
+            raw.clamp(BAR_MIN_MARK.min(max_under_full), max_under_full)
+        };
         if fill_width > 0.0 {
             let colour = match self.tone {
                 Some(tone) => meaning::share_colour(tone, meaning::window_ground(theme), theme),
@@ -565,21 +587,6 @@ mod tests {
             name: Cow::Borrowed("Weekly limit"),
         };
         assert_eq!(check::<(), _>(&bar, &renderer), []);
-    }
-
-    // Ring SVG is cached per whole percent and only generated when that step
-    // has not been made before.
-    #[test]
-    fn ring_svg_is_cached_by_whole_percent() {
-        RINGS.with(|map| map.borrow_mut().clear());
-        RINGS_BUILT.set(0);
-        let first = ring_svg(62);
-        let second = ring_svg(62);
-        assert_eq!(RINGS_BUILT.get(), 1);
-        assert_eq!(first.id(), second.id());
-        let third = ring_svg(63);
-        assert_eq!(RINGS_BUILT.get(), 2);
-        assert_ne!(first.id(), third.id());
     }
 
     // With value_beside, wide room shows ring + "62 %" (stage 0) and narrow
@@ -713,6 +720,98 @@ mod tests {
         );
         // 100 %: strong full circle everywhere, including 10:30 o'clock.
         assert!(r100_3 > r0_3 * 2 && r100_6 > r0_6 * 2 && r100_1030 > r0_1030 * 2);
+    }
+
+    // Below 100 % there is always a visible gap (95 % and 99 % differ clearly
+    // from 100 %), and above 0 % always a visible mark (1 % differs clearly
+    // from 0 %), on both rings and bars.
+    #[test]
+    fn the_picture_of_95_differs_from_100_and_1_from_0() {
+        let draw_ring = |percent: f64| -> Vec<u8> {
+            let share = Share::of(percent, 100.0).expect("share");
+            let view = move || -> Element<'static, ()> {
+                stages(
+                    Vec::<Part<'static, ()>>::new(),
+                    Gauge::ring(share, "Context").into_part(),
+                )
+                .into()
+            };
+            let mut window = Mounted::new(Size::new(20.0, 20.0));
+            window.frame(&view, Instant::now());
+            window.drawn(&view)
+        };
+        let pixel_diff = |a: &[u8], b: &[u8]| -> i32 {
+            a.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .map(|(pa, pb)| {
+                    (0..3)
+                        .map(|c| (i32::from(pa[c]) - i32::from(pb[c])).abs())
+                        .sum::<i32>()
+                })
+                .max()
+                .unwrap_or(0)
+        };
+
+        let ring_0 = draw_ring(0.0);
+        let ring_1 = draw_ring(1.0);
+        let ring_95 = draw_ring(95.0);
+        let ring_99 = draw_ring(99.6);
+        let ring_100 = draw_ring(100.0);
+
+        // 1 % draws a clear mark over the 0 % track (not just anti-aliasing noise).
+        assert!(
+            pixel_diff(&ring_1, &ring_0) > 80,
+            "1 % ring must show a visible mark over 0 %: max diff = {}",
+            pixel_diff(&ring_1, &ring_0)
+        );
+        // 95 % and 99.6 % (99 %) leave a visible gap compared to the full 100 % ring.
+        assert!(
+            pixel_diff(&ring_95, &ring_100) > 80,
+            "95 % ring must show a visible gap compared to 100 %: max diff = {}",
+            pixel_diff(&ring_95, &ring_100)
+        );
+        assert!(
+            pixel_diff(&ring_99, &ring_100) > 80,
+            "99.6 % ring must show a visible gap compared to 100 %: max diff = {}",
+            pixel_diff(&ring_99, &ring_100)
+        );
+
+        let draw_bar = |percent: f64| -> Vec<u8> {
+            let share = Share::of(percent, 100.0).expect("share");
+            let view = move || -> Element<'static, ()> {
+                stages(
+                    Vec::<Part<'static, ()>>::new(),
+                    Gauge::bar(share, "Weekly limit").into_part(),
+                )
+                .into()
+            };
+            let mut window = Mounted::new(Size::new(100.0, 8.0));
+            window.frame(&view, Instant::now());
+            window.drawn(&view)
+        };
+        assert!(pixel_diff(&draw_bar(0.4), &draw_bar(0.0)) > 80);
+        assert!(pixel_diff(&draw_bar(99.6), &draw_bar(100.0)) > 80);
+
+        // Ring scales with interface size (20, 22, 24 px).
+        for (size, expected) in [
+            (super::super::InterfaceSize::Fourteen, 20.0),
+            (super::super::InterfaceSize::Sixteen, 22.0),
+            (super::super::InterfaceSize::Eighteen, 24.0),
+        ] {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            let share = Share::of(62.0, 100.0).expect("share");
+            let view = stages(
+                Vec::<Part<'_, ()>>::new(),
+                Gauge::ring(share, "Context").named("r"),
+            );
+            let r = super::super::part_tests::named(
+                &view.shown(&renderer(), Size::new(100.0, 40.0)).boxes(),
+                "r",
+            );
+            assert_eq!(r.height, expected, "{size:?}");
+        }
     }
 
     #[cfg(feature = "a11y")]

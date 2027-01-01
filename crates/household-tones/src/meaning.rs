@@ -153,9 +153,16 @@ impl Share {
         self.0
     }
 
-    /// The rounded whole percentage, in `0..=100`.
+    /// The whole percentage, in `0..=100`: `0` only when nothing is used and
+    /// `100` only when all is used (`0.4 %` says `1`, `99.6 %` says `99`).
     pub fn percent(self) -> u8 {
-        (self.0 * 100.0).round().clamp(0.0, 100.0) as u8
+        if self.0 <= 0.0 {
+            0
+        } else if self.0 >= 1.0 {
+            100
+        } else {
+            (self.0 * 100.0).round().clamp(1.0, 99.0) as u8
+        }
     }
 
     /// Formatted as a number with a space before the sign: `"62 %"`.
@@ -276,6 +283,16 @@ mod tests {
         assert_eq!(over.percent(), 100);
         assert_eq!(over.label(), "100 %");
         assert_eq!(over.tone(), ShareTone::Failure);
+
+        // 0 % only when nothing is used; 100 % only when all is used.
+        let tiny = Share::of(0.4, 100.0).expect("tiny share");
+        assert_eq!(tiny.percent(), 1);
+        assert_eq!(tiny.label(), "1 %");
+
+        let almost_full = Share::of(99.6, 100.0).expect("almost full");
+        assert_eq!(almost_full.percent(), 99);
+        assert_eq!(almost_full.label(), "99 %");
+        assert_eq!(almost_full.tone(), ShareTone::Failure);
     }
 
     #[test]
