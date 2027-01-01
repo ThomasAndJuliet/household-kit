@@ -113,6 +113,60 @@ impl<'a> Gauge<'a> {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// Builds this gauge with no inner tooltip of its own, calling
+    /// `on_hidden_value` during rendering whenever the formatted percentage is
+    /// not drawn on screen (always for a plain ring or bar, and for a
+    /// [`value_beside`](Self::value_beside) ring when width drops the value).
+    pub(crate) fn into_part_reporting<Message: 'a>(
+        self,
+        on_hidden_value: impl Fn(&str) + 'a,
+    ) -> Part<'a, Message> {
+        let percent = self.share.percent();
+        let tone = self.share.tone();
+        let tip = format_value_tip(&self.name, percent);
+        match self.form {
+            Form::Ring => {
+                let ring_only = leaf(RingLeaf {
+                    percent,
+                    tone,
+                    in_holders_colour: self.in_holders_colour,
+                    show_value: false,
+                    suppress_tip: true,
+                    name: self.name.clone(),
+                })
+                .telling_in(move |_, _, _| {
+                    on_hidden_value(&tip);
+                    None
+                });
+                if self.value_beside {
+                    let with_value = leaf(RingLeaf {
+                        percent,
+                        tone,
+                        in_holders_colour: self.in_holders_colour,
+                        show_value: true,
+                        suppress_tip: true,
+                        name: self.name,
+                    });
+                    own_root([with_value], ring_only)
+                } else {
+                    ring_only
+                }
+            }
+            Form::Bar => leaf(BarLeaf {
+                fraction: Unmeasured(self.share.fraction()),
+                percent,
+                tone,
+                in_holders_colour: self.in_holders_colour,
+                suppress_tip: true,
+                name: self.name,
+            })
+            .telling_in(move |_, _, _| {
+                on_hidden_value(&tip);
+                None
+            }),
+        }
+    }
 }
 
 fn format_value_tip(name: &str, percent: u8) -> String {
@@ -134,6 +188,7 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Gauge<'a> {
                     tone,
                     in_holders_colour: self.in_holders_colour,
                     show_value: false,
+                    suppress_tip: false,
                     name: self.name.clone(),
                 };
                 if self.value_beside {
@@ -142,6 +197,7 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Gauge<'a> {
                         tone,
                         in_holders_colour: self.in_holders_colour,
                         show_value: true,
+                        suppress_tip: false,
                         name: self.name,
                     };
                     own_root([leaf(with_value)], leaf(ring_only))
@@ -154,6 +210,7 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Gauge<'a> {
                 percent,
                 tone,
                 in_holders_colour: self.in_holders_colour,
+                suppress_tip: false,
                 name: self.name,
             }),
         }
@@ -252,6 +309,7 @@ struct RingLeaf<'a> {
     tone: ShareTone,
     in_holders_colour: bool,
     show_value: bool,
+    suppress_tip: bool,
     name: Cow<'a, str>,
 }
 
@@ -290,6 +348,9 @@ impl<'a, Message: 'a> Leaf<'a, Message> for RingLeaf<'a> {
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        if self.suppress_tip {
+            return None;
+        }
         if self.show_value {
             return said;
         }
@@ -398,6 +459,7 @@ struct BarLeaf<'a> {
     percent: u8,
     tone: ShareTone,
     in_holders_colour: bool,
+    suppress_tip: bool,
     name: Cow<'a, str>,
 }
 
@@ -413,6 +475,9 @@ impl<'a, Message: 'a> Leaf<'a, Message> for BarLeaf<'a> {
     }
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
+        if self.suppress_tip {
+            return None;
+        }
         let own = format_value_tip(&self.name, self.percent);
         Some(TipText::lines([
             Some(own.as_str()),
@@ -575,6 +640,7 @@ mod tests {
                 tone: share.tone(),
                 in_holders_colour: false,
                 show_value,
+                suppress_tip: false,
                 name: Cow::Borrowed("Context"),
             };
             assert_eq!(check::<(), _>(&ring, &renderer), []);
@@ -584,6 +650,7 @@ mod tests {
             percent: share.percent(),
             tone: share.tone(),
             in_holders_colour: false,
+            suppress_tip: false,
             name: Cow::Borrowed("Weekly limit"),
         };
         assert_eq!(check::<(), _>(&bar, &renderer), []);
@@ -628,6 +695,7 @@ mod tests {
             tone: ShareTone::Accent,
             in_holders_colour: false,
             show_value: false,
+            suppress_tip: false,
             name: Cow::Borrowed("Weekly allowance"),
         };
         assert_eq!(

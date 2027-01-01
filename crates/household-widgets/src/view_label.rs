@@ -116,6 +116,11 @@ impl<'a> Label<'a> {
         self
     }
 
+    /// Whether this label is clamped to one ellipsized line.
+    pub(crate) fn is_one_line(&self) -> bool {
+        self.one_line
+    }
+
     /// Plain words for assistive technology when this label stands inside a
     /// read-only button ([`InformationButton`](super::InformationButton)).
     pub(crate) fn a11y_words(&self) -> String {

@@ -20,12 +20,13 @@
 
 use super::figures::outcome_part;
 use super::label::Lines;
-use super::part::{Insets, line, stacked};
+use super::part::{Insets, announced, line, stacked};
 use super::pressed::{Pressed, pressed};
 use super::{
-    Beside, Figures, Gauge, Icon, IntoPart, Kind, Label, Leaf, Level, Mistake, Outcome, Part,
-    Reason, Tally, TextStyle, TipText, Value, leaf,
+    Beside, Extent, Figures, Gauge, Icon, IntoPart, Kind, Label, Leaf, Level, Mistake, Outcome,
+    Part, Reason, Tally, TextStyle, TipText, Value, leaf,
 };
+use crate::forward::untold;
 use crate::menu_parts::{RowContour, row_paint};
 use crate::pressable::{Standing, State};
 use crate::spacing::{SPACE_XXS, toggle_height};
@@ -33,6 +34,8 @@ use cosmic::Element;
 use cosmic::Theme;
 use cosmic::iced::Padding;
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Read-only content that may stand inside an [`InformationButton`]: text,
 /// an [`Icon`], a [`Gauge`], a [`Label`], [`Figures`], [`Tally`], [`Outcome`],
@@ -59,6 +62,22 @@ enum ReadOnlyKind<'a> {
     Outcome(Outcome<'a>),
     Row(Kind, Vec<ReadOnly<'a>>),
     Column(Kind, Vec<ReadOnly<'a>>),
+}
+
+/// Pieces of information not drawn on screen at the button's laid-out width
+/// (cut words, an undrawn gauge value, an icon's own words), collected from
+/// [`ReadOnly`] parts into the button's unified tooltip.
+#[derive(Default)]
+struct ButtonTip {
+    hidden: Vec<String>,
+}
+
+impl ButtonTip {
+    fn push(&mut self, text: &str) {
+        if !text.trim().is_empty() && !self.hidden.iter().any(|existing| existing == text) {
+            self.hidden.push(text.to_owned());
+        }
+    }
 }
 
 impl<'a> ReadOnly<'a> {
@@ -117,24 +136,87 @@ impl<'a> ReadOnly<'a> {
         }
     }
 
-    fn into_part<Message: 'a>(self, disabled: bool) -> Part<'a, Message> {
+    fn into_part<Message: 'a>(
+        self,
+        disabled: bool,
+        tip: &Rc<RefCell<ButtonTip>>,
+    ) -> Part<'a, Message> {
         match self.0 {
-            ReadOnlyKind::Text(text) => Lines::new(text, TextStyle::Interface)
-                .untold()
-                .no_tip()
-                .into(),
-            ReadOnlyKind::Label(label) => label.into_part().telling(|_| None),
-            ReadOnlyKind::Icon(icon) => leaf(InfoIcon(icon)),
-            ReadOnlyKind::Gauge(gauge) => gauge.into_part().telling(|_| None),
+            ReadOnlyKind::Text(text) => {
+                let words = text.to_string();
+                let slot = Rc::clone(tip);
+                Lines::new(text, TextStyle::Interface)
+                    .untold()
+                    .no_tip()
+                    .shrinks_to(Extent::characters(1))
+                    .telling_in(move |_, width, _| {
+                        if TextStyle::Interface.is_cut_in(&words, width, 1) {
+                            slot.borrow_mut().push(&words);
+                        }
+                        None
+                    })
+            }
+            ReadOnlyKind::Label(label) => {
+                let one_line = label.is_one_line();
+                let probe = label.clone();
+                let slot = Rc::clone(tip);
+                let part: Part<'a, Message> = if one_line {
+                    label.shrinks_to(Extent::characters(1))
+                } else {
+                    label.into_part()
+                };
+                part.telling_in(move |level, width, _| {
+                    if let Some(words) = Leaf::<Message>::tip(&probe, level, width, None)
+                        .as_ref()
+                        .and_then(TipText::words)
+                    {
+                        slot.borrow_mut().push(words);
+                    }
+                    None
+                })
+            }
+            ReadOnlyKind::Icon(icon) => {
+                let icon_words = icon.says();
+                let slot = Rc::clone(tip);
+                leaf(InfoIcon(icon)).telling_in(move |_, _, _| {
+                    if let Some(words) = &icon_words {
+                        slot.borrow_mut().push(words);
+                    }
+                    None
+                })
+            }
+            ReadOnlyKind::Gauge(gauge) => {
+                let gauge = if disabled {
+                    gauge.in_holders_colour()
+                } else {
+                    gauge
+                };
+                let slot = Rc::clone(tip);
+                gauge.into_part_reporting(move |value_tip| {
+                    slot.borrow_mut().push(value_tip);
+                })
+            }
             ReadOnlyKind::Figures(figures) => figures.into_part(false, disabled),
             ReadOnlyKind::Tally(tally) => tally.into_part(disabled),
-            ReadOnlyKind::Outcome(outcome) => outcome_part(outcome, disabled, false),
-            ReadOnlyKind::Row(kind, items) => {
-                line(kind, items.into_iter().map(|item| item.into_part(disabled)))
+            ReadOnlyKind::Outcome(outcome) => {
+                let probe = outcome.clone();
+                let slot = Rc::clone(tip);
+                outcome_part(outcome, disabled, false)
+                    .shrinks_to(Extent::characters(1))
+                    .telling_in(move |level, width, _| {
+                        if !probe.is_blank() && probe.is_cut_in(level, width) {
+                            slot.borrow_mut().push(probe.words());
+                        }
+                        None
+                    })
             }
+            ReadOnlyKind::Row(kind, items) => line(
+                kind,
+                items.into_iter().map(|item| item.into_part(disabled, tip)),
+            ),
             ReadOnlyKind::Column(kind, items) => stacked(
                 kind.gap(),
-                items.into_iter().map(|item| item.into_part(disabled)),
+                items.into_iter().map(|item| item.into_part(disabled, tip)),
             ),
         }
     }
@@ -332,7 +414,11 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for InformationButton<'a, Me
                 self.tip.clone().unwrap_or_default()
             }
         });
-        let content = self.content.into_part(disabled);
+        let button_tip = Rc::new(RefCell::new(ButtonTip::default()));
+        // The button speaks all read-only content once through its own
+        // Role::Button label, so inner parts (including Gauge's Role::Meter)
+        // are untold.
+        let content = announced(self.content.into_part(disabled, &button_tip), untold);
         let look = |state: State, theme: &Theme| {
             row_paint(false, false, RowContour::Rounded, state, theme)
         };
@@ -350,12 +436,28 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for InformationButton<'a, Me
         };
         let own_tip = self.tip;
         let reason = self.reason;
-        wrapped.telling(move |said| {
-            Some(TipText::lines([
-                own_tip.as_deref(),
-                said.as_ref().and_then(TipText::words),
-                reason.words(),
-            ]))
+        wrapped.telling_in(move |_, _, said| {
+            let recorded = std::mem::take(&mut *button_tip.borrow_mut());
+            let mut lines: Vec<&str> = Vec::new();
+            if let Some(tip) = own_tip.as_deref() {
+                lines.push(tip);
+            }
+            if let Some(said) = said.as_ref().and_then(TipText::words)
+                && !lines.contains(&said)
+            {
+                lines.push(said);
+            }
+            for hidden in &recorded.hidden {
+                if !lines.contains(&hidden.as_str()) {
+                    lines.push(hidden.as_str());
+                }
+            }
+            if let Some(why) = reason.words()
+                && !lines.contains(&why)
+            {
+                lines.push(why);
+            }
+            Some(TipText::lines(lines.into_iter().map(Some)))
         })
     }
 }
@@ -563,6 +665,343 @@ mod tests {
         assert_eq!(open_btn.is_expanded(), Some(true));
     }
 
+    // Long words in a narrow information button shrink and end in "…", with
+    // the full words in the button's tip after the caller's tip; a gauge's
+    // value is in the button's tip whenever it is not drawn (plain ring, bar,
+    // or narrow value_beside at ring, edge and Alt+H); and an icon alone
+    // without .tip() uses its own words.
+    #[test]
+    fn long_words_in_narrow_button_end_in_ellipsis_and_tip_has_them_whole() {
+        use cosmic::iced::Rectangle;
+        use cosmic::iced::keyboard::{self, Key, Modifiers};
+
+        let pixels_in = |rgba: &[u8], room: Size, rect: Rectangle| -> Vec<u8> {
+            let w = room.width as usize;
+            let x0 = (rect.x.max(0.0) as usize).min(w);
+            let x1 = ((rect.x + rect.width).ceil().max(0.0) as usize).min(w);
+            let h = room.height as usize;
+            let y0 = (rect.y.max(0.0) as usize).min(h);
+            let y1 = ((rect.y + rect.height).ceil().max(0.0) as usize).min(h);
+            let mut out = Vec::new();
+            for y in y0..y1 {
+                let start = (y * w + x0) * 4;
+                let end = (y * w + x1) * 4;
+                out.extend_from_slice(&rgba[start..end]);
+            }
+            out
+        };
+
+        const LONG_WORDS: &str = "Reading tones.rs and checking every single contrast ratio";
+        let renderer = renderer();
+        let narrow_room = Size::new(140.0, 140.0);
+        let wide_room = Size::new(480.0, 140.0);
+
+        // Narrow room: fits with no problems, shrinks to <= 140 px, and cuts text.
+        let narrow_part = || {
+            InformationButton::new(LONG_WORDS, false, 1_u8)
+                .tip("Show activity")
+                .named("btn")
+        };
+        let narrow_view = stages(Vec::<Part<'_, u8>>::new(), narrow_part());
+        assert_eq!(narrow_view.problems(&renderer, narrow_room), []);
+        let narrow_box = named(&narrow_view.shown(&renderer, narrow_room).boxes(), "btn");
+        assert!(
+            narrow_box.width <= narrow_room.width,
+            "narrow button must shrink: {narrow_box:?}"
+        );
+        let inner_width = narrow_box.width - Kind::DenseRow.inset().x();
+        assert!(
+            TextStyle::Interface.is_cut_in(LONG_WORDS, inner_width, 1),
+            "long words must be cut with ellipsis at inner width {inner_width}"
+        );
+
+        // Hover tip on narrow button with NO caller tip shows the cut words;
+        // on wide button with NO caller tip there is no tip.
+        let hover_state = |room: Size, part_fn: &dyn Fn() -> Part<'static, u8>| {
+            let view = || -> Element<'static, u8> {
+                stages(Vec::<Part<'static, u8>>::new(), part_fn()).into()
+            };
+            let mut window = Mounted::new(room);
+            window.frame(&view, Instant::now());
+            window.point(&view, Point::new(20.0, 16.0));
+            window.wait(&view);
+            (window.informing(), window.drawn(&view))
+        };
+        let no_tip_long = || InformationButton::new(LONG_WORDS, false, 1_u8).into_part();
+        let (wide_info, _) = hover_state(wide_room, &no_tip_long);
+        assert!(
+            wide_info.is_none(),
+            "uncut words without .tip() need no tip"
+        );
+        let (narrow_info, _) = hover_state(narrow_room, &no_tip_long);
+        assert!(
+            narrow_info.is_some(),
+            "cut words must appear in the button's tip"
+        );
+
+        // With caller's .tip("Show activity"), the narrow hover card matches a
+        // button whose explicit tip is "Show activity\n<full words>" and
+        // differs from one with only "Show activity".
+        let tip_card = |part_fn: &dyn Fn() -> Part<'static, u8>| {
+            let (_, px) = hover_state(Size::new(360.0, 160.0), part_fn);
+            pixels_in(
+                &px,
+                Size::new(360.0, 160.0),
+                Rectangle::new(Point::new(0.0, 36.0), Size::new(360.0, 120.0)),
+            )
+        };
+        let cut_with_tip = || {
+            InformationButton::new(LONG_WORDS, false, 1_u8)
+                .tip("Show activity")
+                .caps_at(super::super::measures::RAIL)
+        };
+        let expected_tip = || {
+            InformationButton::new("Reading", false, 1_u8)
+                .tip(format!("Show activity\n{LONG_WORDS}"))
+                .caps_at(super::super::measures::RAIL)
+        };
+        let caller_only_tip = || {
+            InformationButton::new("Reading", false, 1_u8)
+                .tip("Show activity")
+                .caps_at(super::super::measures::RAIL)
+        };
+        assert_eq!(
+            tip_card(&cut_with_tip),
+            tip_card(&expected_tip),
+            "narrow button tip must hold caller tip followed by full cut words"
+        );
+        assert_ne!(tip_card(&cut_with_tip), tip_card(&caller_only_tip));
+
+        // Gauge value in tip: plain ring always includes it; value_beside
+        // includes it when narrow (on ring, button edge, and Alt+H) and omits
+        // it when wide.
+        let share = Share::of(62.0, 100.0).expect("share");
+        let plain_ring =
+            move || InformationButton::new(Gauge::ring(share, "Context"), false, 1_u8).into_part();
+        let mut window = Mounted::new(Size::new(200.0, 120.0));
+        let plain_view = move || -> Element<'static, u8> {
+            stages(Vec::<Part<'static, u8>>::new(), plain_ring()).into()
+        };
+        window.frame(&plain_view, Instant::now());
+        window.point(&plain_view, Point::new(16.0, 16.0));
+        window.wait(&plain_view);
+        assert!(
+            window.informing().is_some(),
+            "plain ring button must show gauge value in tip"
+        );
+
+        let beside_view = move || -> Element<'static, u8> {
+            stages(
+                Vec::<Part<'static, u8>>::new(),
+                InformationButton::new(Gauge::ring(share, "Context").value_beside(), false, 1_u8)
+                    .into_part(),
+            )
+            .into()
+        };
+        // Wide: value is drawn beside ring, so without .tip() no tip shows.
+        let mut wide_w = Mounted::new(Size::new(160.0, 120.0));
+        wide_w.frame(&beside_view, Instant::now());
+        wide_w.point(&beside_view, Point::new(18.0, 16.0));
+        wide_w.wait(&beside_view);
+        assert!(
+            wide_w.informing().is_none(),
+            "wide value_beside already draws the value"
+        );
+        // Narrow: value is dropped; ring, button edge and Alt+H all get the
+        // button's one tip with the value.
+        let mut narrow_w = Mounted::new(Size::new(40.0, 120.0));
+        narrow_w.frame(&beside_view, Instant::now());
+        narrow_w.point(&beside_view, Point::new(18.0, 16.0));
+        let src_ring = narrow_w.hovered();
+        narrow_w.point(&beside_view, Point::new(2.0, 16.0));
+        let src_edge = narrow_w.hovered();
+        assert!(src_ring.is_some());
+        assert_eq!(
+            src_ring, src_edge,
+            "ring must not shadow the button's unified tip"
+        );
+        narrow_w.wait(&beside_view);
+        assert!(
+            narrow_w.informing().is_some(),
+            "narrow value_beside button edge must show gauge value in tip"
+        );
+        // Alt+H with keyboard focus shows the same button tip.
+        let mut kb_w = Mounted::new(Size::new(40.0, 120.0));
+        kb_w.frame(&beside_view, Instant::now());
+        assert!(kb_w.tab(&beside_view, false).is_some());
+        let alt_h = cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character("h".into()),
+            modified_key: Key::Character("h".into()),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::ALT,
+            text: None,
+            repeat: false,
+        });
+        kb_w.send(&beside_view, &[alt_h]);
+        assert!(
+            kb_w.informing().is_some(),
+            "Alt+H on narrow value_beside button must show gauge value"
+        );
+
+        // Icon alone without .tip() uses the icon's own words as its tooltip.
+        let icon_view = || -> Element<'static, u8> {
+            stages(
+                Vec::<Part<'static, u8>>::new(),
+                InformationButton::new(Icon::new(sample_icon(), "Files"), false, 1_u8).into_part(),
+            )
+            .into()
+        };
+        let mut icon_w = Mounted::new(Size::new(120.0, 120.0));
+        icon_w.frame(&icon_view, Instant::now());
+        icon_w.point(&icon_view, Point::new(18.0, 16.0));
+        icon_w.wait(&icon_view);
+        assert!(
+            icon_w.informing().is_some(),
+            "icon-only button without .tip() must use the icon's own words"
+        );
+
+        // Standard and compact heights follow the line at 14, 16 and 18 px.
+        for size in super::super::InterfaceSize::ALL {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            let std_v = stages(
+                Vec::<Part<'_, u8>>::new(),
+                InformationButton::new("Reading", false, 1_u8).named("b"),
+            );
+            let cmp_v = stages(
+                Vec::<Part<'_, u8>>::new(),
+                InformationButton::new("Reading", false, 1_u8)
+                    .compact()
+                    .named("b"),
+            );
+            assert_eq!(
+                named(&std_v.shown(&renderer, wide_room).boxes(), "b").height,
+                control_height(),
+                "{size:?}"
+            );
+            assert_eq!(
+                named(&cmp_v.shown(&renderer, wide_room).boxes(), "b").height,
+                toggle_height(),
+                "{size:?}"
+            );
+        }
+    }
+
+    // A disabled information button draws its gauge in the holder's faded
+    // neutral ink, with no accent, warning or failure colour of its own.
+    #[test]
+    fn disabled_gauge_has_no_colour_of_its_own() {
+        let max_chroma = |rgba: &[u8]| -> u8 {
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| px[0].max(px[1]).max(px[2]) - px[0].min(px[1]).min(px[2]))
+                .max()
+                .unwrap_or(0)
+        };
+        let render = |percent: f64, is_bar: bool, disabled: bool| -> Vec<u8> {
+            let share = Share::of(percent, 100.0).expect("share");
+            let room = Size::new(140.0, 40.0);
+            let view = move || -> Element<'static, u8> {
+                let gauge = if is_bar {
+                    Gauge::bar(share, "Limit")
+                } else {
+                    Gauge::ring(share, "Context").value_beside()
+                };
+                let mut btn = InformationButton::new(gauge, false, 1_u8);
+                if disabled {
+                    btn = btn.disabled("Idle");
+                }
+                stages(Vec::<Part<'static, u8>>::new(), btn.into_part()).into()
+            };
+            let mut window = Mounted::new(room);
+            window.frame(&view, Instant::now());
+            window.drawn(&view)
+        };
+
+        // Enabled 95 % ring and bar clearly carry failure colour.
+        assert!(
+            max_chroma(&render(95.0, false, false)) > 60,
+            "enabled 95 % ring should be coloured"
+        );
+        assert!(
+            max_chroma(&render(95.0, true, false)) > 60,
+            "enabled 95 % bar should be coloured"
+        );
+
+        // Disabled gauges at every threshold (accent, warning, failure) have
+        // no colour of their own.
+        for percent in [62.0, 75.0, 95.0] {
+            for is_bar in [false, true] {
+                let chroma = max_chroma(&render(percent, is_bar, true));
+                assert!(
+                    chroma <= 4,
+                    "disabled gauge ({percent} %, bar={is_bar}) kept colour: max chroma {chroma}"
+                );
+            }
+        }
+    }
+
+    // Every read-only part inside an InformationButton (including gauges and
+    // labelled icons) is told once, by the button itself.
+    #[cfg(feature = "a11y")]
+    #[test]
+    fn each_part_in_information_button_is_told_once() {
+        use cosmic::iced::advanced::widget::Tree;
+        use cosmic::iced::advanced::{Layout, layout};
+        use iced_accessibility::accesskit::Role;
+
+        let share = Share::of(62.0, 100.0).expect("share");
+        let cases: Vec<(&str, ReadOnly<'static>)> = vec![
+            (
+                "ring gauge",
+                Gauge::ring(share, "Context").value_beside().into(),
+            ),
+            ("bar gauge", Gauge::bar(share, "Weekly limit").into()),
+            ("icon", Icon::new(sample_icon(), "Files").into()),
+            (
+                "label with named icon",
+                Label::new("Files")
+                    .icon(Icon::new(sample_icon(), "Folder"))
+                    .into(),
+            ),
+            ("text", "Reading tones.rs".into()),
+        ];
+
+        for (case, content) in cases {
+            let mut element: Element<'_, u8> = stages(
+                Vec::<Part<'_, u8>>::new(),
+                InformationButton::new(content, false, 1_u8).into_part(),
+            )
+            .into();
+            let mut tree = Tree::new(&element);
+            tree.diff(&mut element);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 48.0));
+            let node = element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer(), &limits);
+            let told = element.as_widget().a11y_nodes(
+                Layout::new(&node),
+                &tree,
+                mouse::Cursor::Unavailable,
+            );
+            let nodes: Vec<_> = told
+                .root()
+                .iter()
+                .chain(told.children())
+                .map(|n| n.node().clone())
+                .collect();
+            assert_eq!(
+                nodes.len(),
+                1,
+                "{case}: expected one a11y node (Role::Button), got {nodes:?}"
+            );
+            assert_eq!(nodes[0].role(), Role::Button, "{case}");
+        }
+    }
+
     /// Renders light and dark evidence sheets of all four widgets (NothingYet,
     /// Gauge, PlanSteps, InformationButton) into `HOUSEHOLD_EVIDENCE_DIR`.
     #[test]
@@ -609,6 +1048,15 @@ mod tests {
                     PlanStep::pending("Step 10"),
                     PlanStep::pending("Step 11"),
                     PlanStep::pending("Step 12"),
+                ]
+            });
+
+        static ALL_DONE: std::sync::LazyLock<Vec<PlanStep<'static>>> =
+            std::sync::LazyLock::new(|| {
+                vec![
+                    PlanStep::done("List the six row builders"),
+                    PlanStep::done("Agree the shared row's parts"),
+                    PlanStep::done("Write the row's stage list"),
                 ]
             });
 
@@ -663,9 +1111,13 @@ mod tests {
                         InformationButton::new(counted.clone(), false, 1)
                             .tip("Attached files")
                             .into(),
-                        InformationButton::new("Reading tones.rs", false, 2)
-                            .tip("Current activity")
-                            .into(),
+                        InformationButton::new(
+                            "Reading tones.rs and checking every contrast",
+                            false,
+                            2,
+                        )
+                        .tip("Current activity")
+                        .caps_at(super::super::measures::FIELD_LABEL),
                         InformationButton::new(
                             Gauge::ring(share(62.0), "Context").value_beside(),
                             true,
@@ -673,9 +1125,13 @@ mod tests {
                         )
                         .tip("Context usage")
                         .into(),
-                        InformationButton::new("Reading tones.rs", false, 4)
-                            .disabled("Idle")
-                            .into(),
+                        InformationButton::new(
+                            Gauge::ring(share(95.0), "Context").value_beside(),
+                            false,
+                            4,
+                        )
+                        .disabled("Idle")
+                        .into(),
                     ],
                 );
                 let info_row_compact = row(
@@ -800,8 +1256,23 @@ mod tests {
                     .grows(),
                 )
                 .grows();
-                let right_col =
-                    column(Kind::GroupRelated, [plan_closed, plan_open, plan_narrow]).grows();
+                let plan_done = frame(
+                    Kind::Card,
+                    column(
+                        Kind::GroupRelated,
+                        [
+                            Label::new("Plan steps — closed (all done, same height)").into(),
+                            PlanSteps::new(&ALL_DONE, false, 12).into(),
+                        ],
+                    )
+                    .grows(),
+                )
+                .grows();
+                let right_col = column(
+                    Kind::GroupRelated,
+                    [plan_closed, plan_open, plan_narrow, plan_done],
+                )
+                .grows();
 
                 let page = frame(
                     Kind::Page,
