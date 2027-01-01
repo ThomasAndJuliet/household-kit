@@ -18,7 +18,8 @@
 //! - Each shared key says what it allows ([`Holds`]). A value that it does not
 //!   allow is refused before a file is opened for writing
 //!   ([`WriteError::NotAllowed`]); one that a file holds already is a problem
-//!   like any other in that file. One function decides for both.
+//!   with its line, which is still that file's line for the key: a row that is
+//!   this app's own stays so. One function decides for both.
 //! - Writes take the folder's lock, go to a temporary file and are renamed
 //!   into place, and keep the file's comments and layout (`toml_edit`).
 //! - [`Store::watch`] keeps one inotify watch per folder (the `notify`
@@ -456,7 +457,9 @@ pub enum Which {
 /// Where a setting's value came from
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Source {
-    /// This app's file: set for this app only
+    /// This app's file: set for this app only. Also where the file has a line
+    /// for it whose value cannot be taken, though the value is then the last
+    /// good one, or else the one below
     App,
     Shared,
     Default,
@@ -469,6 +472,16 @@ pub enum Chain {
     Linked,
     /// Set for this app only
     Own,
+}
+
+/// What [`Store::migrate`] did
+#[derive(Clone, Debug, PartialEq)]
+pub enum FirstRun {
+    /// Nothing: the app has a file of its own already
+    Past,
+    /// The app's settings were taken up, but for those whose keys do not
+    /// allow them: for the app's log
+    Now { left_out: Vec<&'static Key> },
 }
 
 /// What to do with the file when its place changes
@@ -512,6 +525,17 @@ pub enum ProblemKind {
     Unreadable,
     /// The chosen folder is not there (an unplugged disk, a renamed folder)
     FolderMissing,
+}
+
+impl ProblemKind {
+    fn line(&self) -> Option<usize> {
+        match self {
+            ProblemKind::Syntax { line }
+            | ProblemKind::WrongKind { line, .. }
+            | ProblemKind::NotAllowed { line, .. } => *line,
+            ProblemKind::Unreadable | ProblemKind::FolderMissing => None,
+        }
+    }
 }
 
 impl Problem {
@@ -662,15 +686,71 @@ fn expand(path: &str, home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// What a file's line for a shared key says
+#[derive(Clone, Debug)]
+enum Line {
+    Good(Value),
+    /// A value that the key does not take
+    Refused {
+        /// The last good one, if one was read before
+        kept: Option<Value>,
+        problem: Problem,
+    },
+}
+
+impl Line {
+    /// The last good value, if there is one
+    fn value(&self) -> Option<&Value> {
+        match self {
+            Line::Good(value) => Some(value),
+            Line::Refused { kept, .. } => kept.as_ref(),
+        }
+    }
+
+    fn into_value(self) -> Option<Value> {
+        match self {
+            Line::Good(value) => Some(value),
+            Line::Refused { kept, .. } => kept,
+        }
+    }
+
+    fn problem(&self) -> Option<&Problem> {
+        match self {
+            Line::Good(_) => None,
+            Line::Refused { problem, .. } => Some(problem),
+        }
+    }
+}
+
 /// One file as last read
 #[derive(Clone, Debug, Default)]
 struct FileState {
-    /// The shared keys it sets, each as last read without a problem
-    values: BTreeMap<&'static str, Value>,
+    /// The shared keys that it has a line for
+    lines: BTreeMap<&'static str, Line>,
     /// Whether this app reads the shared file (the app file only)
     use_shared: Option<bool>,
     exists: bool,
+    /// What is wrong with the whole file: `lines` is then as it was before
     problem: Option<Problem>,
+}
+
+impl FileState {
+    /// The last good value of a key that it has a line for
+    fn value(&self, name: &str) -> Option<&Value> {
+        self.lines.get(name)?.value()
+    }
+
+    /// What is wrong with the whole file, or else with each line that is
+    /// refused, in their order
+    fn problems(&self) -> Vec<&Problem> {
+        if let Some(problem) = &self.problem {
+            return vec![problem];
+        }
+        let mut problems: Vec<_> = self.lines.values().filter_map(Line::problem).collect();
+        // One whose line was not found comes last
+        problems.sort_by_key(|p| p.kind.line().unwrap_or(usize::MAX));
+        problems
+    }
 }
 
 /// The settings, as read from the folder: what an app holds and asks
@@ -815,12 +895,16 @@ impl Store {
         self.dir(which) == self.default_dir
     }
 
+    fn file(&self, which: Which) -> &FileState {
+        match which {
+            Which::Shared => &self.shared,
+            Which::App => &self.own,
+        }
+    }
+
     /// Whether a file exists yet
     pub fn exists(&self, which: Which) -> bool {
-        match which {
-            Which::Shared => self.shared.exists,
-            Which::App => self.own.exists,
-        }
+        self.file(which).exists
     }
 
     /// Whether this app reads the shared file ("Use shared settings")
@@ -829,24 +913,19 @@ impl Store {
     }
 
     /// What is wrong with the files, if anything: the pointer, then the
-    /// shared file, then this app's
+    /// shared file, then this app's. Of a file that can be read, every line
+    /// with a value that its key does not take, in their order
     pub fn problems(&self) -> Vec<&Problem> {
-        [
-            &self.pointer_problem,
-            &self.shared.problem,
-            &self.own.problem,
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        self.pointer_problem
+            .iter()
+            .chain(self.shared.problems())
+            .chain(self.own.problems())
+            .collect()
     }
 
-    /// The problem with one file
+    /// The first problem with one file
     pub fn problem(&self, which: Which) -> Option<&Problem> {
-        match which {
-            Which::Shared => self.shared.problem.as_ref(),
-            Which::App => self.own.problem.as_ref(),
-        }
+        self.file(which).problems().into_iter().next()
     }
 
     /// A problem in words, with paths shown under this store's home
@@ -900,21 +979,25 @@ impl Store {
             debug_assert!(false, "{name} is not a shared key");
             return (Value::Bool(false), Source::Default);
         };
-        if let Some(v) = self.own.values.get(key.name) {
-            return (v.clone(), Source::App);
-        }
-        if self.use_shared()
-            && let Some(v) = self.shared.values.get(key.name)
-        {
-            return (v.clone(), Source::Shared);
-        }
-        (key.holds.default(), Source::Default)
+        let shared = self
+            .use_shared()
+            .then(|| self.shared.value(key.name))
+            .flatten();
+        let source = if self.own.lines.contains_key(key.name) {
+            Source::App
+        } else if shared.is_some() {
+            Source::Shared
+        } else {
+            Source::Default
+        };
+        let value = self.own.value(key.name).or(shared).cloned();
+        (value.unwrap_or_else(|| key.holds.default()), source)
     }
 
     /// The value the shared file gives, or the default: what "Use shared"
     /// returns to
     pub fn shared_value(&self, name: &str) -> Value {
-        match (self.shared.values.get(name), key(name)) {
+        match (self.shared.value(name), key(name)) {
             (Some(v), _) => v.clone(),
             (None, Some(k)) => k.holds.default(),
             (None, None) => Value::Bool(false),
@@ -951,7 +1034,7 @@ impl Store {
     /// A row's chain: none while the app does not use the shared file
     pub fn chain(&self, name: &str) -> Option<Chain> {
         self.use_shared().then(|| {
-            if self.own.values.contains_key(name) {
+            if self.own.lines.contains_key(name) {
                 Chain::Own
             } else {
                 Chain::Linked
@@ -962,7 +1045,7 @@ impl Store {
     /// Whether any shared key is set for this app only, out of `names`
     /// (what "Reset this app to shared" would take away)
     pub fn any_own(&self, names: &[&str]) -> bool {
-        names.iter().any(|n| self.own.values.contains_key(n))
+        names.iter().any(|n| self.own.lines.contains_key(*n))
     }
 
     /// Set a shared key where its row says: the shared file while it is
@@ -1017,7 +1100,8 @@ impl Store {
     /// app has rows for) that came from the shared file is kept in this
     /// app's file, so nothing changes on screen. On: the values in this
     /// app's file that are the shared ones are taken out again, so a
-    /// round trip leaves the file as it was
+    /// round trip leaves the file as it was. A line whose value is refused is
+    /// neither written over nor taken out: it is for a person to mend
     pub fn set_use_shared(&mut self, on: bool, names: &[&str]) -> Result<(), WriteError> {
         if on == self.use_shared() {
             return Ok(());
@@ -1034,12 +1118,15 @@ impl Store {
         let same: Vec<String> = if on {
             names
                 .iter()
-                .filter(|n| {
-                    self.own
-                        .values
-                        .get(**n)
-                        .is_some_and(|v| *v == self.shared_value(n))
-                })
+                .filter(
+                    |n| match (self.own.lines.get(**n), self.shared.lines.get(**n)) {
+                        // What a refused shared line had before is in no file, so
+                        // this app's value is not given up for it
+                        (_, Some(Line::Refused { .. })) => false,
+                        (Some(Line::Good(v)), _) => *v == self.shared_value(n),
+                        _ => false,
+                    },
+                )
                 .map(|n| n.to_string())
                 .collect()
         } else {
@@ -1063,22 +1150,27 @@ impl Store {
     /// First run: the app's settings from before (`current`, read from
     /// wherever it kept them) become this app's own only where they differ
     /// from what the shared file gives, so nothing changes on screen. Does
-    /// nothing once this app's file exists; returns whether it ran. If a
-    /// shared key does not take its value, neither file is made
-    pub fn migrate(&mut self, current: &[(&str, Value)]) -> Result<bool, WriteError> {
+    /// nothing once this app's file exists. A value that its key does not
+    /// allow is left out, and the answer names the key
+    pub fn migrate(&mut self, current: &[(&str, Value)]) -> Result<FirstRun, WriteError> {
         if self.own.exists || self.own.problem.is_some() {
-            return Ok(false);
+            return Ok(FirstRun::Past);
         }
-        let current = current
-            .iter()
-            .filter_map(|(n, v)| key(n).map(|k| Ok((k.name, k.checked(v.clone())?))))
-            .collect::<Result<Vec<(&'static str, Value)>, WriteError>>()?;
+        let mut allowed = Vec::new();
+        let mut left_out = Vec::new();
+        for (name, value) in current {
+            let Some(key) = key(name) else { continue };
+            match key.holds.take(value.clone()) {
+                Ok(value) => allowed.push((key.name, value)),
+                Err(_) => left_out.push(key),
+            }
+        }
         // The first app to come fills the shared file with its own values:
         // they are shared, not this app's own
         if !self.shared.exists && self.shared.problem.is_none() && self.use_shared() {
-            self.create_shared(&current.iter().cloned().collect())?;
+            self.create_shared(&allowed.iter().cloned().collect())?;
         }
-        let differ: Vec<(&'static str, Value)> = current
+        let differ: Vec<(&'static str, Value)> = allowed
             .into_iter()
             .filter(|(n, v)| *v != self.shared_value(n))
             .collect();
@@ -1093,7 +1185,7 @@ impl Store {
                 set_item(doc, name, value.to_item());
             }
         })?;
-        Ok(true)
+        Ok(FirstRun::Now { left_out })
     }
 
     /// "Open" on a shared file that is not there yet: it is made first,
@@ -1101,7 +1193,12 @@ impl Store {
     /// that is the default. Returns its path
     pub fn create_shared_file(&mut self) -> Result<PathBuf, WriteError> {
         if !self.shared.exists {
-            let values = self.shared.values.clone();
+            let values = self
+                .shared
+                .lines
+                .iter()
+                .filter_map(|(name, line)| Some((*name, line.value()?.clone())))
+                .collect();
             self.create_shared(&values)?;
         }
         Ok(self.path(Which::Shared))
@@ -1140,8 +1237,9 @@ impl Store {
     /// Move a file to the folder `to` (the default folder for "Use
     /// default"). The old file stays where it was, renamed as a backup;
     /// a file already at `to` is backed up too unless it is used. Moving
-    /// the shared file moves it for every app, through the pointer. Returns
-    /// the backups made
+    /// the shared file moves it for every app, through the pointer. A file
+    /// that cannot be read is not carried; one with a refused line is, as it
+    /// stands. Returns the backups made
     pub fn move_file(
         &mut self,
         which: Which,
@@ -1155,13 +1253,12 @@ impl Store {
             return Ok(Vec::new());
         }
         if how == Move::Carry {
-            // As it is now, not as it was last read: what it says goes to the
-            // new place only if it can be used there
+            // As it is now, not as it was last read
             match which {
                 Which::Shared => read_into(&mut self.shared, &from, which, false),
                 Which::App => read_into(&mut self.own, &from, which, true),
             }
-            if let Some(problem) = self.problem(which) {
+            if let Some(problem) = &self.file(which).problem {
                 return Err(WriteError::Unreadable(problem.clone()));
             }
         }
@@ -1429,7 +1526,7 @@ fn read_into(state: &mut FileState, path: &Path, which: Which, app_file: bool) {
                 });
             } else {
                 // No file yet: every key is the one below
-                state.values.clear();
+                state.lines.clear();
                 state.use_shared = None;
                 state.problem = None;
             }
@@ -1448,7 +1545,7 @@ fn read_into(state: &mut FileState, path: &Path, which: Which, app_file: bool) {
 
 /// A file's text taken into `state`, or its problem noted with the values
 /// kept as they were. A value that its key does not take holds up that key
-/// alone: the others are taken, and the first such value is the problem
+/// alone, and the last good one is kept: the others are taken
 fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, text: &str) {
     state.exists = true;
     let doc = match text.parse::<DocumentMut>() {
@@ -1464,8 +1561,7 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
             return;
         }
     };
-    let mut values = BTreeMap::new();
-    let mut problem = None;
+    let mut lines = BTreeMap::new();
     for key in KEYS {
         let Some(item) = doc.get(key.name) else {
             continue;
@@ -1474,10 +1570,8 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
             Some(value) => key.holds.take(value),
             None => Err(Refused::WrongKind),
         };
-        match taken {
-            Ok(v) => {
-                values.insert(key.name, v);
-            }
+        let said = match taken {
+            Ok(value) => Line::Good(value),
             Err(refused) => {
                 let line = line_of_key(text, key.name);
                 let found = format!("{} = {}", key.name, item.to_string().trim());
@@ -1495,27 +1589,28 @@ fn take_text(state: &mut FileState, path: &Path, app_file: bool, which: Which, t
                         format!("{found}, which must be {}", key.holds),
                     ),
                 };
-                problem.get_or_insert(Problem {
-                    which: Some(which),
-                    path: path.to_path_buf(),
-                    kind,
-                    detail,
-                });
-                if let Some(kept) = state.values.remove(key.name) {
-                    values.insert(key.name, kept);
+                Line::Refused {
+                    kept: state.lines.remove(key.name).and_then(Line::into_value),
+                    problem: Problem {
+                        which: Some(which),
+                        path: path.to_path_buf(),
+                        kind,
+                        detail,
+                    },
                 }
             }
-        }
+        };
+        lines.insert(key.name, said);
     }
     // Keys the household does not share (yet) are left in the file and
     // ignored, for newer apps that know them
-    state.values = values;
+    state.lines = lines;
     state.use_shared = if app_file {
         doc.get(USE_SHARED).and_then(Item::as_bool)
     } else {
         None
     };
-    state.problem = problem;
+    state.problem = None;
 }
 
 /// The folder's lock, held until dropped; waits at most [`LOCK_DEADLINE`]
@@ -2061,7 +2156,8 @@ mod tests {
             ("paper-line-spacing", Value::Float(1.5)),
         ];
         // The first app: its values fill the shared file, and are shared
-        assert!(s.migrate(&current).unwrap());
+        let all = FirstRun::Now { left_out: vec![] };
+        assert_eq!(s.migrate(&current).unwrap(), all);
         let shared = fs::read_to_string(s.path(Which::Shared)).unwrap();
         assert!(
             shared.starts_with("# The household's shared settings"),
@@ -2094,21 +2190,23 @@ mod tests {
         );
         assert_eq!((s.int("paper-size"), s.int("prose-size")), (22, 16));
         // Once: a second run changes nothing
-        assert!(
-            !s.migrate(&[("theme", Value::Text("light".into()))])
-                .unwrap()
+        assert_eq!(
+            s.migrate(&[("theme", Value::Text("light".into()))])
+                .unwrap(),
+            FirstRun::Past
         );
         assert_eq!(s.text("theme"), "dark");
         // A later app: overrides only where it differs from the shared file
         let mut cerea = home.store("cerea");
-        assert!(
+        assert_eq!(
             cerea
                 .migrate(&[
                     ("theme", Value::Text("light".into())),
                     ("paper-size", Value::Int(22)),
                     ("prose-size", Value::Int(16))
                 ])
-                .unwrap()
+                .unwrap(),
+            all
         );
         assert_eq!(
             (cerea.text("theme"), cerea.source("theme")),
@@ -2386,11 +2484,6 @@ mod tests {
                     s.set(key.name, refused.clone()),
                     s.set_in(Which::Shared, key.name, refused.clone()),
                     s.set_in(Which::App, key.name, refused.clone()),
-                    s.migrate(&[
-                        ("reduce-motion", Value::Bool(true)),
-                        (key.name, refused.clone()),
-                    ])
-                    .map(|_| ()),
                 ] {
                     let error = result.expect_err(key.name);
                     assert!(
@@ -2507,15 +2600,11 @@ mod tests {
         let path = home.default_dir().join(SHARED_FILE);
         let text = "prose-size = 18\ntheme = \"purple\"\npaper-size = 24\n";
         fs::write(&path, text).unwrap();
-        // Before it is read again: the file is looked at as it is now, and not
-        // carried to another place
+        // It is carried to another place as it stands, and the value from
+        // before is kept
         let place = home.0.join("elsewhere");
-        assert!(matches!(
-            s.move_file(Which::Shared, &place, Move::Carry),
-            Err(WriteError::Unreadable(_))
-        ));
-        assert!(!place.exists());
-        s.reload();
+        s.move_file(Which::Shared, &place, Move::Carry).unwrap();
+        let path = place.join(SHARED_FILE);
         assert_eq!(s.text("theme"), "dark", "the last good value");
         let p = s.problem(Which::Shared).expect("a problem");
         assert_eq!(
@@ -2542,5 +2631,98 @@ mod tests {
         s.set("theme", Value::Text("light".into())).unwrap();
         assert!(s.problems().is_empty());
         assert_eq!((s.text("theme"), s.int("prose-size")), ("light".into(), 18));
+    }
+
+    /// A refused line in this app's file is still this app's: a value chosen
+    /// then mends that line, and no other app's setting changes
+    #[test]
+    fn choosing_a_value_over_a_refused_own_line_mends_that_line() {
+        let home = Home::new("own-refused");
+        home.store("cerea")
+            .set("prose-size", Value::Int(17))
+            .unwrap();
+        let shared = home.default_dir().join(SHARED_FILE);
+        let before = fs::read_to_string(&shared).unwrap();
+        let own = home.default_dir().join("terminal.toml");
+        fs::write(&own, "prose-size = 5000  # too large\n").unwrap();
+        let mut s = home.store("terminal");
+        assert_eq!(s.int("prose-size"), 17, "the value falls back");
+        assert_eq!(
+            (s.source("prose-size"), s.chain("prose-size")),
+            (Source::App, Some(Chain::Own))
+        );
+        assert!(s.any_own(&["prose-size"]));
+        s.set("prose-size", Value::Int(18)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&own).unwrap(),
+            "prose-size = 18  # too large\n"
+        );
+        assert_eq!(fs::read_to_string(&shared).unwrap(), before);
+        assert!(s.problems().is_empty());
+    }
+
+    #[test]
+    fn the_shared_switch_leaves_a_refused_line_as_it_is() {
+        let home = Home::new("switch-refused");
+        let mut s = home.store("terminal");
+        s.set("prose-size", Value::Int(17)).unwrap();
+        s.set_in(Which::App, "prose-size", Value::Int(17)).unwrap();
+        // The last good value is the shared one, and would be taken out
+        let own = s.path(Which::App);
+        let text = "prose-size = 5000\n";
+        fs::write(&own, text).unwrap();
+        s.reload();
+        s.set_use_shared(false, &["prose-size"]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&own).unwrap(),
+            format!("{text}{USE_SHARED} = false\n")
+        );
+        s.set_use_shared(true, &["prose-size"]).unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), text);
+        // Nor is a good value given up for what a refused shared line had
+        s.set("prose-size", Value::Int(17)).unwrap();
+        s.set_use_shared(false, &["prose-size"]).unwrap();
+        fs::write(s.path(Which::Shared), text).unwrap();
+        s.reload();
+        s.set_use_shared(true, &["prose-size"]).unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), "prose-size = 17\n");
+    }
+
+    #[test]
+    fn every_refused_line_is_told_in_the_order_of_the_lines() {
+        let home = Home::new("two-refused");
+        fs::create_dir_all(home.default_dir()).unwrap();
+        // Not the order of the alphabet, which is that of the record
+        let text = "theme = \"purple\"\npaper-size = 24\ninterface-size = \"big\"\n";
+        fs::write(home.default_dir().join(SHARED_FILE), text).unwrap();
+        let s = home.store("terminal");
+        let lines: Vec<_> = s.problems().iter().map(|p| p.kind.line()).collect();
+        assert_eq!(lines, [Some(1), Some(3)]);
+        assert_eq!(s.problem(Which::Shared), s.problems().first().copied());
+        assert_eq!(s.int("paper-size"), 24);
+    }
+
+    #[test]
+    fn a_first_run_leaves_out_only_what_is_not_allowed() {
+        let home = Home::new("first-run-refused");
+        let mut s = home.store("terminal");
+        let done = s
+            .migrate(&[
+                ("theme", Value::Text("dark".into())),
+                ("paper-size", Value::Int(0)),
+                ("code-font", Value::Text("Fira Mono".into())),
+            ])
+            .unwrap();
+        assert_eq!(
+            done,
+            FirstRun::Now {
+                left_out: vec![key("paper-size").unwrap()]
+            }
+        );
+        assert_eq!(
+            (s.text("theme"), s.text("code-font"), s.int("paper-size")),
+            ("dark".into(), "Fira Mono".into(), 20)
+        );
+        assert!(s.problems().is_empty());
     }
 }
