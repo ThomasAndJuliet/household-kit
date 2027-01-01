@@ -1241,6 +1241,17 @@ pub(super) fn announced<'a, Message: 'a>(
     part
 }
 
+/// `part` with a widget of the toolkit's round it that paints on its box and
+/// takes no room: as [`announced`], no frame is added, so the part has the size
+/// and the words that it has without it, and its edge is seen then.
+pub(super) fn painted_over<'a, Message: 'a>(
+    mut part: Part<'a, Message>,
+    paint: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    part.child = part.child.map_view(paint);
+    part
+}
+
 /// A row's text block in [`Kind::DenseRow`]: `lines` stacked with no gap and
 /// `SPACE_XXXS` above and below (0 at the sides), so a one-line row stays
 /// `control_height()` tall, name + detail is 46 px, and a two-line name +

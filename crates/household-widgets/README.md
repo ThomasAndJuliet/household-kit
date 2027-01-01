@@ -67,6 +67,8 @@ fn view(thicken: bool) -> Element<'static, Message> {
   as it was and any text disables it. A control with no words of its own is named by the
   setting's row it is in; elsewhere, `.called(words)` gives it the words that
   stand beside it.
+- `SideBar` is the bar down the left of a part whose colour says what the part's
+  words say too: `beside_text`, `edge_of_card`, and `quoted` for quoted words.
 - A component of the app's own is a value that derives `Value` and one function
   that draws it (`view::Leaf`). `view::check` tests that its size depends on
   its value alone.
