@@ -544,6 +544,20 @@ impl<'a, Message: 'a> Part<'a, Message> {
         }
     }
 
+    /// The column at one stage of a group. Its choice needs only a width.
+    /// The real column is planned at that width, including its empty runs.
+    pub(super) fn measured_by_row(
+        mut self,
+        row: Option<Self>,
+        inset: Option<cosmic::iced::Padding>,
+    ) -> Self {
+        if let Some(row) = row {
+            let width = inset.map_or(0.0, |p| p.left + p.right);
+            self.child = self.child.measured_by_row(row.into_child(), width);
+        }
+        self
+    }
+
     /// This part, preferring the width it is capped at whatever is in it
     /// ([`Words::prefers_its_cap`]).
     pub(super) fn prefers_its_cap(self) -> Self {

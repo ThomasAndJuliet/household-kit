@@ -178,6 +178,8 @@ pub(crate) enum InList {
     Column { least: Option<Extent<Wide>> },
     /// The group of this id.
     Group(Name),
+    /// A column of the group's rows in one of their shared arrangements.
+    Together,
     /// An item, and its number in the whole list.
     Item(ItemOf, usize),
     /// Items that are not built.

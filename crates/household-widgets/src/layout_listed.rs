@@ -22,6 +22,154 @@ use cosmic::iced::{Point, touch};
 use std::cell::RefCell;
 use std::collections::HashSet;
 
+// A sample belongs to an immutable stage column. Its width is independent
+// of the offer. Keep the answer through the engine's repeated measurements
+// of that column, never across layouts (fonts and scale can change).
+thread_local! {
+    static PASS: Cell<Option<u64>> = const { Cell::new(None) };
+    static NEXT: Cell<u64> = const { Cell::new(0) };
+    #[cfg(test)]
+    static PROBES: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) struct Samples(Option<u64>);
+
+impl Samples {
+    pub(super) fn open() -> Self {
+        let next = NEXT.get().wrapping_add(1);
+        NEXT.set(next);
+        Self(PASS.replace(Some(next)))
+    }
+}
+
+impl Drop for Samples {
+    fn drop(&mut self) {
+        PASS.set(self.0);
+    }
+}
+
+/// Widths that should agree between rows. A named slot ends the descent:
+/// the text or controls inside it can differ without changing its width.
+#[derive(Default, PartialEq)]
+struct RowWidths {
+    slots: Vec<(Option<crate::said::Width>, f32)>,
+    least: f32,
+}
+
+impl RowWidths {
+    fn of<Message>(part: &Part<'_, Message>, level: Level, renderer: &Renderer) -> Self {
+        let mut widths = Self::default();
+        widths.least = widths.measure(part, level, renderer, Sides::NONE);
+        widths
+    }
+
+    // Only the amount by which short words fall short of their named floor
+    // needs adding. Keep the engine's own measurement for gaps, insets,
+    // overhangs, fixed parts and caps.
+    fn measure<Message>(
+        &mut self,
+        part: &Part<'_, Message>,
+        level: Level,
+        renderer: &Renderer,
+        room: Sides,
+    ) -> f32 {
+        use crate::said::Width;
+        if part.is_hidden(level) {
+            return 0.0;
+        }
+        let words = part.note().words;
+        let size = part.measured_in(level, renderer, room);
+        let fixed = part.sharing().weight == 0.0;
+        let natural = if fixed {
+            size.preferred.width
+        } else {
+            size.minimum.width
+        };
+        if fixed || words.wide.is_some() {
+            self.slots.push((words.width, natural));
+            return natural;
+        }
+        let mut least = natural;
+        match part.structure() {
+            Structure::Composition(c) => {
+                let row = c.arrangement() == Arrangement::Row;
+                for (i, child) in c.children().iter().enumerate() {
+                    let beside = part.room_inside(level, i, room);
+                    let width = self.measure(child, level, renderer, beside);
+                    if row {
+                        let given = child.measured_in(level, renderer, beside);
+                        let before = if child.sharing().weight == 0.0 {
+                            given.preferred.width
+                        } else {
+                            given.minimum.width
+                        };
+                        least += (width - before).max(0.0);
+                    } else {
+                        least = least.max(width);
+                    }
+                }
+            }
+            Structure::Frame(frame) => {
+                let inside = self.measure(
+                    frame.content(),
+                    level,
+                    renderer,
+                    part.room_inside(level, 0, room),
+                );
+                least = least.max(inside + frame.padding().x());
+            }
+            Structure::Forms(forms) => {
+                least = least.max(self.measure(forms.select(level), level, renderer, room));
+            }
+            Structure::Leaf(_) | Structure::OwnRoot(_) | Structure::Scroller(_) => {
+                if !matches!(words.width, Some(Width::Shrinks { .. })) {
+                    self.slots.push((words.width, natural));
+                }
+            }
+        }
+        if let Some(Width::Shrinks { floor, .. }) = words.width {
+            let floor = floor.pixels().min(part.sharing().cap);
+            self.slots.push((words.width, floor));
+            least = least.max(floor);
+        }
+        least
+    }
+}
+
+impl<'a, Message: 'a> Child<'a, Message> {
+    pub(crate) fn measured_by_row(self, row: Self, inset: f32) -> Self {
+        let kept = RefCell::new(Vec::new());
+        self.in_list(InList::Together)
+            .with_measurement(move |level, renderer| {
+                let pass = PASS.get();
+                if pass.is_some()
+                    && let Some((_, _, size)) = kept
+                        .borrow()
+                        .iter()
+                        .find(|(p, l, _)| *p == pass && *l == level)
+                {
+                    return *size;
+                }
+                #[cfg(test)]
+                PROBES.set(PROBES.get() + 1);
+                let width = RowWidths::of(&row.part, level, renderer).least + inset;
+                // A growing column in a vertical scroller takes the width offered
+                // and its actual planned height. No row height is a shared floor.
+                let size = Size::new(width, 0.0);
+                let answer = MeasuredSize {
+                    minimum: size,
+                    preferred: size,
+                };
+                if pass.is_some() {
+                    let mut kept = kept.borrow_mut();
+                    kept.retain(|(p, _, _)| *p == pass);
+                    kept.push((pass, level, answer));
+                }
+                answer
+            })
+    }
+}
+
 /// The boxes of the list of these `items` in `content`, which `plan` lays out at
 /// `level` and which stands at `corner` in what the list's scroller scrolls.
 pub(super) fn boxes<'a, Message: 'a>(
@@ -65,6 +213,7 @@ fn collect<'a, Message: 'a>(
         }
         Some(InList::Column { .. }) => found.column(corner.x..corner.x + plan.size.width),
         Some(InList::Group(id)) => found.group(id.clone(), reach()),
+        Some(InList::Together) => {}
         None => {}
     }
     if part.note().list.is_some() {
@@ -1553,7 +1702,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     Some(InList::Item(item, _)) => outer.items.push((item.key.clone(), path())),
                     Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
                     Some(InList::Column { .. }) => outer.has_a_column = true,
-                    Some(InList::LeftOut(_)) | None => {}
+                    Some(InList::LeftOut(_) | InList::Together) | None => {}
                 }
             }
             let Some(list) = &visit.part.note().list else {
@@ -1638,6 +1787,37 @@ impl<'a, Message: 'a> Child<'a, Message> {
             Sides::NONE,
             &mut Vec::new(),
             &mut |column, level, room, path| {
+                if matches!(column.note().in_list, Some(InList::Together)) {
+                    let arrangement = path.last().copied().unwrap_or_default() + 1;
+                    let mut sample: Option<RowWidths> = None;
+                    each_part(
+                        column,
+                        level,
+                        room,
+                        &mut path.to_vec(),
+                        &mut |part, level, _, path| {
+                            if !matches!(part.note().in_list, Some(InList::Item(..))) {
+                                return Below::Visited;
+                            }
+                            let widths = RowWidths::of(part, level, renderer);
+                            if let Some(first) = &sample {
+                                if first != &widths {
+                                    found.push((
+                                        self.names_at(level, path),
+                                        Mistake::DifferentRowWidth {
+                                            arrangement,
+                                            expected: first.least,
+                                            actual: widths.least,
+                                        },
+                                    ));
+                                }
+                            } else {
+                                sample = Some(widths);
+                            }
+                            Below::PassedOver
+                        },
+                    );
+                }
                 let Some(InList::Column { least: Some(least) }) = &column.note().in_list else {
                     return Below::Visited;
                 };
@@ -1727,3 +1907,124 @@ fn each_part<'a, Message: 'a>(
 #[cfg(test)]
 #[path = "layout_listed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod together {
+    use super::*;
+    use crate::test_renderer::renderer;
+    use crate::view::part_tests::block;
+    use crate::view::{
+        ColumnWidth, Group, IntoPart, Kind, Label, ListState, Part as Row, Rows, View, list,
+        measures, row, stages,
+    };
+
+    fn arrangements(label: &str, end: f32) -> [Row<'_, ()>; 2] {
+        let line = row(
+            Kind::RowList,
+            [Label::new(label).named("wide"), block(end, 20.0).into()],
+        );
+        [
+            line,
+            Label::new(label).shrinks_to(measures::RAIL).named("narrow"),
+        ]
+    }
+
+    fn view<'a>(
+        state: &ListState,
+        names: &'a imbl::Vector<String>,
+        made: &'a Cell<usize>,
+    ) -> View<'a, ()> {
+        let group =
+            Group::alike(Kind::RowList, "wood").rows(Rows::of(names, |s| s.clone()), |name| {
+                made.set(made.get() + 1);
+                arrangements(name, 40.0)
+            });
+        let rows = list(state, |_| ())
+            .groups([group])
+            .in_one_column(ColumnWidth::between(measures::RAIL, measures::SEARCH));
+        stages([] as [Row<'_, ()>; 0], rows)
+    }
+
+    #[test]
+    fn short_and_long_samples_choose_together() {
+        let renderer = renderer();
+        let state = ListState::new();
+        let made = Cell::default();
+        let mut names = imbl::vector![
+            "Fir".to_owned(),
+            "A very long name for a small tree".to_owned(),
+            "Ash".to_owned()
+        ];
+        for count in [3, 2] {
+            let view = view(&state, &names, &made);
+            for (width, suffix) in [(190.0, "/narrow"), (220.0, "/wide")] {
+                let room = Size::new(width, 120.0);
+                let boxes = view.shown(&renderer, room).boxes();
+                assert_eq!(
+                    boxes
+                        .iter()
+                        .filter(|(path, _)| path.ends_with(suffix))
+                        .count(),
+                    count,
+                    "{boxes:?}"
+                );
+                assert_eq!(view.problems(&renderer, room), []);
+            }
+            drop(view);
+            names.pop_front();
+        }
+    }
+
+    #[test]
+    fn a_different_fixed_part_is_named_even_in_an_unshown_stage() {
+        let state = ListState::new();
+        let group = Group::alike(Kind::RowList, "wood").items(
+            [("ash", 40.0), ("elm", 60.0)],
+            |(name, _)| *name,
+            |(name, end)| arrangements(name, end),
+        );
+        let list = list(&state, |_| ()).whole().groups([group]);
+        let view = stages(
+            [] as [Row<'_, ()>; 0],
+            list.in_one_column(ColumnWidth::up_to(measures::SEARCH)),
+        );
+        let found = view.problems(&renderer(), Size::new(170.0, 100.0));
+        assert!(
+            found.iter().any(|p| p.part.ends_with("/elm")
+                && matches!(p.mistake, Mistake::DifferentRowWidth { arrangement: 1, .. })),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn one_sample_per_stage_whatever_the_length() {
+        let renderer = renderer();
+        let cost = |n: usize| {
+            let mut state = ListState::new();
+            let names = (0..n).map(|i| format!("oak-{i}")).collect();
+            let made = Cell::default();
+            let list = ScrolledList::new(&state, |_| ());
+            list.reader
+                .borrow_mut()
+                .laid_out(Rc::new(Boxes::default()), 80.0, 0.0);
+            let mut counts = Vec::new();
+            for at in [0, n / 2] {
+                state.reveal(format!("oak-{at}"), crate::view::Reveal::Start);
+                made.set(0);
+                let view = view(&state, &names, &made);
+                for width in [190.0, 220.0] {
+                    PROBES.set(0);
+                    assert!(
+                        view.shown(&renderer, Size::new(width, 80.0))
+                            .stage()
+                            .is_some()
+                    );
+                    assert_eq!(PROBES.get(), 2);
+                }
+                counts.push(made.get());
+            }
+            counts
+        };
+        assert_eq!(cost(10), cost(10_000));
+    }
+}

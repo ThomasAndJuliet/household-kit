@@ -337,6 +337,13 @@ pub enum Mistake {
     /// can take the keyboard's focus. Use a [`ListRow`](crate::view::ListRow) or put a
     /// focusable control in it.
     RowWithNoStop,
+    /// Rows of a group that chooses together disagree about the space
+    /// that must be kept in this arrangement (numbered from one).
+    DifferentRowWidth {
+        arrangement: usize,
+        expected: f32,
+        actual: f32,
+    },
     /// The scroller shows a list that was given more items
     /// ([`Group::items`](crate::view::Group::items)) than can be built in every view without
     /// the person noticing ([`Mistake::MOST_ITEMS`]). Give a group that can become long
@@ -609,6 +616,14 @@ impl std::fmt::Display for Problem {
             Mistake::RowWithNoStop => write!(
                 formatter,
                 "{part} is in a one-stop list and has nothing that can take the keyboard's focus"
+            ),
+            Mistake::DifferentRowWidth {
+                arrangement,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "{part} has different fixed widths or floors in arrangement {arrangement} (needs {actual}, first row {expected})"
             ),
             Mistake::TooManyItems { items } => write!(
                 formatter,

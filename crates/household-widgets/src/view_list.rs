@@ -307,9 +307,9 @@ impl<'a, Message: 'a, Shape> NewList<'a, Message, Shape> {
     /// This list, of these groups in this order. An item's key is given once
     /// in the whole list, and a group's id once
     /// ([`Mistake::KeyGivenTwice`](super::Mistake::KeyGivenTwice)).
-    pub fn groups(
+    pub fn groups<R>(
         self,
-        groups: impl IntoIterator<Item = Group<'a, Message>>,
+        groups: impl IntoIterator<Item = Group<'a, Message, R>>,
     ) -> List<'a, Message, Shape> {
         let mut list = self.list;
         let groups: Vec<_> = groups.into_iter().collect();
@@ -463,7 +463,9 @@ impl<'a, Message: 'a> List<'a, Message, AnyColumns> {
 
 /// Items one under another, with a heading over them where they have one. It
 /// is known by its id, which is also its part's name.
-pub struct Group<'a, Message> {
+pub struct Group<'a, Message, R = ()> {
+    shape: PhantomData<R>,
+    stages: Option<usize>,
     kind: Kind,
     id: Name,
     heading: Option<Part<'a, Message>>,
@@ -473,10 +475,13 @@ pub struct Group<'a, Message> {
     items: Vec<Given<'a, Message>>,
 }
 
+// Keep even the short list's builders until the group is complete.
+type MakeItem<'a, Message> = Box<dyn FnOnce() -> Vec<Part<'a, Message>> + 'a>;
+
 /// Some of a group's items, as the group was given them.
 enum Given<'a, Message> {
     /// Each with its key, and its part or none while it is hidden.
-    Whole(Vec<(Name, Option<Part<'a, Message>>)>),
+    Whole(Vec<(Name, Option<MakeItem<'a, Message>>)>),
     /// Rows, whose parts are made where they are built.
     Rows(Box<dyn MakesRows<'a, Message> + 'a>),
 }
@@ -510,7 +515,7 @@ trait MakesRows<'a, Message> {
     /// What [`Given::blocks`] says of them.
     fn blocks(&self, before: Option<KeptOf>) -> (Vec<Block>, KeptOf);
     /// The part of the row of this number.
-    fn part(&self, number: usize) -> Option<Part<'a, Message>>;
+    fn part(&self, number: usize) -> Option<Vec<Part<'a, Message>>>;
 }
 
 struct RowParts<'a, T, K, W, F> {
@@ -523,7 +528,7 @@ where
     T: Clone + 'static,
     K: Into<Name> + 'static,
     W: Clone + PartialEq + 'static,
-    F: Fn(&'a T) -> Part<'a, Message>,
+    F: Fn(&'a T) -> Vec<Part<'a, Message>>,
 {
     fn len(&self) -> usize {
         self.rows.len()
@@ -533,7 +538,7 @@ where
         self.rows.compare(before)
     }
 
-    fn part(&self, number: usize) -> Option<Part<'a, Message>> {
+    fn part(&self, number: usize) -> Option<Vec<Part<'a, Message>>> {
         self.rows.get(number).map(&self.part)
     }
 }
@@ -542,7 +547,39 @@ impl<'a, Message: 'a> Group<'a, Message> {
     /// A group with nothing in it. `kind` decides the space between its
     /// heading and its items, and between the items unless they are framed.
     pub fn new(kind: Kind, id: impl Into<Name>) -> Self {
+        Self::empty(kind, id, None)
+    }
+
+    /// Rows with one choice of arrangement for the group. In every stage the
+    /// fixed parts must agree in width (use `.wide(measure)` for a value).
+    /// Shrinking text counts its full named floor even for a short label.
+    /// Check that agreement with [`NewList::whole`] and [`super::View::problems`].
+    ///
+    /// ```
+    /// use household_widgets::view::{Group, Kind, Label, ListState, list};
+    /// let state = ListState::new();
+    /// let group = Group::alike(Kind::RowList, "trees")
+    ///     .items(["Pine", "Oak"], |s| *s, |s| [Label::new(s), Label::new(s).one_line()]);
+    /// let _ = list(&state, |_| ()).groups([group]);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use household_widgets::view::{Group, Kind, Label};
+    /// let _: Group<'_, (), [(); 2]> = Group::alike(Kind::RowList, "trees")
+    ///     .items(["Pine"], |s| *s, |s| [Label::new(s), Label::new(s)])
+    ///     .items(["Oak"], |s| *s, |s| [Label::new(s)]);
+    /// ```
+    pub fn alike<const N: usize>(kind: Kind, id: impl Into<Name>) -> Group<'a, Message, [(); N]> {
+        const { assert!(N > 0, "a group needs a last stage") };
+        Group::empty(kind, id, Some(N))
+    }
+}
+
+impl<'a, Message: 'a, R> Group<'a, Message, R> {
+    fn empty(kind: Kind, id: impl Into<Name>, stages: Option<usize>) -> Self {
         Self {
+            shape: PhantomData,
+            stages,
             kind,
             id: id.into(),
             heading: None,
@@ -574,6 +611,23 @@ impl<'a, Message: 'a> Group<'a, Message> {
         self
     }
 
+    /// Finish adding rows so groups with different stage counts can stand
+    /// together in the same array passed to [`NewList::groups`].
+    pub fn finish(self) -> Group<'a, Message, std::convert::Infallible> {
+        Group {
+            shape: PhantomData,
+            stages: self.stages,
+            kind: self.kind,
+            id: self.id,
+            heading: self.heading,
+            frame: self.frame,
+            highlighted: self.highlighted,
+            items: self.items,
+        }
+    }
+}
+
+impl<'a, Message: 'a> Group<'a, Message> {
     /// With an item for each of `values`: its `key`, and the `part` that shows
     /// it. Said again, the items go after those there are.
     ///
@@ -602,11 +656,7 @@ impl<'a, Message: 'a> Group<'a, Message> {
         shown: impl Fn(&T) -> bool,
         part: impl Fn(T) -> P + 'a,
     ) -> Self {
-        let given = values.into_iter().map(|value| {
-            let key = key(&value).into();
-            (key, shown(&value).then(|| part(value).into()))
-        });
-        self.items.push(Given::Whole(given.collect()));
+        self.add_items(values, key, shown, move |v| vec![part(v).into()]);
         self
     }
 
@@ -628,10 +678,82 @@ impl<'a, Message: 'a> Group<'a, Message> {
         W: Clone + PartialEq + 'static,
         P: Into<Part<'a, Message>>,
     {
-        let part = move |row: &'a T| part(row).into();
+        self.add_rows(rows, move |v| vec![part(v).into()]);
+        self
+    }
+}
+
+impl<'a, Message: 'a, const N: usize> Group<'a, Message, [(); N]> {
+    /// Short rows, each giving the same number of stages, preferred first.
+    pub fn items<T: 'a, K: Into<Name>, P: Into<Part<'a, Message>>>(
+        self,
+        values: impl IntoIterator<Item = T>,
+        key: impl Fn(&T) -> K,
+        part: impl Fn(T) -> [P; N] + 'a,
+    ) -> Self {
+        self.items_where(values, key, |_| true, part)
+    }
+
+    /// Like `items`, building only the rows that pass the filter.
+    pub fn items_where<T: 'a, K: Into<Name>, P: Into<Part<'a, Message>>>(
+        mut self,
+        values: impl IntoIterator<Item = T>,
+        key: impl Fn(&T) -> K,
+        shown: impl Fn(&T) -> bool,
+        part: impl Fn(T) -> [P; N] + 'a,
+    ) -> Self {
+        self.add_items(values, key, shown, move |v| part(v).map(Into::into).into());
+        self
+    }
+
+    /// Long rows. Only the rows in the window give their stages.
+    pub fn rows<T, K, W, P>(
+        mut self,
+        rows: Rows<'a, T, K, W>,
+        part: impl Fn(&'a T) -> [P; N] + 'a,
+    ) -> Self
+    where
+        T: Clone + 'static,
+        K: Into<Name> + 'static,
+        W: Clone + PartialEq + 'static,
+        P: Into<Part<'a, Message>>,
+    {
+        self.add_rows(rows, move |v| part(v).map(Into::into).into());
+        self
+    }
+}
+
+impl<'a, Message: 'a, R> Group<'a, Message, R> {
+    fn add_items<T: 'a, K: Into<Name>>(
+        &mut self,
+        values: impl IntoIterator<Item = T>,
+        key: impl Fn(&T) -> K,
+        shown: impl Fn(&T) -> bool,
+        part: impl Fn(T) -> Vec<Part<'a, Message>> + 'a,
+    ) {
+        let part = Rc::new(part);
+        let given = values.into_iter().map(|value| {
+            let key = key(&value).into();
+            let make = shown(&value).then(|| {
+                let part = part.clone();
+                Box::new(move || part(value)) as MakeItem<'a, Message>
+            });
+            (key, make)
+        });
+        self.items.push(Given::Whole(given.collect()));
+    }
+
+    fn add_rows<T, K, W>(
+        &mut self,
+        rows: Rows<'a, T, K, W>,
+        part: impl Fn(&'a T) -> Vec<Part<'a, Message>> + 'a,
+    ) where
+        T: Clone + 'static,
+        K: Into<Name> + 'static,
+        W: Clone + PartialEq + 'static,
+    {
         self.items
             .push(Given::Rows(Box::new(RowParts { rows, part })));
-        self
     }
 
     /// The blocks of its items, and what to keep of them for the next view, where
@@ -648,12 +770,12 @@ impl<'a, Message: 'a> Group<'a, Message> {
 
     /// The part of the item of this number among the group's. None where it is hidden,
     /// or was asked for before.
-    fn take(&mut self, number: usize) -> Option<Part<'a, Message>> {
+    fn take(&mut self, number: usize) -> Option<Vec<Part<'a, Message>>> {
         let mut at = number;
         for given in &mut self.items {
             if at < given.len() {
                 return match given {
-                    Given::Whole(items) => items.get_mut(at)?.1.take(),
+                    Given::Whole(items) => items.get_mut(at)?.1.take().map(|make| make()),
                     Given::Rows(rows) => rows.part(at),
                 };
             }
@@ -673,10 +795,16 @@ impl<'a, Message: 'a> Group<'a, Message> {
     ) -> Option<Part<'a, Message>> {
         list.items.first_shown(its.clone())?;
         let gap = self.holds_the_items().gap();
-        let mut parts = Vec::new();
+        let mut columns = vec![Vec::new(); self.stages.unwrap_or(1)];
+        let mut sample = None;
         for (run, is_built) in built.cut(its.clone()) {
             if !is_built {
-                parts.extend(LeftOut::of(&list.items, run, gap).map(LeftOut::into_part));
+                if let Some(run) = LeftOut::of(&list.items, run, gap) {
+                    let spacer = run.into_part();
+                    for parts in &mut columns {
+                        parts.push(spacer.clone());
+                    }
+                }
                 continue;
             }
             for number in run.filter(|number| list.items.is_shown(*number)) {
@@ -688,18 +816,45 @@ impl<'a, Message: 'a> Group<'a, Message> {
                     list: list.number,
                     key,
                 };
-                parts.push(in_list(part.grows(), InList::Item(item, number)));
+                for (parts, stage) in columns.iter_mut().zip(part) {
+                    sample.get_or_insert(parts.len());
+                    parts.push(in_list(stage.grows(), InList::Item(item.clone(), number)));
+                }
             }
         }
         let id = self.id.clone();
-        Some(in_list(self.arranged(parts), InList::Group(id)))
+        let group = match (self.stages, sample) {
+            (Some(_), Some(at)) => {
+                let mut stages = columns
+                    .into_iter()
+                    .map(|parts| {
+                        let row = parts.get(at).cloned();
+                        let body = match &self.frame {
+                            Some((kind, name)) => column(*kind, parts)
+                                .highlighting(self.highlighted.clone())
+                                .named(name.clone()),
+                            None => super::part::stacked(gap, parts),
+                        };
+                        let inset = self.frame.as_ref().map(|(kind, _)| kind.inset());
+                        body.measured_by_row(row, inset).grows()
+                    })
+                    .collect::<Vec<_>>();
+                let last = stages.pop()?;
+                let rows = super::own_root(stages, last).grows();
+                column(self.kind, self.heading.into_iter().chain([rows])).named(id.clone())
+            }
+            _ => self.arranged(columns.pop()?),
+        };
+        Some(in_list(group, InList::Group(id)))
     }
 
     /// The kind of the column its items are in.
     fn holds_the_items(&self) -> Kind {
         self.frame.as_ref().map_or(self.kind, |(kind, _)| *kind)
     }
+}
 
+impl<'a, Message: 'a> Group<'a, Message> {
     /// The group as a part by itself, in no list: a panel's. Each item keeps
     /// what is in it by its key, among the others of the group. A group that
     /// shows no item is its heading alone.
@@ -708,13 +863,15 @@ impl<'a, Message: 'a> Group<'a, Message> {
         let all = Items::after(&Items::default(), vec![(self.id.clone(), blocks)]);
         let shown = (0..all.len()).filter(|number| all.is_shown(*number));
         let made = shown.filter_map(|number| {
-            let part = self.take(number)?.grows();
+            let part = self.take(number)?.pop()?.grows();
             Some(part.named(all.key(number)?.clone()))
         });
         let items = made.collect();
         self.arranged(items)
     }
+}
 
+impl<'a, Message: 'a, R> Group<'a, Message, R> {
     /// The heading, and under it `items`: those that are shown, each made an
     /// item.
     fn arranged(self, items: Vec<Part<'a, Message>>) -> Part<'a, Message> {
