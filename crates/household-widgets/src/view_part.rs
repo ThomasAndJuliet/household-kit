@@ -1200,7 +1200,6 @@ pub(super) fn at_least_height<'a, Message: 'a>(
 /// its content is narrower) and `height` tall, centred vertically when its own
 /// content is lower, and growing taller when its content wraps past `height`:
 /// no inset and no chrome of its own (`layout::inset_child`).
-#[cfg(feature = "wait")]
 pub(super) fn at_least<'a, Message: 'a>(
     width: f32,
     height: f32,

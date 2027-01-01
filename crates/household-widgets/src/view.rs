@@ -169,6 +169,9 @@ pub use disclosure::{Disclosure, DisclosureWords, chevron};
 #[path = "view_gauge.rs"]
 mod gauge;
 pub use gauge::Gauge;
+#[path = "view_group_heading.rs"]
+mod group_heading;
+pub use group_heading::GroupHeading;
 #[path = "view_icon.rs"]
 mod icon;
 #[path = "view_information_button.rs"]
@@ -211,7 +214,7 @@ pub(crate) mod list;
 mod list_row;
 #[path = "view_page_header.rs"]
 mod page_header;
-pub use list_row::{ListRow, RowDetail, RowName, RowValue};
+pub use list_row::{ConversationRow, ListRow, RowDetail, RowName, RowValue};
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;

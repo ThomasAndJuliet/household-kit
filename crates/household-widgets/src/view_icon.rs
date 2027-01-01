@@ -97,6 +97,14 @@ impl Icon {
         self
     }
 
+    /// Another picture with other words, and the mark it has.
+    pub(crate) fn replaced_by(self, icon: Self) -> Self {
+        Self {
+            mark: self.mark,
+            ..icon
+        }
+    }
+
     /// What it says: its words, and its mark's.
     pub(crate) fn says(&self) -> Option<String> {
         let said: Vec<&str> = self.texts().filter(|words| !is_blank(words)).collect();

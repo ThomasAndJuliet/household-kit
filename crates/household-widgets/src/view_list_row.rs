@@ -23,6 +23,10 @@
 //! between lines): one-line rows are 32 px with any toggle or button, name +
 //! detail is 46 px, and a two-line name + detail is 66 px.
 
+#[path = "view_conversation_row.rs"]
+mod conversation;
+pub use conversation::ConversationRow;
+
 use super::figures::{Figures, Outcome, Tally, outcome_part};
 use super::icon::UntoldIcon;
 use super::label::{Lines, TextTone};
@@ -89,6 +93,30 @@ impl<'a> RowName<'a> {
             .max_lines(max_lines)
             .untold()
             .no_tip()
+    }
+
+    fn part<Message: 'a>(
+        &self,
+        selected: bool,
+        max_lines: u16,
+        floor: Option<Extent<super::Wide>>,
+        row_tip: &Rc<RefCell<RowTip>>,
+    ) -> Part<'a, Message> {
+        let name_style = self.measured_style();
+        let name_text = self.text.to_string();
+        let name_tip_slot = Rc::clone(row_tip);
+        let name_leaf = self.clone().into_lines(selected, max_lines);
+        let name_part: Part<'a, Message> = if let Some(floor) = floor {
+            name_leaf.shrinks_to(floor).grows()
+        } else {
+            name_leaf.fixed()
+        };
+        name_part.telling_in(move |_, width, _| {
+            if name_style.is_cut_in(&name_text, width, max_lines) {
+                name_tip_slot.borrow_mut().cut_name = Some(name_text.clone());
+            }
+            None
+        })
     }
 }
 
@@ -291,6 +319,19 @@ enum Target<Message> {
 
 type SelectFn<'a, Message> = Rc<dyn Fn(RowSelect) -> Message + 'a>;
 
+/// The parts common to a list row and a conversation, including the target
+/// that owns the press, focus, menu and tooltip.
+pub struct Row<'a, Message, Contents> {
+    name: RowName<'a>,
+    target: Target<Message>,
+    icon: Option<Icon>,
+    menu: Option<Menu<Message>>,
+    selects: Option<SelectFn<'a, Message>>,
+    selected: bool,
+    reason: Reason,
+    contents: Contents,
+}
+
 /// A standard list row for panels and content lists.
 ///
 /// ```
@@ -334,10 +375,9 @@ type SelectFn<'a, Message> = Rc<dyn Fn(RowSelect) -> Message + 'a>;
 ///         .named("machine-elm")
 /// }
 /// ```
-pub struct ListRow<'a, Message> {
-    name: RowName<'a>,
-    target: Target<Message>,
-    icon: Option<Icon>,
+pub type ListRow<'a, Message> = Row<'a, Message, Standard<'a, Message>>;
+
+pub struct Standard<'a, Message> {
     detail: Option<RowDetail<'a>>,
     detail_under: bool,
     name_lines: u16,
@@ -345,104 +385,25 @@ pub struct ListRow<'a, Message> {
     toggle: Option<RowToggle<Message>>,
     actions: Vec<RowAction<Message>>,
     more: bool,
-    menu: Option<Menu<Message>>,
-    selects: Option<SelectFn<'a, Message>>,
-    selected: bool,
-    reason: Reason,
 }
 
-impl<'a, Message> ListRow<'a, Message> {
-    fn new(name: impl Into<RowName<'a>>, target: Target<Message>) -> Self {
+impl<'a, Message, Contents> Row<'a, Message, Contents> {
+    fn with(name: RowName<'a>, target: Target<Message>, contents: Contents) -> Self {
         Self {
-            name: name.into(),
+            name,
             target,
             icon: None,
-            detail: None,
-            detail_under: false,
-            name_lines: 1,
-            value: None,
-            toggle: None,
-            actions: Vec::new(),
-            more: false,
             menu: None,
             selects: None,
             selected: false,
             reason: Reason::default(),
+            contents,
         }
     }
 
-    /// A row whose whole width opens or activates the item (conversations,
-    /// files, machines; R1).
-    pub fn opens(name: impl Into<RowName<'a>>, message: Message) -> Self {
-        Self::new(name, Target::Opens(message))
-    }
-
-    /// A row where only the leading icon and name start the item (tracks; R1).
-    pub fn starts(name: impl Into<RowName<'a>>, message: Message) -> Self {
-        Self::new(name, Target::Starts(message))
-    }
-
-    /// A disclosure row whose whole width toggles `open`, with a chevron at
-    /// its end ("Finished", collections in Settings).
-    pub fn expands(name: impl Into<RowName<'a>>, open: bool, message: Message) -> Self {
-        Self::new(name, Target::Expands { open, message })
-    }
-
-    /// A read-only row whose plain press does nothing (its controls and
-    /// Ctrl/Shift selection, if given, still work).
-    pub fn shows(name: impl Into<RowName<'a>>) -> Self {
-        Self::new(name, Target::Shows)
-    }
-
-    /// Leading icon at letter size beside the row's name.
+    /// Leading icon at letter size beside the row’s name.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
-        self
-    }
-
-    /// Secondary detail text, two-part detail, or [`Outcome`].
-    pub fn detail(mut self, detail: impl Into<RowDetail<'a>>) -> Self {
-        let detail = detail.into();
-        self.detail = (!detail.is_empty_plain()).then_some(detail);
-        self
-    }
-
-    /// Places the detail under the name in stage 1 as well as stage 2.
-    pub fn detail_under(mut self) -> Self {
-        self.detail_under = true;
-        self
-    }
-
-    /// Maximum number of lines the name may wrap to before ellipsizing
-    /// (default 1; pass 2 for agent rows).
-    pub fn name_lines(mut self, lines: u16) -> Self {
-        self.name_lines = lines.max(1);
-        self
-    }
-
-    /// Trailing value: a short string, two-line [`Figures`], or a [`Tally`].
-    pub fn value(mut self, value: impl Into<RowValue<'a>>) -> Self {
-        self.value = Some(value.into());
-        self
-    }
-
-    /// A toggle at the end of the row (before value and buttons). On shows
-    /// always; off keeps its room and reveals on hover or focus in the row.
-    pub fn toggle(mut self, toggle: RowToggle<Message>) -> Self {
-        self.toggle = Some(toggle);
-        self
-    }
-
-    /// Appends a button at the end of the row and mirrors it into the row's
-    /// complete menu (M2, M3).
-    pub fn button(mut self, action: RowAction<Message>) -> Self {
-        self.actions.push(action);
-        self
-    }
-
-    /// Adds a trailing ⋮ [`MenuButton::more`] that opens the row's own menu.
-    pub fn more(mut self) -> Self {
-        self.more = true;
         self
     }
 
@@ -475,17 +436,106 @@ impl<'a, Message> ListRow<'a, Message> {
         self
     }
 
-    fn a11y_label(&self) -> String {
-        let mut parts = Vec::with_capacity(4);
-        let head = match &self.icon {
+    fn label(&self) -> String {
+        match &self.icon {
             Some(icon) => icon.names(&self.name.text),
             None => self.name.text.to_string(),
-        };
-        parts.push(head);
-        if let Some(detail) = &self.detail {
+        }
+    }
+}
+
+impl<'a, Message> ListRow<'a, Message> {
+    fn standard(name: impl Into<RowName<'a>>, target: Target<Message>) -> Self {
+        Self::with(
+            name.into(),
+            target,
+            Standard {
+                detail: None,
+                detail_under: false,
+                name_lines: 1,
+                value: None,
+                toggle: None,
+                actions: Vec::new(),
+                more: false,
+            },
+        )
+    }
+
+    /// A row whose whole width opens or activates the item (conversations,
+    /// files, machines; R1).
+    pub fn opens(name: impl Into<RowName<'a>>, message: Message) -> Self {
+        Self::standard(name, Target::Opens(message))
+    }
+
+    /// A row where only the leading icon and name start the item (tracks; R1).
+    pub fn starts(name: impl Into<RowName<'a>>, message: Message) -> Self {
+        Self::standard(name, Target::Starts(message))
+    }
+
+    /// A disclosure row whose whole width toggles `open`, with a chevron at
+    /// its end ("Finished", collections in Settings).
+    pub fn expands(name: impl Into<RowName<'a>>, open: bool, message: Message) -> Self {
+        Self::standard(name, Target::Expands { open, message })
+    }
+
+    /// A read-only row whose plain press does nothing (its controls and
+    /// Ctrl/Shift selection, if given, still work).
+    pub fn shows(name: impl Into<RowName<'a>>) -> Self {
+        Self::standard(name, Target::Shows)
+    }
+
+    /// Secondary detail text, two-part detail, or [`Outcome`].
+    pub fn detail(mut self, detail: impl Into<RowDetail<'a>>) -> Self {
+        let detail = detail.into();
+        self.contents.detail = (!detail.is_empty_plain()).then_some(detail);
+        self
+    }
+
+    /// Places the detail under the name in stage 1 as well as stage 2.
+    pub fn detail_under(mut self) -> Self {
+        self.contents.detail_under = true;
+        self
+    }
+
+    /// Maximum number of lines the name may wrap to before ellipsizing
+    /// (default 1; pass 2 for agent rows).
+    pub fn name_lines(mut self, lines: u16) -> Self {
+        self.contents.name_lines = lines.max(1);
+        self
+    }
+
+    /// Trailing value: a short string, two-line [`Figures`], or a [`Tally`].
+    pub fn value(mut self, value: impl Into<RowValue<'a>>) -> Self {
+        self.contents.value = Some(value.into());
+        self
+    }
+
+    /// A toggle at the end of the row (before value and buttons). On shows
+    /// always; off keeps its room and reveals on hover or focus in the row.
+    pub fn toggle(mut self, toggle: RowToggle<Message>) -> Self {
+        self.contents.toggle = Some(toggle);
+        self
+    }
+
+    /// Appends a button at the end of the row and mirrors it into the row's
+    /// complete menu (M2, M3).
+    pub fn button(mut self, action: RowAction<Message>) -> Self {
+        self.contents.actions.push(action);
+        self
+    }
+
+    /// Adds a trailing ⋮ [`MenuButton::more`] that opens the row's own menu.
+    pub fn more(mut self) -> Self {
+        self.contents.more = true;
+        self
+    }
+
+    fn a11y_label(&self) -> String {
+        let mut parts = vec![self.label()];
+        if let Some(detail) = &self.contents.detail {
             parts.push(detail.a11y_words());
         }
-        if let Some(value) = &self.value {
+        if let Some(value) = &self.contents.value {
             parts.push(value.a11y_words());
         }
         parts.join(", ")
@@ -504,10 +554,11 @@ struct RowTip {
 
 /// Renders a plain caption detail line, muted when enabled and inheriting the
 /// row's faded ink when disabled, recording cut text into `row_tip`.
-fn caption_line<'a, Message: 'a>(
+fn caption<'a, Message: 'a>(
     text: Cow<'a, str>,
     disabled: bool,
     shrinks: bool,
+    lines: u16,
     row_tip: &Rc<RefCell<RowTip>>,
 ) -> Part<'a, Message> {
     let tone = if disabled {
@@ -518,12 +569,13 @@ fn caption_line<'a, Message: 'a>(
     let tip_text = text.to_string();
     let tip_slot = Rc::clone(row_tip);
     let part: Part<'a, Message> = Lines::new(text, TextStyle::Caption)
+        .max_lines(lines)
         .tone(tone)
         .untold()
         .no_tip()
         .into();
     let part = part.telling_in(move |_, width, _| {
-        if TextStyle::Caption.is_cut_in(&tip_text, width, 1) {
+        if TextStyle::Caption.is_cut_in(&tip_text, width, lines) {
             tip_slot.borrow_mut().cut_detail.push(tip_text.clone());
         }
         None
@@ -548,13 +600,14 @@ fn detail_part<'a, Message: 'a>(
         DetailKind::Plain {
             first,
             second: Some(second),
-        } if combined_two_part => caption_line(
+        } if combined_two_part => caption(
             Cow::Owned(format!("{first} · {second}")),
             disabled,
             shrinks,
+            1,
             row_tip,
         ),
-        DetailKind::Plain { first, .. } => caption_line(first.clone(), disabled, shrinks, row_tip),
+        DetailKind::Plain { first, .. } => caption(first.clone(), disabled, shrinks, 1, row_tip),
         DetailKind::Outcome(outcome) => {
             let outcome_for_tip = outcome.clone();
             let tip_slot = Rc::clone(row_tip);
@@ -602,15 +655,11 @@ fn on_first_line<'a, Message: 'a>(part: Part<'a, Message>, top_aligned: bool) ->
 }
 
 impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message> {
-    fn into_part(self) -> Part<'a, Message> {
+    fn into_part(mut self) -> Part<'a, Message> {
         let a11y_label = self.a11y_label();
         let disabled = self.reason.disables();
         let selected = self.selected;
-        let top_aligned = self.name_lines > 1;
-        let complete = complete_menu(self.menu, self.toggle.as_ref(), &self.actions);
-        let has_menu = !complete.is_empty();
-        let icon_says = self.icon.as_ref().and_then(Icon::says);
-        let reason_for_tip = self.reason.clone();
+        let top_aligned = self.contents.name_lines > 1;
         let row_tip = Rc::new(RefCell::new(RowTip::default()));
 
         let more_name = format!("More about {}", self.name.text);
@@ -625,10 +674,10 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
 
         let make_end = |narrow: bool| -> Vec<Part<'a, Message>> {
             let mut end = Vec::new();
-            if let Some(toggle) = &self.toggle {
+            if let Some(toggle) = &self.contents.toggle {
                 end.push(reveal_on_row(toggle.clone().into_part(), toggle.is_on()));
             }
-            if !narrow && let Some(value) = &self.value {
+            if !narrow && let Some(value) = &self.contents.value {
                 let v = value.clone().into_part(false, disabled);
                 if value.is_two_lines() {
                     end.push(row_text_block([v]));
@@ -636,12 +685,12 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
                     end.push(on_first_line(v, top_aligned));
                 }
             }
-            for action in &self.actions {
+            for action in &self.contents.actions {
                 if !narrow || action.stays_when_narrow() {
                     end.push(action.clone().into_part());
                 }
             }
-            if self.more {
+            if self.contents.more {
                 end.push(MenuButton::more(more_name.clone()).into());
             }
             if let Some(open) = chevron_open {
@@ -698,34 +747,25 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
 
         // Helper that builds one row arrangement.
         let build_arrangement = |narrow: bool, split_two_part: bool| -> Part<'a, Message> {
-            let max_lines = if narrow { self.name_lines } else { 1 };
-            let name_style = self.name.measured_style();
-            let name_text = self.name.text.to_string();
-            let name_tip_slot = Rc::clone(&row_tip);
-            let name_leaf = self.name.clone().into_lines(selected, max_lines);
-            let name_part: Part<'a, Message> = if narrow {
-                name_leaf.shrinks_to(Extent::characters(1)).grows()
-            } else {
-                name_leaf.fixed()
-            };
-            let name_part = name_part.telling_in(move |_, width, _| {
-                if name_style.is_cut_in(&name_text, width, max_lines) {
-                    name_tip_slot.borrow_mut().cut_name = Some(name_text.clone());
-                }
-                None
-            });
+            let max_lines = if narrow { self.contents.name_lines } else { 1 };
+            let name_part = self.name.part(
+                selected,
+                max_lines,
+                narrow.then(|| Extent::characters(1)),
+                &row_tip,
+            );
 
             let (outer_icon, name_part) = make_starts_target(name_part, self.icon.clone());
 
-            let detail_is_under = self.detail_under || narrow || split_two_part;
-            let text_block = if let Some(detail) = &self.detail {
+            let detail_is_under = self.contents.detail_under || narrow || split_two_part;
+            let text_block = if let Some(detail) = &self.contents.detail {
                 if !detail_is_under {
                     let detail_p = detail_part(detail, true, disabled, false, &row_tip);
                     row_text_block([line(Kind::DenseRow, [name_part, detail_p])])
                 } else {
                     let mut lines = vec![name_part];
                     let narrow_value = narrow
-                        .then(|| self.value.clone())
+                        .then(|| self.contents.value.clone())
                         .flatten()
                         .map(|v| v.into_part(true, disabled));
                     match &detail.0 {
@@ -733,8 +773,8 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
                             first,
                             second: Some(second),
                         } if split_two_part || narrow => {
-                            lines.push(caption_line(first.clone(), disabled, narrow, &row_tip));
-                            let second_p = caption_line(second.clone(), disabled, narrow, &row_tip);
+                            lines.push(caption(first.clone(), disabled, narrow, 1, &row_tip));
+                            let second_p = caption(second.clone(), disabled, narrow, 1, &row_tip);
                             match narrow_value {
                                 Some(val) => lines.push(line(Kind::DenseRow, [second_p, val])),
                                 None => lines.push(second_p),
@@ -754,7 +794,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
                     }
                     row_text_block(lines)
                 }
-            } else if narrow && let Some(value) = &self.value {
+            } else if narrow && let Some(value) = &self.contents.value {
                 let val = value.clone().into_part(true, disabled);
                 row_text_block([name_part, right_aligned_line(val)])
             } else {
@@ -775,7 +815,9 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
             };
 
             // In Stage 2, a dropped lower figure joins the row's unified tip.
-            if narrow && let Some(lower) = self.value.as_ref().and_then(RowValue::lower_words) {
+            if narrow
+                && let Some(lower) = self.contents.value.as_ref().and_then(RowValue::lower_words)
+            {
                 let lower = lower.to_owned();
                 let tip_slot = Rc::clone(&row_tip);
                 assembled.telling_in(move |_, _, _| {
@@ -789,14 +831,63 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
 
         let mut earlier = Vec::with_capacity(2);
         earlier.push(build_arrangement(false, false));
-        if self.detail.as_ref().is_some_and(RowDetail::has_two_parts) {
+        if self
+            .contents
+            .detail
+            .as_ref()
+            .is_some_and(RowDetail::has_two_parts)
+        {
             earlier.push(build_arrangement(false, true));
         }
         let last = build_arrangement(true, false);
         let content = own_root(earlier, last);
 
+        let menu = complete_menu(
+            self.menu.take(),
+            self.contents.toggle.as_ref(),
+            &self.contents.actions,
+        );
+        self.finish(content, a11y_label, row_tip, menu, RowInk::Standard)
+    }
+}
+
+/// A conversation's buttons keep the holder's icon ink: a selected one
+/// accents the title alone. An archived one fades its words, and keeps its
+/// hover and press washes.
+enum RowInk {
+    Standard,
+    Conversation,
+    Archived,
+}
+
+impl<'a, Message: Clone + 'static, Contents> Row<'a, Message, Contents> {
+    fn finish(
+        self,
+        content: Part<'a, Message>,
+        a11y_label: String,
+        row_tip: Rc<RefCell<RowTip>>,
+        complete: Menu<Message>,
+        ink: RowInk,
+    ) -> Part<'a, Message> {
+        let selected = self.selected;
+        let icon_says = self.icon.as_ref().and_then(Icon::says);
+        let reason_for_tip = self.reason.clone();
         let look = move |state: State, theme: &Theme| {
-            row_paint(selected, false, RowContour::Rounded, state, theme)
+            let mut paint = row_paint(selected, false, RowContour::Rounded, state, theme);
+            if state == State::Disabled {
+                return paint;
+            }
+            match ink {
+                RowInk::Standard => {}
+                RowInk::Conversation => paint.icon = Ink::HolderIcons,
+                RowInk::Archived => {
+                    let faded =
+                        row_paint(selected, false, RowContour::Rounded, State::Disabled, theme);
+                    paint.text = faded.text;
+                    paint.icon = Ink::HolderIcons;
+                }
+            }
+            paint
         };
         let mut press = match self.target {
             Target::Opens(message) => Pressed::new(a11y_label, message, look)
@@ -843,12 +934,19 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for ListRow<'a, Message
                 }
                 Some(TipText::lines(lines.into_iter().map(Some)))
             });
-        if has_menu { part.menu(complete) } else { part }
+        if complete.is_empty() {
+            part
+        } else {
+            part.menu(complete)
+        }
     }
 }
 
-impl<'a, Message: Clone + 'static> From<ListRow<'a, Message>> for Part<'a, Message> {
-    fn from(row: ListRow<'a, Message>) -> Self {
+impl<'a, Message: 'a, Contents> From<Row<'a, Message, Contents>> for Part<'a, Message>
+where
+    Row<'a, Message, Contents>: IntoPart<'a, Message>,
+{
+    fn from(row: Row<'a, Message, Contents>) -> Self {
         row.into_part()
     }
 }
@@ -1129,6 +1227,130 @@ mod tests {
                 [Msg::Select(RowSelect::Range)],
                 "shift tail kind={kind}"
             );
+        }
+    }
+
+    // A long title still wraps in the wide stage. The time stands where
+    // both controls will be, or beside the location when they leave the row.
+    #[test]
+    fn rows_and_headings_time_shares_the_controls_place() {
+        let row = |selected, when| {
+            ConversationRow::new(
+                "Making a shelter for the seedlings in the garden",
+                when,
+                Msg::Open,
+            )
+            .icon(Icon::silent(icon::from_name("pin-symbolic")))
+            .place("Garden")
+            .message("The seedlings are ready.")
+            .pin(false, Msg::Star)
+            .archive(Msg::Edit)
+            .selected(selected)
+            .named("row")
+        };
+        for width in [276.0, 232.0] {
+            let room = Size::new(width, 180.0);
+            let plan = |selected| {
+                let view = stages(Vec::<Part<'_, Msg>>::new(), row(selected, "2 h"));
+                assert_eq!(view.problems(&renderer(), room), []);
+                view.shown(&renderer(), room).boxes()
+            };
+            let boxes = plan(false);
+            assert_eq!(boxes, plan(true));
+            let title = named(&boxes, "row/title");
+            assert_eq!(title.height, 2.0 * TextStyle::Interface.line());
+            let view = |selected, when| {
+                move || -> Element<'static, Msg> {
+                    stages(Vec::<Part<'_, Msg>>::new(), row(selected, when)).into()
+                }
+            };
+            let mut window = Mounted::new(room);
+            let mut other = Mounted::new(room);
+            let a = view(false, "2 h");
+            let b = view(false, "7 h");
+            let wide = width == 276.0;
+            let slot = named(&boxes, if wide { "row/end" } else { "row/time" });
+            let pixels = |image: Vec<u8>| pixels_in(&image, room, slot);
+            assert_ne!(pixels(window.drawn(&a)), pixels(other.drawn(&b)));
+            window.point(&a, title.center());
+            other.point(&b, title.center());
+            assert_eq!(pixels(window.drawn(&a)) == pixels(other.drawn(&b)), wide);
+            // A selected row shows the controls with no pointer near.
+            let chosen = |when| pixels(Mounted::new(room).drawn(&view(true, when)));
+            assert_eq!(chosen("2 h") == chosen("7 h"), wide);
+            if wide {
+                assert!(slot.x >= title.x + title.width);
+                window.tab(&a, false);
+                for _ in 0..2 {
+                    let button = window.tab(&a, false).expect("a row action");
+                    assert!(slot.contains(button.center()), "{slot:?} {button:?}");
+                }
+            } else {
+                assert!(slot.y >= title.y + title.height);
+                assert!(!boxes.iter().any(|(name, _)| name == "row/end"));
+            }
+        }
+    }
+
+    // A button alone is narrower than "40 min", and stands where that ends.
+    #[test]
+    fn rows_and_headings_one_button_ends_where_a_longer_time_does() {
+        let row = || {
+            ConversationRow::new("Garden plans", "40 min", Msg::Open)
+                .archive(Msg::Edit)
+                .named("row")
+        };
+        let room = Size::new(340.0, 120.0);
+        let view = stages(Vec::<Part<'_, Msg>>::new(), row());
+        let place = named(&view.shown(&renderer(), room).boxes(), "row/end");
+        let view =
+            || -> Element<'static, Msg> { stages(Vec::<Part<'_, Msg>>::new(), row()).into() };
+        let mut window = Mounted::new(room);
+        window.tab(&view, false);
+        let button = window.tab(&view, false).expect("the Archive button");
+        assert!(button.width < place.width);
+        assert_eq!(button.x + button.width, place.x + place.width);
+    }
+
+    // In a narrow row the menu is the only way to Pin and Archive.
+    #[test]
+    fn rows_and_headings_menu_has_pin_and_archive() {
+        let view = || -> Element<'static, Msg> {
+            let row = ConversationRow::new("Garden plans", "2 h", Msg::Open)
+                .pin(false, Msg::Star)
+                .archive(Msg::Edit)
+                .named("row");
+            stages(Vec::<Part<'_, Msg>>::new(), row).into()
+        };
+        for (words, sends) in [("Pin", Msg::Star), ("Archive", Msg::Edit)] {
+            let mut window = Mounted::new(Size::new(232.0, 300.0));
+            window.frame(&view, Instant::now());
+            window.press(&view, Point::new(40.0, 12.0), mouse::Button::Right);
+            let item = window.menu_row(words).expect(words);
+            assert_eq!(
+                window.press(&view, item.center(), mouse::Button::Left),
+                [sends]
+            );
+        }
+    }
+
+    // A pin takes the place of the icon and not of its mark.
+    #[cfg(feature = "a11y")]
+    #[test]
+    fn rows_and_headings_pinned_conversation_says_so() {
+        use crate::view::{Mark, part_tests::told};
+        for (pinned, name) in [
+            (false, "Garden plans, Agent, needs an answer, 2 h"),
+            (true, "Garden plans, Pinned, needs an answer, 2 h"),
+        ] {
+            let row = ConversationRow::new("Garden plans", "2 h", Msg::Open)
+                .icon(
+                    Icon::new(icon::from_name("system-run-symbolic"), "Agent")
+                        .mark(Some(Mark::waiting("needs an answer"))),
+                )
+                .pin(pinned, Msg::Star);
+            let heard = told(&row.into(), Size::new(340.0, 120.0));
+            assert!(heard.iter().any(|node| node.label() == Some(name)));
         }
     }
 

@@ -363,11 +363,12 @@ impl<'a, Message: 'a> Leaf<'a, Message> for FiguresLeaf<'a> {
     }
 }
 
-/// A count with an optional failure count in the failure tone: `"1 failed  8"`
-/// when `failed > 0`, or `"8"` alone.
+/// A count with an optional failure count in the failure tone.
 ///
-/// Used at the end of a small disclosure row (`ListRow::expands`) and beside
-/// a group heading.
+/// At the end of a small disclosure row (`ListRow::expands`) the failures come
+/// first, `"1 failed  8"`, so that the counts of several rows stand under one
+/// another. Beside a group heading the count follows the words it belongs to,
+/// `"8  1 failed"`.
 ///
 /// ```
 /// use household_widgets::view::Tally;
@@ -386,8 +387,8 @@ impl Tally {
         Self { count, failed: 0 }
     }
 
-    /// With `failed` of those items having failed (shown before the count in
-    /// the failure tone when non-zero).
+    /// With `failed` of those items having failed (shown in the failure tone
+    /// when non-zero).
     pub fn failed(mut self, failed: usize) -> Self {
         self.failed = failed;
         self
@@ -406,26 +407,46 @@ impl Tally {
     pub(crate) fn into_part<'a, Message: 'a>(self, disabled: bool) -> Part<'a, Message> {
         TallyLeaf {
             tally: self,
-            disabled,
+            look: if disabled {
+                TallyLook::Disabled
+            } else {
+                TallyLook::Caption
+            },
+        }
+        .into()
+    }
+
+    /// The count beside a full-size heading uses the weight of the words.
+    pub(super) fn beside_heading<'a, Message: 'a>(self) -> Part<'a, Message> {
+        TallyLeaf {
+            tally: self,
+            look: TallyLook::Heading,
         }
         .into()
     }
 }
 
+#[derive(Clone, Copy, Debug, Hash)]
+enum TallyLook {
+    Caption,
+    Heading,
+    Disabled,
+}
+
 #[derive(Clone, Copy, Debug, Value)]
 struct TallyLeaf {
     tally: Tally,
-    disabled: bool,
+    look: TallyLook,
 }
 
 impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let count_tone = if self.disabled {
-            TextTone::Inherit
-        } else {
-            TextTone::Muted
+        let (style, count_tone) = match self.look {
+            TallyLook::Caption => (TextStyle::Caption, TextTone::Muted),
+            TallyLook::Heading => (TextStyle::InterfaceEmphasised, TextTone::Inherit),
+            TallyLook::Disabled => (TextStyle::Caption, TextTone::Inherit),
         };
-        let count_text = TextStyle::Caption
+        let count_text = style
             .text(self.tally.count.to_string())
             .wrapping(Wrapping::None)
             .class(count_tone.class());
@@ -434,18 +455,20 @@ impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
             return count;
         }
         let failed_text = untold(
-            TextStyle::Caption
+            style
                 .text(format!("{} failed", self.tally.failed))
                 .wrapping(Wrapping::None),
         );
-        let failed = if self.disabled {
+        let failed = if matches!(self.look, TallyLook::Disabled) {
             failed_text
         } else {
             meaning::tinted(Meaning::Failure, meaning::window_ground, failed_text)
         };
-        widget::row::with_capacity(2)
-            .push(failed)
-            .push(count)
+        let in_order = match self.look {
+            TallyLook::Heading => [count, failed],
+            TallyLook::Caption | TallyLook::Disabled => [failed, count],
+        };
+        widget::row::with_children(in_order)
             .spacing(SPACE_XXS)
             .align_y(Alignment::Center)
             .into()
@@ -515,7 +538,7 @@ mod tests {
 
         let tally = TallyLeaf {
             tally: Tally::new(8).failed(1),
-            disabled: false,
+            look: TallyLook::Caption,
         };
         assert_eq!(check::<(), _>(&tally, &renderer), []);
         assert_eq!(Tally::new(8).failed(1).a11y_words(), "8, 1 failed");

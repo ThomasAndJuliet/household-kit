@@ -199,6 +199,8 @@ pub(crate) enum Standing {
     /// It shows and hides something of the page, which is there now or is not.
     /// A button with a menu says so of the menu by itself
     Opens(bool),
+    /// A heading in the page outline, optionally opening a group.
+    Heading { level: usize, open: Option<bool> },
     /// It opens a list to choose from, and shows what is chosen: a combo box
     /// to assistive technology, with this for its value, and not a button
     Shows(String),
@@ -548,6 +550,10 @@ fn row_is_revealed() -> bool {
     ROW_REVEALED.with(Cell::get)
 }
 
+/// What occupies a control's place until it is revealed. It is paint
+/// alone, so the control keeps its tree, keyboard stop and accessible name.
+type AtRest<'a> = Box<dyn Fn(&mut Renderer, &Theme, &renderer::Style, Rectangle, &Rectangle) + 'a>;
+
 /// Keeps a child's layout room and keyboard Tab stop while drawing only when
 /// `always_shown` is true or the enclosing row has revealed it
 /// ([`Pressable::reveals`]).
@@ -559,6 +565,7 @@ fn row_is_revealed() -> bool {
 pub(crate) struct RevealOnRow<'a, M> {
     content: Element<'a, M>,
     always_shown: bool,
+    at_rest: Option<AtRest<'a>>,
 }
 
 impl<'a, M> RevealOnRow<'a, M> {
@@ -566,7 +573,13 @@ impl<'a, M> RevealOnRow<'a, M> {
         Self {
             content,
             always_shown,
+            at_rest: None,
         }
+    }
+
+    pub(crate) fn at_rest(mut self, draw: AtRest<'a>) -> Self {
+        self.at_rest = Some(draw);
+        self
     }
 
     fn is_shown(&self) -> bool {
@@ -695,6 +708,8 @@ impl<M> Widget<M, Theme, Renderer> for RevealOnRow<'_, M> {
                 cursor,
                 viewport,
             );
+        } else if let Some(draw) = &self.at_rest {
+            draw(renderer, theme, style, layout.bounds(), viewport);
         }
     }
 
@@ -1155,17 +1170,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
         };
         use iced_accessibility::{A11yNode, A11yTree};
         let bounds = layout.bounds();
-        let mut node = Node::new(if self.passive {
-            Role::ListItem
-        } else {
-            match self.said.standing {
-                Standing::Shows(_) => Role::ComboBox,
-                Standing::OneOf(_) => Role::RadioButton,
-                Standing::Ticked(_) => Role::CheckBox,
-                Standing::Plain
-                | Standing::Chosen(_)
-                | Standing::Current(_)
-                | Standing::Opens(_) => Role::Button,
+        let mut node = Node::new(match self.said.standing {
+            Standing::Heading { .. } => Role::Heading,
+            _ if self.passive => Role::ListItem,
+            Standing::Shows(_) => Role::ComboBox,
+            Standing::OneOf(_) => Role::RadioButton,
+            Standing::Ticked(_) => Role::CheckBox,
+            Standing::Plain | Standing::Chosen(_) | Standing::Current(_) | Standing::Opens(_) => {
+                Role::Button
             }
         });
         node.set_bounds(Rect::new(
@@ -1188,6 +1200,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
                 Ticks::Some => Toggled::Mixed,
             }),
             Standing::Opens(open) => node.set_expanded(open),
+            Standing::Heading { level, open } => {
+                node.set_level(level);
+                if let Some(open) = open {
+                    node.set_expanded(open);
+                }
+            }
             Standing::Current(true) => node.set_aria_current(AriaCurrent::True),
             Standing::Current(false) => node.set_aria_current(AriaCurrent::False),
         }

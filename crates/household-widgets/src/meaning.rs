@@ -87,20 +87,37 @@ pub(crate) fn tinted<'a, Message: 'a>(
     ground: fn(&Theme) -> Color,
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    Element::new(Tinted {
-        content: content.into(),
-        meaning,
-        ground,
+    inked(content, move |theme, holder| {
+        let tones = tones(meaning, ground(theme), theme);
+        renderer::Style {
+            icon_color: tones.icon,
+            text_color: tones.text,
+            scale_factor: holder.scale_factor,
+        }
     })
 }
 
-struct Tinted<'a, Message> {
-    content: Element<'a, Message>,
-    meaning: Meaning,
-    ground: fn(&Theme) -> Color,
+/// Draws `content` with the inks that `ink` makes of the theme and of the
+/// inks it would have from its holder.
+pub(crate) fn inked<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    ink: impl Fn(&Theme, &renderer::Style) -> renderer::Style + 'a,
+) -> Element<'a, Message> {
+    Element::new(Inked {
+        content: content.into(),
+        ink,
+    })
 }
 
-impl<Message> Widget<Message, Theme, Renderer> for Tinted<'_, Message> {
+struct Inked<'a, Message, Ink> {
+    content: Element<'a, Message>,
+    ink: Ink,
+}
+
+impl<Message, Ink> Widget<Message, Theme, Renderer> for Inked<'_, Message, Ink>
+where
+    Ink: Fn(&Theme, &renderer::Style) -> renderer::Style,
+{
     forward_widget!(
         Message,
         Theme,
@@ -127,17 +144,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Tinted<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let tones = tones(self.meaning, (self.ground)(theme), theme);
-        let tinted = renderer::Style {
-            icon_color: tones.icon,
-            text_color: tones.text,
-            scale_factor: style.scale_factor,
-        };
+        let style = (self.ink)(theme, style);
         self.content.as_widget().draw_in(
             &tree.children,
             renderer,
             theme,
-            &tinted,
+            &style,
             layout,
             cursor,
             viewport,
