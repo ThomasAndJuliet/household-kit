@@ -7,9 +7,20 @@
 //! this card. Only [`RequestPlace`] is a [`Part`]: it stays mounted even when
 //! empty so the guard ([`crate::answering::Guard`]) remembers what stood there
 //! across brief gaps, resets all inner state whenever the request key changes,
-//! catches keyboard focus on the frame without letting a second Enter fire the
-//! next request, and keeps the answers and waiting-behind count in sight
-//! whatever the body or title length.
+//! catches keyboard focus on the frame (and remembers it across empty gaps)
+//! without letting a second Enter fire the next request, and keeps who asks
+//! and the answers in sight whatever the body or title length.
+//!
+//! # Known limits
+//!
+//! - The card needs the height of its answers and one line of each other part;
+//!   where there is less, what holds it scrolls.
+//! - A body holding a [`CommandBox`](super::CommandBox) among other parts gets
+//!   a second scroller, because only a direct `CommandBox` body is recognized
+//!   as having its own scroller.
+//! - Pointer presses carry no event timestamp, so the clock is read when they
+//!   are handled; if the window stalls for more than 200 ms just after a
+//!   replacement, a press made during the stall counts.
 
 use super::command_box::COMMAND_CAP_LINES;
 use super::figures::MeaningLine;
@@ -420,13 +431,13 @@ impl<'a, Key: 'a, Message: Clone + 'a> From<RequestPlace<'a, Key, Message>> for 
 
 /// Builds the card layout:
 ///
-/// - Header (capped at 4 lines), optional body (`CommandBox` 3..11 lines or
-///   other body 1..11 lines) and optional problem notice (1..4 lines) sit in a
-///   single bounded scroller (`1..∞` lines) whose content is already capped so
-///   it never overflows in an unbounded column or normal room, yet compresses
-///   smoothly down to 1 line when height is tight (260×260 at size 18).
-/// - Answers (at least `control_height()` in all four states so nothing jumps)
-///   and optional waiting-behind caption stay fixed below it (L7).
+/// - Header (1..4 lines), optional body (`CommandBox` or other body 1..11
+///   lines), optional problem notice (1..4 lines), answers (at least
+///   `control_height()` in all four states so nothing jumps) and optional
+///   waiting-behind caption sit in one column with no nested scroller.
+/// - Outer `CARD_CONTOUR` (2 px) padding wraps the inner 14 px padding so the
+///   total inset stays `Kind::Dialog.inset()` (16 px) while no scrollbar
+///   reaches onto the warning contour.
 fn answer_identity(label: &str, occurrence: usize) -> (String, u64) {
     let part_name = if occurrence == 0 {
         format!("answer-{label}")
@@ -447,10 +458,27 @@ fn mark_answer<'a, Message: 'a>(part: Part<'a, Message>, answer_hash: u64) -> Pa
     })
 }
 
+fn polite_status<'a, Message: 'a>(
+    key_hash: u64,
+    kind: &'static str,
+    said: String,
+    part: Part<'a, Message>,
+) -> Part<'a, Message> {
+    announced(part, move |content| {
+        Element::new(PoliteStatus {
+            content,
+            key_hash,
+            kind,
+            said: said.clone(),
+        })
+    })
+}
+
 fn build_card_part<'a, Key, Message: Clone + 'a>(
     card: ReadyRequest<'a, Key, Message>,
 ) -> Part<'a, Message> {
     let ReadyRequest {
+        key_hash,
         title,
         subtitle,
         since,
@@ -467,9 +495,10 @@ fn build_card_part<'a, Key, Message: Clone + 'a>(
     let (problem_part, answers_part) = match state {
         CardState::Open { answers, problem } => {
             let problem_part = problem.map(|words| {
+                let said = format!("{}: {words}", crate::meaning::name(Meaning::Failure));
                 let notice: Part<'a, Message> =
                     Notice::new(Meaning::Failure, words).emphasised().into();
-                notice.named("problem")
+                polite_status(key_hash, "problem", said, notice.named("problem"))
             });
             let mut seen: HashMap<String, usize> = HashMap::new();
             let buttons: Vec<Part<'a, Message>> = answers
@@ -488,20 +517,35 @@ fn build_card_part<'a, Key, Message: Clone + 'a>(
             (problem_part, answers_row)
         }
         CardState::Sent(words) => {
-            let row = at_least_height(
-                control_height(),
+            let said = words.to_string();
+            let text = scroller(
                 leaf(SentLine { words })
                     .shrinks_to(Extent::characters(8))
                     .grows(),
+            )
+            .down_to(Extent::lines(1))
+            .up_to(Extent::lines(HEADER_CAP_LINES))
+            .into_part()
+            .grows();
+            let row = at_least_height(
+                control_height(),
+                polite_status(key_hash, "sent", said, text),
             )
             .named("answers");
             (None, row)
         }
         CardState::NotKnown { words, again } => {
-            let warning: Part<'a, Message> =
+            let said = format!("{}: {words}", crate::meaning::name(Meaning::Warning));
+            let warning: Part<'a, Message> = scroller(
                 leaf(MeaningLine::wrapping(Meaning::Warning, words, TextStyle::Interface).tinted())
                     .shrinks_to(Extent::characters(8))
-                    .grows();
+                    .grows(),
+            )
+            .down_to(Extent::lines(1))
+            .up_to(Extent::lines(HEADER_CAP_LINES))
+            .into_part()
+            .grows();
+            let warning = polite_status(key_hash, "not-known", said, warning);
             let (_, answer_hash) = answer_identity("Ask again", 0);
             let retry: Part<'a, Message> = mark_answer(
                 ActionButton::secondary("Ask again", again).named("ask-again"),
@@ -519,14 +563,22 @@ fn build_card_part<'a, Key, Message: Clone + 'a>(
             (None, row)
         }
         CardState::Settled(words) => {
-            let row = at_least_height(
-                control_height(),
+            let said = words.to_string();
+            let text = scroller(
                 leaf(MutedText {
                     text: words,
                     style: TextStyle::Interface,
                 })
                 .shrinks_to(Extent::characters(8))
                 .grows(),
+            )
+            .down_to(Extent::lines(1))
+            .up_to(Extent::lines(HEADER_CAP_LINES))
+            .into_part()
+            .grows();
+            let row = at_least_height(
+                control_height(),
+                polite_status(key_hash, "settled", said, text),
             )
             .named("answers");
             (None, row)
@@ -550,46 +602,42 @@ fn build_card_part<'a, Key, Message: Clone + 'a>(
         .named("behind")
     });
 
-    let mut top_parts = vec![header_capped.named("header")];
+    let mut parts = vec![header_capped.named("header")];
     if let Some(body_part) = body {
         let bounded = if body_part.has_own_scroller() {
             body_part
         } else {
             scroller(body_part)
-                .ranges_from(Extent::lines(1))
+                .down_to(Extent::lines(1))
                 .up_to(Extent::lines(COMMAND_CAP_LINES))
                 .into_part()
                 .grows()
         };
-        top_parts.push(bounded.named("body"));
+        parts.push(bounded.named("body"));
     }
     if let Some(problem) = problem_part {
         let bounded = scroller(problem)
-            .ranges_from(Extent::lines(1))
+            .down_to(Extent::lines(1))
             .up_to(Extent::lines(HEADER_CAP_LINES))
             .into_part()
             .grows();
-        top_parts.push(bounded);
+        parts.push(bounded);
+    }
+    parts.push(answers_part);
+    if let Some(behind) = behind_part {
+        parts.push(behind);
     }
 
-    let scroll_top = scroller(column(Kind::GroupRelated, top_parts).grows())
-        .ranges_from(Extent::lines(1))
-        .up_to(Extent::lines(u16::MAX))
-        .into_part()
-        .grows()
-        .named("scroll-top");
-
-    let footer_parts: Vec<Part<'a, Message>> = [Some(answers_part), behind_part]
-        .into_iter()
-        .flatten()
-        .collect();
-    let footer = column(Kind::GroupRelated, footer_parts)
-        .grows()
-        .named("footer");
-
+    let inset = Kind::Dialog.inset();
+    let inner_inset = cosmic::iced::Padding {
+        top: inset.top - CARD_CONTOUR,
+        right: inset.right - CARD_CONTOUR,
+        bottom: inset.bottom - CARD_CONTOUR,
+        left: inset.left - CARD_CONTOUR,
+    };
     padded(
-        Kind::Dialog.inset(),
-        column(Kind::GroupRelated, [scroll_top, footer]).grows(),
+        cosmic::iced::Padding::from(CARD_CONTOUR),
+        padded(inner_inset, column(Kind::GroupRelated, parts).grows()).grows(),
     )
     .grows()
     .mistaken(icon_mistake)
@@ -606,7 +654,7 @@ fn build_header_capped<'a, Message: 'a>(
             .shrinks_to(Extent::characters(8))
             .grows(),
     )
-    .ranges_from(Extent::lines(1))
+    .down_to(Extent::lines(1))
     .up_to(Extent::lines(HEADER_CAP_LINES))
     .into_part()
     .grows();
@@ -819,6 +867,94 @@ impl<Message> Widget<Message, Theme, Renderer> for AnswerBox<'_, Message> {
     }
 }
 
+/// Transparent wrapper that announces a state change (failure, sent,
+/// not-known, settled) once, politely, with a stable accessibility id keyed by
+/// `(request, kind)`, silencing any inner nodes.
+struct PoliteStatus<'a, Message> {
+    content: Element<'a, Message>,
+    #[cfg_attr(
+        not(feature = "a11y"),
+        expect(dead_code, reason = "assistive technology alone is told it")
+    )]
+    key_hash: u64,
+    #[cfg_attr(
+        not(feature = "a11y"),
+        expect(dead_code, reason = "assistive technology alone is told it")
+    )]
+    kind: &'static str,
+    #[cfg_attr(
+        not(feature = "a11y"),
+        expect(dead_code, reason = "assistive technology alone is told it")
+    )]
+    said: String,
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for PoliteStatus<'_, Message> {
+    forward_widget!(
+        Message,
+        Theme,
+        Renderer;
+        children,
+        diff,
+        size,
+        layout,
+        operate,
+        update,
+        draw,
+        mouse_interaction,
+        overlay,
+        drag_destinations
+    );
+
+    #[cfg(feature = "a11y")]
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{Live, Node, Rect, Role};
+        use iced_accessibility::{A11yNode, A11yTree};
+        let bounds = layout.bounds();
+        let mut node = Node::new(Role::Status);
+        node.set_bounds(Rect::new(
+            f64::from(bounds.x),
+            f64::from(bounds.y),
+            f64::from(bounds.x + bounds.width),
+            f64::from(bounds.y + bounds.height),
+        ));
+        node.set_live(Live::Polite);
+        node.set_label(self.said.clone());
+        let mut told = self
+            .content
+            .as_widget()
+            .a11y_nodes_in(layout, &tree.children, cursor);
+        crate::forward::quiet_inside(&mut told);
+        let id = Id::from(format!("request/{:x}/{}", self.key_hash, self.kind));
+        A11yTree::node_with_child_tree(A11yNode::new(node, id), told)
+    }
+}
+
+/// Silence every node inside the request group except explicit polite status
+/// announcements (`PoliteStatus`).
+#[cfg(feature = "a11y")]
+fn quiet_non_status(tree: &mut iced_accessibility::A11yTree) {
+    use iced_accessibility::accesskit::{Live, Role};
+    let is_polite_status = |node: &iced_accessibility::accesskit::Node| {
+        node.role() == Role::Status && node.live() == Some(Live::Polite)
+    };
+    for node in tree.root_mut() {
+        if !is_polite_status(node.node()) {
+            node.node_mut().set_live(Live::Off);
+        }
+    }
+    for node in tree.children_mut() {
+        if !is_polite_status(node.node()) {
+            node.node_mut().set_live(Live::Off);
+        }
+    }
+}
+
 /// Collects the layout bounds of each answer button inside the card without
 /// disturbing keyboard focus.
 struct AnswerBoxes {
@@ -829,7 +965,8 @@ leaves_the_focus!(AnswerBoxes);
 impl LeavesTheFocus for AnswerBoxes {
     fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
         if let Some(AnswerTag(answer_hash)) = state.downcast_ref::<AnswerTag>() {
-            self.found.push((Target::Answer(self.key, *answer_hash), bounds));
+            self.found
+                .push((Target::Answer(self.key, *answer_hash), bounds));
         }
     }
 }
@@ -848,7 +985,12 @@ struct PlaceFrame<'a, Message> {
 }
 
 impl<Message> PlaceFrame<'_, Message> {
-    fn frame_of(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer) -> Frame<Target> {
+    fn frame_of(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+    ) -> Frame<Target> {
         let scrolled = layout.virtual_offset();
         let Some(key) = self.key else {
             return Frame {
@@ -941,7 +1083,8 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
         if state.shown_key != self.key {
             state.shown_key = self.key;
             state.had_focus = false;
-            state.frame_focused = was_focused && self.key.is_some();
+            // Remember focus across empty gaps until a press or focus elsewhere.
+            state.frame_focused = was_focused;
             // Reset the inner widget tree completely so held presses, scroll
             // offsets, caret state and focus cannot carry across requests.
             tree.children = vec![Tree::new(&self.content)];
@@ -967,8 +1110,8 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
         let state = tree.state.downcast_mut::<PlaceState>();
         let mut wanted = Wanted::default();
         operation.custom(None, layout.bounds(), &mut wanted);
-        let expose_frame = self.key.is_some()
-            && (state.frame_focused || wanted.0.as_ref() == Some(&state.frame_id));
+        let expose_frame = state.frame_focused
+            || (self.key.is_some() && wanted.0.as_ref() == Some(&state.frame_id));
         if expose_frame {
             let id = state.frame_id.clone();
             let mut focus = FrameFocus(&mut state.frame_focused);
@@ -1007,6 +1150,9 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
                 let state = tree.state.downcast_mut::<PlaceState>();
                 state.guard.drawn(frame, at);
             }
+            Event::Mouse(mouse::Event::ButtonPressed(button)) if *button != mouse::Button::Left => {
+                tree.state.downcast_mut::<PlaceState>().frame_focused = false;
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
                 let pos = if self.over {
@@ -1035,7 +1181,8 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
                     || matches!(key, keyboard::Key::Character(c) if c.as_str() == " ") =>
             {
                 let state = tree.state.downcast_mut::<PlaceState>();
-                if state.frame_focused
+                if self.key.is_some()
+                    && state.frame_focused
                     && !modifiers.control()
                     && !modifiers.alt()
                     && !modifiers.logo()
@@ -1137,7 +1284,7 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
             .content
             .as_widget()
             .a11y_nodes_in(layout, &tree.children, cursor);
-        crate::forward::quiet_inside(&mut told);
+        quiet_non_status(&mut told);
         let id = Id::from(format!("request/{key:x}"));
         A11yTree::node_with_child_tree(A11yNode::new(node, id), told)
     }

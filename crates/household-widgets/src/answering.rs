@@ -47,14 +47,20 @@ pub(crate) struct Frame<T> {
 
 impl<T> Default for Frame<T> {
     fn default() -> Self {
-        Self { boxes: Vec::new(), scrolled: Vector::ZERO }
+        Self {
+            boxes: Vec::new(),
+            scrolled: Vector::ZERO,
+        }
     }
 }
 
 impl<T> Frame<T> {
     fn under(&self, at: Point) -> Option<&T> {
         let point = at + self.scrolled;
-        self.boxes.iter().find(|(_, b)| b.contains(point)).map(|(t, _)| t)
+        self.boxes
+            .iter()
+            .find(|(_, b)| b.contains(point))
+            .map(|(t, _)| t)
     }
 }
 
@@ -84,7 +90,11 @@ pub(crate) struct Guard<T> {
 
 impl<T> Default for Guard<T> {
     fn default() -> Self {
-        Self { shown: Frame::default(), before: Vec::new(), press: None }
+        Self {
+            shown: Frame::default(),
+            before: Vec::new(),
+            press: None,
+        }
     }
 }
 
@@ -96,7 +106,8 @@ impl<T: Clone + PartialEq> Guard<T> {
             return;
         }
         let previous = std::mem::replace(&mut self.shown, frame);
-        self.before.retain(|(_, until)| at.saturating_duration_since(*until) < SETTLES);
+        self.before
+            .retain(|(_, until)| at.saturating_duration_since(*until) < SETTLES);
         self.before.push((previous, at));
     }
 
@@ -113,7 +124,11 @@ impl<T: Clone + PartialEq> Guard<T> {
             self.shift_scroll(current.scrolled - self.shown.scrolled);
         }
         let Some(target) = current.under(at) else {
-            self.press = over.then_some(LastPress { target: None, at, when: now });
+            self.press = over.then_some(LastPress {
+                target: None,
+                at,
+                when: now,
+            });
             return Decision::Allow;
         };
         let drawn_there = self.shown.under(at) == Some(target);
@@ -137,7 +152,11 @@ impl<T: Clone + PartialEq> Guard<T> {
                 when: now,
             });
         }
-        if !blocked && !doubles { Decision::Allow } else { Decision::Refuse }
+        if !blocked && !doubles {
+            Decision::Allow
+        } else {
+            Decision::Refuse
+        }
     }
 
     fn shift_scroll(&mut self, by: Vector) {
@@ -185,7 +204,10 @@ mod tests {
     fn card_frame(key: u32, top: f32, scrolled: Vector) -> Frame<Target> {
         Frame {
             boxes: vec![
-                (Target::Answer(key, "Allow"), rect(16.0, top + 60.0, 90.0, 32.0)),
+                (
+                    Target::Answer(key, "Allow"),
+                    rect(16.0, top + 60.0, 90.0, 32.0),
+                ),
                 (
                     Target::Answer(key, "Always"),
                     rect(16.0, top + 100.0, 120.0, 32.0),
@@ -329,8 +351,8 @@ mod tests {
         let mut guard = Guard::default();
         guard.drawn(a.clone(), start);
         guard.drawn(b.clone(), start + ms(1000));
-        let results = [1100, 1250, 1390, 1401]
-            .map(|at| guard.press(&b, ALLOW_PT, start + ms(at), false));
+        let results =
+            [1100, 1250, 1390, 1401].map(|at| guard.press(&b, ALLOW_PT, start + ms(at), false));
         assert_eq!(
             results,
             [
@@ -391,12 +413,14 @@ mod tests {
     /// Uncompressed whole-history oracle for the specification sentence:
     /// every drawn interval `(end, boxes_in_screen_coords)` is kept forever
     /// without pruning or sharing `Guard`'s representation.
+    type ScreenBoxes = Vec<(Target, Rectangle)>;
+
     struct WholeHistory {
         /// `(until_ms, screen_boxes)` in chronological order; the last entry
         /// has `until_ms = None` and is what is currently on screen.
-        intervals: Vec<(Option<u64>, Vec<(Target, Rectangle)>)>,
+        intervals: Vec<(Option<u64>, ScreenBoxes)>,
         /// Content boxes and scroll offset of the currently shown frame.
-        shown_boxes: Vec<(Target, Rectangle)>,
+        shown_boxes: ScreenBoxes,
         shown_scrolled: Vector,
         /// Every press that was not itself refused as a double click.
         anchors: Vec<(Option<Target>, Point, u64)>,
@@ -571,10 +595,8 @@ mod tests {
                     }
                     // Pointer press on an answer, on the card body, or outside
                     _ => {
-                        let at = Point::new(
-                            (rng.range(7) as f32) * 45.0,
-                            (rng.range(10) as f32) * 20.0,
-                        );
+                        let at =
+                            Point::new((rng.range(7) as f32) * 45.0, (rng.range(10) as f32) * 20.0);
                         let actual = guard.press(&current, at, now, over);
                         let expected = oracle.decide(&current, at, t, over);
                         assert_eq!(

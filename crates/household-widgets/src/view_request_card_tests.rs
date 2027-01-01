@@ -7,8 +7,9 @@
 
 use super::super::part_tests::boxes_in;
 use super::super::{
-    ActionButton, CommandBox, Field, Icon, InterfaceSize, IntoPart, Kind, Part, TextEntry, check,
-    column, scroller, stages,
+    ActionButton, ColumnWidth, CommandBox, Field, Group, Icon, InterfaceSize, IntoPart, Kind,
+    Label, ListAction, ListRow, ListState, Part, TextEntry, check, column, list, measures,
+    scroller, stages,
 };
 use super::*;
 use crate::ShortTextBox;
@@ -19,7 +20,7 @@ use crate::text_style::tests::WithInterfaceSize;
 use crate::window::fixture::Mounted;
 use cosmic::iced::advanced::widget::{Id, operation};
 use cosmic::iced::keyboard::key::Named;
-use cosmic::iced::{Event, Size, Vector, mouse};
+use cosmic::iced::{Event, Point, Size, Vector, mouse, touch};
 use cosmic::widget::icon;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -51,6 +52,9 @@ enum Msg {
     Copied,
     Draft(TextAction),
     Outside,
+    After,
+    OpenRow(&'static str),
+    List(ListAction),
 }
 
 #[derive(Debug, Default)]
@@ -152,7 +156,8 @@ fn press_begun_on_one_request_and_ended_on_the_next_answers_nothing() {
         let current = current.clone();
         move || -> Element<'static, Msg> {
             let id = current.get();
-            let place = RequestPlace::new("ask", Some(open_card(id, "echo test", "1 min"))).into_part();
+            let place =
+                RequestPlace::new("ask", Some(open_card(id, "echo test", "1 min"))).into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
@@ -212,7 +217,8 @@ fn fifty_ms_gap_replacement_double_click_and_since_change() {
 
     let room = Size::new(360.0, 300.0);
     let mut window = Mounted::new(room);
-    let part = RequestPlace::new("ask", Some(open_card(1, "cargo test --locked", "1 min"))).into_part();
+    let part =
+        RequestPlace::new("ask", Some(open_card(1, "cargo test --locked", "1 min"))).into_part();
     let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-Allow").center();
 
     // First request is answered immediately (no 200 ms delay on first draw)
@@ -310,7 +316,8 @@ fn focus_catches_on_frame_second_enter_grants_nothing_and_tab_enters_next() {
         move || -> Element<'static, Msg> {
             let id = current.get();
             let before = ActionButton::secondary("Before", Msg::Outside).named("before");
-            let place = RequestPlace::new("ask", Some(open_card(id, "echo one", "1 min"))).into_part();
+            let place =
+                RequestPlace::new("ask", Some(open_card(id, "echo one", "1 min"))).into_part();
             let page = column(Kind::GroupRelated, [before, place]).grows();
             stages(Vec::<Part<'static, Msg>>::new(), page).into()
         }
@@ -369,7 +376,8 @@ fn next_command_starts_from_its_beginning_when_first_was_scrolled() {
         let long = long.clone();
         move || -> Element<'static, Msg> {
             let id = current.get();
-            let place = RequestPlace::new("ask", Some(open_card(id, long.clone(), "1 min"))).into_part();
+            let place =
+                RequestPlace::new("ask", Some(open_card(id, long.clone(), "1 min"))).into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
@@ -645,9 +653,665 @@ fn answers_and_count_stay_in_sight_at_260x260_sizes_14_and_18_and_in_scroller() 
     }
 }
 
+/// Finding 1: a named `RequestPlace` keeps its guard across both sibling
+/// insertions/removals before it and stage changes as request 2 replaces 1.
+#[test]
+fn finding_1_named_place_keeps_guard_across_sibling_and_stage_changes() {
+    // Part A: sibling before the place disappears as request 2 replaces request 1
+    let state = Rc::new(Cell::new((true, 1_u32)));
+    let view = {
+        let state = state.clone();
+        move || -> Element<'static, Msg> {
+            let (has_banner, id) = state.get();
+            let place =
+                RequestPlace::new("ask", Some(open_card(id, "echo one", "1 min"))).into_part();
+            let mut items = Vec::new();
+            if has_banner {
+                items.push(Label::new("Notice above").into_part());
+            }
+            items.push(place);
+            stages(
+                Vec::<Part<'static, Msg>>::new(),
+                column(Kind::GroupRelated, items).grows(),
+            )
+            .into()
+        }
+    };
+    let room = Size::new(360.0, 340.0);
+    let mut window = Mounted::new(room);
+    window.frame(&view, Instant::now());
+
+    // Measure where Allow stands after the banner is removed, and verify request 1 covered it
+    let without_banner = column(
+        Kind::GroupRelated,
+        [RequestPlace::new("ask", Some(open_card(2, "echo one", "1 min"))).into_part()],
+    )
+    .grows();
+    let allow_after = part_box(
+        &boxes_in(&without_banner, room.width, room.height),
+        "answer-Allow",
+    )
+    .center();
+    let with_banner = column(
+        Kind::GroupRelated,
+        [
+            Label::new("Notice above").into_part(),
+            RequestPlace::new("ask", Some(open_card(1, "echo one", "1 min"))).named("card1"),
+        ],
+    )
+    .grows();
+    let card1 = part_box(&boxes_in(&with_banner, room.width, room.height), "card1");
+    assert!(
+        card1.contains(allow_after),
+        "allow_after {allow_after:?} must lie over card1 {card1:?}"
+    );
+
+    // Sibling disappears at the same time request 2 replaces request 1
+    state.set((false, 2));
+    window.frame(&view, Instant::now());
+    window.pass(ms(100));
+    assert!(
+        window
+            .press(&view, allow_after, mouse::Button::Left)
+            .is_empty(),
+        "guard must survive sibling removal before RequestPlace"
+    );
+    window.pass(ms(310));
+    assert_eq!(
+        window.press(&view, allow_after, mouse::Button::Left),
+        [Msg::Answered(2, Reply::Allow)]
+    );
+
+    // Part B: stage switches from wide to narrow as request 2 replaces request 1
+    let req = Rc::new(Cell::new(1_u32));
+    let staged_parts = |id: u32| {
+        let cmd = if id == 1 {
+            "echo one\necho two"
+        } else {
+            "echo two"
+        };
+        let place = RequestPlace::new("ask", Some(open_card(id, cmd, "1 min"))).into_part();
+        let wide = row(
+            Kind::GroupRelated,
+            [
+                place.clone(),
+                ActionButton::secondary("Wide side panel label", Msg::Outside).into_part(),
+            ],
+        )
+        .grows();
+        let narrow = column(Kind::GroupRelated, [place]).grows();
+        stages([wide], narrow)
+    };
+    assert_eq!(
+        staged_parts(1)
+            .shown(&renderer(), Size::new(560.0, 300.0))
+            .stage(),
+        Some(0),
+        "wide room must pick stage 0"
+    );
+    assert_eq!(
+        staged_parts(2)
+            .shown(&renderer(), Size::new(260.0, 300.0))
+            .stage(),
+        Some(1),
+        "narrow room must switch to stage 1"
+    );
+
+    let staged_view = {
+        let req = req.clone();
+        move || -> Element<'static, Msg> { staged_parts(req.get()).into() }
+    };
+    let mut staged = Mounted::new(Size::new(560.0, 300.0));
+    staged.frame(&staged_view, Instant::now());
+
+    // Find a button in narrow stage 1 that overlaps card 1 in wide stage 0
+    let wide_boxes = staged_parts(1)
+        .shown(&renderer(), Size::new(560.0, 300.0))
+        .boxes();
+    let card1_wide = part_box(&wide_boxes, "header");
+    let card1_ans = part_box(&wide_boxes, "answers");
+    let card1_wide = Rectangle {
+        x: card1_wide.x.min(card1_ans.x),
+        y: card1_wide.y,
+        width: card1_wide.width.max(card1_ans.width),
+        height: (card1_ans.y + card1_ans.height) - card1_wide.y,
+    };
+    let narrow_boxes = staged_parts(2)
+        .shown(&renderer(), Size::new(260.0, 300.0))
+        .boxes();
+    let allow_narrow = part_box(&narrow_boxes, "answer-Allow");
+    let target = allow_narrow.center();
+    assert!(
+        card1_wide.contains(target),
+        "target {target:?} must lie over wide card1 {card1_wide:?}"
+    );
+
+    // Resize to narrow stage at the exact moment request 2 replaces request 1
+    staged.resize(Size::new(260.0, 300.0));
+    req.set(2);
+    staged.frame(&staged_view, Instant::now());
+    staged.pass(ms(100));
+    assert!(
+        staged
+            .press(&staged_view, target, mouse::Button::Left)
+            .is_empty(),
+        "guard must survive stage switch as request 2 replaces request 1"
+    );
+    staged.pass(ms(310));
+    assert_eq!(
+        staged.press(&staged_view, target, mouse::Button::Left),
+        [Msg::Answered(2, Reply::Allow)]
+    );
+}
+
+/// Finding 2: at 260 wide, held at the bottom, `"1 more request waits"` lifts
+/// the answers so `"Always allow"` lands where `"Allow"` stood; a press there
+/// within 200 ms is refused.
+#[test]
+fn finding_2_shifted_answer_under_pointer_is_refused() {
+    let behind = Rc::new(Cell::new(0_usize));
+    let build = |waiting: usize| -> Part<'static, Msg> {
+        let card = RequestCard::new(1_u32, "Check the harbour charts", "2 min")
+            .subtitle("asks to run")
+            .icon(quill())
+            .body(CommandBox::new("echo ok"))
+            .waiting_behind(waiting)
+            .open(
+                [
+                    ActionButton::primary("Allow", Reply::Allow),
+                    ActionButton::secondary("Deny", Reply::Deny),
+                    ActionButton::secondary("Always allow", Reply::Always),
+                ],
+                Msg::Answered,
+            );
+        let top_filler = scroller(Label::new("History").into_part())
+            .ranges_from(Extent::lines(1))
+            .into_part()
+            .grows();
+        column(
+            Kind::GroupRelated,
+            [top_filler, RequestPlace::new("ask", Some(card)).into_part()],
+        )
+        .grows()
+    };
+
+    let room = Size::new(260.0, 420.0);
+    let before_boxes = boxes_in(&build(0), room.width, room.height);
+    let after_boxes = boxes_in(&build(1), room.width, room.height);
+    let allow_before = part_box(&before_boxes, "answer-Allow");
+    let always_after = part_box(&after_boxes, "answer-Always allow");
+    // Find a point inside both Allow (before) and Always allow (after)
+    let x = allow_before.x.max(always_after.x) + 12.0;
+    let y_top = allow_before.y.max(always_after.y);
+    let y_bot = (allow_before.y + allow_before.height).min(always_after.y + always_after.height);
+    assert!(
+        y_bot > y_top + 1.0,
+        "Always allow ({always_after:?}) must overlap Allow ({allow_before:?}) after lifting"
+    );
+    let overlap = Point::new(x, (y_top + y_bot) * 0.5);
+
+    let view = {
+        let behind = behind.clone();
+        move || -> Element<'static, Msg> {
+            stages(Vec::<Part<'static, Msg>>::new(), build(behind.get())).into()
+        }
+    };
+    let mut window = Mounted::new(room);
+    window.frame(&view, Instant::now());
+
+    // Now a second request queues behind this one, lifting the answers
+    behind.set(1);
+    window.frame(&view, Instant::now());
+    window.pass(ms(50));
+    assert!(
+        window.press(&view, overlap, mouse::Button::Left).is_empty(),
+        "press where Allow stood 50 ms ago must not trigger shifted Always allow"
+    );
+
+    // After settling and past the refused click's 300 ms double-click window
+    window.pass(ms(310));
+    assert_eq!(
+        window.press(&view, overlap, mouse::Button::Left),
+        [Msg::Answered(1, Reply::Always)]
+    );
+}
+
+/// Finding 3: answers are named by label, never by index; changing the answer
+/// list under the same request key while a button is held sends nothing on
+/// release.
+#[test]
+fn finding_3_reordered_answers_while_held_do_not_send_wrong_answer() {
+    let swapped = Rc::new(Cell::new(false));
+    let build = |swap: bool| -> Part<'static, Msg> {
+        let answers = if swap {
+            vec![
+                ActionButton::secondary("Deny", Reply::Deny),
+                ActionButton::primary("Allow", Reply::Allow),
+            ]
+        } else {
+            vec![
+                ActionButton::primary("Allow", Reply::Allow),
+                ActionButton::secondary("Deny", Reply::Deny),
+            ]
+        };
+        let card = RequestCard::new(1_u32, "Check the harbour charts", "1 min")
+            .subtitle("asks to run")
+            .body(CommandBox::new("echo ok"))
+            .open(answers, Msg::Answered);
+        RequestPlace::new("ask", Some(card)).into_part()
+    };
+    let view = {
+        let swapped = swapped.clone();
+        move || -> Element<'static, Msg> {
+            stages(Vec::<Part<'static, Msg>>::new(), build(swapped.get())).into()
+        }
+    };
+
+    let room = Size::new(360.0, 260.0);
+    let mut window = Mounted::new(room);
+    window.frame(&view, Instant::now());
+
+    let ans_row = part_box(&boxes_in(&build(false), room.width, room.height), "answers");
+    let allow_pt = Point::new(ans_row.x + 24.0, ans_row.center_y());
+    let _ = window.point(&view, allow_pt);
+    assert!(
+        window
+            .send(
+                &view,
+                &[Event::Mouse(mouse::Event::ButtonPressed(
+                    mouse::Button::Left
+                ))],
+            )
+            .is_empty()
+    );
+
+    // Same request key, Deny now stands at position 0 where Allow was held
+    swapped.set(true);
+    window.frame(&view, Instant::now());
+    let sent = window.send(
+        &view,
+        &[Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))],
+    );
+    assert!(
+        sent.is_empty(),
+        "releasing after answers swapped under same key must send nothing: {sent:?}"
+    );
+}
+
+/// Finding 4: a request not yet drawn (from unseen or from an empty place)
+/// cannot be answered by a pointer press between layout and its first draw.
+#[test]
+fn finding_4_unpainted_request_cannot_be_answered() {
+    let room = Size::new(360.0, 260.0);
+    let part = RequestPlace::new("ask", Some(open_card(1, "echo ok", "0 min"))).into_part();
+    let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-Allow").center();
+
+    // Part A: fresh unseen place, press arrives before any RedrawRequested
+    let view_a = || -> Element<'static, Msg> {
+        let place = RequestPlace::new("ask", Some(open_card(1, "echo ok", "0 min"))).into_part();
+        stages(Vec::<Part<'static, Msg>>::new(), place).into()
+    };
+    let mut window_a = Mounted::new(room);
+    let _ = window_a.point(&view_a, allow);
+    let sent = window_a.send(
+        &view_a,
+        &[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+    );
+    assert!(
+        sent.is_empty(),
+        "press before first draw from unseen must be refused: {sent:?}"
+    );
+
+    // Part B: drawn empty, then request arrives and press hits before it is drawn
+    let current = Rc::new(Cell::new(None::<u32>));
+    let view_b = {
+        let current = current.clone();
+        move || -> Element<'static, Msg> {
+            let card = current.get().map(|id| open_card(id, "echo ok", "0 min"));
+            let place = RequestPlace::new("ask", card).into_part();
+            stages(Vec::<Part<'static, Msg>>::new(), place).into()
+        }
+    };
+    let mut window_b = Mounted::new(room);
+    window_b.frame(&view_b, Instant::now());
+
+    current.set(Some(1));
+    let _ = window_b.point(&view_b, allow);
+    let sent = window_b.send(
+        &view_b,
+        &[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+    );
+    assert!(
+        sent.is_empty(),
+        "press before first draw from empty must be refused: {sent:?}"
+    );
+
+    // Once drawn and past the refused click's 300 ms window, clicking answers it
+    window_b.frame(&view_b, Instant::now());
+    window_b.pass(ms(310));
+    assert_eq!(
+        window_b.press(&view_b, allow, mouse::Button::Left),
+        [Msg::Answered(1, Reply::Allow)]
+    );
+}
+
+/// Finding 5: `CommandBox` scrolls by keyboard only when focus is inside the
+/// `RequestPlace`; a list after the card keeps its arrow keys.
+#[test]
+fn finding_5_command_box_scrolls_by_key_only_when_focus_is_in_place() {
+    let long: String = (1..=60)
+        .map(|i| format!("cargo test --locked check_{i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let list_state = Rc::new(RefCell::new(ListState::new()));
+
+    let view = {
+        let long = long.clone();
+        let list_state = list_state.clone();
+        move || -> Element<'static, Msg> {
+            let place =
+                RequestPlace::new("ask", Some(open_card(1, long.clone(), "1 min"))).into_part();
+            let width = ColumnWidth::between(measures::LABEL, measures::SEARCH);
+            let after = list(&list_state.borrow(), Msg::List)
+                .one_stop()
+                .groups([Group::new(Kind::SettingsSection, "rows").items(
+                    ["first", "second"],
+                    |s| *s,
+                    |s| ListRow::opens(s, Msg::OpenRow(s)).into_part(),
+                )])
+                .in_one_column(width)
+                .ranges_from(Extent::lines(2))
+                .up_to(Extent::lines(4))
+                .grows()
+                .named("after");
+            stages(
+                Vec::<Part<'static, Msg>>::new(),
+                column(Kind::GroupRelated, [place, after]).grows(),
+            )
+            .into()
+        }
+    };
+
+    let mut window = Mounted::new(Size::new(360.0, 560.0));
+    window.frame(&view, Instant::now());
+
+    // Tab past Allow, Deny, Always allow into the list after the card
+    for _ in 0..4 {
+        let _ = window.tab(&view, false);
+    }
+    // ArrowDown must go to the list (moving from "first" to "second"), not scroll CommandBox
+    let msgs = window.key(&view, Named::ArrowDown);
+    for msg in msgs {
+        if let Msg::List(action) = msg {
+            let _ = list_state.borrow_mut().update::<()>(action);
+        }
+    }
+    let _ = window.key(&view, Named::PageDown);
+    let mut offsets = ScrollOffsets::default();
+    window.operate(&view, &mut offsets);
+    assert_eq!(
+        offsets.0.first().copied(),
+        Some(0.0),
+        "CommandBox must not scroll while focus is in the list after the card: {offsets:?}"
+    );
+    assert_eq!(window.key(&view, Named::Enter), [Msg::OpenRow("second")]);
+
+    // Shift+Tab back into the request place: now PageDown scrolls CommandBox
+    let _ = window.tab(&view, true);
+    let _ = window.key(&view, Named::PageDown);
+    let mut scrolled = ScrollOffsets::default();
+    window.operate(&view, &mut scrolled);
+    assert!(
+        scrolled.0.iter().any(|&y| y > 0.0),
+        "CommandBox must scroll on PageDown once focus is in the place: {scrolled:?}"
+    );
+}
+
+/// Finding 8: the place remembers it had focus across an empty gap until a
+/// pointer press or focus elsewhere.
+#[test]
+fn finding_8_focus_remembered_across_empty_gap_until_press_or_focus_elsewhere() {
+    let current = Rc::new(Cell::new(Some(1_u32)));
+    let build = |id: Option<u32>| -> Part<'static, Msg> {
+        let before = ActionButton::secondary("Before", Msg::Outside).named("before");
+        let place =
+            RequestPlace::new("ask", id.map(|id| open_card(id, "echo ok", "1 min"))).into_part();
+        let after = ActionButton::secondary("After", Msg::After).named("after");
+        column(Kind::GroupRelated, [before, place, after]).grows()
+    };
+    let view = {
+        let current = current.clone();
+        move || -> Element<'static, Msg> {
+            stages(Vec::<Part<'static, Msg>>::new(), build(current.get())).into()
+        }
+    };
+
+    let room = Size::new(360.0, 360.0);
+    let mut window = Mounted::new(room);
+    window.frame(&view, Instant::now());
+
+    // Tab to Before, then into request 1's Allow
+    let _ = window.tab(&view, false);
+    assert_eq!(window.key(&view, Named::Enter), [Msg::Outside]);
+    let _ = window.tab(&view, false);
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Answered(1, Reply::Allow)]
+    );
+
+    // Part A: empty gap between request 1 and request 2 keeps focus on the place
+    current.set(None);
+    window.frame(&view, Instant::now());
+    current.set(Some(2));
+    window.frame(&view, Instant::now());
+    assert!(
+        window.key(&view, Named::Enter).is_empty(),
+        "Enter on frame after empty gap must grant nothing"
+    );
+    let _ = window.tab(&view, false);
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Answered(2, Reply::Allow)],
+        "Tab after empty gap must enter request 2, not restart at Before"
+    );
+
+    // Part B: Tab while empty moves focus forward to After (not back to Before)
+    current.set(None);
+    window.frame(&view, Instant::now());
+    let _ = window.tab(&view, false);
+    assert_eq!(window.key(&view, Named::Enter), [Msg::After]);
+    // Request 3 arrives while focus is on After: does not steal focus
+    current.set(Some(3));
+    window.frame(&view, Instant::now());
+    assert_eq!(window.key(&view, Named::Enter), [Msg::After]);
+
+    // Part C: pointer press elsewhere while empty clears remembered focus
+    let _ = window.tab(&view, true); // Always allow
+    let _ = window.tab(&view, true); // Deny
+    let _ = window.tab(&view, true); // Allow
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Answered(3, Reply::Allow)]
+    );
+    current.set(None);
+    window.frame(&view, Instant::now());
+    let before_pt = part_box(&boxes_in(&build(None), room.width, room.height), "before").center();
+    assert_eq!(
+        window.press(&view, before_pt, mouse::Button::Left),
+        [Msg::Outside]
+    );
+    current.set(Some(4));
+    window.frame(&view, Instant::now());
+    let _ = window.tab(&view, false);
+    assert_eq!(
+        window.key(&view, Named::Enter),
+        [Msg::Outside],
+        "after clicking elsewhere while empty, Tab starts from window start again"
+    );
+}
+
+/// Touch presses respect the guard across replacement and answer once settled.
+#[test]
+fn touch_press_respects_guard_and_answers_once_settled() {
+    let current = Rc::new(Cell::new(1_u32));
+    let view = {
+        let current = current.clone();
+        move || -> Element<'static, Msg> {
+            let place =
+                RequestPlace::new("ask", Some(open_card(current.get(), "echo ok", "1 min")))
+                    .into_part();
+            stages(Vec::<Part<'static, Msg>>::new(), place).into()
+        }
+    };
+    let room = Size::new(360.0, 260.0);
+    let mut window = Mounted::new(room);
+    window.frame(&view, Instant::now());
+
+    let part = RequestPlace::new("ask", Some(open_card(1, "echo ok", "1 min"))).into_part();
+    let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-Allow").center();
+    let tap = |window: &mut Mounted, finger: u64| {
+        let id = touch::Finger(finger);
+        let mut sent = window.finger(
+            &view,
+            touch::Event::FingerPressed {
+                id,
+                position: allow,
+            },
+        );
+        sent.extend(window.finger(
+            &view,
+            touch::Event::FingerLifted {
+                id,
+                position: allow,
+            },
+        ));
+        sent
+    };
+
+    // First drawn request answers on touch immediately
+    assert_eq!(tap(&mut window, 1), [Msg::Answered(1, Reply::Allow)]);
+
+    // Replacement refuses touch within 200 ms
+    current.set(2);
+    window.frame(&view, Instant::now());
+    window.pass(ms(100));
+    assert!(
+        tap(&mut window, 2).is_empty(),
+        "touch on replaced request within 200 ms must be refused"
+    );
+
+    // After settling and double-click window, touch answers request 2
+    window.pass(ms(310));
+    assert_eq!(tap(&mut window, 3), [Msg::Answered(2, Reply::Allow)]);
+}
+
+/// Clicking directly on a disabled Send button in a typed-answer card sends
+/// nothing.
+#[test]
+fn press_on_disabled_send_answers_nothing() {
+    let draft: &'static ShortTextBox<()> = Box::leak(Box::new(ShortTextBox::new()));
+    let build = || -> Part<'static, Msg> {
+        let field = Field::new("Reason", TextEntry::new(draft, Msg::Draft));
+        let card = RequestCard::new(1_u32, "Harbour master", "1 min")
+            .subtitle("asks why")
+            .body(field)
+            .open(
+                [
+                    ActionButton::primary("Send", Reply::Allow).disabled("Type a reason first"),
+                    ActionButton::secondary("Cancel", Reply::Deny),
+                ],
+                Msg::Answered,
+            );
+        RequestPlace::new("ask", Some(card)).into_part()
+    };
+    let view = move || -> Element<'static, Msg> {
+        stages(Vec::<Part<'static, Msg>>::new(), build()).into()
+    };
+
+    let room = Size::new(360.0, 300.0);
+    let mut window = Mounted::new(room);
+    window.frame(&view, Instant::now());
+    let send_pt = part_box(&boxes_in(&build(), room.width, room.height), "answer-Send").center();
+    assert!(
+        window.press(&view, send_pt, mouse::Button::Left).is_empty(),
+        "pressing disabled Send must answer nothing"
+    );
+}
+
+/// Finding 10: long words in `sent`, `not_known` and `settled` are capped and
+/// `"Ask again"` keeps its room first even in a narrow 260×260 card.
+#[test]
+fn answers_row_words_are_capped_and_ask_again_keeps_its_room() {
+    let long_words: String = (1..=40)
+        .map(|i| format!("Detailed status explanation line {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let room = Size::new(260.0, 260.0);
+
+    let not_known = RequestPlace::new(
+        "ask",
+        Some(
+            RequestCard::new(1_u32, "Builder", "2 min")
+                .body(CommandBox::new("echo ok"))
+                .not_known(long_words.as_str(), Msg::AskAgain(1)),
+        ),
+    )
+    .into_part();
+    let view = stages(Vec::<Part<'_, Msg>>::new(), not_known);
+    assert_eq!(view.problems(&renderer(), room), []);
+    let boxes = view.shown(&renderer(), room).boxes();
+    let retry = part_box(&boxes, "ask-again");
+    let answers = part_box(&boxes, "answers");
+    assert!(
+        retry.y + retry.height <= room.height,
+        "Ask again must stay in sight at 260x260: {retry:?}"
+    );
+    assert!(
+        answers.height < 140.0,
+        "long not_known words must stay capped: {answers:?}"
+    );
+    // Ask again sits beside the words (keeps its room first) rather than below 40 lines
+    assert!(
+        retry.x > answers.x,
+        "Ask again must stand beside the capped warning at 260 wide: retry={retry:?} answers={answers:?}"
+    );
+
+    for (label, card) in [
+        (
+            "sent",
+            RequestCard::new(2_u32, "Builder", "2 min")
+                .body(CommandBox::new("echo ok"))
+                .sent(long_words.as_str()),
+        ),
+        (
+            "settled",
+            RequestCard::new(3_u32, "Builder", "2 min")
+                .body(CommandBox::new("echo ok"))
+                .settled(long_words.as_str()),
+        ),
+    ] {
+        let place = RequestPlace::new("ask", Some(card)).into_part();
+        let view = stages(Vec::<Part<'_, Msg>>::new(), place);
+        assert_eq!(view.problems(&renderer(), room), [], "{label}");
+        let ans = part_box(&view.shown(&renderer(), room).boxes(), "answers");
+        assert!(
+            ans.height < 140.0,
+            "{label} words must stay capped: {ans:?}"
+        );
+    }
+}
+
 #[cfg(feature = "a11y")]
 #[test]
-fn assistive_technology_hears_polite_group_and_empty_place_says_nothing() {
+fn assistive_technology_announces_request_and_each_state_once_politely() {
     use cosmic::iced::advanced::widget::Tree;
     use cosmic::iced::advanced::{Layout, layout};
     use iced_accessibility::accesskit::{Live, Role};
@@ -670,7 +1334,7 @@ fn assistive_technology_hears_polite_group_and_empty_place_says_nothing() {
             told.root()
                 .iter()
                 .chain(told.children())
-                .map(|node| node.node().clone())
+                .map(|node| (node.id().clone(), node.node().clone()))
                 .collect::<Vec<_>>(),
         )
     };
@@ -683,23 +1347,118 @@ fn assistive_technology_hears_polite_group_and_empty_place_says_nothing() {
     assert!(empty_nodes.is_empty());
 
     // Open request is a polite Group named by who asks + what for, quiet inside
-    let (_, nodes) = inspect(RequestPlace::new("ask", Some(open_card(7, "echo hi", "2 min"))));
-    assert_eq!(nodes[0].role(), Role::Group);
-    assert_eq!(nodes[0].live(), Some(Live::Polite));
+    let (_, open_nodes) = inspect(RequestPlace::new(
+        "ask",
+        Some(open_card(7, "echo hi", "2 min")),
+    ));
+    let group_id = open_nodes[0].0.clone();
+    let group_label = open_nodes[0].1.label().map(str::to_owned);
+    assert_eq!(open_nodes[0].1.role(), Role::Group);
+    assert_eq!(open_nodes[0].1.live(), Some(Live::Polite));
     assert_eq!(
-        nodes[0].label(),
+        group_label.as_deref(),
         Some("Check the harbour charts, asks to run")
     );
-    let allow = nodes
+    let allow = open_nodes
         .iter()
-        .find(|n| n.role() == Role::Button && n.label() == Some("Allow"))
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some("Allow"))
         .expect("Allow button in AT tree");
-    assert_eq!(allow.live(), Some(Live::Off));
+    assert_eq!(allow.1.live(), Some(Live::Off));
+
+    // Each state change (failure, sent, not_known, settled) is announced once,
+    // politely, with a stable id across `since` ticks, while the outer Group's
+    // id and label stay identical so the request itself is not said again.
+    let states = [
+        (
+            "problem",
+            ReadyRequest::from(
+                open_card(7, "echo hi", "2 min").problem(Some("Could not send the answer")),
+            ),
+            ReadyRequest::from(
+                open_card(7, "echo hi", "3 min").problem(Some("Could not send the answer")),
+            ),
+            "Failed: Could not send the answer",
+        ),
+        (
+            "sent",
+            RequestCard::new(7_u32, "Check the harbour charts", "2 min")
+                .subtitle("asks to run")
+                .body(CommandBox::new("echo hi"))
+                .sent("Allowing…"),
+            RequestCard::new(7_u32, "Check the harbour charts", "3 min")
+                .subtitle("asks to run")
+                .body(CommandBox::new("echo hi"))
+                .sent("Allowing…"),
+            "Allowing…",
+        ),
+        (
+            "not_known",
+            RequestCard::new(7_u32, "Check the harbour charts", "2 min")
+                .subtitle("asks to run")
+                .body(CommandBox::new("echo hi"))
+                .not_known("The answer may not have arrived", Msg::AskAgain(7)),
+            RequestCard::new(7_u32, "Check the harbour charts", "3 min")
+                .subtitle("asks to run")
+                .body(CommandBox::new("echo hi"))
+                .not_known("The answer may not have arrived", Msg::AskAgain(7)),
+            "Warning: The answer may not have arrived",
+        ),
+        (
+            "settled",
+            RequestCard::new(7_u32, "Check the harbour charts", "2 min")
+                .subtitle("asks to run")
+                .body(CommandBox::new("echo hi"))
+                .settled("Allowed from another window"),
+            RequestCard::new(7_u32, "Check the harbour charts", "3 min")
+                .subtitle("asks to run")
+                .body(CommandBox::new("echo hi"))
+                .settled("Allowed from another window"),
+            "Allowed from another window",
+        ),
+    ];
+
+    for (name, at_2m, at_3m, expected_label) in states {
+        let (_, nodes_2m) = inspect(RequestPlace::new("ask", Some(at_2m)));
+        let (_, nodes_3m) = inspect(RequestPlace::new("ask", Some(at_3m)));
+        assert_eq!(nodes_2m[0].0, group_id, "{name}: group id stays stable");
+        assert_eq!(
+            nodes_2m[0].1.label(),
+            group_label.as_deref(),
+            "{name}: group label stays unchanged so request is not said again"
+        );
+        // No assertive nodes anywhere
+        assert!(
+            nodes_2m
+                .iter()
+                .all(|(_, n)| n.live() != Some(Live::Assertive)),
+            "{name}: announcements must be polite, never assertive"
+        );
+        let polite_2m: Vec<_> = nodes_2m[1..]
+            .iter()
+            .filter(|(_, n)| n.live() == Some(Live::Polite))
+            .collect();
+        let polite_3m: Vec<_> = nodes_3m[1..]
+            .iter()
+            .filter(|(_, n)| n.live() == Some(Live::Polite))
+            .collect();
+        assert_eq!(
+            polite_2m.len(),
+            1,
+            "{name}: expected exactly one polite status node, got {polite_2m:?}"
+        );
+        assert_eq!(polite_2m[0].1.role(), Role::Status, "{name}");
+        assert_eq!(polite_2m[0].1.label(), Some(expected_label), "{name}");
+        assert_eq!(
+            polite_2m[0].0, polite_3m[0].0,
+            "{name}: status node id must stay stable across since ticks"
+        );
+    }
 }
 
-/// Renders light and dark evidence sheets showing all states (open, open with
-/// problem, sent, not_known, settled, typed-answer field), wide/340/260
-/// widths, short and 60-line commands, and one waiting behind.
+/// Renders light and dark evidence sheets showing all states (open, one-line
+/// command, open with problem, sent, not_known, settled, typed-answer field),
+/// wide/340/260 widths, short and 60-line commands, one waiting behind, and
+/// the tight 260×260 panel at both 14 px and 18 px interface sizes.
 /// Writes `request-card-{light,dark}.ppm` into `HOUSEHOLD_EVIDENCE_DIR`.
 #[test]
 #[ignore = "evidence render"]
@@ -712,6 +1471,7 @@ fn render_request_card_evidence() {
     let dir = std::path::PathBuf::from(
         std::env::var("HOUSEHOLD_EVIDENCE_DIR").expect("HOUSEHOLD_EVIDENCE_DIR"),
     );
+    let one_line_cmd = "cargo check --locked";
     let short_cmd =
         "cargo test --locked -p household-widgets --lib view -- --nocapture 2>&1 | tail -40";
     let long_cmd: String = (1..=60)
@@ -720,13 +1480,55 @@ fn render_request_card_evidence() {
         .join("\n");
     let draft = ShortTextBox::<()>::new();
 
-    let size = Size::new(1180.0_f32, 950.0_f32);
+    let size = Size::new(1184.0_f32, 1190.0_f32);
     let px = Size::new(size.width as u32, size.height as u32);
+
+    fn render_ui<'a>(
+        build: impl Fn() -> Element<'a, Msg>,
+        canvas: Size,
+        theme: &cosmic::Theme,
+        ground: Color,
+    ) -> Vec<u8> {
+        let mut renderer = renderer();
+        let mut cache = Cache::default();
+        let t0 = Instant::now();
+        for step in [0_u64, 600] {
+            let mut ui = UserInterface::build(build(), canvas, cache, &mut renderer);
+            let _ = ui.update(
+                &[Event::Window(window::Event::RedrawRequested(t0 + ms(step)))],
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut Vec::new(),
+            );
+            cache = ui.into_cache();
+        }
+        let mut ui = UserInterface::build(build(), canvas, cache, &mut renderer);
+        let colour = theme.cosmic().on_bg_color().into();
+        ui.draw(
+            &mut renderer,
+            theme,
+            &Style {
+                icon_color: colour,
+                text_color: colour,
+                scale_factor: 1.0,
+            },
+            mouse::Cursor::Unavailable,
+        );
+        renderer.screenshot(
+            Size::new(canvas.width as u32, canvas.height as u32),
+            1.0,
+            ground,
+        )
+    }
 
     for (name, theme) in [
         ("light", cosmic::Theme::light()),
         ("dark", cosmic::Theme::dark()),
     ] {
+        let ground_tone = crate::surface::filled(household_tones::Surface::SidePanel, &theme).fill;
+        let ground = Color::from_rgb(ground_tone.r, ground_tone.g, ground_tone.b);
+
         let build = || -> Element<'_, Msg> {
             fn panel<'a>(width: f32, height: f32, part: Part<'a, Msg>) -> Element<'a, Msg> {
                 let view: Element<'a, Msg> = stages(Vec::<Part<'a, Msg>>::new(), part).into();
@@ -753,9 +1555,13 @@ fn render_request_card_evidence() {
             };
 
             let open_340 = RequestPlace::new("open-340", Some(open_with_behind(1))).into_part();
+            let one_line_340 =
+                RequestPlace::new("one-line-340", Some(open_card(10, one_line_cmd, "1 min")))
+                    .into_part();
             let open_260 = RequestPlace::new("open-260", Some(open_with_behind(2))).into_part();
             let long_340 =
-                RequestPlace::new("long-340", Some(open_card(3, long_cmd.as_str(), "2 min"))).into_part();
+                RequestPlace::new("long-340", Some(open_card(3, long_cmd.as_str(), "2 min")))
+                    .into_part();
 
             let problem_340 = RequestPlace::new(
                 "problem-340",
@@ -822,7 +1628,7 @@ fn render_request_card_evidence() {
             .into_part();
 
             let tight_260 = RequestPlace::new(
-                "tight-260",
+                "tight-260-14",
                 Some(
                     RequestCard::new(9_u32, "Check the harbour charts", "2 min")
                         .subtitle("asks to run")
@@ -843,8 +1649,9 @@ fn render_request_card_evidence() {
 
             let col1 = widget::column::with_children(vec![
                 panel(340.0, 260.0, open_340),
-                panel(260.0, 320.0, open_260),
+                panel(340.0, 220.0, one_line_340),
                 panel(340.0, 310.0, problem_340),
+                panel(260.0, 320.0, open_260),
             ])
             .spacing(16);
 
@@ -852,12 +1659,12 @@ fn render_request_card_evidence() {
                 panel(340.0, 390.0, long_340),
                 panel(340.0, 230.0, sent_340),
                 panel(340.0, 250.0, not_known_340),
+                panel(340.0, 230.0, settled_340),
             ])
             .spacing(16);
 
             let col3 = widget::column::with_children(vec![
-                panel(440.0, 230.0, settled_340),
-                panel(440.0, 230.0, typed_wide),
+                panel(440.0, 240.0, typed_wide),
                 panel(260.0, 260.0, tight_260),
             ])
             .spacing(16);
@@ -871,34 +1678,48 @@ fn render_request_card_evidence() {
             .into()
         };
 
-        let mut renderer = renderer();
-        let mut cache = Cache::default();
-        let t0 = Instant::now();
-        for step in [0_u64, 600] {
-            let mut ui = UserInterface::build(build(), size, cache, &mut renderer);
-            let _ = ui.update(
-                &[Event::Window(window::Event::RedrawRequested(t0 + ms(step)))],
-                mouse::Cursor::Unavailable,
-                &mut renderer,
-                &mut cosmic::iced::advanced::clipboard::Null,
-                &mut Vec::new(),
-            );
-            cache = ui.into_cache();
+        let mut pixels = {
+            let _size = WithInterfaceSize::set(InterfaceSize::Fourteen);
+            render_ui(build, size, &theme, ground)
+        };
+
+        // Render the 260×260 panel at interface size 18 and blit below the 14 px one.
+        let tile = Size::new(260.0_f32, 260.0_f32);
+        let tile_pixels = {
+            let _size = WithInterfaceSize::set(InterfaceSize::Eighteen);
+            let build_18 = || -> Element<'_, Msg> {
+                let place = RequestPlace::new(
+                    "tight-260-18",
+                    Some(
+                        RequestCard::new(11_u32, "Check the harbour charts", "2 min")
+                            .subtitle("asks to run")
+                            .icon(quill())
+                            .body(CommandBox::new(long_cmd.as_str()))
+                            .waiting_behind(1)
+                            .open(
+                                [
+                                    ActionButton::primary("Allow", Reply::Allow),
+                                    ActionButton::secondary("Deny", Reply::Deny),
+                                    ActionButton::secondary("Always allow", Reply::Always),
+                                ],
+                                Msg::Answered,
+                            ),
+                    ),
+                )
+                .into_part();
+                stages(Vec::<Part<'_, Msg>>::new(), place).into()
+            };
+            render_ui(build_18, tile, &theme, ground)
+        };
+        let (dx, dy) = (728_usize, 548_usize);
+        let (tw, th) = (tile.width as usize, tile.height as usize);
+        let sw = px.width as usize;
+        for row in 0..th {
+            let src = row * tw * 4;
+            let dst = ((dy + row) * sw + dx) * 4;
+            pixels[dst..dst + tw * 4].copy_from_slice(&tile_pixels[src..src + tw * 4]);
         }
-        let mut ui = UserInterface::build(build(), size, cache, &mut renderer);
-        let colour = theme.cosmic().on_bg_color().into();
-        ui.draw(
-            &mut renderer,
-            &theme,
-            &Style {
-                icon_color: colour,
-                text_color: colour,
-                scale_factor: 1.0,
-            },
-            mouse::Cursor::Unavailable,
-        );
-        let ground = crate::surface::filled(household_tones::Surface::SidePanel, &theme).fill;
-        let pixels = renderer.screenshot(px, 1.0, Color::from_rgb(ground.r, ground.g, ground.b));
+
         let mut ppm = format!("P6\n{} {}\n255\n", px.width, px.height).into_bytes();
         for pixel in pixels.as_chunks::<4>().0 {
             ppm.extend_from_slice(&pixel[..3]);
