@@ -683,7 +683,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
     /// Then each thing held whose plan's box meets the viewport is drawn,
     /// in order, with the surface's colours for text and icons where there
     /// is a surface and with the style it was given where there is none.
-    /// The viewport is passed on as it was given, and nothing is clipped.
+    /// The viewport is passed on as it was given, and nothing is clipped. A heading
+    /// that stays in view is drawn last, over the rows.
     fn draw(
         &self,
         tree: &Tree,
@@ -694,6 +695,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        use cosmic::iced::advanced::Renderer as _;
         let offset = layout.virtual_offset();
         let bounds = layout.bounds();
         let handed_on = self.painted.as_ref().map(|painted| {
@@ -727,19 +729,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
                 height: area.height + self.group_gap,
                 ..area
             };
-            if reach.intersection(viewport).is_some() {
-                if moved && let Some(h) = heading {
-                    use cosmic::iced::advanced::Renderer as _;
-                    let mut fill = crate::surface::filled(h.ground, theme).fill;
-                    fill.a = 1.0;
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: area,
-                            ..Default::default()
-                        },
-                        fill,
-                    );
-                }
+            if reach.intersection(viewport).is_none() {
+                continue;
+            }
+            let draw = |renderer: &mut Renderer| {
                 held.element.as_widget().draw(
                     tree,
                     renderer,
@@ -749,12 +742,32 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
                     cursor,
                     viewport,
                 );
+            };
+            match heading {
+                // A layer is drawn by kind, all its boxes and then all its text, and
+                // not in the order that it was told. So what covers the rows is in a
+                // layer of its own, which begins after theirs. It has the viewport's
+                // bounds and not the heading's: the focus can be drawn round a control.
+                Some(h) if moved => renderer.with_layer(*viewport, |renderer| {
+                    let mut fill = crate::surface::filled(h.ground, theme).fill;
+                    fill.a = 1.0;
+                    let covers = renderer::Quad {
+                        bounds: area,
+                        ..Default::default()
+                    };
+                    renderer.fill_quad(covers, fill);
+                    draw(renderer);
+                }),
+                _ => draw(renderer),
             }
         }
     }
 
     /// Each thing held is given every event, in order, as the toolkit's
-    /// row gives them: it does not stop where one is captured.
+    /// row gives them: it does not stop where one is captured. What a heading covers
+    /// hears of a press on the heading, with no pointer over it, as of any press
+    /// elsewhere: a box that is typed into lets go of the keyboard at one. It does not
+    /// hear of the wheel, which is the heading's and then the list's.
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -766,6 +779,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let is_wheel = matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }));
         let offset = layout.virtual_offset();
         for ((held, tree), (child, _, here)) in self
             .held
@@ -773,15 +787,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
             .zip(&mut tree.children)
             .zip(positions(self.heading.as_deref(), layout, cursor))
         {
-            if cursor.position().is_some()
-                && here.position().is_none()
-                && matches!(
-                    event,
-                    Event::Mouse(
-                        mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }
-                    ) | Event::Touch(cosmic::iced::touch::Event::FingerPressed { .. })
-                )
-            {
+            let is_covered = cursor.position().is_some() && here.position().is_none();
+            if is_covered && is_wheel {
                 continue;
             }
             held.element.as_widget_mut().update(

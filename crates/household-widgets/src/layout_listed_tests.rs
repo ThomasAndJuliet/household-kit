@@ -453,4 +453,142 @@ mod headings {
                 .any(|m| m == "row wheel")
         );
     }
+
+    /// A list of these groups in one column.
+    fn of_groups<R>(
+        state: &ListState,
+        groups: impl IntoIterator<Item = Group<'static, String, R>>,
+    ) -> Element<'static, String> {
+        page(
+            list(state, |_| String::new())
+                .groups(groups)
+                .in_one_column(width()),
+        )
+    }
+
+    /// Words of some size, which a row and a heading are made of.
+    #[derive(Clone, Value)]
+    struct Words(&'static str, u16);
+
+    impl<'a> Leaf<'a, String> for Words {
+        fn view(&self, _: Level) -> Element<'a, String> {
+            cosmic::iced::widget::container(cosmic::iced::widget::text(self.0))
+                .height(f32::from(self.1))
+                .into()
+        }
+    }
+
+    // The heading is drawn over a row with words in it, and again over one with none.
+    #[test]
+    fn nothing_of_a_covered_row_shows_through_the_heading() {
+        let drawn = |row: &'static str| {
+            let mut state = ListState::new();
+            state.reveal("row-9", Reveal::Start);
+            let show = || {
+                let group = Group::new(Kind::RowList, "oak")
+                    .sticky_heading(Words("Oak", 40))
+                    .items(0..18, |n| format!("row-{n}"), move |_| Words(row, 24));
+                of_groups(&state, [group])
+            };
+            let mut window = Mounted::new(ROOM);
+            look(&mut window, &show, None);
+            let pixels = window.drawn(&show);
+            let row = ROOM.width as usize * 4;
+            (pixels[..40 * row].to_vec(), pixels[40 * row..].to_vec())
+        };
+        let (over_words, words) = drawn("A tree under it");
+        let (over_nothing, nothing) = drawn("");
+        assert!(words != nothing, "the rows have words");
+        let blank = |pixels: &[u8]| pixels.as_chunks::<4>().0.iter().all(|p| *p == pixels[..4]);
+        assert!(!blank(&over_nothing), "the heading has its own");
+        assert!(over_words == over_nothing, "only the heading is seen");
+    }
+
+    // A name that is being changed in a row of the group: the box lets go of the
+    // keyboard at a press on the heading over its rows, as at one anywhere else. The
+    // wheel over the heading is no row's.
+    #[test]
+    fn a_press_on_the_heading_ends_what_is_typed_in_a_row() {
+        use cosmic::iced::touch;
+        let typed: crate::ShortTextBox = crate::ShortTextBox::starting_with("Oak");
+        let typed: &'static _ = Box::leak(Box::new(typed));
+        let mut state = ListState::new();
+        state.reveal("oak-9", Reveal::Start);
+        let show = || {
+            let group = Group::new(Kind::RowList, "oak")
+                .sticky_heading(Button("oak".into(), 40))
+                .items(
+                    0..18,
+                    |n| format!("oak-{n}"),
+                    |n| {
+                        if n == 10 {
+                            crate::view::TextEntry::new(typed, |_| "typed".to_owned())
+                                .called("Name")
+                        } else {
+                            Button(format!("oak-{n}"), 24).into_part()
+                        }
+                    },
+                );
+            of_groups(&state, [group])
+        };
+        for by_finger in [false, true] {
+            let mut window = Mounted::new(ROOM);
+            let shown = look(&mut window, &show, None);
+            let heading = shown.at("oak").center();
+            assert!(shown.at("oak-8").contains(heading), "a row is under it");
+            let row = shown.at("oak-9");
+            let entry = Point::new(row.center_x(), row.y + row.height + 16.0);
+            window.point(&show, entry);
+            window.click(&show);
+            let types = |window: &mut Mounted| {
+                window.send(&show, &[crate::window::fixture::typing('a')]) == ["typed"]
+            };
+            assert!(types(&mut window));
+            let sent = if by_finger {
+                let id = touch::Finger(1);
+                let position = heading;
+                let mut sent = window.finger(&show, touch::Event::FingerPressed { id, position });
+                sent.extend(window.finger(&show, touch::Event::FingerLifted { id, position }));
+                sent
+            } else {
+                window.point(&show, heading);
+                window.click(&show)
+            };
+            assert_eq!(sent, ["oak"], "the heading's press and no row's");
+            assert!(!types(&mut window), "by a finger: {by_finger}");
+        }
+    }
+
+    // The heading is words and takes no press. The row under it takes none either, by the
+    // mouse or by a finger.
+    #[test]
+    fn a_row_under_the_heading_is_not_pressed_through_it() {
+        use cosmic::iced::touch;
+        let mut state = ListState::new();
+        state.reveal("oak-9", Reveal::Start);
+        let show = || {
+            let group = Group::new(Kind::RowList, "oak")
+                .sticky_heading(Words("Oak", 40))
+                .items(
+                    0..18,
+                    |n| format!("oak-{n}"),
+                    |n| Button(format!("oak-{n}"), 24),
+                );
+            of_groups(&state, [group])
+        };
+        let mut window = Mounted::new(ROOM);
+        let shown = look(&mut window, &show, None);
+        let mut press = |at: Point| {
+            let (id, position) = (touch::Finger(1), at);
+            let mut sent = window.finger(&show, touch::Event::FingerPressed { id, position });
+            sent.extend(window.finger(&show, touch::Event::FingerLifted { id, position }));
+            window.point(&show, at);
+            sent.extend(window.click(&show));
+            sent
+        };
+        assert_eq!(press(shown.at("oak-9").center()), ["oak-9", "oak-9"]);
+        let covered = shown.at("oak-8").center();
+        assert!((0.0..40.0).contains(&covered.y));
+        assert_eq!(press(covered), [] as [&str; 0]);
+    }
 }
