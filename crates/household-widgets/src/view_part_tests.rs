@@ -1029,6 +1029,40 @@ fn a_scroller_told_how_high_it_may_get_is_as_high_as_its_content() {
     assert_eq!(high(30.0, least - 1.0), None);
 }
 
+#[test]
+fn a_scroller_with_down_to_is_never_higher_than_its_content() {
+    let line = Extent::lines(1).pixels();
+    let gap = Kind::GroupSeparate.gap();
+    let boxed = |lines: f32| -> Part<'static, ()> {
+        column(
+            Kind::GroupSeparate,
+            [
+                block(200.0, 40.0).named("title"),
+                scroller(block(300.0, lines * line).named("text"))
+                    .down_to(Extent::lines(3))
+                    .up_to(Extent::lines(11))
+                    .named("cmd"),
+            ],
+        )
+    };
+    let high = |lines: f32, room: f32| {
+        let found = boxes_in(&boxed(lines), 400.0, room);
+        (!found.is_empty()).then(|| {
+            (
+                named(&found, "cmd").height,
+                named(&found, "cmd/text").height,
+            )
+        })
+    };
+    // One line of content stays one line tall rather than rising to 3 lines.
+    assert_eq!(high(1.0, 900.0), Some((line, line)));
+    // Thirty lines cap at 11 and shrink down to 3 in tight room.
+    assert_eq!(high(30.0, 900.0), Some((11.0 * line, 30.0 * line)));
+    let least = 40.0 + gap + 3.0 * line;
+    assert_eq!(high(30.0, least), Some((3.0 * line, 30.0 * line)));
+    assert_eq!(high(30.0, least - 1.0), None);
+}
+
 // "Up to" below "ranges from" is not a range. The part is refused where it
 // is laid out: no stage that holds it fits, in any room, and nothing
 // panics. The same two the right way round fit.

@@ -1200,6 +1200,9 @@ pub(super) fn row_text_block<'a, Message: 'a>(
 pub struct Scroller<'a, Message, Axis> {
     content: Part<'a, Message>,
     floor: Option<Extent<Axis>>,
+    /// When true, a non-growing scroller stays as short as its content rather
+    /// than rising to `floor` ([`Scroller::down_to`]).
+    shrink_only: bool,
     /// The most it takes along its axis ([`Scroller::up_to`]).
     most: Option<Extent<Axis>>,
     /// The list it scrolls, where it is a list's
@@ -1247,6 +1250,7 @@ pub fn scroller<'a, Message: 'a>(
     Scroller {
         content: part.into(),
         floor: None,
+        shrink_only: false,
         most: None,
         list: None,
     }
@@ -1270,6 +1274,7 @@ pub fn sideways<'a, Message: 'a>(
     Scroller {
         content: part.into(),
         floor: None,
+        shrink_only: false,
         most: None,
         list: None,
     }
@@ -1281,6 +1286,18 @@ impl<'a, Message: 'a, Axis> Scroller<'a, Message, Axis> {
     /// (`Extent::characters(12)`); a named measure or ems for either.
     pub fn ranges_from(mut self, floor: impl Into<Extent<Axis>>) -> Self {
         self.floor = Some(floor.into());
+        self.shrink_only = false;
+        self
+    }
+
+    /// How far a non-growing scroller may shrink along the axis it scrolls
+    /// when room is tight, without raising a shorter content up to `floor`.
+    /// Use beside [`up_to`](Scroller::up_to) when a box should be as short as
+    /// its text (such as a one-line command) yet still compress down to
+    /// `floor` when its content is taller and room runs short.
+    pub fn down_to(mut self, floor: impl Into<Extent<Axis>>) -> Self {
+        self.floor = Some(floor.into());
+        self.shrink_only = true;
         self
     }
 }
@@ -1332,9 +1349,15 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Scroller<'a, Message, High> {
         let followed = self.content.inside();
         let content = self.content.into_child();
         let from = move |_, _: &Renderer, _| floor.pixels();
-        let child = match most {
-            None => Child::scroller(content, Way::Down, from),
-            Some(most) => {
+        let child = match (self.shrink_only, most) {
+            (true, most) => Child::scroller_down_to(
+                content,
+                Way::Down,
+                from,
+                most.map(|most| move |_, _: &Renderer, _| most.pixels()),
+            ),
+            (false, None) => Child::scroller(content, Way::Down, from),
+            (false, Some(most)) => {
                 Child::scroller_between(content, Way::Down, from, move |_, _, _| most.pixels())
             }
         };
@@ -1423,9 +1446,18 @@ impl<'a, Message: 'a> Scroller<'a, Message, Wide> {
         // In height it is a holder of one part, and passes on what the
         // part does (`Words::takes_height`).
         let inside = self.content.inside();
-        let child = Child::scroller(self.content.into_child(), Way::Sideways, move |_, _, _| {
-            floor.pixels()
-        });
+        let child = if self.shrink_only {
+            Child::scroller_down_to(
+                self.content.into_child(),
+                Way::Sideways,
+                move |_, _, _| floor.pixels(),
+                None::<fn(Level, &Renderer, f32) -> f32>,
+            )
+        } else {
+            Child::scroller(self.content.into_child(), Way::Sideways, move |_, _, _| {
+                floor.pixels()
+            })
+        };
         // In width it takes what is left: that is what ranging in width
         // is, and it is the strip's own word, whatever its content does
         // (`Words::grows` reads the word before what is inside). A view's
