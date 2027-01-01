@@ -706,6 +706,28 @@ fn a_view_of_the_part_shows_the_stage_for_its_width() {
     }
 }
 
+/// A part that is laid out after what holds it was built still knows what it stands on.
+#[test]
+fn a_part_shown_through_child_view_keeps_the_surface_that_it_stands_on() {
+    use crate::surface::Ground;
+    let panel = Ground::of(household_tones::Surface::SidePanel);
+    let seen = Rc::new(Cell::new(Ground::default()));
+    let tells = seen.clone();
+    let words = child(move |_| {
+        tells.set(Ground::here());
+        widget::text("Trees").into()
+    });
+    let part: Child<'static, ()> = column_child(vec![words], GAP);
+    let held = panel.hold();
+    let mut view = part.view(Level::Preferred);
+    drop(held);
+    let mut tree = Tree::new(view.as_widget());
+    let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0));
+    (view.as_widget_mut()).layout(&mut tree, &renderer(), &limits);
+    assert_eq!(seen.get(), panel);
+    assert_eq!(Ground::here(), Ground::default(), "nothing is left held");
+}
+
 /// A pop-up and a hover card choose among their stages outside any list's
 /// layout pass (`choose_attached`, `choose_hover`) and commit the plan
 /// later. An own root as their content is planned and committed as it is

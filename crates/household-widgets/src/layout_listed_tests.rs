@@ -504,6 +504,69 @@ mod headings {
         assert!(over_words == over_nothing, "only the heading is seen");
     }
 
+    // The panel is painted by the application. The list is in the panel's view, and in
+    // a view inside that one, which is told nothing.
+    #[test]
+    fn a_heading_on_a_side_panel_has_the_panels_colour() {
+        use household_tones::Surface;
+        let under = |is_nested: bool, said: Option<Surface>| {
+            let mut state = ListState::new();
+            state.reveal("row-9", Reveal::Start);
+            let state = Rc::new(state);
+            let show = || -> Element<'static, String> {
+                let state = state.clone();
+                let trees = move || {
+                    let group = Group::new(Kind::RowList, "oak")
+                        .sticky_heading(Words("Oak", 40))
+                        .items(0..18, |n| format!("row-{n}"), |_| Words("A tree", 24));
+                    let list = list(&state, |_| String::new()).groups([group]);
+                    stages([] as [Row<'_, String>; 0], list.in_one_column(width()))
+                };
+                let view = if is_nested {
+                    let inside = Inside(Rc::new(move || trees().into()));
+                    stages([] as [Row<'_, String>; 0], crate::view::leaf(inside))
+                } else {
+                    trees()
+                };
+                match said {
+                    Some(surface) => view.standing_on(surface).into(),
+                    None => view.into(),
+                }
+            };
+            let theme = cosmic::Theme::light();
+            let mut window = Mounted::new(ROOM).under(theme.clone());
+            look(&mut window, &show, None);
+            let pixels = window.drawn(&show);
+            // In the heading, under its words. The window itself has a side panel's
+            // colour, so that the page's here can only be the heading's.
+            let at = (34 * ROOM.width as usize + ROOM.width as usize / 2) * 4;
+            let is = |surface| {
+                let [r, g, b, _] = crate::surface::filled(surface, &theme).fill.into_rgba8();
+                pixels[at..at + 3] == [r, g, b]
+            };
+            (is(Surface::SidePanel), is(Surface::Page))
+        };
+        for is_nested in [false, true] {
+            assert_eq!(under(is_nested, Some(Surface::SidePanel)), (true, false));
+            assert_eq!(under(is_nested, None), (false, true));
+        }
+    }
+
+    /// A leaf whose native view is another view.
+    #[derive(Clone)]
+    struct Inside(Rc<dyn Fn() -> Element<'static, String>>);
+
+    impl std::hash::Hash for Inside {
+        fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+    }
+
+    impl<'a> Leaf<'a, String> for Inside {
+        fn view(&self, _: Level) -> Element<'a, String> {
+            let shown = cosmic::iced::widget::container((self.0)());
+            shown.height(ROOM.height).into()
+        }
+    }
+
     // Each time a group is the place: a link went to it, or a heading pushes another.
     #[test]
     fn the_next_group_takes_the_place_of_one_that_shows_nothing_or_went() {

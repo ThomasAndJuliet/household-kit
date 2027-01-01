@@ -1938,6 +1938,30 @@ impl<'a, Message: 'a> View<'a, Message> {
         self.root = self.root.instance(which);
         self
     }
+
+    /// Said by whoever puts this view on a surface that they painted themselves.
+    ///
+    /// A side panel's view is such a one. What has to cover what is under it, as a
+    /// heading that stays in view ([`Group::sticky_heading`](super::Group::sticky_heading)),
+    /// has the surface's colour then, and the tones of a meaning are chosen against it.
+    /// Where it is not said, the heading has the page's, and the tones are chosen against
+    /// the window's own ground. A part that paints a surface of its own, a
+    /// card, says so itself, and a view inside another has it from where it stands there.
+    ///
+    /// ```
+    /// use household_tones::Surface;
+    /// use household_widgets::view::{Label, Part, View, leaf, stages};
+    ///
+    /// fn panel<'a>() -> View<'a, ()> {
+    ///     let trees = leaf(Label::new("Trees"));
+    ///     stages([] as [Part<'_, ()>; 0], trees).standing_on(Surface::SidePanel)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn standing_on(mut self, surface: household_tones::Surface) -> Self {
+        self.root = self.root.standing_on(surface);
+        self
+    }
 }
 
 impl<'a, Message: 'a> From<View<'a, Message>> for Element<'a, Message> {

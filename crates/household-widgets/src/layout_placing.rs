@@ -131,7 +131,7 @@ pub(super) struct Placing<'a, Message> {
 struct Moving {
     shift: Rc<std::cell::Cell<f32>>,
     node: layout::Node,
-    ground: household_tones::Surface,
+    ground: crate::surface::Ground,
 }
 
 impl Moving {
@@ -528,7 +528,7 @@ impl<'a, Message> Placing<'a, Message> {
     pub(super) fn with_heading(
         mut self,
         shift: Rc<std::cell::Cell<f32>>,
-        ground: household_tones::Surface,
+        ground: crate::surface::Ground,
     ) -> Self {
         self.heading = Some(Box::new(Moving {
             shift,
@@ -749,7 +749,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
                 // layer of its own, which begins after theirs. It has the viewport's
                 // bounds and not the heading's: the focus can be drawn round a control.
                 Some(h) if moved => renderer.with_layer(*viewport, |renderer| {
-                    let mut fill = crate::surface::filled(h.ground, theme).fill;
+                    let mut fill = crate::surface::filled(h.ground.surface(), theme).fill;
                     fill.a = 1.0;
                     let covers = renderer::Quad {
                         bounds: area,

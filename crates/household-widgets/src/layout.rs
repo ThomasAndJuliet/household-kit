@@ -513,7 +513,8 @@ impl GeometryPlan {
 #[derive(Clone, Copy)]
 struct Rendering<'r> {
     faults: &'r Faults,
-    ground: household_tones::Surface,
+    /// What the part stands on.
+    ground: crate::surface::Ground,
     /// None outside a view: a list of the layout module, a pop-up and a
     /// part's own view have no key, and everything there keeps its state
     /// by its place in the tree of widgets.
@@ -703,7 +704,7 @@ impl<'r> Rendering<'r> {
         };
         Rendering {
             faults: self.faults,
-            ground: note.surface.map_or(self.ground, |s| s.fill),
+            ground: (note.surface).map_or(self.ground, |s| crate::surface::Ground::of(s.fill)),
             keys: self.keys.map(|keys| keys.within(known, alike)),
             #[cfg(feature = "a11y")]
             items: (self.keys).and(note.list.as_ref().map(|list| &list.items).or(self.items)),
@@ -1889,6 +1890,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
             | Structure::Scroller(_) => Element::new(FixedComponent {
                 child: self.clone(),
                 level,
+                ground: crate::surface::Ground::here(),
                 content: widget::space().into(),
             }),
         }
@@ -1991,7 +1993,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
     /// ([`Fault`]). A plan that is not this child's renders nothing in
     /// that box, and that is recorded.
     ///
-    /// `view` is the view whose stage this is, where it is one's.
+    /// `view` is the view whose stage this is, where it is one's. What is rendered
+    /// stands on the ground that is held here (`surface::Ground`).
     fn render_in(
         &self,
         level: Level,
@@ -2005,7 +2008,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
         let alike = alike.as_deref().unwrap_or_default();
         let rendering = Rendering {
             faults,
-            ground: household_tones::Surface::Page,
+            ground: crate::surface::Ground::here(),
             keys: view.map(|view| Keys::of_a_view(view, alike)),
             #[cfg(feature = "a11y")]
             items: None,
@@ -2325,6 +2328,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
             keys.alike_in(note, || Alike::in_holder(self, level, plan, known))
         });
         let rendering = &rendering.of_a_part(note, known, alike.as_deref());
+        let _ground = rendering.ground.hold();
         // 3. By structure. Inside a decoration the thing stands at the
         // corner, and the decoration stands at the position.
         let within = match note.decorator {
@@ -2874,6 +2878,7 @@ pub(crate) struct NamedProblem {
 struct FixedComponent<'a, Message> {
     child: Child<'a, Message>,
     level: Level,
+    ground: crate::surface::Ground,
     content: Element<'a, Message>,
 }
 impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for FixedComponent<'a, Message> {
@@ -2888,6 +2893,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for FixedComponent<'a, Me
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let _ground = self.ground.hold();
         let plan = self.child.query_at(self.level, renderer, limits.max());
         let faults = Faults::refusing();
         let (content, own) = match plan {
