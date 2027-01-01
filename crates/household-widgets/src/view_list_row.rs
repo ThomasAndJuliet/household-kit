@@ -1259,15 +1259,15 @@ mod tests {
             assert_eq!(boxes, plan(true));
             let title = named(&boxes, "row/title");
             assert_eq!(title.height, 2.0 * TextStyle::Interface.line());
-            let view = |when| {
+            let view = |selected, when| {
                 move || -> Element<'static, Msg> {
-                    stages(Vec::<Part<'_, Msg>>::new(), row(false, when)).into()
+                    stages(Vec::<Part<'_, Msg>>::new(), row(selected, when)).into()
                 }
             };
             let mut window = Mounted::new(room);
             let mut other = Mounted::new(room);
-            let a = view("2 h");
-            let b = view("7 h");
+            let a = view(false, "2 h");
+            let b = view(false, "7 h");
             let wide = width == 276.0;
             let slot = named(&boxes, if wide { "row/end" } else { "row/time" });
             let pixels = |image: Vec<u8>| pixels_in(&image, room, slot);
@@ -1275,6 +1275,9 @@ mod tests {
             window.point(&a, title.center());
             other.point(&b, title.center());
             assert_eq!(pixels(window.drawn(&a)) == pixels(other.drawn(&b)), wide);
+            // A selected row shows the controls with no pointer near.
+            let chosen = |when| pixels(Mounted::new(room).drawn(&view(true, when)));
+            assert_eq!(chosen("2 h") == chosen("7 h"), wide);
             if wide {
                 assert!(slot.x >= title.x + title.width);
                 window.tab(&a, false);
@@ -1307,6 +1310,28 @@ mod tests {
         let button = window.tab(&view, false).expect("the Archive button");
         assert!(button.width < place.width);
         assert_eq!(button.x + button.width, place.x + place.width);
+    }
+
+    // In a narrow row the menu is the only way to Pin and Archive.
+    #[test]
+    fn rows_and_headings_menu_has_pin_and_archive() {
+        let view = || -> Element<'static, Msg> {
+            let row = ConversationRow::new("Garden plans", "2 h", Msg::Open)
+                .pin(false, Msg::Star)
+                .archive(Msg::Edit)
+                .named("row");
+            stages(Vec::<Part<'_, Msg>>::new(), row).into()
+        };
+        for (words, sends) in [("Pin", Msg::Star), ("Archive", Msg::Edit)] {
+            let mut window = Mounted::new(Size::new(232.0, 300.0));
+            window.frame(&view, Instant::now());
+            window.press(&view, Point::new(40.0, 12.0), mouse::Button::Right);
+            let item = window.menu_row(words).expect(words);
+            assert_eq!(
+                window.press(&view, item.center(), mouse::Button::Left),
+                [sends]
+            );
+        }
     }
 
     // A pin takes the place of the icon and not of its mark.

@@ -217,7 +217,9 @@ mod tests {
     use crate::test_renderer::renderer;
     use crate::view::part_tests::named;
     use crate::view::{ActionButton, stages};
-    use cosmic::iced::Size;
+    use crate::window::fixture::Mounted;
+    use cosmic::Element;
+    use cosmic::iced::{Point, Size, mouse};
 
     #[test]
     fn rows_and_headings_action_moves_below_and_failures_stay_whole() {
@@ -244,5 +246,45 @@ mod tests {
         assert_eq!(kept.size(), tally.size());
         assert!(kept.x + kept.width <= 192.0);
         assert!(kept.width >= TextStyle::Caption.width_of("1 failed"));
+    }
+
+    #[test]
+    fn rows_and_headings_press_on_a_folding_heading_folds() {
+        let view = || -> Element<'static, &'static str> {
+            let heading = GroupHeading::folds("Finished", false, "fold");
+            stages(Vec::<Part<'_, _>>::new(), heading.into_part()).into()
+        };
+        let mut window = Mounted::new(Size::new(320.0, 60.0));
+        // Between the words and the chevron: the whole line is pressed.
+        let pressed = window.press(&view, Point::new(200.0, 16.0), mouse::Button::Left);
+        assert_eq!(pressed, ["fold"]);
+    }
+
+    #[cfg(feature = "a11y")]
+    #[test]
+    fn rows_and_headings_heading_tells_its_level_and_whether_it_is_open() {
+        use crate::view::part_tests::told;
+        use iced_accessibility::accesskit::Role;
+        let heard = [
+            GroupHeading::new("Finished"),
+            GroupHeading::divider("Finished").level(3),
+            GroupHeading::folds("Finished", false, ()),
+            GroupHeading::folds("Finished", true, ()),
+        ]
+        .map(|heading| {
+            let nodes = told(&heading.into(), Size::new(320.0, 60.0));
+            let said = nodes.iter().find(|node| node.label() == Some("Finished"));
+            said.map(|node| (node.role(), node.level(), node.is_expanded()))
+        });
+        let heading = |level, open| Some((Role::Heading, Some(level), open));
+        assert_eq!(
+            heard,
+            [
+                heading(2, None),
+                heading(3, None),
+                heading(2, Some(false)),
+                heading(2, Some(true)),
+            ]
+        );
     }
 }
