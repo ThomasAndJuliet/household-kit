@@ -548,6 +548,10 @@ fn row_is_revealed() -> bool {
     ROW_REVEALED.with(Cell::get)
 }
 
+/// What occupies a control's place until it is revealed. It is paint
+/// alone, so the control keeps its tree, keyboard stop and accessible name.
+type AtRest<'a> = Box<dyn Fn(&mut Renderer, &Theme, &renderer::Style, Rectangle, &Rectangle) + 'a>;
+
 /// Keeps a child's layout room and keyboard Tab stop while drawing only when
 /// `always_shown` is true or the enclosing row has revealed it
 /// ([`Pressable::reveals`]).
@@ -559,6 +563,7 @@ fn row_is_revealed() -> bool {
 pub(crate) struct RevealOnRow<'a, M> {
     content: Element<'a, M>,
     always_shown: bool,
+    at_rest: Option<AtRest<'a>>,
 }
 
 impl<'a, M> RevealOnRow<'a, M> {
@@ -566,7 +571,13 @@ impl<'a, M> RevealOnRow<'a, M> {
         Self {
             content,
             always_shown,
+            at_rest: None,
         }
+    }
+
+    pub(crate) fn at_rest(mut self, draw: AtRest<'a>) -> Self {
+        self.at_rest = Some(draw);
+        self
     }
 
     fn is_shown(&self) -> bool {
@@ -695,6 +706,8 @@ impl<M> Widget<M, Theme, Renderer> for RevealOnRow<'_, M> {
                 cursor,
                 viewport,
             );
+        } else if let Some(draw) = &self.at_rest {
+            draw(renderer, theme, style, layout.bounds(), viewport);
         }
     }
 

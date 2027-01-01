@@ -211,7 +211,7 @@ pub(crate) mod list;
 mod list_row;
 #[path = "view_page_header.rs"]
 mod page_header;
-pub use list_row::{ListRow, RowDetail, RowName, RowValue};
+pub use list_row::{ConversationRow, ListRow, RowDetail, RowName, RowValue};
 pub use page_header::PageHeader;
 #[path = "view_part.rs"]
 mod part;
