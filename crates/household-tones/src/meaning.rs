@@ -143,9 +143,11 @@ impl Share {
         if !used.is_finite() || !total.is_finite() || total <= 0.0 || used < 0.0 {
             return None;
         }
-        let ratio = (used / total).min(1.0);
-        // Guard against any non-finite quotient (e.g. finite / subnormal).
-        ratio.is_finite().then_some(Self(ratio))
+        if used == 0.0 {
+            return Some(Self(0.0));
+        }
+        // Even when division underflows, a positive amount needs a visible mark.
+        Some(Self((used / total).clamp(0.0_f64.next_up(), 1.0)))
     }
 
     /// The fraction of the whole, in `0.0..=1.0`.
@@ -288,6 +290,8 @@ mod tests {
         let tiny = Share::of(0.4, 100.0).expect("tiny share");
         assert_eq!(tiny.percent(), 1);
         assert_eq!(tiny.label(), "1 %");
+        let smallest = Share::of(0.0_f64.next_up(), 2.0).expect("positive share");
+        assert_eq!(smallest.percent(), 1);
 
         let almost_full = Share::of(99.6, 100.0).expect("almost full");
         assert_eq!(almost_full.percent(), 99);
