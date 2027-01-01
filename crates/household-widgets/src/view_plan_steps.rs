@@ -4,19 +4,22 @@
 //! the full step list (section 7.4 of the widgets design).
 //!
 //! - **Closed**: one rounded bar per step (done in ink, under way in accent,
-//!   to do in the neutral track), with the step under way beneath in Caption
-//!   style and a disclosure chevron at the end.
-//! - **Open**: the bars above every step, each with its sign (green checkmark,
-//!   accent dot with semibold words, or muted dot with regular words).
+//!   to do in the neutral track) with a disclosure chevron at the end, and the
+//!   step under way beneath in Caption style (whose line stays reserved even
+//!   when no step is under way so nothing below moves).
+//! - **Open**: the same bars and chevron in the same place, with every step
+//!   below each with its sign (green checkmark, accent dot with semibold
+//!   words, or muted dot with regular words).
+//! - **Empty**: a plan with no steps draws nothing.
 //! - **Less room**: the bars narrow down to `SPACE_XXS` (8 px) each, then
-//!   `"{done} of {total}"` stands alone in their place.
+//!   `"{done} of {total}"` stands in their place.
 //! - **Assistive technology**: a disclosure button announcing expanded state,
 //!   and when open a `Role::List` with one `Role::ListItem` per step naming
 //!   its state in words.
 
 use super::icon::UntoldIcon;
 use super::label::{Lines, TextTone};
-use super::part::{announced, line, row_text_block, stacked};
+use super::part::{announced, line, stacked};
 use super::pressed::{Pressed, pressed};
 use super::{
     Extent, Icon, IntoPart, Kind, Leaf, Level, Meaning, Part, Reason, TextStyle, Value, Width,
@@ -101,6 +104,8 @@ impl<'a> PlanStep<'a> {
 /// Progress through a plan's steps: closed as bars and the step under way,
 /// open as all steps each with its sign, toggling via `message`.
 ///
+/// An empty slice draws nothing.
+///
 /// ```
 /// use household_widgets::view::{Part, PlanStep, PlanSteps};
 ///
@@ -123,7 +128,7 @@ pub struct PlanSteps<'a, Message> {
 
 impl<'a, Message> PlanSteps<'a, Message> {
     /// A plan-steps block for `steps`, currently `open`, sending `message`
-    /// when toggled.
+    /// when toggled. An empty slice draws nothing.
     pub fn new(steps: &'a [PlanStep<'a>], open: bool, message: Message) -> Self {
         Self {
             steps,
@@ -170,8 +175,10 @@ fn bars_min_width(count: usize) -> f32 {
     count_f * BAR_MIN + (count - 1) as f32 * SPACE_XXXS
 }
 
-/// Symbolic checkmark SVG for completed plan steps (self-contained so it
-/// renders identically regardless of host icon theme).
+/// Symbolic checkmark SVG for completed plan steps. Kept inline rather than
+/// using `Icon::meaning(Meaning::Success)` because `emblem-ok-symbolic` is
+/// looked up by name from `XDG_DATA_DIRS` icon themes and draws blank when no
+/// icon theme is installed (e.g. under `ICONS=none`).
 static CHECK_SVG: LazyLock<svg::Handle> = LazyLock::new(|| {
     svg::Handle::from_memory(
         br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
@@ -409,6 +416,10 @@ impl<'a, Message: 'a> Leaf<'a, Message> for StepRowLeaf<'a> {
 
 impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for PlanSteps<'a, Message> {
     fn into_part(self) -> Part<'a, Message> {
+        if self.steps.is_empty() {
+            return stacked(SPACE_XXXS, Vec::<Part<'a, Message>>::new());
+        }
+
         let summary = self.summary();
         let current = self.current_words();
         let a11y_label = match current {
@@ -426,58 +437,57 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for PlanSteps<'a, Message> {
         };
 
         let chevron_part: Part<'a, Message> = leaf(UntoldIcon(Icon::silent(chevron(self.open))));
+        let states: Vec<StepState> = self.steps.iter().map(|s| s.state).collect();
+        let min_bars = bars_min_width(states.len());
+        let bars_child: crate::layout::Child<'a, Message> = leaf(BarsLeaf { states }).into();
+        let bars_part =
+            super::part::unconverted(bars_child.weight(1.0).shrinks_to(move |_, _| min_bars))
+                .grows();
+        let wide_toggle =
+            make_press(line(Kind::DenseRow, [bars_part, chevron_part.clone()]).grows());
         let narrow_toggle = make_press(
             line(
                 Kind::DenseRow,
-                [
-                    leaf(SummaryLeaf(summary.clone())).grows(),
-                    chevron_part.clone(),
-                ],
+                [leaf(SummaryLeaf(summary)).grows(), chevron_part],
             )
             .grows(),
         );
+        let toggle = own_root([wide_toggle], narrow_toggle);
 
-        let toggle: Part<'a, Message> = if self.steps.is_empty() {
-            narrow_toggle
+        let side_inset = cosmic::iced::Padding::from([0.0, SPACE_XXS]);
+        let below: Part<'a, Message> = if self.open {
+            let total = self.steps.len();
+            let step_parts = self.steps.iter().enumerate().map(|(position, step)| {
+                leaf(StepRowLeaf {
+                    state: step.state,
+                    words: step.words.clone(),
+                    position,
+                })
+            });
+            let indented = super::part::unconverted(crate::layout::inset_child(
+                stacked(SPACE_XXS, step_parts).grows().into(),
+                side_inset,
+                None,
+                None,
+            ))
+            .grows();
+            announced(indented, move |content| told_list(total, content))
         } else {
-            let states: Vec<StepState> = self.steps.iter().map(|s| s.state).collect();
-            let min_bars = bars_min_width(states.len());
-            let bars_child: crate::layout::Child<'a, Message> = leaf(BarsLeaf { states }).into();
-            let bars_part =
-                super::part::unconverted(bars_child.weight(1.0).shrinks_to(move |_, _| min_bars))
-                    .grows();
-            let wide_body: Part<'a, Message> = match current {
-                Some(words) if !self.open => {
-                    let caption: Part<'a, Message> = Lines::new(words, TextStyle::Caption)
-                        .tone(TextTone::Muted)
-                        .untold()
-                        .shrinks_to(Extent::characters(1))
-                        .grows();
-                    row_text_block([stacked(SPACE_XXS, [bars_part, caption]).grows()]).grows()
-                }
-                _ => bars_part,
-            };
-            let wide_toggle = make_press(line(Kind::DenseRow, [wide_body, chevron_part]).grows());
-            own_root([wide_toggle], narrow_toggle)
+            let caption: Part<'a, Message> = Lines::new(current.unwrap_or(""), TextStyle::Caption)
+                .tone(TextTone::Muted)
+                .untold()
+                .shrinks_to(Extent::characters(1))
+                .grows();
+            super::part::unconverted(crate::layout::inset_child(
+                caption.into(),
+                side_inset,
+                None,
+                None,
+            ))
+            .grows()
         };
 
-        if !self.open {
-            return toggle;
-        }
-
-        let total = self.steps.len();
-        let step_parts = self.steps.iter().enumerate().map(|(position, step)| {
-            leaf(StepRowLeaf {
-                state: step.state,
-                words: step.words.clone(),
-                position,
-            })
-        });
-        let list_part = announced(
-            super::frame(Kind::DenseRow, stacked(SPACE_XXS, step_parts).grows()),
-            move |content| told_list(total, content),
-        );
-        stacked(SPACE_XXS, [toggle, list_part]).grows()
+        stacked(SPACE_XXXS, [toggle, below]).grows()
     }
 }
 
@@ -541,47 +551,64 @@ mod tests {
         }
     }
 
-    // With plenty of room the bars show (stage 0); with 12 steps in a narrow
-    // column where the bars cannot fit at 8 px each, "3 of 12" stands alone
-    // (stage 1). Opening grows vertically to show all steps.
+    // With plenty of room the bars show (accent pixels in the toggle row); with
+    // 12 steps in a narrow column where the bars cannot fit at 8 px each,
+    // "3 of 12" stands in their place (no accent bar pixels). Opening grows
+    // vertically to show all steps.
     #[test]
     fn bars_narrow_then_summary_stands_alone_and_opening_shows_steps() {
-        let mut twelve = Vec::new();
-        for i in 0..12 {
-            let state = if i < 3 {
-                StepState::Done
-            } else if i == 3 {
-                StepState::UnderWay
-            } else {
-                StepState::Pending
-            };
-            twelve.push(PlanStep::new(format!("Step {}", i + 1), state));
-        }
+        static TWELVE: LazyLock<Vec<PlanStep<'static>>> = LazyLock::new(|| {
+            (0..12)
+                .map(|i| {
+                    let state = if i < 3 {
+                        StepState::Done
+                    } else if i == 3 {
+                        StepState::UnderWay
+                    } else {
+                        StepState::Pending
+                    };
+                    PlanStep::new(format!("Step {}", i + 1), state)
+                })
+                .collect()
+        });
 
         let renderer = renderer();
         let closed_view = stages(
             Vec::<Part<'_, ()>>::new(),
-            PlanSteps::new(&twelve, false, ()).named("plan"),
+            PlanSteps::new(&TWELVE, false, ()).named("plan"),
         );
-        // Wide (316 px): stage 0 (bars) chosen.
         assert_eq!(closed_view.problems(&renderer, Size::new(316.0, 200.0)), []);
-        let wide = closed_view.shown(&renderer, Size::new(316.0, 200.0));
-        let wide_part = wide
-            .parts()
-            .into_iter()
-            .find(|p| p.path == "plan")
-            .expect("wide plan");
-        assert_eq!(wide_part.stage, Some(0));
-
-        // Narrow (120 px, less than 12*8 + 11*4 + chevron/inset): stage 1 ("3 of 12").
         assert_eq!(closed_view.problems(&renderer, Size::new(120.0, 200.0)), []);
-        let narrow = closed_view.shown(&renderer, Size::new(120.0, 200.0));
-        let narrow_part = narrow
-            .parts()
-            .into_iter()
-            .find(|p| p.path == "plan")
-            .expect("narrow plan");
-        assert_eq!(narrow_part.stage, Some(1));
+
+        let has_accent_pixels = |width: f32| {
+            let room = Size::new(width, 60.0);
+            let view = || -> Element<'static, ()> {
+                stages(
+                    Vec::<Part<'static, ()>>::new(),
+                    PlanSteps::new(&TWELVE, false, ()).into_part(),
+                )
+                .into()
+            };
+            let mut window = Mounted::new(room);
+            window.frame(&view, Instant::now());
+            let rgba = window.drawn(&view);
+            let w = width as usize;
+            // Inspect only the toggle row (top 32 px): accent bar has clear chroma,
+            // while "3 of 12" + chevron are neutral greyscale.
+            (0..32).any(|y| {
+                (0..w).any(|x| {
+                    let at = (y * w + x) * 4;
+                    let max = rgba[at].max(rgba[at + 1]).max(rgba[at + 2]);
+                    let min = rgba[at].min(rgba[at + 1]).min(rgba[at + 2]);
+                    max - min > 30
+                })
+            })
+        };
+        assert!(has_accent_pixels(316.0), "wide plan should draw bars");
+        assert!(
+            !has_accent_pixels(120.0),
+            "narrow 12-step plan should fall back to summary count"
+        );
 
         // Open plan is taller than closed plan because every step is listed.
         let steps = sample_steps();
@@ -608,6 +635,121 @@ mod tests {
             open_h > closed_h + 100.0,
             "closed={closed_h}, open={open_h}"
         );
+    }
+
+    // Space opens a plan and Space again folds it, keeping keyboard focus and
+    // keeping the toggle button (and bars) at the exact same place.
+    #[test]
+    fn space_opens_a_plan_and_space_again_folds_it() {
+        use cosmic::iced::Event;
+        use cosmic::iced::keyboard::{self, Key};
+        use std::cell::Cell;
+
+        let open = Cell::new(false);
+        let view = || -> Element<'static, u8> {
+            stages(
+                Vec::<Part<'static, u8>>::new(),
+                PlanSteps::new(STATIC_STEPS, open.get(), 7_u8).into_part(),
+            )
+            .into()
+        };
+        let space = || {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Character(" ".into()),
+                modified_key: Key::Character(" ".into()),
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                text: Some(" ".into()),
+                repeat: false,
+            })
+        };
+
+        let mut window = Mounted::new(Size::new(316.0, 240.0));
+        window.frame(&view, Instant::now());
+        assert!(window.tab(&view, false).is_some());
+        let mut before = crate::focus::FocusProbe::default();
+        window.operate(&view, &mut before);
+        let closed_bounds = before.focused_bounds().expect("focused closed toggle");
+
+        // First Space opens the plan.
+        assert_eq!(window.send(&view, &[space()]), [7]);
+        open.set(true);
+        window.frame(&view, Instant::now());
+        let mut while_open = crate::focus::FocusProbe::default();
+        window.operate(&view, &mut while_open);
+        let open_bounds = while_open
+            .focused_bounds()
+            .expect("toggle must stay focused after opening");
+        assert_eq!(
+            open_bounds, closed_bounds,
+            "toggle and bars must not move when opening"
+        );
+
+        // Second Space folds the plan again without re-tabbing.
+        assert_eq!(window.send(&view, &[space()]), [7]);
+        open.set(false);
+        window.frame(&view, Instant::now());
+        let mut after_fold = crate::focus::FocusProbe::default();
+        window.operate(&view, &mut after_fold);
+        assert_eq!(
+            after_fold.focused_bounds(),
+            Some(closed_bounds),
+            "toggle must stay focused and unmoved after folding"
+        );
+    }
+
+    // Closed height stays the same as a plan moves on, including when no step
+    // is under way (all pending or all done), across all three interface sizes.
+    // An empty plan draws nothing.
+    #[test]
+    fn closed_height_stays_the_same_as_a_plan_moves_on() {
+        let all_pending = vec![PlanStep::pending("First"), PlanStep::pending("Second")];
+        let first_under_way = vec![PlanStep::under_way("First"), PlanStep::pending("Second")];
+        let second_under_way = vec![PlanStep::done("First"), PlanStep::under_way("Second")];
+        let all_done = vec![PlanStep::done("First"), PlanStep::done("Second")];
+
+        let renderer = renderer();
+        for size in super::super::InterfaceSize::ALL {
+            let _size = crate::text_style::tests::WithInterfaceSize::set(size);
+            let heights: Vec<f32> = [&all_pending, &first_under_way, &second_under_way, &all_done]
+                .into_iter()
+                .map(|steps| {
+                    let view = stages(
+                        Vec::<Part<'_, ()>>::new(),
+                        PlanSteps::new(steps, false, ()).named("plan"),
+                    );
+                    assert_eq!(view.problems(&renderer, Size::new(316.0, 200.0)), []);
+                    named(
+                        &view.shown(&renderer, Size::new(316.0, 200.0)).boxes(),
+                        "plan",
+                    )
+                    .height
+                })
+                .collect();
+            assert!(
+                heights.windows(2).all(|pair| pair[0] == pair[1]),
+                "closed height jumped at {size:?}: {heights:?}"
+            );
+        }
+
+        // Empty plan draws nothing (hidden, no box, no problems).
+        for open in [false, true] {
+            let empty_view = stages(
+                Vec::<Part<'_, ()>>::new(),
+                PlanSteps::new(&[], open, ()).named("empty"),
+            );
+            assert_eq!(empty_view.problems(&renderer, Size::new(316.0, 200.0)), []);
+            assert!(
+                empty_view
+                    .shown(&renderer, Size::new(316.0, 200.0))
+                    .boxes()
+                    .is_empty(),
+                "empty plan must draw nothing (open={open})"
+            );
+        }
     }
 
     // Pressing the closed or open plan sends its toggle message.
