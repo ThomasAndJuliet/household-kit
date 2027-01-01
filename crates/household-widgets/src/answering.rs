@@ -1,40 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Which pointer press counts for a request shown in a place: one enum
-//! ([`Guard`]) and one pure transition function ([`transition`]) with no
-//! widget, clock or window.
+//! Which pointer press counts for a request place: one struct ([`Guard`]) that
+//! remembers what was drawn where, in terms of what a press would do.
 //!
-//! A request that replaces another can arrive while a button is held, between
-//! the two clicks of a double click, or just as a finger goes down. The place
-//! stays mounted even while empty and feeds this state machine every frame it
-//! draws and every press it hears:
+//! **Rule:** a press counts if what is under it now has been drawn there, and
+//! nothing else of the place's stood there in the last 200 ms (with `over`,
+//! the page beneath counts as something else), and it is not the second click
+//! of a double click (300 ms, 6 px) begun on something else.
 //!
-//! | State | Input | Next state | Decision |
-//! |---|---|---|---|
-//! | any | [`Input::Key`] | unchanged | [`Decision::Allow`] |
-//! | [`Guard::Unseen`] | [`Input::Drawn`] (`None`) | [`Guard::Empty`] | [`Decision::Allow`] |
-//! | [`Guard::Unseen`] | [`Input::Drawn`] (`Some(item)`) | [`Guard::Showing`] | [`Decision::Allow`] |
-//! | [`Guard::Unseen`] | [`Input::Press`] | same (records press if `over` or over item) | `Allow` unless double click from another/none |
-//! | [`Guard::Empty`] | [`Input::Drawn`] (`None`) | [`Guard::Empty`] (shifts remembered scroll & press) | [`Decision::Allow`] |
-//! | [`Guard::Empty`] | [`Input::Drawn`] (`Some(item)`) | [`Guard::Showing`] (pushes empty snapshot to `before`) | [`Decision::Allow`] |
-//! | [`Guard::Empty`] | [`Input::Press`] outside item | same (`press = over.then(...)`) | [`Decision::Allow`] |
-//! | [`Guard::Empty`] | [`Input::Press`] over item `k` | same (updates `press` unless double click) | `Refuse` if `over` or another item stood at `at` within 200 ms, or double click (300 ms, 6 px); else `Allow` |
-//! | [`Guard::Showing`] | [`Input::Drawn`] (same item & bounds) | [`Guard::Showing`] (shifts remembered scroll & press) | [`Decision::Allow`] |
-//! | [`Guard::Showing`] | [`Input::Drawn`] (other item, bounds, or `None`) | [`Guard::Showing`] / [`Guard::Empty`] (pushes old to `before`) | [`Decision::Allow`] |
-//! | [`Guard::Showing`] | [`Input::Press`] outside item | same (`press = over.then(...)`) | [`Decision::Allow`] |
-//! | [`Guard::Showing`] | [`Input::Press`] over item `k` | same (updates `press` unless double click) | `Refuse` if another item (or page when `over`) stood at `at` within 200 ms, or unpainted replacement, or double click (300 ms, 6 px); else `Allow` |
+//! **Why:** a request can replace another, arrive over clickable content, or
+//! shift its answers under the pointer just as a person clicks or between the
+//! two clicks of a double click. Remembering each answer's box and the card's
+//! box for 200 ms stops a stray press without adding delay where nothing stood.
 //!
-//! Only a request that took another's place (or came over clickable content
-//! when `over` is true) waits [`SETTLES`] (200 ms); a first request drawn
-//! where nothing stood is answered at once. A refused double-click second
-//! click never resets the 300 ms window, so steady clicking always gets
-//! through.
+//! **Cases:**
+//! - First request where nothing stood (`!over`): answered once drawn.
+//! - Press before a target has been drawn (unseen, empty, or moved): refused.
+//! - Replacement across a short empty gap (< 200 ms): waits until 200 ms pass.
+//! - Same request whose answers move under the pointer: waits where another
+//!   answer or the rest of the card stood; stationary answers stay clickable.
+//! - Over clickable content (`over`): waits 200 ms, and a double click begun
+//!   on the page beneath is refused.
+//! - Refused click followed by a double-click second click: refused without
+//!   restarting the 300 ms window, so steady clicking always gets through.
+//! - Scrolling unchanged boxes: shifts what is remembered, never locks out.
 
 use cosmic::iced::{Point, Rectangle, Vector};
 use std::time::{Duration, Instant};
 
-/// How long a request that took another's place (or appeared over clickable
-/// content) ignores pointer presses at that spot.
+/// How long a replaced or shifted target ignores pointer presses at that spot.
 pub(crate) const SETTLES: Duration = Duration::from_millis(200);
 
 /// The toolkit's double-click time window (`mouse::Click` is not public).
@@ -43,93 +37,35 @@ pub(crate) const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(300);
 /// The toolkit's double-click pointer distance threshold in logical pixels.
 pub(crate) const DOUBLE_CLICK_DISTANCE: f32 = 6.0;
 
-/// One item shown in a place, with its layout bounds in content coordinates.
+/// What a place drew on one frame: each answer's box before the card's box,
+/// in content coordinates, at `scrolled`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Shown<K> {
-    pub(crate) key: K,
-    pub(crate) bounds: Rectangle,
-}
-
-/// What was drawn at one frame: either one item or nothing, at `scrolled`.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Drawn<K> {
-    pub(crate) item: Option<Shown<K>>,
+pub(crate) struct Frame<T> {
+    pub(crate) boxes: Vec<(T, Rectangle)>,
     pub(crate) scrolled: Vector,
 }
 
-impl<K> Drawn<K> {
-    /// The item drawn under screen point `at`, if any.
-    fn under(&self, at: Point) -> Option<&K> {
-        let shown = self.item.as_ref()?;
-        shown
-            .bounds
-            .contains(at + self.scrolled)
-            .then_some(&shown.key)
-    }
-}
-
-/// The last pointer press remembered by a [`Guard`].
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LastPress<K> {
-    /// Which item took the press, or `None` if the press was refused while
-    /// settling or fell on the underlying page when `over` is true.
-    pub(crate) target: Option<K>,
-    /// Screen-space position of the press (adjusted when unchanged content scrolls).
-    pub(crate) at: Point,
-    pub(crate) when: Instant,
-}
-
-/// What a request place currently remembers of what was drawn where.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Guard<K> {
-    /// No frame has been drawn yet.
-    Unseen { press: Option<LastPress<K>> },
-    /// The last drawn frame showed nothing in the place.
-    Empty {
-        scrolled: Vector,
-        before: Vec<(Drawn<K>, Instant)>,
-        press: Option<LastPress<K>>,
-    },
-    /// The last drawn frame showed `item` at `scrolled`.
-    Showing {
-        item: Shown<K>,
-        scrolled: Vector,
-        before: Vec<(Drawn<K>, Instant)>,
-        press: Option<LastPress<K>>,
-    },
-}
-
-impl<K> Default for Guard<K> {
+impl<T> Default for Frame<T> {
     fn default() -> Self {
-        Self::Unseen { press: None }
+        Self { boxes: Vec::new(), scrolled: Vector::ZERO }
     }
 }
 
-/// Every event that reaches [`transition`].
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Input<K> {
-    /// A frame was drawn (`RedrawRequested`) showing `shown` at `scrolled`.
-    Drawn {
-        shown: Option<Shown<K>>,
-        scrolled: Vector,
-        at: Instant,
-    },
-    /// A left mouse button or finger press arrived at screen point `at`
-    /// (`cursor - layout.virtual_offset()`), while the current layout holds
-    /// `shown` at `scrolled`. `over` is true when the place lies over
-    /// clickable page content.
-    Press {
-        shown: Option<Shown<K>>,
-        scrolled: Vector,
-        at: Point,
-        now: Instant,
-        over: bool,
-    },
-    /// Any keyboard event. Keys are never refused by the pointer guard.
-    Key,
+impl<T> Frame<T> {
+    fn under(&self, at: Point) -> Option<&T> {
+        let point = at + self.scrolled;
+        self.boxes.iter().find(|(_, b)| b.contains(point)).map(|(t, _)| t)
+    }
 }
 
-/// Whether the event may proceed to the place's content or must be captured.
+#[derive(Clone, Debug, PartialEq)]
+struct LastPress<T> {
+    target: Option<T>,
+    at: Point,
+    when: Instant,
+}
+
+/// Whether a pointer press may reach the place's content or must be captured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub(crate) enum Decision {
@@ -137,242 +73,84 @@ pub(crate) enum Decision {
     Refuse,
 }
 
-/// Advance `guard` on `input` and decide whether the event is allowed.
-///
-/// Matches every `(Guard, Input)` pair explicitly with no catch-all arm over
-/// the states.
-pub(crate) fn transition<K: Clone + PartialEq>(guard: &mut Guard<K>, input: Input<K>) -> Decision {
-    match input {
-        Input::Key => match guard {
-            Guard::Unseen { .. } | Guard::Empty { .. } | Guard::Showing { .. } => Decision::Allow,
-        },
-        Input::Drawn {
-            shown,
-            scrolled,
-            at,
-        } => {
-            let previous = std::mem::take(guard);
-            *guard = match previous {
-                Guard::Unseen { press } => match shown {
-                    Some(item) => Guard::Showing {
-                        item,
-                        scrolled,
-                        before: Vec::new(),
-                        press,
-                    },
-                    None => Guard::Empty {
-                        scrolled,
-                        before: Vec::new(),
-                        press,
-                    },
-                },
-                Guard::Empty {
-                    scrolled: old_scrolled,
-                    mut before,
-                    mut press,
-                } => match shown {
-                    None => {
-                        shift_scroll(scrolled - old_scrolled, &mut before, &mut press);
-                        Guard::Empty {
-                            scrolled,
-                            before,
-                            press,
-                        }
-                    }
-                    Some(item) => {
-                        push_before(
-                            &mut before,
-                            Drawn {
-                                item: None,
-                                scrolled: old_scrolled,
-                            },
-                            at,
-                        );
-                        Guard::Showing {
-                            item,
-                            scrolled,
-                            before,
-                            press,
-                        }
-                    }
-                },
-                Guard::Showing {
-                    item: old_item,
-                    scrolled: old_scrolled,
-                    mut before,
-                    mut press,
-                } => {
-                    if shown.as_ref() == Some(&old_item) {
-                        shift_scroll(scrolled - old_scrolled, &mut before, &mut press);
-                        Guard::Showing {
-                            item: old_item,
-                            scrolled,
-                            before,
-                            press,
-                        }
-                    } else {
-                        push_before(
-                            &mut before,
-                            Drawn {
-                                item: Some(old_item),
-                                scrolled: old_scrolled,
-                            },
-                            at,
-                        );
-                        match shown {
-                            Some(item) => Guard::Showing {
-                                item,
-                                scrolled,
-                                before,
-                                press,
-                            },
-                            None => Guard::Empty {
-                                scrolled,
-                                before,
-                                press,
-                            },
-                        }
-                    }
-                }
-            };
-            Decision::Allow
+/// Remembers the frame last drawn, the frames of the last 200 ms with the time
+/// until which each stood on screen, and the last pointer press.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Guard<T> {
+    shown: Frame<T>,
+    before: Vec<(Frame<T>, Instant)>,
+    press: Option<LastPress<T>>,
+}
+
+impl<T> Default for Guard<T> {
+    fn default() -> Self {
+        Self { shown: Frame::default(), before: Vec::new(), press: None }
+    }
+}
+
+impl<T: Clone + PartialEq> Guard<T> {
+    /// Record that `frame` was drawn at `at`.
+    pub(crate) fn drawn(&mut self, frame: Frame<T>, at: Instant) {
+        if frame.boxes == self.shown.boxes {
+            self.shift_scroll(frame.scrolled - self.shown.scrolled);
+            return;
         }
-        Input::Press {
-            shown,
-            scrolled,
-            at,
-            now,
-            over,
-        } => {
-            let current_drawn = Drawn {
-                item: shown,
-                scrolled,
-            };
-            match guard {
-                Guard::Unseen { press } => {
-                    evaluate_press(&current_drawn, None, &[], press, at, now, over)
-                }
-                Guard::Empty {
-                    scrolled: old_scrolled,
-                    before,
-                    press,
-                } => {
-                    if current_drawn.item.is_none() {
-                        let by = scrolled - *old_scrolled;
-                        *old_scrolled = scrolled;
-                        shift_scroll(by, before, press);
-                    }
-                    let drawn_now = Drawn {
-                        item: None,
-                        scrolled: *old_scrolled,
-                    };
-                    evaluate_press(
-                        &current_drawn,
-                        Some(&drawn_now),
-                        before,
-                        press,
-                        at,
-                        now,
-                        over,
-                    )
-                }
-                Guard::Showing {
-                    item,
-                    scrolled: old_scrolled,
-                    before,
-                    press,
-                } => {
-                    if current_drawn.item.as_ref() == Some(item) {
-                        let by = scrolled - *old_scrolled;
-                        *old_scrolled = scrolled;
-                        shift_scroll(by, before, press);
-                    }
-                    let drawn_now = Drawn {
-                        item: Some(item.clone()),
-                        scrolled: *old_scrolled,
-                    };
-                    evaluate_press(
-                        &current_drawn,
-                        Some(&drawn_now),
-                        before,
-                        press,
-                        at,
-                        now,
-                        over,
-                    )
-                }
-            }
+        let previous = std::mem::replace(&mut self.shown, frame);
+        self.before.retain(|(_, until)| at.saturating_duration_since(*until) < SETTLES);
+        self.before.push((previous, at));
+    }
+
+    /// Decide whether a pointer press at screen point `at` and time `now`
+    /// counts, given the boxes currently laid out in `current`.
+    pub(crate) fn press(
+        &mut self,
+        current: &Frame<T>,
+        at: Point,
+        now: Instant,
+        over: bool,
+    ) -> Decision {
+        if current.boxes == self.shown.boxes {
+            self.shift_scroll(current.scrolled - self.shown.scrolled);
         }
-    }
-}
-
-/// Scrolling unchanged content replaces nothing: shift remembered snapshots
-/// and the last press anchor along with it.
-fn shift_scroll<K>(
-    by: Vector,
-    before: &mut [(Drawn<K>, Instant)],
-    press: &mut Option<LastPress<K>>,
-) {
-    if by == Vector::ZERO {
-        return;
-    }
-    for (snapshot, _) in before {
-        snapshot.scrolled += by;
-    }
-    if let Some(last) = press {
-        last.at -= by;
-    }
-}
-
-fn push_before<K>(before: &mut Vec<(Drawn<K>, Instant)>, replaced: Drawn<K>, at: Instant) {
-    before.retain(|(_, until)| at.saturating_duration_since(*until) < SETTLES);
-    before.push((replaced, at));
-}
-
-fn evaluate_press<K: Clone + PartialEq>(
-    current_layout: &Drawn<K>,
-    last_drawn: Option<&Drawn<K>>,
-    before: &[(Drawn<K>, Instant)],
-    press: &mut Option<LastPress<K>>,
-    at: Point,
-    now: Instant,
-    over: bool,
-) -> Decision {
-    let Some(thing) = current_layout.under(at) else {
-        *press = over.then_some(LastPress {
-            target: None,
-            at,
-            when: now,
+        let Some(target) = current.under(at) else {
+            self.press = over.then_some(LastPress { target: None, at, when: now });
+            return Decision::Allow;
+        };
+        let drawn_there = self.shown.under(at) == Some(target);
+        let something_else = self.before.iter().any(|(frame, until)| {
+            now.saturating_duration_since(*until) < SETTLES
+                && match frame.under(at) {
+                    Some(there) => there != target,
+                    None => over,
+                }
         });
-        return Decision::Allow;
-    };
-    let recent = before
-        .iter()
-        .rev()
-        .filter(|(_, until)| now.saturating_duration_since(*until) < SETTLES)
-        .map(|(snapshot, _)| snapshot);
-    let mut earlier = last_drawn
-        .into_iter()
-        .chain(recent)
-        .map(|snapshot| snapshot.under(at))
-        .skip_while(|there| *there == Some(thing));
-    let settles = earlier.any(|there| there.is_some() || over);
-    let doubles = press.as_ref().is_some_and(|last| {
-        last.target.as_ref() != Some(thing)
-            && now.saturating_duration_since(last.when) <= DOUBLE_CLICK_TIME
-            && last.at.distance(at) < DOUBLE_CLICK_DISTANCE
-    });
-    if !doubles {
-        *press = Some(LastPress {
-            target: (!settles).then(|| thing.clone()),
-            at,
-            when: now,
+        let blocked = !drawn_there || something_else;
+        let doubles = self.press.as_ref().is_some_and(|last| {
+            last.target.as_ref() != Some(target)
+                && now.saturating_duration_since(last.when) <= DOUBLE_CLICK_TIME
+                && last.at.distance(at) < DOUBLE_CLICK_DISTANCE
         });
+        if !doubles {
+            self.press = Some(LastPress {
+                target: (!blocked).then(|| target.clone()),
+                at,
+                when: now,
+            });
+        }
+        if !blocked && !doubles { Decision::Allow } else { Decision::Refuse }
     }
-    if !settles && !doubles {
-        Decision::Allow
-    } else {
-        Decision::Refuse
+
+    fn shift_scroll(&mut self, by: Vector) {
+        if by == Vector::ZERO {
+            return;
+        }
+        self.shown.scrolled += by;
+        for (frame, _) in &mut self.before {
+            frame.scrolled += by;
+        }
+        if let Some(last) = &mut self.press {
+            last.at -= by;
+        }
     }
 }
 
@@ -384,91 +162,94 @@ mod tests {
         Duration::from_millis(n)
     }
 
-    const AT: Point = Point::new(50.0, 50.0);
-
-    fn shown(key: &str) -> Option<Shown<String>> {
-        Some(Shown {
-            key: key.to_owned(),
-            bounds: Rectangle {
-                x: 0.0,
-                y: 0.0,
-                width: 300.0,
-                height: 100.0,
-            },
-        })
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Target {
+        Answer(u32, &'static str),
+        Card(u32),
     }
 
-    fn shown_at(key: &str, top: f32, height: f32) -> Option<Shown<String>> {
-        Some(Shown {
-            key: key.to_owned(),
-            bounds: Rectangle {
-                x: 0.0,
-                y: top,
-                width: 300.0,
-                height,
-            },
-        })
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
-    fn run_changes(changes: &[(u64, Option<Shown<String>>)], pressed: u64, over: bool) -> Decision {
+    fn empty_frame() -> Frame<Target> {
+        Frame::default()
+    }
+
+    /// A card with two stacked answer rows (`Allow` at y+60, `Always` at y+100).
+    fn card_frame(key: u32, top: f32, scrolled: Vector) -> Frame<Target> {
+        Frame {
+            boxes: vec![
+                (Target::Answer(key, "Allow"), rect(16.0, top + 60.0, 90.0, 32.0)),
+                (
+                    Target::Answer(key, "Always"),
+                    rect(16.0, top + 100.0, 120.0, 32.0),
+                ),
+                (Target::Card(key), rect(0.0, top, 260.0, 148.0)),
+            ],
+            scrolled,
+        }
+    }
+
+    const ALLOW_PT: Point = Point::new(40.0, 76.0);
+
+    fn run_changes(changes: &[(u64, Frame<Target>)], pressed: u64, over: bool) -> Decision {
         let start = Instant::now();
         let mut guard = Guard::default();
-        for (at, item) in changes {
-            let _ = transition(
-                &mut guard,
-                Input::Drawn {
-                    shown: item.clone(),
-                    scrolled: Vector::ZERO,
-                    at: start + ms(*at),
-                },
-            );
+        for (at, frame) in changes {
+            guard.drawn(frame.clone(), start + ms(*at));
         }
         let last = changes.last().expect("at least one change").1.clone();
-        transition(
-            &mut guard,
-            Input::Press {
-                shown: last,
-                scrolled: Vector::ZERO,
-                at: AT,
-                now: start + ms(pressed),
-                over,
-            },
-        )
+        guard.press(&last, ALLOW_PT, start + ms(pressed), over)
     }
 
     #[test]
-    fn settles_at_199_and_200_ms_first_request_gap_and_unpainted_replacement() {
+    fn settles_first_request_gap_unpainted_and_moving_answers() {
+        let a = card_frame(1, 0.0, Vector::ZERO);
+        let b = card_frame(2, 0.0, Vector::ZERO);
+
+        // Unpainted request (from unseen or from empty) is always refused
+        let start = Instant::now();
+        let mut fresh = Guard::default();
+        assert_eq!(fresh.press(&a, ALLOW_PT, start, false), Decision::Refuse);
+        fresh.drawn(empty_frame(), start);
+        assert_eq!(
+            fresh.press(&a, ALLOW_PT, start + ms(500), false),
+            Decision::Refuse
+        );
+
         // First request where nothing stood: immediate unless over clickable content
         for (over, expected) in [(false, Decision::Allow), (true, Decision::Refuse)] {
             assert_eq!(
-                run_changes(&[(0, None), (1000, shown("a"))], 1000, over),
+                run_changes(&[(0, empty_frame()), (1000, a.clone())], 1000, over),
                 expected,
                 "over={over}"
             );
             assert_eq!(
-                run_changes(&[(0, None), (1000, shown("a"))], 1200, over),
+                run_changes(&[(0, empty_frame()), (1000, a.clone())], 1200, over),
                 Decision::Allow
             );
         }
 
         // Replacing another request: 199 ms refused, 200 ms allowed
         assert_eq!(
-            run_changes(&[(0, shown("a")), (1000, shown("b"))], 1000, false),
+            run_changes(&[(0, a.clone()), (1000, b.clone())], 1199, false),
             Decision::Refuse
         );
         assert_eq!(
-            run_changes(&[(0, shown("a")), (1000, shown("b"))], 1199, false),
-            Decision::Refuse
-        );
-        assert_eq!(
-            run_changes(&[(0, shown("a")), (1000, shown("b"))], 1200, false),
+            run_changes(&[(0, a.clone()), (1000, b.clone())], 1200, false),
             Decision::Allow
         );
 
         // 50 ms gap after previous request went: waits until 200 ms after previous left
         assert_eq!(
             run_changes(
-                &[(0, shown("a")), (1000, None), (1050, shown("b"))],
+                &[(0, a.clone()), (1000, empty_frame()), (1050, b.clone())],
                 1199,
                 false
             ),
@@ -476,148 +257,80 @@ mod tests {
         );
         assert_eq!(
             run_changes(
-                &[(0, shown("a")), (1000, None), (1050, shown("b"))],
+                &[(0, a.clone()), (1000, empty_frame()), (1050, b.clone())],
                 1200,
                 false
             ),
             Decision::Allow
         );
 
-        // Same request redrawn or grown: answered immediately
+        // Same request: card lifts 30 px so Always now covers lower part of Allow
+        let lifted = card_frame(1, -30.0, Vector::ZERO);
+        let overlap = Point::new(40.0, 82.0); // was Allow (60..92), now Always (70..102)
+        let mut guard = Guard::default();
+        guard.drawn(a.clone(), start);
+        guard.drawn(lifted.clone(), start + ms(1000));
         assert_eq!(
-            run_changes(
-                &[
-                    (0, shown("a")),
-                    (1000, shown("a")),
-                    (1010, shown_at("a", 0.0, 140.0)),
-                ],
-                1020,
-                false
-            ),
+            guard.press(&lifted, overlap, start + ms(1199), false),
+            Decision::Refuse
+        );
+        assert_eq!(
+            guard.press(&lifted, overlap, start + ms(1501), false),
+            Decision::Allow
+        );
+
+        // Same request: card grows downward only; stationary Allow answers immediately
+        let mut grown = a.clone();
+        grown.boxes[2].1.height = 180.0;
+        assert_eq!(
+            run_changes(&[(0, a.clone()), (1000, grown)], 1010, false),
             Decision::Allow
         );
 
         // Left and returned within 200 ms: still settles
         assert_eq!(
             run_changes(
-                &[(0, shown("a")), (1000, shown("b")), (1100, shown("a"))],
+                &[(0, a.clone()), (1000, b.clone()), (1100, a.clone())],
                 1150,
                 false
             ),
             Decision::Refuse
         );
-
-        // Press arrives before replacement was ever drawn
-        let start = Instant::now();
-        let mut guard = Guard::default();
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: shown("a"),
-                scrolled: Vector::ZERO,
-                at: start,
-            },
-        );
-        assert_eq!(
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: shown("b"),
-                    scrolled: Vector::ZERO,
-                    at: AT,
-                    now: start + ms(5000),
-                    over: false,
-                }
-            ),
-            Decision::Refuse
-        );
-
-        // Keys are never refused in any state
-        assert_eq!(transition(&mut guard, Input::Key), Decision::Allow);
     }
 
     #[test]
-    fn double_click_rules_distance_refused_first_click_and_steady_clicking() {
+    fn double_click_rules_underlying_page_and_manual_scrolling() {
         let start = Instant::now();
-        let second = |first: &str, after: u64, away: f32| {
+        let a = card_frame(1, 0.0, Vector::ZERO);
+        let b = card_frame(2, 0.0, Vector::ZERO);
+
+        let second = |first: &Frame<Target>, after: u64, away: f32| {
             let mut guard = Guard::default();
-            let _ = transition(
-                &mut guard,
-                Input::Drawn {
-                    shown: shown(first),
-                    scrolled: Vector::ZERO,
-                    at: start,
-                },
-            );
+            guard.drawn(first.clone(), start);
             assert_eq!(
-                transition(
-                    &mut guard,
-                    Input::Press {
-                        shown: shown(first),
-                        scrolled: Vector::ZERO,
-                        at: AT,
-                        now: start + ms(1000),
-                        over: false,
-                    }
-                ),
+                guard.press(first, ALLOW_PT, start + ms(1000), false),
                 Decision::Allow
             );
-            let _ = transition(
-                &mut guard,
-                Input::Drawn {
-                    shown: shown("b"),
-                    scrolled: Vector::ZERO,
-                    at: start + ms(1010),
-                },
-            );
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: shown("b"),
-                    scrolled: Vector::ZERO,
-                    at: Point::new(AT.x + away, AT.y),
-                    now: start + ms(1000 + after),
-                    over: false,
-                },
+            guard.drawn(b.clone(), start + ms(1010));
+            guard.press(
+                &b,
+                Point::new(ALLOW_PT.x + away, ALLOW_PT.y),
+                start + ms(1000 + after),
+                false,
             )
         };
-        assert_eq!(second("a", 250, 0.0), Decision::Refuse);
-        assert_eq!(second("a", 300, 5.0), Decision::Refuse);
-        assert_eq!(second("a", 301, 0.0), Decision::Allow);
-        assert_eq!(second("a", 250, 7.0), Decision::Allow);
-        assert_eq!(second("b", 20, 0.0), Decision::Allow);
+        assert_eq!(second(&a, 250, 0.0), Decision::Refuse);
+        assert_eq!(second(&a, 300, 5.0), Decision::Refuse);
+        assert_eq!(second(&a, 301, 0.0), Decision::Allow);
+        assert_eq!(second(&a, 250, 7.0), Decision::Allow);
+        assert_eq!(second(&b, 20, 0.0), Decision::Allow);
 
-        // Refused first click also blocks its double-click second click, without
-        // resetting the 300 ms window so steady clicking gets through
+        // Refused click 1 blocks double click without resetting 300 ms window
         let mut guard = Guard::default();
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: shown("a"),
-                scrolled: Vector::ZERO,
-                at: start,
-            },
-        );
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: shown("b"),
-                scrolled: Vector::ZERO,
-                at: start + ms(1000),
-            },
-        );
-        let results = [1100, 1250, 1390, 1401].map(|at| {
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: shown("b"),
-                    scrolled: Vector::ZERO,
-                    at: AT,
-                    now: start + ms(at),
-                    over: false,
-                },
-            )
-        });
+        guard.drawn(a.clone(), start);
+        guard.drawn(b.clone(), start + ms(1000));
+        let results = [1100, 1250, 1390, 1401]
+            .map(|at| guard.press(&b, ALLOW_PT, start + ms(at), false));
         assert_eq!(
             results,
             [
@@ -627,99 +340,32 @@ mod tests {
                 Decision::Allow
             ]
         );
-    }
 
-    #[test]
-    fn double_click_begun_on_underlying_page_and_manual_scrolling() {
-        let start = Instant::now();
-        // Click 1 on empty place over a page, then card appears before click 2
+        // Double click begun on underlying page (`over = true`)
         let mut guard = Guard::default();
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: None,
-                scrolled: Vector::ZERO,
-                at: start,
-            },
-        );
+        guard.drawn(empty_frame(), start);
         assert_eq!(
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: None,
-                    scrolled: Vector::ZERO,
-                    at: AT,
-                    now: start + ms(1000),
-                    over: true,
-                }
-            ),
+            guard.press(&empty_frame(), ALLOW_PT, start + ms(1000), true),
             Decision::Allow
         );
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: shown("a"),
-                scrolled: Vector::ZERO,
-                at: start + ms(1010),
-            },
-        );
+        guard.drawn(a.clone(), start + ms(1010));
         assert_eq!(
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: shown("a"),
-                    scrolled: Vector::ZERO,
-                    at: AT,
-                    now: start + ms(1250),
-                    over: true,
-                }
-            ),
+            guard.press(&a, ALLOW_PT, start + ms(1250), true),
             Decision::Refuse
         );
         assert_eq!(
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: shown("a"),
-                    scrolled: Vector::ZERO,
-                    at: AT,
-                    now: start + ms(1301),
-                    over: true,
-                }
-            ),
+            guard.press(&a, ALLOW_PT, start + ms(1301), true),
             Decision::Allow
         );
 
-        // Scrolling unchanged item does not trigger a 200 ms lockout
+        // Scrolling unchanged boxes moves what is remembered without locking out
         let mut guard = Guard::default();
-        let item = shown_at("a", 200.0, 100.0);
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: item.clone(),
-                scrolled: Vector::new(0.0, 0.0),
-                at: start,
-            },
-        );
-        let _ = transition(
-            &mut guard,
-            Input::Drawn {
-                shown: item.clone(),
-                scrolled: Vector::new(0.0, 200.0),
-                at: start + ms(1000),
-            },
-        );
+        let un_scrolled = card_frame(1, 200.0, Vector::ZERO);
+        let scrolled = card_frame(1, 200.0, Vector::new(0.0, 200.0));
+        guard.drawn(un_scrolled, start);
+        guard.drawn(scrolled.clone(), start + ms(1000));
         assert_eq!(
-            transition(
-                &mut guard,
-                Input::Press {
-                    shown: item,
-                    scrolled: Vector::new(0.0, 200.0),
-                    at: AT,
-                    now: start + ms(1010),
-                    over: false,
-                }
-            ),
+            guard.press(&scrolled, ALLOW_PT, start + ms(1010), false),
             Decision::Allow
         );
     }
@@ -742,228 +388,217 @@ mod tests {
         }
     }
 
-    /// Property test over random interleaved sequences of requests arriving,
-    /// leaving, brief gaps, manual scrolling, presses, double clicks and keys.
-    ///
-    /// Asserts:
-    /// 1. Every accepted press over an item `k` at point `at` and time `t` is
-    ///    for a request that had stood under `at` for >= 200 ms (or came where
-    ///    nothing stood when `!over`) and was not a double click from another
-    ///    item, a refused press or an underlying page.
-    /// 2. Steady clicking on a standing item is always answered in the end.
-    /// 3. Keys are never refused.
-    #[test]
-    fn property_random_histories_preserve_safety_liveness_and_keys() {
-        let base = Instant::now();
-        for seed in 1_u64..=64 {
-            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-            let over = seed % 2 == 0;
-            let mut guard: Guard<u32> = Guard::default();
-            let mut t = 0_u64;
-            let mut scrolled = Vector::ZERO;
-            let mut current: Option<Shown<u32>> = None;
+    /// Uncompressed whole-history oracle for the specification sentence:
+    /// every drawn interval `(end, boxes_in_screen_coords)` is kept forever
+    /// without pruning or sharing `Guard`'s representation.
+    struct WholeHistory {
+        /// `(until_ms, screen_boxes)` in chronological order; the last entry
+        /// has `until_ms = None` and is what is currently on screen.
+        intervals: Vec<(Option<u64>, Vec<(Target, Rectangle)>)>,
+        /// Content boxes and scroll offset of the currently shown frame.
+        shown_boxes: Vec<(Target, Rectangle)>,
+        shown_scrolled: Vector,
+        /// Every press that was not itself refused as a double click.
+        anchors: Vec<(Option<Target>, Point, u64)>,
+    }
 
-            // Independent history of drawn frames (snapshot, replaced_at)
-            // in the current scroll coordinate frame.
-            let mut last_drawn: Option<Drawn<u32>> = None;
-            let mut history: Vec<(Drawn<u32>, u64)> = Vec::new();
-            let mut anchor: Option<(Option<u32>, Point, u64)> = None;
+    impl WholeHistory {
+        fn new() -> Self {
+            Self {
+                intervals: vec![(None, Vec::new())],
+                shown_boxes: Vec::new(),
+                shown_scrolled: Vector::ZERO,
+                anchors: Vec::new(),
+            }
+        }
 
-            let rect = |y: f32| Rectangle {
-                x: 0.0,
-                y,
-                width: 300.0,
-                height: 100.0,
+        fn screen_boxes(frame: &Frame<Target>) -> Vec<(Target, Rectangle)> {
+            frame
+                .boxes
+                .iter()
+                .map(|(t, b)| {
+                    (
+                        t.clone(),
+                        Rectangle {
+                            x: b.x - frame.scrolled.x,
+                            y: b.y - frame.scrolled.y,
+                            width: b.width,
+                            height: b.height,
+                        },
+                    )
+                })
+                .collect()
+        }
+
+        fn under(boxes: &[(Target, Rectangle)], at: Point) -> Option<&Target> {
+            boxes.iter().find(|(_, b)| b.contains(at)).map(|(t, _)| t)
+        }
+
+        fn shift(&mut self, by: Vector) {
+            if by == Vector::ZERO {
+                return;
+            }
+            self.shown_scrolled += by;
+            for (_, boxes) in &mut self.intervals {
+                for (_, b) in boxes {
+                    b.x -= by.x;
+                    b.y -= by.y;
+                }
+            }
+            for (_, at, _) in &mut self.anchors {
+                *at -= by;
+            }
+        }
+
+        fn record_draw(&mut self, frame: &Frame<Target>, t: u64) {
+            if frame.boxes == self.shown_boxes {
+                self.shift(frame.scrolled - self.shown_scrolled);
+                return;
+            }
+            if let Some(last) = self.intervals.last_mut() {
+                last.0 = Some(t);
+            }
+            self.intervals.push((None, Self::screen_boxes(frame)));
+            self.shown_boxes = frame.boxes.clone();
+            self.shown_scrolled = frame.scrolled;
+        }
+
+        /// Check the one-sentence rule directly against the entire history:
+        /// a press counts iff what is under it now has been drawn there,
+        /// nothing else of the place's (or the page beneath when `over`)
+        /// stood there in the last 200 ms, and it is not a double click from
+        /// something else.
+        fn decide(&mut self, current: &Frame<Target>, at: Point, t: u64, over: bool) -> Decision {
+            if current.boxes == self.shown_boxes {
+                self.shift(current.scrolled - self.shown_scrolled);
+            }
+            let current_screen = Self::screen_boxes(current);
+            let Some(target) = Self::under(&current_screen, at).cloned() else {
+                if over {
+                    self.anchors.push((None, at, t));
+                } else {
+                    self.anchors.clear();
+                }
+                return Decision::Allow;
             };
 
-            for _step in 0..200 {
+            let drawn_there = self
+                .intervals
+                .last()
+                .and_then(|(_, boxes)| Self::under(boxes, at))
+                == Some(&target);
+
+            let something_else = self.intervals.iter().any(|(until, boxes)| {
+                let in_last_200ms = match until {
+                    None => false,
+                    Some(end) => t.saturating_sub(*end) < 200,
+                };
+                if !in_last_200ms {
+                    return false;
+                }
+                match Self::under(boxes, at) {
+                    Some(other) => *other != target,
+                    None => over,
+                }
+            });
+
+            let blocked = !drawn_there || something_else;
+            let doubles = self.anchors.last().is_some_and(|(prev, prev_at, when)| {
+                prev.as_ref() != Some(&target)
+                    && t.saturating_sub(*when) <= 300
+                    && prev_at.distance(at) < DOUBLE_CLICK_DISTANCE
+            });
+            if !doubles {
+                self.anchors
+                    .push(((!blocked).then(|| target.clone()), at, t));
+            }
+            if !blocked && !doubles {
+                Decision::Allow
+            } else {
+                Decision::Refuse
+            }
+        }
+    }
+
+    #[test]
+    fn property_whole_history_matches_rule_and_steady_clicking_succeeds() {
+        let base = Instant::now();
+        for seed in 1_u64..=80 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let over = seed % 2 == 0;
+            let mut guard: Guard<Target> = Guard::default();
+            let mut oracle = WholeHistory::new();
+            let mut t = 0_u64;
+            let mut scrolled = Vector::ZERO;
+            let mut current = empty_frame();
+
+            for _step in 0..220 {
                 t += rng.range(160);
                 let now = base + ms(t);
-                match rng.range(7) {
-                    // Request arrives, changes, or leaves (followed by draw)
+                match rng.range(6) {
+                    // Request arrives, moves its answers, changes request, or leaves
                     0 | 1 => {
                         current = if rng.range(4) == 0 {
-                            None
-                        } else {
-                            let id = (rng.range(4) + 1) as u32;
-                            let top = (rng.range(3) * 40) as f32;
-                            Some(Shown {
-                                key: id,
-                                bounds: rect(top),
-                            })
-                        };
-                        let draw_now = rng.range(5) != 0; // sometimes leave unpainted before a press
-                        if draw_now {
-                            let d = transition(
-                                &mut guard,
-                                Input::Drawn {
-                                    shown: current.clone(),
-                                    scrolled,
-                                    at: now,
-                                },
-                            );
-                            assert_eq!(d, Decision::Allow);
-                            let next = Drawn {
-                                item: current.clone(),
+                            Frame {
+                                boxes: Vec::new(),
                                 scrolled,
-                            };
-                            if let Some(prev) = last_drawn.as_ref()
-                                && prev.item == next.item
-                            {
-                                let by = next.scrolled - prev.scrolled;
-                                for (snap, _) in &mut history {
-                                    snap.scrolled += by;
-                                }
-                                if let Some((_, pt, _)) = &mut anchor {
-                                    *pt -= by;
-                                }
-                            } else if let Some(prev) = last_drawn.take() {
-                                history.push((prev, t));
                             }
-                            last_drawn = Some(next);
+                        } else {
+                            let id = (rng.range(3) + 1) as u32;
+                            let top = (rng.range(4) as f32) * 15.0;
+                            card_frame(id, top, scrolled)
+                        };
+                        // Sometimes leave unpainted so a press hits before redraw
+                        if rng.range(5) != 0 {
+                            oracle.record_draw(&current, t);
+                            guard.drawn(current.clone(), now);
                         }
                     }
-                    // Manual scroll of unchanged content
+                    // Redraw whatever is currently laid out
                     2 => {
-                        let dy = (rng.range(5) as f32 - 2.0) * 20.0;
+                        oracle.record_draw(&current, t);
+                        guard.drawn(current.clone(), now);
+                    }
+                    // Manual scroll (with or without immediate redraw)
+                    3 => {
+                        let dy = ((rng.range(5) as i64) - 2) as f32 * 25.0;
                         scrolled.y = (scrolled.y + dy).max(0.0);
-                        let d = transition(
-                            &mut guard,
-                            Input::Drawn {
-                                shown: current.clone(),
-                                scrolled,
-                                at: now,
-                            },
-                        );
-                        assert_eq!(d, Decision::Allow);
-                        let next = Drawn {
-                            item: current.clone(),
-                            scrolled,
-                        };
-                        if let Some(prev) = last_drawn.as_ref()
-                            && prev.item == next.item
-                        {
-                            let by = next.scrolled - prev.scrolled;
-                            for (snap, _) in &mut history {
-                                snap.scrolled += by;
-                            }
-                            if let Some((_, pt, _)) = &mut anchor {
-                                *pt -= by;
-                            }
-                            last_drawn = Some(next);
-                        } else {
-                            if let Some(prev) = last_drawn.take() {
-                                history.push((prev, t));
-                            }
-                            last_drawn = Some(next);
+                        current.scrolled = scrolled;
+                        if rng.range(2) == 0 {
+                            oracle.record_draw(&current, t);
+                            guard.drawn(current.clone(), now);
                         }
                     }
-                    // Pointer press (either near last press to test double clicks, or random)
-                    3..=5 => {
-                        let at = if rng.range(2) == 0
-                            && let Some((_, prev_pt, _)) = anchor
-                        {
-                            Point::new(
-                                prev_pt.x + (rng.range(10) as f32 - 4.0),
-                                prev_pt.y + (rng.range(10) as f32 - 4.0),
-                            )
-                        } else {
-                            Point::new(50.0, (rng.range(180) as f32) - scrolled.y)
-                        };
-                        let decision = transition(
-                            &mut guard,
-                            Input::Press {
-                                shown: current.clone(),
-                                scrolled,
-                                at,
-                                now,
-                                over,
-                            },
-                        );
-
-                        // Independent oracle check
-                        let layout_now = Drawn {
-                            item: current.clone(),
-                            scrolled,
-                        };
-                        let under = layout_now.under(at).copied();
-                        if let Some(k) = under {
-                            // Check if any non-`k` (or empty when `over`) stood at `at` within 200 ms
-                            let mut chain = last_drawn
-                                .iter()
-                                .chain(
-                                    history
-                                        .iter()
-                                        .rev()
-                                        .filter(|(_, until)| t.saturating_sub(*until) < 200)
-                                        .map(|(snap, _)| snap),
-                                )
-                                .map(|snap| snap.under(at).copied())
-                                .skip_while(|there| *there == Some(k));
-                            let must_settle = chain.any(|there| there.is_some() || over);
-                            let is_double = anchor.is_some_and(|(other, pt, then)| {
-                                other != Some(k)
-                                    && t.saturating_sub(then) <= 300
-                                    && pt.distance(at) < 6.0
-                            });
-                            let expected = if !must_settle && !is_double {
-                                Decision::Allow
-                            } else {
-                                Decision::Refuse
-                            };
-                            assert_eq!(
-                                decision, expected,
-                                "seed={seed} t={t} over={over} k={k} at={at:?} must_settle={must_settle} is_double={is_double}"
-                            );
-                            if !is_double {
-                                anchor = Some(((!must_settle).then_some(k), at, t));
-                            }
-                        } else {
-                            assert_eq!(decision, Decision::Allow);
-                            anchor = over.then_some((None, at, t));
-                        }
-                    }
-                    // Key event: must NEVER be refused
+                    // Pointer press on an answer, on the card body, or outside
                     _ => {
-                        assert_eq!(transition(&mut guard, Input::Key), Decision::Allow);
+                        let at = Point::new(
+                            (rng.range(7) as f32) * 45.0,
+                            (rng.range(10) as f32) * 20.0,
+                        );
+                        let actual = guard.press(&current, at, now, over);
+                        let expected = oracle.decide(&current, at, t, over);
+                        assert_eq!(
+                            actual, expected,
+                            "seed={seed} t={t} over={over} at={at:?} scrolled={scrolled:?}"
+                        );
                     }
                 }
             }
 
-            // Liveness: once one item stands drawn and unchanged, steady clicking
-            // every 100 ms at its centre is always answered within <= 400 ms.
-            let steady_item = Shown {
-                key: 99,
-                bounds: rect(0.0),
-            };
+            // Liveness: standing still with a drawn request, steady clicking
+            // every 50 ms on Allow is always answered within 600 ms.
+            let steady = card_frame(99, 0.0, Vector::ZERO);
             t += 10;
-            let _ = transition(
-                &mut guard,
-                Input::Drawn {
-                    shown: Some(steady_item.clone()),
-                    scrolled,
-                    at: base + ms(t),
-                },
-            );
-            let target = Point::new(50.0, 50.0 - scrolled.y);
+            guard.drawn(steady.clone(), base + ms(t));
             let mut answered = false;
-            for click in 1..=6 {
-                let d = transition(
-                    &mut guard,
-                    Input::Press {
-                        shown: Some(steady_item.clone()),
-                        scrolled,
-                        at: target,
-                        now: base + ms(t + click * 100),
-                        over,
-                    },
-                );
-                if d == Decision::Allow {
+            for _ in 0..14 {
+                t += 50;
+                if guard.press(&steady, ALLOW_PT, base + ms(t), over) == Decision::Allow {
                     answered = true;
                     break;
                 }
             }
-            assert!(answered, "seed={seed} over={over}: steady clicking starved");
+            assert!(answered, "seed={seed}: steady clicking must get through");
         }
     }
 }

@@ -192,6 +192,11 @@ impl<Message> ActionButton<Message> {
         self
     }
 
+    /// The words shown on the button.
+    pub(super) fn label(&self) -> &str {
+        &self.label
+    }
+
     /// As the one main action, or the one that cannot be undone, if it is that
     pub(super) fn main(mut self) -> Self {
         self.look = match self.is_destructive() {

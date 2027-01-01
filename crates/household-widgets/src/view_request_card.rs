@@ -14,14 +14,14 @@
 use super::command_box::COMMAND_CAP_LINES;
 use super::figures::MeaningLine;
 use super::label::TextTone;
-use super::part::{at_least_height, decorated, line_top_aligned, padded};
+use super::part::{announced, at_least_height, decorated, line_top_aligned, padded};
 use super::{
-    ActionButton, Extent, Icon, IntoPart, Kind, Leaf, Level, Meaning, Mistake, Notice, Part,
+    ActionButton, Extent, Icon, IntoPart, Kind, Leaf, Level, Meaning, Mistake, Name, Notice, Part,
     TextStyle, Value, Width, column, leaf, own_root, row, scroller, wrap,
 };
-use crate::answering::{self, Decision, Guard, Input, Shown};
+use crate::answering::{Decision, Frame, Guard};
 use crate::busy;
-use crate::focus::{FocusProbe, Wanted};
+use crate::focus::{FocusProbe, LeavesTheFocus, Wanted, leaves_the_focus};
 use crate::forward::{InChild, untold};
 use crate::scroll::scroll_by_key;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
@@ -31,7 +31,9 @@ use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, ov
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Event, Length, Rectangle, Size, Vector, keyboard, touch, window};
 use cosmic::{Element, Renderer, Theme, widget};
+use std::any::Any;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::marker::PhantomData;
 
@@ -54,7 +56,7 @@ const HEADER_CAP_LINES: u16 = 4;
 /// use household_widgets::view::{RequestCard, RequestPlace};
 ///
 /// let card: RequestCard<'_, u32, ()> = RequestCard::new(1, "Builder", "2 min");
-/// let _ = RequestPlace::new(Some(card));
+/// let _ = RequestPlace::new("ask", Some(card));
 /// ```
 ///
 /// Neither can a card be placed into a view without a [`RequestPlace`]:
@@ -326,27 +328,35 @@ impl<'a, Key, Message> ReadyRequest<'a, Key, Message> {
 ///                 Msg::Answered,
 ///             )
 ///     });
-///     RequestPlace::new(card).into()
+///     RequestPlace::new("ask", card).into()
 /// }
 /// ```
 pub struct RequestPlace<'a, Key, Message> {
+    name: Name,
     card: Option<ReadyRequest<'a, Key, Message>>,
     over: bool,
 }
 
 impl<'a, Key, Message> RequestPlace<'a, Key, Message> {
-    /// A place showing `card`, or empty when `None`.
-    pub fn new<C: Into<ReadyRequest<'a, Key, Message>>>(card: Option<C>) -> Self {
+    /// A place with a stable `name` showing `card`, or empty when `None`.
+    /// `name` stays the same for the place's whole life so its guard keeps
+    /// what stood there across sibling changes and stage changes.
+    pub fn new<C: Into<ReadyRequest<'a, Key, Message>>>(
+        name: impl Into<Name>,
+        card: Option<C>,
+    ) -> Self {
         Self {
+            name: name.into(),
             card: card.map(Into::into),
             over: false,
         }
     }
 
-    /// An empty place that stays mounted so a newly arriving request knows
-    /// what stood here before.
-    pub fn empty() -> Self {
+    /// An empty place with a stable `name` that stays mounted so a newly
+    /// arriving request knows what stood here before.
+    pub fn empty(name: impl Into<Name>) -> Self {
         Self {
+            name: name.into(),
             card: None,
             over: false,
         }
@@ -363,7 +373,7 @@ impl<'a, Key, Message> RequestPlace<'a, Key, Message> {
 
 impl<'a, Key: 'a, Message: Clone + 'a> IntoPart<'a, Message> for RequestPlace<'a, Key, Message> {
     fn into_part(self) -> Part<'a, Message> {
-        let Self { card, over } = self;
+        let Self { name, card, over } = self;
         match card {
             None => {
                 let inner: Part<'a, Message> = leaf(EmptyLeaf);
@@ -377,6 +387,7 @@ impl<'a, Key: 'a, Message: Clone + 'a> IntoPart<'a, Message> for RequestPlace<'a
                         a11y_label: String::new(),
                     })
                 })
+                .named(name)
             }
             Some(card) => {
                 let key = card.key_hash;
@@ -395,6 +406,7 @@ impl<'a, Key: 'a, Message: Clone + 'a> IntoPart<'a, Message> for RequestPlace<'a
                     })
                 })
                 .grows()
+                .named(name)
             }
         }
     }
@@ -415,6 +427,26 @@ impl<'a, Key: 'a, Message: Clone + 'a> From<RequestPlace<'a, Key, Message>> for 
 ///   smoothly down to 1 line when height is tight (260×260 at size 18).
 /// - Answers (at least `control_height()` in all four states so nothing jumps)
 ///   and optional waiting-behind caption stay fixed below it (L7).
+fn answer_identity(label: &str, occurrence: usize) -> (String, u64) {
+    let part_name = if occurrence == 0 {
+        format!("answer-{label}")
+    } else {
+        format!("answer-{label}-{occurrence}")
+    };
+    let mut hasher = DefaultHasher::new();
+    (label, occurrence).hash(&mut hasher);
+    (part_name, hasher.finish())
+}
+
+fn mark_answer<'a, Message: 'a>(part: Part<'a, Message>, answer_hash: u64) -> Part<'a, Message> {
+    announced(part, move |content| {
+        Element::new(AnswerBox {
+            content,
+            answer_hash,
+        })
+    })
+}
+
 fn build_card_part<'a, Key, Message: Clone + 'a>(
     card: ReadyRequest<'a, Key, Message>,
 ) -> Part<'a, Message> {
@@ -439,10 +471,17 @@ fn build_card_part<'a, Key, Message: Clone + 'a>(
                     Notice::new(Meaning::Failure, words).emphasised().into();
                 notice.named("problem")
             });
-            let buttons = answers
+            let mut seen: HashMap<String, usize> = HashMap::new();
+            let buttons: Vec<Part<'a, Message>> = answers
                 .into_iter()
-                .enumerate()
-                .map(|(i, button)| button.named(format!("answer-{i}")));
+                .map(|button| {
+                    let label = button.label().to_owned();
+                    let occ = seen.entry(label.clone()).or_insert(0);
+                    let (part_name, answer_hash) = answer_identity(&label, *occ);
+                    *occ += 1;
+                    mark_answer(button.named(part_name), answer_hash)
+                })
+                .collect();
             let answers_row =
                 at_least_height(control_height(), wrap(Kind::GroupRelated, buttons).grows())
                     .named("answers");
@@ -463,8 +502,11 @@ fn build_card_part<'a, Key, Message: Clone + 'a>(
                 leaf(MeaningLine::wrapping(Meaning::Warning, words, TextStyle::Interface).tinted())
                     .shrinks_to(Extent::characters(8))
                     .grows();
-            let retry: Part<'a, Message> =
-                ActionButton::secondary("Ask again", again).named("ask-again");
+            let (_, answer_hash) = answer_identity("Ask again", 0);
+            let retry: Part<'a, Message> = mark_answer(
+                ActionButton::secondary("Ask again", again).named("ask-again"),
+                answer_hash,
+            );
             let row = at_least_height(
                 control_height(),
                 own_root(
@@ -725,6 +767,73 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MutedText<'a> {
 
 // --- The persistent frame widget -----------------------------------------------
 
+/// What a pointer press at a box in the place would act on: a specific answer
+/// button on a request, or the rest of the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Answer(u64, u64),
+    Card(u64),
+}
+
+/// Marker handed to `Operation::custom` by [`AnswerBox`] so [`PlaceFrame`]
+/// learns each answer button's current layout box without giving it an extra
+/// widget id.
+struct AnswerTag(u64);
+
+/// Transparent wrapper round an answer button that reports its box to
+/// [`AnswerBoxes`].
+struct AnswerBox<'a, Message> {
+    content: Element<'a, Message>,
+    answer_hash: u64,
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for AnswerBox<'_, Message> {
+    forward_widget!(
+        Message,
+        Theme,
+        Renderer;
+        children,
+        diff,
+        size,
+        layout,
+        update,
+        draw,
+        mouse_interaction,
+        overlay,
+        drag_destinations,
+        a11y_nodes
+    );
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let mut tag = AnswerTag(self.answer_hash);
+        operation.custom(None, layout.bounds(), &mut tag);
+        self.content
+            .as_widget_mut()
+            .operate_in(&mut tree.children, layout, renderer, operation);
+    }
+}
+
+/// Collects the layout bounds of each answer button inside the card without
+/// disturbing keyboard focus.
+struct AnswerBoxes {
+    key: u64,
+    found: Vec<(Target, Rectangle)>,
+}
+leaves_the_focus!(AnswerBoxes);
+impl LeavesTheFocus for AnswerBoxes {
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
+        if let Some(AnswerTag(answer_hash)) = state.downcast_ref::<AnswerTag>() {
+            self.found.push((Target::Answer(self.key, *answer_hash), bounds));
+        }
+    }
+}
+
 struct PlaceFrame<'a, Message> {
     content: Element<'a, Message>,
     key: Option<u64>,
@@ -738,8 +847,32 @@ struct PlaceFrame<'a, Message> {
     a11y_label: String,
 }
 
+impl<Message> PlaceFrame<'_, Message> {
+    fn frame_of(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer) -> Frame<Target> {
+        let scrolled = layout.virtual_offset();
+        let Some(key) = self.key else {
+            return Frame {
+                boxes: Vec::new(),
+                scrolled,
+            };
+        };
+        let mut probe = AnswerBoxes {
+            key,
+            found: Vec::new(),
+        };
+        self.content
+            .as_widget_mut()
+            .operate_in(&mut tree.children, layout, renderer, &mut probe);
+        probe.found.push((Target::Card(key), layout.bounds()));
+        Frame {
+            boxes: probe.found,
+            scrolled,
+        }
+    }
+}
+
 struct PlaceState {
-    guard: Guard<u64>,
+    guard: Guard<Target>,
     shown_key: Option<u64>,
     had_focus: bool,
     frame_focused: bool,
@@ -867,43 +1000,29 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let scrolled = layout.virtual_offset();
-        let shown = self.key.map(|key| Shown {
-            key,
-            bounds: layout.bounds(),
-        });
-
-        let state = tree.state.downcast_mut::<PlaceState>();
         match event {
             Event::Window(window::Event::RedrawRequested(at)) => {
                 let at = crate::popup::redraw_time(*at);
-                let _ = answering::transition(
-                    &mut state.guard,
-                    Input::Drawn {
-                        shown,
-                        scrolled,
-                        at,
-                    },
-                );
+                let frame = self.frame_of(tree, layout, renderer);
+                let state = tree.state.downcast_mut::<PlaceState>();
+                state.guard.drawn(frame, at);
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
-                state.frame_focused = false;
                 let pos = if self.over {
                     cursor.position()
                 } else {
                     cursor.position_over(layout.bounds())
                 };
+                let frame = self.frame_of(tree, layout, renderer);
+                let state = tree.state.downcast_mut::<PlaceState>();
+                state.frame_focused = false;
                 if let Some(pos) = pos {
-                    let decision = answering::transition(
-                        &mut state.guard,
-                        Input::Press {
-                            shown,
-                            scrolled,
-                            at: pos - scrolled,
-                            now: crate::popup::now(),
-                            over: self.over,
-                        },
+                    let decision = state.guard.press(
+                        &frame,
+                        pos - frame.scrolled,
+                        crate::popup::now(),
+                        self.over,
                     );
                     if decision == Decision::Refuse {
                         shell.capture_event();
@@ -915,7 +1034,7 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
                 if matches!(key, keyboard::Key::Named(keyboard::key::Named::Enter))
                     || matches!(key, keyboard::Key::Character(c) if c.as_str() == " ") =>
             {
-                let _ = answering::transition(&mut state.guard, Input::Key);
+                let state = tree.state.downcast_mut::<PlaceState>();
                 if state.frame_focused
                     && !modifiers.control()
                     && !modifiers.alt()
@@ -924,9 +1043,6 @@ impl<Message> Widget<Message, Theme, Renderer> for PlaceFrame<'_, Message> {
                     shell.capture_event();
                     return;
                 }
-            }
-            Event::Keyboard(_) => {
-                let _ = answering::transition(&mut state.guard, Input::Key);
             }
             _ => {}
         }

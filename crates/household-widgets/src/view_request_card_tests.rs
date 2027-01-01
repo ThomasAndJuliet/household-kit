@@ -152,7 +152,7 @@ fn press_begun_on_one_request_and_ended_on_the_next_answers_nothing() {
         let current = current.clone();
         move || -> Element<'static, Msg> {
             let id = current.get();
-            let place = RequestPlace::new(Some(open_card(id, "echo test", "1 min"))).named("ask");
+            let place = RequestPlace::new("ask", Some(open_card(id, "echo test", "1 min"))).into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
@@ -162,9 +162,9 @@ fn press_begun_on_one_request_and_ended_on_the_next_answers_nothing() {
     window.frame(&view, Instant::now());
 
     // Find Allow's centre via layout boxes
-    let part = RequestPlace::new(Some(open_card(1, "echo test", "1 min"))).named("ask");
+    let part = RequestPlace::new("ask", Some(open_card(1, "echo test", "1 min"))).into_part();
     let boxes = boxes_in(&part, room.width, room.height);
-    let allow = part_box(&boxes, "answer-0").center();
+    let allow = part_box(&boxes, "answer-Allow").center();
 
     // Mouse down on request 1
     let _ = window.point(&view, allow);
@@ -205,15 +205,15 @@ fn fifty_ms_gap_replacement_double_click_and_since_change() {
             let card = current
                 .borrow()
                 .map(|(id, since)| open_card(id, "cargo test --locked", since));
-            let place = RequestPlace::new(card).named("ask");
+            let place = RequestPlace::new("ask", card).into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
 
     let room = Size::new(360.0, 300.0);
     let mut window = Mounted::new(room);
-    let part = RequestPlace::new(Some(open_card(1, "cargo test --locked", "1 min"))).named("ask");
-    let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-0").center();
+    let part = RequestPlace::new("ask", Some(open_card(1, "cargo test --locked", "1 min"))).into_part();
+    let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-Allow").center();
 
     // First request is answered immediately (no 200 ms delay on first draw)
     window.frame(&view, Instant::now());
@@ -271,15 +271,15 @@ fn over_content_waits_for_first_request() {
         let current = current.clone();
         move || -> Element<'static, Msg> {
             let card = current.get().map(|id| open_card(id, "cargo test", "0 min"));
-            let place = RequestPlace::new(card).over_content().named("ask");
+            let place = RequestPlace::new("ask", card).over_content().into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
 
     let room = Size::new(360.0, 300.0);
     let mut window = Mounted::new(room);
-    let part = RequestPlace::new(Some(open_card(1, "cargo test", "0 min"))).named("ask");
-    let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-0").center();
+    let part = RequestPlace::new("ask", Some(open_card(1, "cargo test", "0 min"))).into_part();
+    let allow = part_box(&boxes_in(&part, room.width, room.height), "answer-Allow").center();
 
     // Draw empty over page first
     window.frame(&view, Instant::now());
@@ -310,7 +310,7 @@ fn focus_catches_on_frame_second_enter_grants_nothing_and_tab_enters_next() {
         move || -> Element<'static, Msg> {
             let id = current.get();
             let before = ActionButton::secondary("Before", Msg::Outside).named("before");
-            let place = RequestPlace::new(Some(open_card(id, "echo one", "1 min"))).named("ask");
+            let place = RequestPlace::new("ask", Some(open_card(id, "echo one", "1 min"))).into_part();
             let page = column(Kind::GroupRelated, [before, place]).grows();
             stages(Vec::<Part<'static, Msg>>::new(), page).into()
         }
@@ -369,7 +369,7 @@ fn next_command_starts_from_its_beginning_when_first_was_scrolled() {
         let long = long.clone();
         move || -> Element<'static, Msg> {
             let id = current.get();
-            let place = RequestPlace::new(Some(open_card(id, long.clone(), "1 min"))).named("ask");
+            let place = RequestPlace::new("ask", Some(open_card(id, long.clone(), "1 min"))).into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
@@ -377,7 +377,8 @@ fn next_command_starts_from_its_beginning_when_first_was_scrolled() {
     let mut window = Mounted::new(Size::new(360.0, 420.0));
     window.frame(&view, Instant::now());
 
-    // Scroll request 1's command down with PageDown
+    // Focus inside the place, then scroll request 1's command down with PageDown
+    let _ = window.tab(&view, false);
     let _ = window.key(&view, Named::PageDown);
     let mut offsets = ScrollOffsets::default();
     window.operate(&view, &mut offsets);
@@ -423,7 +424,7 @@ fn typed_answer_field_and_no_carry_over_on_replacement() {
                 ],
                 Msg::Answered,
             );
-        let place = RequestPlace::new(Some(card)).named("ask");
+        let place = RequestPlace::new("ask", Some(card)).into_part();
         stages(Vec::<Part<'static, Msg>>::new(), place).into()
     };
 
@@ -452,7 +453,7 @@ fn typed_answer_field_and_no_carry_over_on_replacement() {
 fn four_states_keep_height_and_problem_stands_between_body_and_answers() {
     let cmd = "cargo test --locked -p household-widgets";
     let measure = |card: ReadyRequest<'static, u32, Msg>| {
-        let part = RequestPlace::new(Some(card)).named("ask");
+        let part = RequestPlace::new("ask", Some(card)).into_part();
         let view = stages(Vec::<Part<'_, Msg>>::new(), part.clone());
         assert_eq!(view.problems(&renderer(), Size::new(360.0, 420.0)), []);
         boxes_in(&part, 360.0, 420.0)
@@ -532,7 +533,7 @@ fn command_copy_and_not_known_ask_again_work_inside_request_card() {
                     )
                     .into()
             };
-            let place = RequestPlace::new(Some(ready)).named("ask");
+            let place = RequestPlace::new("ask", Some(ready)).into_part();
             stages(Vec::<Part<'static, Msg>>::new(), place).into()
         }
     };
@@ -542,7 +543,7 @@ fn command_copy_and_not_known_ask_again_work_inside_request_card() {
     window.frame(&view, Instant::now());
 
     // Find command box centre (without .copy menu declaration)
-    let layout_part = RequestPlace::new(Some(open_card(1, full, "2 min"))).named("ask");
+    let layout_part = RequestPlace::new("ask", Some(open_card(1, full, "2 min"))).into_part();
     let body_center = part_box(&boxes_in(&layout_part, room.width, room.height), "body").center();
 
     // Right-click on the command box, press Enter on Copy
@@ -598,7 +599,7 @@ fn answers_and_count_stay_in_sight_at_260x260_sizes_14_and_18_and_in_scroller() 
                         ],
                         Msg::Answered,
                     );
-                RequestPlace::new(Some(card)).named("ask")
+                RequestPlace::new("ask", Some(card)).into_part()
             };
 
             // 1. Tight 260x260 panel
@@ -675,14 +676,14 @@ fn assistive_technology_hears_polite_group_and_empty_place_says_nothing() {
     };
 
     // Empty place takes zero room and emits no AT nodes
-    let empty_part = RequestPlace::<u32, Msg>::empty().named("empty");
+    let empty_part = RequestPlace::<u32, Msg>::empty("empty").into_part();
     let empty_box = part_box(&boxes_in(&empty_part, 360.0, 300.0), "empty");
     assert_eq!(empty_box.size(), Size::ZERO);
-    let (_, empty_nodes) = inspect(RequestPlace::empty());
+    let (_, empty_nodes) = inspect(RequestPlace::empty("empty"));
     assert!(empty_nodes.is_empty());
 
     // Open request is a polite Group named by who asks + what for, quiet inside
-    let (_, nodes) = inspect(RequestPlace::new(Some(open_card(7, "echo hi", "2 min"))));
+    let (_, nodes) = inspect(RequestPlace::new("ask", Some(open_card(7, "echo hi", "2 min"))));
     assert_eq!(nodes[0].role(), Role::Group);
     assert_eq!(nodes[0].live(), Some(Live::Polite));
     assert_eq!(
@@ -751,76 +752,94 @@ fn render_request_card_evidence() {
                     )
             };
 
-            let open_340 = RequestPlace::new(Some(open_with_behind(1))).named("open-340");
-            let open_260 = RequestPlace::new(Some(open_with_behind(2))).named("open-260");
+            let open_340 = RequestPlace::new("open-340", Some(open_with_behind(1))).into_part();
+            let open_260 = RequestPlace::new("open-260", Some(open_with_behind(2))).into_part();
             let long_340 =
-                RequestPlace::new(Some(open_card(3, long_cmd.as_str(), "2 min"))).named("long-340");
+                RequestPlace::new("long-340", Some(open_card(3, long_cmd.as_str(), "2 min"))).into_part();
 
-            let problem_340 = RequestPlace::new(Some(
-                open_card(4, short_cmd, "2 min")
-                    .problem(Some("Could not send the answer to the build server")),
-            ))
-            .named("problem-340");
+            let problem_340 = RequestPlace::new(
+                "problem-340",
+                Some(
+                    open_card(4, short_cmd, "2 min")
+                        .problem(Some("Could not send the answer to the build server")),
+                ),
+            )
+            .into_part();
 
-            let sent_340 = RequestPlace::new(Some(
-                RequestCard::new(5_u32, "Check the harbour charts", "2 min")
-                    .subtitle("asks to run")
-                    .icon(quill())
-                    .body(CommandBox::new(short_cmd))
-                    .sent("Allowing…"),
-            ))
-            .named("sent-340");
+            let sent_340 = RequestPlace::new(
+                "sent-340",
+                Some(
+                    RequestCard::new(5_u32, "Check the harbour charts", "2 min")
+                        .subtitle("asks to run")
+                        .icon(quill())
+                        .body(CommandBox::new(short_cmd))
+                        .sent("Allowing…"),
+                ),
+            )
+            .into_part();
 
-            let not_known_340 = RequestPlace::new(Some(
-                RequestCard::new(6_u32, "Check the harbour charts", "2 min")
-                    .subtitle("asks to run")
-                    .icon(quill())
-                    .body(CommandBox::new(short_cmd))
-                    .not_known("The answer may not have arrived", Msg::AskAgain(6)),
-            ))
-            .named("not-known-340");
+            let not_known_340 = RequestPlace::new(
+                "not-known-340",
+                Some(
+                    RequestCard::new(6_u32, "Check the harbour charts", "2 min")
+                        .subtitle("asks to run")
+                        .icon(quill())
+                        .body(CommandBox::new(short_cmd))
+                        .not_known("The answer may not have arrived", Msg::AskAgain(6)),
+                ),
+            )
+            .into_part();
 
-            let settled_340 = RequestPlace::new(Some(
-                RequestCard::new(7_u32, "Check the harbour charts", "2 min")
-                    .subtitle("asks to run")
-                    .icon(quill())
-                    .body(CommandBox::new(short_cmd))
-                    .settled("Allowed from another window"),
-            ))
-            .named("settled-340");
+            let settled_340 = RequestPlace::new(
+                "settled-340",
+                Some(
+                    RequestCard::new(7_u32, "Check the harbour charts", "2 min")
+                        .subtitle("asks to run")
+                        .icon(quill())
+                        .body(CommandBox::new(short_cmd))
+                        .settled("Allowed from another window"),
+                ),
+            )
+            .into_part();
 
-            let typed_wide = RequestPlace::new(Some(
-                RequestCard::new(8_u32, "Harbour master", "1 min")
-                    .subtitle("asks for a reason")
-                    .icon(quill())
-                    .body(Field::new("Reason", TextEntry::new(&draft, Msg::Draft)))
-                    .open(
-                        [
-                            ActionButton::primary("Send", Reply::Allow)
-                                .disabled("Type a reason first"),
-                            ActionButton::secondary("Deny", Reply::Deny),
-                        ],
-                        Msg::Answered,
-                    ),
-            ))
-            .named("typed-wide");
+            let typed_wide = RequestPlace::new(
+                "typed-wide",
+                Some(
+                    RequestCard::new(8_u32, "Harbour master", "1 min")
+                        .subtitle("asks for a reason")
+                        .icon(quill())
+                        .body(Field::new("Reason", TextEntry::new(&draft, Msg::Draft)))
+                        .open(
+                            [
+                                ActionButton::primary("Send", Reply::Allow)
+                                    .disabled("Type a reason first"),
+                                ActionButton::secondary("Deny", Reply::Deny),
+                            ],
+                            Msg::Answered,
+                        ),
+                ),
+            )
+            .into_part();
 
-            let tight_260 = RequestPlace::new(Some(
-                RequestCard::new(9_u32, "Check the harbour charts", "2 min")
-                    .subtitle("asks to run")
-                    .icon(quill())
-                    .body(CommandBox::new(long_cmd.as_str()))
-                    .waiting_behind(1)
-                    .open(
-                        [
-                            ActionButton::primary("Allow", Reply::Allow),
-                            ActionButton::secondary("Deny", Reply::Deny),
-                            ActionButton::secondary("Always allow", Reply::Always),
-                        ],
-                        Msg::Answered,
-                    ),
-            ))
-            .named("tight-260");
+            let tight_260 = RequestPlace::new(
+                "tight-260",
+                Some(
+                    RequestCard::new(9_u32, "Check the harbour charts", "2 min")
+                        .subtitle("asks to run")
+                        .icon(quill())
+                        .body(CommandBox::new(long_cmd.as_str()))
+                        .waiting_behind(1)
+                        .open(
+                            [
+                                ActionButton::primary("Allow", Reply::Allow),
+                                ActionButton::secondary("Deny", Reply::Deny),
+                                ActionButton::secondary("Always allow", Reply::Always),
+                            ],
+                            Msg::Answered,
+                        ),
+                ),
+            )
+            .into_part();
 
             let col1 = widget::column::with_children(vec![
                 panel(340.0, 260.0, open_340),
