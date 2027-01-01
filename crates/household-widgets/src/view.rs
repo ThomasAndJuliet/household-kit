@@ -680,6 +680,9 @@ mod search_box_tests;
 #[path = "view_seen_edge_tests.rs"]
 mod seen_edge_tests;
 #[cfg(test)]
+#[path = "view_stands_on_tests.rs"]
+mod stands_on_tests;
+#[cfg(test)]
 #[path = "view_surface_tests.rs"]
 pub(crate) mod surface_tests;
 #[cfg(test)]
