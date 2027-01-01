@@ -376,7 +376,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for StepRowLeaf<'a> {
         let sign_inner: Element<'a, Message> = match self.state {
             StepState::Done => meaning::tinted(
                 Meaning::Success,
-                meaning::window_ground,
+                crate::surface::Ground::here(),
                 untold(
                     widget::svg::Svg::<Theme>::new(CHECK_SVG.clone())
                         .width(Length::Fixed(sign_width))

@@ -24,6 +24,16 @@
 //! one before it or after it gives the place on to one in the view that has not, where
 //! that one is seen ([`Reader::passed_on`]).
 //!
+//! **Where the place goes when what has it is no longer shown** is one rule, for a row
+//! and for a group's heading ([`Reader::place_among`], [`Reader::top_of_place`]):
+//!
+//! - hidden, it is still the place. What is shown next after it stands for it, or else
+//!   what was last before it, until it is shown again;
+//! - gone from the list, it gives the place on to the one that came next after it and is
+//!   still there, or else to the last before it;
+//! - a group that is folded while it is read has its heading left, and that is the place,
+//!   where the heading is seen ([`Reader::at_a_fold`]).
+//!
 //! **The lengths that are kept** ([`Place`]) were taken among the boxes of an
 //! earlier layout: how far into its item the view began, or how far down the
 //! page above the list. Among the boxes of this one each counts only as far as
@@ -40,6 +50,7 @@
 //! is that item, the next view has it built, and the layout of that view puts it
 //! where the place says. All lengths are down from the top of what the scroller scrolls.
 
+use super::Heading;
 use super::blocks::{Items, KeptOf};
 use super::keyboard::{KeyboardEffects, OneStop};
 use super::window::{Control, Search};
@@ -76,6 +87,7 @@ pub(crate) struct Boxes {
     pieces: Vec<Piece>,
     /// The groups shown, in the same order.
     groups: Vec<GroupBox>,
+    pub(crate) has_sticky: bool,
     /// From where to where each column goes across.
     columns: Vec<Range<f32>>,
 }
@@ -123,6 +135,7 @@ impl Stands {
 /// The box of one group, its heading included.
 #[derive(Clone, Debug, PartialEq)]
 struct GroupBox {
+    heading: Option<(Heading, Range<f32>)>,
     id: Name,
     reach: Range<f32>,
     /// The number of its column.
@@ -131,7 +144,63 @@ struct GroupBox {
     first: usize,
 }
 
+impl GroupBox {
+    fn reserve(&self, page: f32) -> f32 {
+        if let Some((Heading::Sticky(_), reach)) = &self.heading {
+            let height = reach.end - reach.start;
+            if height <= page / 3.0 {
+                return height;
+            }
+        }
+        0.0
+    }
+
+    fn folded(&self) -> bool {
+        matches!(self.heading, Some((Heading::Folded, _)))
+    }
+}
+
 impl Boxes {
+    /// Move only the heading's rendering. All distances in the plan remain
+    /// valid, including the slot it leaves behind. Columns share no edge.
+    pub(crate) fn position_headings(&self, top: f32, page: f32) {
+        for (i, group) in self.groups.iter().enumerate() {
+            if let Some((Heading::Sticky(shift), natural)) = &group.heading {
+                let height = group.reserve(page);
+                let limit = self
+                    .groups
+                    .get(i + 1)
+                    .filter(|next| next.column == group.column)
+                    .map_or(group.reach.end, |next| next.reach.start);
+                let y = if height > 0.0 && top < limit {
+                    top.min(limit - height)
+                } else {
+                    natural.start
+                };
+                shift.set((y - natural.start).max(0.0));
+            }
+        }
+    }
+
+    pub(super) fn reserve(&self, key: &Name, page: f32) -> f32 {
+        self.of_key(key)
+            .and_then(|item| self.groups.get(item.group))
+            .map_or(0.0, |group| group.reserve(page))
+    }
+
+    pub(super) fn visible_room(&self, room: &RoomOf, page: f32) -> f32 {
+        match room {
+            RoomOf::Heading(id) => self
+                .groups
+                .iter()
+                .find(|g| &g.id == id)
+                .and_then(|g| g.heading.as_ref())
+                .map_or(0.0, |(h, _)| -h.shift()),
+            RoomOf::Item(key) => self.reserve(key, page),
+            RoomOf::Head | RoomOf::Foot => 0.0,
+        }
+    }
+
     /// The boxes of these items, none of which was told yet.
     pub(crate) fn of(items: Rc<Items>) -> Self {
         Self {
@@ -148,11 +217,19 @@ impl Boxes {
     /// A group is shown at `reach`. The items told after it are its own.
     pub(crate) fn group(&mut self, id: Name, reach: Range<f32>) {
         self.groups.push(GroupBox {
+            heading: None,
             id,
             reach,
             column: self.columns.len().saturating_sub(1),
             first: self.pieces.len(),
         });
+    }
+
+    pub(crate) fn heading(&mut self, mode: Heading, reach: Range<f32>) {
+        if let Some(group) = self.groups.last_mut() {
+            self.has_sticky |= matches!(mode, Heading::Sticky(_));
+            group.heading = Some((mode, reach));
+        }
     }
 
     /// The item of this number is shown at `top` and is so long.
@@ -257,11 +334,14 @@ impl Boxes {
             }
             let mut groups = self.groups.iter();
             let group = groups.find(|group| is_here(group) && group.reach.contains(&at.y));
-            if let Some((group, first)) = group.and_then(|group| self.of_group(&group.id)) {
+            if let Some(group) = group {
+                let end = self
+                    .of_group(&group.id)
+                    .map_or(group.reach.end, |(_, first)| first.top);
                 return Room {
                     of: RoomOf::Heading(group.id.clone()),
                     across,
-                    reach: group.reach.start..first.top,
+                    reach: group.reach.start..end,
                 };
             }
         }
@@ -282,7 +362,11 @@ impl Boxes {
     fn top_of(&self, room: &RoomOf) -> Option<f32> {
         match room {
             RoomOf::Item(key) => self.of_key(key).map(|item| item.top),
-            RoomOf::Heading(id) => self.of_group(id).map(|(group, _)| group.reach.start),
+            RoomOf::Heading(id) => self
+                .groups
+                .iter()
+                .find(|g| g.id == *id)
+                .map(|g| g.reach.start),
             RoomOf::Head => Some(0.0),
             RoomOf::Foot => Some(self.end()),
         }
@@ -451,6 +535,10 @@ pub(super) enum Place {
     /// from the very top. A reader there stays there whatever becomes longer or
     /// comes first, a page's title or a new item.
     Head(f32),
+    /// The view begins so many pixels below the top of the heading of this group, or
+    /// above it where that is less than nothing: what a link to a group goes to, and all
+    /// that there is of a folded one.
+    Heading(Name, f32),
     /// The view begins so many pixels below the top of this item. That is less
     /// than nothing where it begins above the item, at its group's heading.
     At { item: Name, into: f32 },
@@ -513,6 +601,8 @@ pub(crate) struct Reader {
     /// The items as the last view has them, laid out yet or not. The next view's are
     /// told from these, and take from them the lengths that are known.
     pub(crate) latest: Rc<Items>,
+    /// Retain the filtered blocks for closed groups across views.
+    pub(crate) folded: HashMap<Name, Items>,
     /// What that view was given, by its groups' ids: for each group, what is kept of
     /// what it was given, in that order.
     pub(crate) kept: HashMap<Name, Vec<KeptOf>>,
@@ -540,6 +630,42 @@ impl Reader {
         self.jump_waits = 0;
     }
 
+    pub(crate) fn position_headings(&self, top: f32) {
+        self.boxes
+            .position_headings(top, self.page.unwrap_or_default());
+    }
+
+    /// Keep a point in the text at the first uncovered line. At a push,
+    /// that line belongs to the incoming heading.
+    fn reading_at(&self, top: f32) -> Place {
+        if !self.boxes.has_sticky && !self.boxes.groups.iter().any(GroupBox::folded) {
+            return self.boxes.place_at(top);
+        }
+        if top <= self.boxes.start().unwrap_or_default() {
+            return Place::Head(top);
+        }
+        let page = self.page.unwrap_or_default();
+        let Some(group) = self.boxes.groups.iter().find(|g| g.reach.end > top) else {
+            return self.boxes.place_at(top);
+        };
+        let height = group.reserve(page);
+        if group.folded() || (height > 0.0 && top < group.reach.start) {
+            return Place::Heading(group.id.clone(), top - group.reach.start);
+        }
+        let here = self.boxes.place_at(top + height);
+        if height > 0.0
+            && let Place::At { ref item, .. } = here
+            && let Some(next) = self
+                .boxes
+                .of_key(item)
+                .and_then(|s| self.boxes.groups.get(s.group))
+            && next.id != group.id
+        {
+            return Place::Heading(next.id.clone(), top - next.reach.start);
+        }
+        here
+    }
+
     /// The scroller was moved to `top` since the list was laid out: that is
     /// where the reader is now.
     pub(crate) fn moved_to(&mut self, top: f32) {
@@ -548,7 +674,7 @@ impl Reader {
         self.place = if is_at_the_end && !self.is_built_from(top) {
             Place::End
         } else {
-            self.boxes.place_at(top)
+            self.reading_at(top)
         };
     }
 
@@ -566,11 +692,7 @@ impl Reader {
     /// be at the top of the view. What was gone to is then what is being read,
     /// until the reader moves away.
     pub(crate) fn groups_read(&self, top: f32) -> Vec<Name> {
-        let read = match &self.place {
-            Place::Head(_) | Place::End => None,
-            Place::At { item, .. } => self.shown_for(item),
-        };
-        let read = read.and_then(|item| self.boxes.groups.get(item.group));
+        let read = self.group_read();
         let columns = self.boxes.groups.chunk_by(|a, b| a.column == b.column);
         columns
             .filter_map(|column| {
@@ -580,6 +702,18 @@ impl Reader {
             })
             .map(|group| group.id.clone())
             .collect()
+    }
+
+    /// The group that has the place. None where the view begins above the list, or is at
+    /// its end.
+    fn group_read(&self) -> Option<&GroupBox> {
+        match &self.place {
+            Place::Head(_) | Place::End => None,
+            Place::At { item, .. } => self
+                .shown_for(item)
+                .and_then(|item| self.boxes.groups.get(item.group)),
+            Place::Heading(id, _) => self.group_for(id),
+        }
     }
 
     /// The list was laid out with its items at `boxes`, in a view `page` high that can begin at `most` at the furthest. The answer
@@ -597,7 +731,7 @@ impl Reader {
         self.most = most;
         let top = self.top_of_place().clamp(0.0, most);
         if self.place == Place::End && self.is_built_from(top) {
-            self.place = self.boxes.place_at(top);
+            self.place = self.reading_at(top);
         }
         // What is not in the list, or is hidden in it, cannot be brought into
         // view, and the jump is over. A `Jump::Item` whose target is shown but
@@ -652,11 +786,14 @@ impl Reader {
         match jump {
             Jump::Top => Some((0.0..0.0, Place::Head(0.0), Reveal::Start)),
             Jump::Start => {
-                let start = self.boxes.start().filter(|start| *start < top)?;
-                Some((start..start, self.boxes.place_at(start), Reveal::Start))
+                let first = self.boxes.groups.first()?;
+                let start = Some(first.reach.start).filter(|start| *start < top)?;
+                let place = Place::Heading(first.id.clone(), 0.0);
+                Some((start..start, place, Reveal::Start))
             }
             Jump::Item(key, reveal) => {
-                let reach = self.boxes.reach(&key)?;
+                let mut reach = self.boxes.reach(&key)?;
+                reach.start -= self.boxes.reserve(&key, self.page?);
                 let place = Place::At {
                     item: key,
                     into: 0.0,
@@ -665,27 +802,25 @@ impl Reader {
             }
             Jump::Control(room, control) => {
                 let top = self.boxes.top_of(&room)?;
+                let reserve = self.boxes.visible_room(&room, self.page?).max(0.0);
                 let whole = match &room {
                     RoomOf::Item(key) => self.boxes.reach(key),
                     RoomOf::Heading(_) | RoomOf::Head | RoomOf::Foot => None,
                 };
                 let fits = |reach: &Range<f32>| {
                     self.page
-                        .is_some_and(|page| reach.end - reach.start <= page)
+                        .is_some_and(|page| reach.end - reach.start <= page - reserve)
                 };
-                let reach = whole
+                let mut reach = whole
                     .filter(fits)
                     .unwrap_or(top + control.start..top + control.end);
-                let place = self.boxes.place_at(reach.start);
+                reach.start -= reserve;
+                let place = self.reading_at(reach.start);
                 Some((reach, place, Reveal::Nearest))
             }
             Jump::Group(id) => {
-                let (group, first) = self.boxes.of_group(&id)?;
-                let item = self.boxes.item_in(first, f32::NEG_INFINITY)?;
-                let place = Place::At {
-                    item: self.boxes.items.key(item.number)?.clone(),
-                    into: group.reach.start - first.top,
-                };
+                let group = self.boxes.groups.iter().find(|g| g.id == id)?;
+                let place = Place::Heading(id, 0.0);
                 Some((group.reach.clone(), place, Reveal::Start))
             }
         }
@@ -697,10 +832,22 @@ impl Reader {
         match &self.place {
             Place::Head(down) => self.boxes.start().map_or(*down, |start| down.min(start)),
             Place::End => self.most,
+            Place::Heading(id, into) => self.group_for(id).map_or(0.0, |shown| {
+                let reaches = match &shown.heading {
+                    Some((_, reach)) if shown.id == *id => reach.end - reach.start,
+                    _ => 0.0,
+                };
+                shown.reach.start + into.min(reaches)
+            }),
             Place::At { item, into } => self.shown_for(item).map_or(0.0, |shown| {
                 let is_it = self.boxes.items.key(shown.number) == Some(item);
                 let reaches = if is_it { shown.length } else { 0.0 };
-                shown.top + into.min(reaches)
+                let reserve = self
+                    .boxes
+                    .groups
+                    .get(shown.group)
+                    .map_or(0.0, |g| g.reserve(self.page.unwrap_or_default()));
+                shown.top + into.min(reaches) - reserve
             }),
         }
     }
@@ -718,25 +865,79 @@ impl Reader {
         shown.or_else(|| self.boxes.last())
     }
 
-    /// The place in a list of these `items`: where the item being read is not
-    /// among them, the first that came after it and is takes its place, or else
-    /// the last that came before. One that has moved among them passes it on.
+    /// The group shown that stands for the one of this id, as [`Self::shown_for`] says
+    /// of an item.
+    fn group_for(&self, id: &Name) -> Option<&GroupBox> {
+        let shown = |id: &Name| self.boxes.groups.iter().find(|group| group.id == *id);
+        shown(id).or_else(|| {
+            let all = self.boxes.items.group_ids();
+            let at = all.iter().position(|one| *one == id)?;
+            nearest_to(at, all.len(), |number| shown(all.get(number)?))
+        })
+    }
+
+    /// The place in a list of these `items`: where the row or the group that has it is
+    /// not among them, the first that came after it and is takes its place, or else
+    /// the last that came before. An item that has moved among them passes it on, and a
+    /// group that was folded has its heading ([`Self::at_a_fold`]).
     pub(super) fn place_among(&self, items: &Items) -> Place {
-        let Place::At { item, into } = &self.place else {
-            return self.place.clone();
-        };
-        if items.has(item) {
-            let passed_on = self.passed_on(item, items);
-            return passed_on.unwrap_or_else(|| self.place.clone());
+        if let Some(heading) = self.at_a_fold() {
+            return heading;
         }
         let old = &self.boxes.items;
-        let at = old.number(item).unwrap_or(0);
-        let mut near = (at..old.len()).chain((0..at).rev());
-        near.find_map(|number| old.key(number).filter(|key| items.has(key)))
-            .map_or(Place::Head(0.0), |key| Place::At {
-                item: key.clone(),
-                into: into.min(0.0),
-            })
+        let next = match &self.place {
+            Place::Head(_) | Place::End => return self.place.clone(),
+            Place::Heading(id, into) => {
+                let all = old.group_ids();
+                let at = all.iter().position(|one| *one == id);
+                let Some(at) = at.filter(|_| items.of_group(id).is_none()) else {
+                    return self.place.clone();
+                };
+                let is_there = |id: &&&Name| items.of_group(id).is_some();
+                nearest_to(at, all.len(), |number| all.get(number).filter(is_there))
+                    .map(|id| Place::Heading((*id).clone(), into.min(0.0)))
+            }
+            Place::At { item, .. } if items.has(item) => self
+                .passed_on(item, items)
+                .or_else(|| Some(self.place.clone())),
+            Place::At { item, into } => {
+                let at = old.number(item).unwrap_or(0);
+                let is_there = |key: &&Name| items.has(key);
+                nearest_to(at, old.len(), |number| old.key(number).filter(is_there)).map(|key| {
+                    Place::At {
+                        item: key.clone(),
+                        into: into.min(0.0),
+                    }
+                })
+            }
+        };
+        next.unwrap_or_default()
+    }
+
+    /// The heading of a group that the last view folded while it was read, in any column,
+    /// as the place: as far from the top of the view as it was seen, which for one that
+    /// stayed in view is at the top. So the heading that was pressed stays under the
+    /// pointer. Where the heading of the group that has the place was scrolled away, it
+    /// comes to the top.
+    fn at_a_fold(&self) -> Option<Place> {
+        if self.folded.is_empty() || matches!(self.place, Place::Head(_)) {
+            return None;
+        }
+        let top = self.top_of_place().clamp(0.0, self.most);
+        let read = self.group_read().map(|group| &group.id);
+        self.groups_read(top).into_iter().find_map(|id| {
+            let group = self.boxes.groups.iter().find(|group| group.id == id)?;
+            let (heading, reach) = group.heading.as_ref()?;
+            if group.folded() || !self.folded.contains_key(&id) {
+                return None;
+            }
+            let into = top - (reach.start + heading.shift());
+            if into < reach.end - reach.start {
+                Some(Place::Heading(id, into))
+            } else {
+                (read == Some(&id)).then_some(Place::Heading(id, 0.0))
+            }
+        })
     }
 
     /// The place given on by `item`, which has it and has moved among `items`: to the
@@ -768,7 +969,7 @@ impl Reader {
             if is_shown && !self.has_moved(number, items) {
                 return Some(Place::At {
                     item: key.clone(),
-                    into: top - stands.top,
+                    into: top + self.boxes.reserve(key, self.page?) - stands.top,
                 });
             }
             after = number + 1;
@@ -790,6 +991,12 @@ impl Reader {
         let after = (number + 1..old.len()).find_map(now);
         before.is_some_and(|before| before > here) || after.is_some_and(|after| after < here)
     }
+}
+
+/// What `find` has for the number nearest to `at` of so many, those after it before
+/// those that come before it.
+fn nearest_to<T>(at: usize, count: usize, find: impl Fn(usize) -> Option<T>) -> Option<T> {
+    (at..count).chain((0..at).rev()).find_map(find)
 }
 
 #[cfg(test)]

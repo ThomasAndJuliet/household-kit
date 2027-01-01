@@ -188,6 +188,8 @@ pub(crate) struct Root<'a, Message> {
     /// Which view this is, where the application said (`instance`): the
     /// hash of its value.
     instance: Option<u64>,
+    /// What the view stands on: what holds it says so, or the application (`standing_on`).
+    ground: crate::surface::Ground,
     /// What the last layout showed: the stage's rendering, in its
     /// scrollable where it did not fit, or an empty space.
     content: Element<'a, Message>,
@@ -201,6 +203,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
             earlier,
             last,
             instance: None,
+            ground: crate::surface::Ground::here(),
             content: widget::space().width(0).height(0).into(),
         }
     }
@@ -212,6 +215,12 @@ impl<'a, Message: 'a> Root<'a, Message> {
     /// view should keep its reading positions.
     pub(crate) fn instance(mut self, which: impl std::hash::Hash) -> Self {
         self.instance = Some(hash_of(which));
+        self
+    }
+
+    /// This view on a surface that the application painted (`View::standing_on`).
+    pub(crate) fn standing_on(mut self, surface: household_tones::Surface) -> Self {
+        self.ground = crate::surface::Ground::of(surface);
         self
     }
 
@@ -298,6 +307,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
             self.earlier.iter().map(copy_of).collect(),
             copy_of(&self.last),
         );
+        copy.ground = self.ground;
         let mut tree = {
             let widget: &dyn Widget<Message, Theme, Renderer> = &copy;
             Tree::new(widget)
@@ -393,6 +403,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
         // stage asks it (`layout_answers.rs`). A view laid out inside a
         // leaf's view while a pass is under way joins that pass.
         let _pass = answers::Pass::open(renderer);
+        let _ground = self.ground.hold();
         // A tree that was not made for this widget has no place yet for what
         // the view shows.
         if Rendered::kept_in(tree).is_none() {

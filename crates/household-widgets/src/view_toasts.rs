@@ -273,7 +273,7 @@ impl<'a> Leaf<'a, ToastEvent> for Words<'a> {
         };
         let text = untold(style.text(self.words.clone()));
         match self.meaning {
-            Some(meaning) => crate::meaning::tinted(meaning, crate::meaning::popup_ground, text),
+            Some(meaning) => crate::meaning::tinted(meaning, crate::surface::Ground::POPUP, text),
             None => text,
         }
     }

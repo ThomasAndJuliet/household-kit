@@ -178,10 +178,32 @@ pub(crate) enum InList {
     Column { least: Option<Extent<Wide>> },
     /// The group of this id.
     Group(Name),
+    /// A column of the group's rows in one of their shared arrangements.
+    Together,
+    /// The group's one heading, in its normal place in the plan.
+    Heading(Heading),
     /// An item, and its number in the whole list.
     Item(ItemOf, usize),
     /// Items that are not built.
     LeftOut(LeftOut),
+}
+
+/// Only the scroller knows the displacement. Its placing widget reads
+/// that same value for every way of reaching the heading.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Heading {
+    Plain,
+    Folded,
+    Sticky(Rc<std::cell::Cell<f32>>),
+}
+
+impl Heading {
+    pub(crate) fn shift(&self) -> f32 {
+        match self {
+            Self::Sticky(offset) => offset.get(),
+            Self::Plain | Self::Folded => 0.0,
+        }
+    }
 }
 
 /// Which item of which list a part is.

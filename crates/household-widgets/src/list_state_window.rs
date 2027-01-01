@@ -282,6 +282,13 @@ impl Reader {
         };
         jump.or_else(|| match self.place_among(items) {
             Place::Head(_) => first(),
+            Place::Heading(id, _) => {
+                let at = items.of_group(&id)?.start;
+                items
+                    .first_shown(at..items.len())
+                    .map(from_the_top_of)
+                    .or_else(last)
+            }
             Place::End => last(),
             Place::At { item: key, into } => {
                 let at = items.number(&key)?;
@@ -339,10 +346,11 @@ impl Reader {
         };
         let (start, end) = (control.y, control.y + control.height);
         // A scroller says how far it is scrolled in whole pixels, the nearest.
-        if start >= top - 0.5 && end <= top + self.page() + 0.5 {
+        let room = self.boxes.room_at(control.center());
+        let reserve = self.boxes.visible_room(&room.of, self.page());
+        if start >= top + reserve - 0.5 && end <= top + self.page() + reserve.min(0.0) + 0.5 {
             return false;
         }
-        let room = self.boxes.room_at(control.center());
         let from = room.reach.start;
         self.jump = Some(Jump::Control(room.of, start - from..end - from));
         true
@@ -560,7 +568,8 @@ impl Reader {
         let Some(reach) = self.boxes.reach(key) else {
             return false;
         };
-        reach.start >= top - 0.5 && reach.end <= top + self.page() + 0.5
+        reach.start >= top + self.boxes.reserve(key, self.page()) - 0.5
+            && reach.end <= top + self.page() + 0.5
     }
 
     /// Reconcile the row in hand from `old` items to `new` items (`.one_stop()`).
@@ -682,6 +691,10 @@ impl Reader {
             return StepCandidate::NoneInDirection;
         };
         let page = self.page();
+        let page = page
+            - items
+                .key(current)
+                .map_or(0.0, |key| self.boxes.reserve(key, page));
         match step {
             ListStep::Direction(Direction::Previous) => {
                 self.scan_candidate(0..current, StepDirection::Backward, &mut built_has_stop)

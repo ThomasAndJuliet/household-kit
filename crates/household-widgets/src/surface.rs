@@ -279,6 +279,58 @@ pub fn filled(tone: household_tones::Surface, theme: &Theme) -> Filled {
     }
 }
 
+/// What a part stands on, as far as it is known: the surface that the nearest holder
+/// paints, or else the one that the application said of the view
+/// ([`View::standing_on`](crate::view::View::standing_on)).
+///
+/// It is read as a widget is built ([`Ground::here`]) and kept by what needs it, since
+/// nothing tells a widget of it as it is drawn. A view that is built inside another's
+/// part has it from there in the same way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Ground(Option<household_tones::Surface>);
+
+thread_local! {
+    static GROUND: std::cell::Cell<Ground> = const { std::cell::Cell::new(Ground(None)) };
+}
+
+impl Ground {
+    pub(crate) const POPUP: Self = Self::of(household_tones::Surface::Popup);
+
+    pub(crate) const fn of(surface: household_tones::Surface) -> Self {
+        Self(Some(surface))
+    }
+
+    /// The ground of what is being built.
+    pub(crate) fn here() -> Self {
+        GROUND.get()
+    }
+
+    /// What is built while the answer lives stands on this.
+    pub(crate) fn hold(self) -> impl Drop {
+        struct Held(Ground);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                GROUND.set(self.0);
+            }
+        }
+        Held(GROUND.replace(self))
+    }
+
+    /// The surface: the page where nobody said.
+    pub(crate) fn surface(self) -> household_tones::Surface {
+        self.0.unwrap_or(household_tones::Surface::Page)
+    }
+
+    /// The colour that a meaning's tones are chosen against: the surface's, or the
+    /// theme's container where nobody said.
+    pub(crate) fn colour(self, theme: &Theme) -> Color {
+        match self.0 {
+            Some(surface) => filled(surface, theme).fill,
+            None => theme.current_container().base.into(),
+        }
+    }
+}
+
 impl Surface {
     /// A pop-up's, wherever one is drawn ([`Kind::Popup`](crate::spacing::Kind::Popup)).
     pub const POPUP: Self = Self {

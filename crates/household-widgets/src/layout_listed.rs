@@ -3,6 +3,7 @@
 //! A list where it is laid out (`crate::view::list`): its items' boxes, read
 //! from the plan; the widget of its scroller, which keeps the reader's place;
 //! and what the check of a view finds wrong in it.
+use super::row_widths::RowWidths;
 use super::*;
 use crate::focus::{
     FocusChangedNotice, FocusEffect, Follow, LeavesTheFocus, Look, ScrollProbe, ScrollTo,
@@ -65,6 +66,11 @@ fn collect<'a, Message: 'a>(
         }
         Some(InList::Column { .. }) => found.column(corner.x..corner.x + plan.size.width),
         Some(InList::Group(id)) => found.group(id.clone(), reach()),
+        Some(InList::Heading(mode)) => {
+            found.heading(mode.clone(), reach());
+            return;
+        }
+        Some(InList::Together) => {}
         None => {}
     }
     if part.note().list.is_some() {
@@ -227,7 +233,9 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         {
             last.scrolled.top = now.top;
             last.due = true;
-            self.list.reader.borrow_mut().moved_to(now.top);
+            let mut reader = self.list.reader.borrow_mut();
+            reader.position_headings(now.top);
+            reader.moved_to(now.top);
         }
     }
 
@@ -298,7 +306,8 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         )
     }
 
-    /// Which built row of this `.one_stop()` list contains `point`, if any.
+    /// Which built row of this `.one_stop()` list is seen at `point`, if any: none
+    /// where a heading covers it.
     fn row_at(
         &mut self,
         children: &mut [Tree],
@@ -310,12 +319,14 @@ impl<'a, Message: 'a> Listed<'a, Message> {
         let mut find = FindRowAt {
             list: self.list.number(),
             point,
+            inside: 0,
+            is_covered: false,
             found: None,
         };
         self.content
             .as_widget_mut()
             .operate_in(children, layout, renderer, &mut find);
-        find.found
+        find.found.filter(|_| !find.is_covered)
     }
 
     /// Carry out `effects` returned by `Reader::apply_keyboard`, `take_deferred`,
@@ -694,8 +705,22 @@ struct FindControls {
     inside: Vec<(widget::Id, usize)>,
 }
 
+/// What the heading of a group says to an operation before the group's rows do, with
+/// the box that it covers now. An operation that looks where the controls are laid out,
+/// and not where they are seen, asks for its own place in the group.
+#[derive(Default)]
+pub(super) struct HeadingAt {
+    pub(super) as_laid_out: bool,
+}
+
 leaves_the_focus!(FindControls);
 impl LeavesTheFocus for FindControls {
+    fn custom(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(heading) = state.downcast_mut::<HeadingAt>() {
+            heading.as_laid_out = true;
+        }
+    }
+
     fn focusable(&mut self, _: Option<&widget::Id>, bounds: Rectangle, has_focus: bool) {
         if has_focus {
             self.found.focused = Some(self.found.boxes.len());
@@ -797,6 +822,8 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         let (follow, sent, settled_layout_gen) = before.map_or_else(Default::default, |before| {
             (before.follow, before.sent, before.settled_layout_gen)
         });
+        self.boxes
+            .position_headings(scrolled.top, scrolled.view.height);
         last.0 = Some(LastLayout {
             scrolled,
             due: true,
@@ -825,6 +852,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
             self.content
                 .as_widget_mut()
                 .operate_in(children, layout, renderer, operation);
+            if self.boxes.has_sticky
+                && let Some(last) = last.as_mut()
+            {
+                self.read(last, children, layout, renderer);
+            }
             if look == Look::Note {
                 let controls = self.controls(children, layout, renderer);
                 self.list.reader.borrow_mut().focus_moved(&controls, false);
@@ -906,6 +938,11 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
                     let _ = self.carry_out(effects, children, layout, renderer, None);
                 }
             }
+        }
+        if self.boxes.has_sticky
+            && let Some(last) = last.as_mut()
+        {
+            self.read(last, children, layout, renderer);
         }
     }
 
@@ -1438,10 +1475,15 @@ impl LeavesTheFocus for FindRowsWithStops {
     }
 }
 
-/// Finds the built row of `list` whose laid-out bounds contain `point`.
+/// Finds the built row of `list` whose laid-out bounds contain `point`, and whether
+/// a heading of the list covers it there.
 struct FindRowAt {
     list: u64,
     point: Point,
+    /// How many rows are being gone through, one in another. A heading in a row is
+    /// another list's.
+    inside: usize,
+    is_covered: bool,
     found: Option<Name>,
 }
 
@@ -1450,12 +1492,18 @@ impl LeavesTheFocus for FindRowAt {
     fn custom(&mut self, _: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(see) = state.downcast_mut::<SeeAllRows>() {
             see.0 = true;
-        } else if self.found.is_none()
-            && let Some(RowVisit::Enter(list, key)) = state.downcast_ref::<RowVisit>()
-            && *list == self.list
-            && bounds.contains(self.point)
-        {
-            self.found = Some(key.clone());
+        } else if state.is::<HeadingAt>() {
+            self.is_covered |= self.inside == 0 && bounds.contains(self.point);
+        } else if let Some(visit) = state.downcast_ref::<RowVisit>() {
+            match visit {
+                RowVisit::Enter(list, key) => {
+                    self.inside += 1;
+                    if self.found.is_none() && *list == self.list && bounds.contains(self.point) {
+                        self.found = Some(key.clone());
+                    }
+                }
+                RowVisit::Leave => self.inside = self.inside.saturating_sub(1),
+            }
         }
     }
 }
@@ -1553,7 +1601,7 @@ impl<'a, Message: 'a> Child<'a, Message> {
                     Some(InList::Item(item, _)) => outer.items.push((item.key.clone(), path())),
                     Some(InList::Group(id)) => outer.groups.push((id.clone(), path())),
                     Some(InList::Column { .. }) => outer.has_a_column = true,
-                    Some(InList::LeftOut(_)) | None => {}
+                    Some(InList::LeftOut(_) | InList::Together | InList::Heading(_)) | None => {}
                 }
             }
             let Some(list) = &visit.part.note().list else {
@@ -1638,6 +1686,37 @@ impl<'a, Message: 'a> Child<'a, Message> {
             Sides::NONE,
             &mut Vec::new(),
             &mut |column, level, room, path| {
+                if matches!(column.note().in_list, Some(InList::Together)) {
+                    let arrangement = path.last().copied().unwrap_or_default() + 1;
+                    let mut sample: Option<RowWidths> = None;
+                    each_part(
+                        column,
+                        level,
+                        room,
+                        &mut path.to_vec(),
+                        &mut |part, level, _, path| {
+                            if !matches!(part.note().in_list, Some(InList::Item(..))) {
+                                return Below::Visited;
+                            }
+                            let widths = RowWidths::of(part, level, renderer);
+                            if let Some(first) = &sample {
+                                if !first.agrees_with(&widths) {
+                                    found.push((
+                                        self.names_at(level, path),
+                                        Mistake::DifferentRowWidth {
+                                            arrangement,
+                                            expected: first.least,
+                                            actual: widths.least,
+                                        },
+                                    ));
+                                }
+                            } else {
+                                sample = Some(widths);
+                            }
+                            Below::PassedOver
+                        },
+                    );
+                }
                 let Some(InList::Column { least: Some(least) }) = &column.note().in_list else {
                     return Below::Visited;
                 };

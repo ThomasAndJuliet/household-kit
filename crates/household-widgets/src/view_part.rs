@@ -544,6 +544,20 @@ impl<'a, Message: 'a> Part<'a, Message> {
         }
     }
 
+    /// The column at one stage of a group. Its choice needs only a width.
+    /// The real column is planned at that width, including its empty runs.
+    pub(super) fn measured_by_rows(
+        mut self,
+        group: crate::said::Name,
+        rows: Vec<Self>,
+        inset: Option<cosmic::iced::Padding>,
+    ) -> Self {
+        let rows = rows.into_iter().map(Self::into_child).collect();
+        let width = inset.map_or(0.0, |p| p.left + p.right);
+        self.child = self.child.measured_by_rows(group, rows, width);
+        self
+    }
+
     /// This part, preferring the width it is capped at whatever is in it
     /// ([`Words::prefers_its_cap`]).
     pub(super) fn prefers_its_cap(self) -> Self {
@@ -1922,6 +1936,30 @@ impl<'a, Message: 'a> View<'a, Message> {
     #[must_use]
     pub fn instance(mut self, which: impl std::hash::Hash) -> Self {
         self.root = self.root.instance(which);
+        self
+    }
+
+    /// Said by whoever puts this view on a surface that they painted themselves.
+    ///
+    /// A side panel's view is such a one. What has to cover what is under it, as a
+    /// heading that stays in view ([`Group::sticky_heading`](super::Group::sticky_heading)),
+    /// has the surface's colour then, and the tones of a meaning are chosen against it.
+    /// Where it is not said, the heading has the page's, and the tones are chosen against
+    /// the window's own ground. A part that paints a surface of its own, a
+    /// card, says so itself, and a view inside another has it from where it stands there.
+    ///
+    /// ```
+    /// use household_tones::Surface;
+    /// use household_widgets::view::{Label, Part, View, leaf, stages};
+    ///
+    /// fn panel<'a>() -> View<'a, ()> {
+    ///     let trees = leaf(Label::new("Trees"));
+    ///     stages([] as [Part<'_, ()>; 0], trees).standing_on(Surface::SidePanel)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn standing_on(mut self, surface: household_tones::Surface) -> Self {
+        self.root = self.root.standing_on(surface);
         self
     }
 }
