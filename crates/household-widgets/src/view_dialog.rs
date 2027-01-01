@@ -17,16 +17,15 @@
 
 use super::{ActionButton, Extent, IntoPart, Kind, Part, Text, TextStyle, measures, scroller};
 use super::{Stage, column, stages, wrap};
-use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::popup::is_escape;
 use crate::popup_surface::shadow_padding;
+use crate::scroll::scroll_by_key;
 use crate::spacing::SPACE_S;
 use crate::window_layers::Layer;
 use cosmic::iced::advanced::renderer::{Quad, Renderer as _};
-use cosmic::iced::advanced::widget::{Id, Operation, Tree, operation};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use cosmic::iced::widget::scrollable::AbsoluteOffset;
 use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard};
 use cosmic::{Element, Renderer, Theme};
 use std::borrow::Cow;
@@ -308,20 +307,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Modal<'_, Message> {
                 shell.publish(self.leave.clone());
             }
         }
-        if !shell.is_event_captured()
-            && let Some(turn) = Turn::by(event)
-        {
-            let content = self.content.as_widget_mut();
-            let mut words = Words::default();
-            content.operate_in(&mut tree.children, layout, renderer, &mut words);
-            words.to = words.turned(turn);
-            if words.to.is_some() {
-                words.met = 0;
-                content.operate_in(&mut tree.children, layout, renderer, &mut words);
-                shell.capture_event();
-                crate::frames::redraw(shell, crate::frames::Kind::Change);
-            }
-        }
+        let content = self.content.as_widget_mut();
+        scroll_by_key(content, &mut tree.children, layout, renderer, event, shell);
     }
 
     fn draw(
@@ -394,103 +381,6 @@ fn is_silent(node: &mut iced_accessibility::A11yNode) {
     let node = node.node_mut();
     if node.role() == iced_accessibility::accesskit::Role::Paragraph {
         node.clear_live();
-    }
-}
-
-// --- The words by the keyboard -------------------------------------------------
-
-/// How far a key moves the words, which have nothing in them that Tab could go to
-#[derive(Clone, Copy)]
-enum Turn {
-    /// By so many lines, up where that is less than nothing
-    Lines(f32),
-    /// By what is seen, less a line to go on from
-    Pages(f32),
-    ToTheBeginning,
-    ToTheEnd,
-}
-
-impl Turn {
-    fn by(event: &Event) -> Option<Self> {
-        use keyboard::{Event::KeyPressed, Key, key::Named};
-        let Event::Keyboard(KeyPressed {
-            key: Key::Named(key),
-            modifiers,
-            ..
-        }) = event
-        else {
-            return None;
-        };
-        if modifiers.control() || modifiers.alt() || modifiers.logo() {
-            return None;
-        }
-        Some(match key {
-            Named::ArrowUp => Self::Lines(-2.0),
-            Named::ArrowDown => Self::Lines(2.0),
-            Named::PageUp => Self::Pages(-1.0),
-            Named::PageDown => Self::Pages(1.0),
-            Named::Home => Self::ToTheBeginning,
-            Named::End => Self::ToTheEnd,
-            _ => return None,
-        })
-    }
-}
-
-/// Finds what scrolls in a dialog, and moves one of them. That is its words, and where
-/// not even the least arrangement fits, all of it round them
-#[derive(Default)]
-struct Words {
-    /// How much of each is seen, how far it can be moved, and how far it is. What is in
-    /// another comes before that
-    found: Vec<(f32, f32, f32)>,
-    /// The number of the one to move, and to where
-    to: Option<(usize, f32)>,
-    met: usize,
-}
-
-impl Words {
-    /// Which one `turn` moves, and to where: the innermost that can go that way
-    fn turned(&self, turn: Turn) -> Option<(usize, f32)> {
-        let line = Extent::lines(1).pixels();
-        let found = self.found.iter().enumerate();
-        let mut turned = found.map(|(at, &(seen, most, now))| {
-            let to = match turn {
-                Turn::Lines(lines) => now + lines * line,
-                Turn::Pages(pages) => now + pages * (seen - line).max(line),
-                Turn::ToTheBeginning => 0.0,
-                Turn::ToTheEnd => most,
-            };
-            (at, now, to.clamp(0.0, most))
-        });
-        let moved = turned.find(|(_, now, to)| (to - now).abs() > f32::EPSILON);
-        moved.map(|(at, _, to)| (at, to))
-    }
-}
-
-leaves_the_focus!(Words);
-impl LeavesTheFocus for Words {
-    fn scrollable(
-        &mut self,
-        _: Option<&Id>,
-        bounds: Rectangle,
-        content: Rectangle,
-        moved: Vector,
-        state: &mut dyn operation::Scrollable,
-    ) {
-        match self.to {
-            Some((at, y)) if at == self.met => {
-                state.scroll_to(AbsoluteOffset {
-                    x: None,
-                    y: Some(y),
-                });
-            }
-            Some(_) => {}
-            None => {
-                let most = (content.height - bounds.height).max(0.0);
-                self.found.push((bounds.height, most, moved.y));
-            }
-        }
-        self.met += 1;
     }
 }
 
