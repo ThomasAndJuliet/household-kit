@@ -1,10 +1,10 @@
 # page	View: Conversation
-# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
+# source	44b43316fc445759ef9be425615fb18cc87f8c231d24e073620e2c33edecad09
 # tool	figcraft-cli 0.21.0
 frame	reading	1	Preferred	700x800	Stage=1	-	Page	margins=wide;ownRoot=true	-
 part	reading/column	24	0	644	800	-	cap=measure;share=grows	-
 part	reading/column/transcript	24	0	644	214	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	reading/column/transcript/user-turn	24	-132	644	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	reading/column/transcript/user-turn	24	-108	644	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	reading/column/transcript/reply	24	-46	644	206	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	reading/column/transcript/reply/code	24	74	644	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	reading/column/transcript/tool-call	24	176	644	38	-	share=grows	Bash  cargo test -p household-layout
@@ -45,7 +45,7 @@ part	reading/rail	692	0	8	800	-	share=fixed	-
 frame	reading	2	Preferred	520x800	Stage=2	-	Page	margins=tight;ownRoot=true	-
 part	reading/column	12	0	488	800	-	cap=measure;share=grows	-
 part	reading/column/transcript	12	0	488	214	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	reading/column/transcript/user-turn	12	-156	488	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	reading/column/transcript/user-turn	12	-132	488	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	reading/column/transcript/reply	12	-70	488	230	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	reading/column/transcript/reply/code	12	74	488	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	reading/column/transcript/tool-call	12	176	488	38	-	share=grows	Bash  cargo test -p household-layout
@@ -87,7 +87,7 @@ frame	conversation	-	Preferred	700x800	Level=Preferred	-	-	floor=conversation;gr
 part	conversation/reading	0	0	700	800	Page	margins=wide;ownRoot=true;stage=1	-
 part	conversation/reading/column	24	0	644	800	-	cap=measure;share=grows	-
 part	conversation/reading/column/transcript	24	0	644	214	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	conversation/reading/column/transcript/user-turn	24	-132	644	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	conversation/reading/column/transcript/user-turn	24	-108	644	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	conversation/reading/column/transcript/reply	24	-46	644	206	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	conversation/reading/column/transcript/reply/code	24	74	644	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	conversation/reading/column/transcript/tool-call	24	176	644	38	-	share=grows	Bash  cargo test -p household-layout
@@ -129,7 +129,7 @@ frame	conversation	-	Mild	520x600	Level=Mild	-	-	floor=conversation;grows=true;s
 part	conversation/reading	0	0	520	600	Page	margins=tight;ownRoot=true;stage=2	-
 part	conversation/reading/column	12	0	488	600	-	cap=measure;share=grows	-
 part	conversation/reading/column/transcript	12	0	488	204	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	conversation/reading/column/transcript/user-turn	12	-166	488	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	conversation/reading/column/transcript/user-turn	12	-142	488	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	conversation/reading/column/transcript/reply	12	-80	488	230	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	conversation/reading/column/transcript/reply/code	12	64	488	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	conversation/reading/column/transcript/tool-call	12	166	488	38	-	share=grows	Bash  cargo test -p household-layout
@@ -233,7 +233,7 @@ part	pane/conversation	0	0	520	800	-	floor=conversation;grows=true;share=shrinks
 part	pane/conversation/reading	0	0	520	800	Page	margins=wide;ownRoot=true;stage=2	-
 part	pane/conversation/reading/column	12	0	488	800	-	cap=measure;share=grows	-
 part	pane/conversation/reading/column/transcript	12	0	488	214	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	pane/conversation/reading/column/transcript/user-turn	12	-156	488	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	pane/conversation/reading/column/transcript/user-turn	12	-132	488	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	pane/conversation/reading/column/transcript/reply	12	-70	488	230	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	pane/conversation/reading/column/transcript/reply/code	12	74	488	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	pane/conversation/reading/column/transcript/tool-call	12	176	488	38	-	share=grows	Bash  cargo test -p household-layout
@@ -276,7 +276,7 @@ part	pane/conversation	0	0	952	900	-	floor=conversation;grows=true;share=shrinks
 part	pane/conversation/reading	0	0	952	900	Page	margins=wide;ownRoot=true;stage=1	-
 part	pane/conversation/reading/column	56	0	832	900	-	cap=measure;share=grows	-
 part	pane/conversation/reading/column/transcript	56	0	832	748	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	pane/conversation/reading/column/transcript/user-turn	56	402	832	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	pane/conversation/reading/column/transcript/user-turn	56	426	832	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	pane/conversation/reading/column/transcript/reply	56	488	832	206	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	pane/conversation/reading/column/transcript/reply/code	56	608	832	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	pane/conversation/reading/column/transcript/tool-call	56	710	832	38	-	share=grows	Bash  cargo test -p household-layout
@@ -304,7 +304,7 @@ part	pane/conversation	0	0	1100	552	-	floor=conversation;grows=true;share=shrink
 part	pane/conversation/reading	0	0	1100	552	Page	margins=wide;ownRoot=true;stage=1	-
 part	pane/conversation/reading/column	130	0	832	552	-	cap=measure;share=grows	-
 part	pane/conversation/reading/column/transcript	130	0	832	400	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	pane/conversation/reading/column/transcript/user-turn	130	54	832	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	pane/conversation/reading/column/transcript/user-turn	130	78	832	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	pane/conversation/reading/column/transcript/reply	130	140	832	206	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	pane/conversation/reading/column/transcript/reply/code	130	260	832	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	pane/conversation/reading/column/transcript/tool-call	130	362	832	38	-	share=grows	Bash  cargo test -p household-layout
@@ -332,7 +332,7 @@ part	pane/conversation	0	0	700	800	-	floor=conversation;grows=true;share=shrinks
 part	pane/conversation/reading	0	0	700	800	Page	margins=wide;ownRoot=true;stage=1	-
 part	pane/conversation/reading/column	24	0	644	800	-	cap=measure;share=grows	-
 part	pane/conversation/reading/column/transcript	24	0	644	214	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	pane/conversation/reading/column/transcript/user-turn	24	-132	644	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	pane/conversation/reading/column/transcript/user-turn	24	-108	644	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	pane/conversation/reading/column/transcript/reply	24	-46	644	206	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	pane/conversation/reading/column/transcript/reply/code	24	74	644	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	pane/conversation/reading/column/transcript/tool-call	24	176	644	38	-	share=grows	Bash  cargo test -p household-layout
@@ -375,7 +375,7 @@ part	pane/conversation	0	0	520	600	-	floor=conversation;grows=true;share=shrinks
 part	pane/conversation/reading	0	0	520	600	Page	margins=tight;ownRoot=true;stage=2	-
 part	pane/conversation/reading/column	12	0	488	600	-	cap=measure;share=grows	-
 part	pane/conversation/reading/column/transcript	12	0	488	204	-	floorHeight=reading;height=ranges;overflow=scrolls	-
-part	pane/conversation/reading/column/transcript/user-turn	12	-166	488	70	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
+part	pane/conversation/reading/column/transcript/user-turn	12	-142	488	46	-	share=grows	You ¶ Check how household-layout handles wrapped text height.
 part	pane/conversation/reading/column/transcript/reply	12	-80	488	230	-	-	The engine allocates widths top-down using Sharing weights, then asks each leaf for its height at that exact width so wrapped text never clips. ¶ A part that ranges in height says how little it can take. The column gives it the height left, and it scrolls inside itself.
 part	pane/conversation/reading/column/transcript/reply/code	12	64	488	86	-	share=grows	let plan = child.plan(level, offer)?;\nassert!(plan.size().height >=\n    plan.minimum_height());
 part	pane/conversation/reading/column/transcript/tool-call	12	166	488	38	-	share=grows	Bash  cargo test -p household-layout

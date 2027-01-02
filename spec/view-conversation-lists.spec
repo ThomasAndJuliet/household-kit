@@ -1,5 +1,5 @@
 # page	View: Conversation lists
-# source	5d19eb25f974ee11c80f47f1a4cf068ab97c2f3aa436c537e5d91a1a52d84103
+# source	44b43316fc445759ef9be425615fb18cc87f8c231d24e073620e2c33edecad09
 # tool	figcraft-cli 0.21.0
 frame	conversation-row	1	Preferred	276x120	Stage=1;State=Rest	-	DenseRow	ownRoot=true	-
 part	conversation-row/mark	8	52	16	16	-	share=fixed;width=16	-

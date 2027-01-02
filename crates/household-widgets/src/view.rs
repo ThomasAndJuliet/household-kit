@@ -246,6 +246,9 @@ pub use search_box::SearchBox;
 #[path = "view_segments.rs"]
 mod segments;
 pub use segments::Segments;
+#[path = "view_side_bar.rs"]
+mod side_bar;
+pub use side_bar::{SideBar, SideBarColour};
 #[path = "view_slider.rs"]
 mod slider;
 pub use slider::Slider;

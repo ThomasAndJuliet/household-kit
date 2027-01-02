@@ -96,6 +96,16 @@ fn what_is_seen_is_in_line_with_the_text() {
     }
 }
 
+// A side bar paints at the left of its text and nowhere else: at the end of a
+// row in the text a button stands as it does without the bar.
+#[test]
+fn a_side_bar_leaves_the_far_edge_of_its_text_as_it_was() {
+    let said = || row(Kind::GroupRelated, [text("said"), tertiary("end")]);
+    let barred = SideBar::beside_text(SideBarColour::Accent, said()).into();
+    let end = |part| named(&boxes(on(Kind::Card, [part])), "end").x;
+    assert_eq!(end(barred), end(said()));
+}
+
 // A button with an icon is the icon alone at a lower level, and stands by that.
 #[test]
 fn a_button_that_becomes_its_icon_stands_by_the_icon() {

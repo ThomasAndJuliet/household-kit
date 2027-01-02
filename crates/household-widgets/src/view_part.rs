@@ -1230,14 +1230,26 @@ pub(super) fn at_least<'a, Message: 'a>(
     Part::holding(child, made, inside)
 }
 
-/// `part` with a widget of the toolkit's round it that paints nothing and
-/// takes no room (what assistive technology is told of a subtle notice): no
-/// frame is added and the part keeps its own edges.
+/// `part` with a widget of the toolkit's round it that takes no room and
+/// paints nothing at the part's edges (what assistive technology is told of a
+/// subtle notice), or only in room that [`padded`] gave it (a side bar beside
+/// text): no frame is added and the part keeps its own edges.
 pub(super) fn announced<'a, Message: 'a>(
     mut part: Part<'a, Message>,
     wrap: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
 ) -> Part<'a, Message> {
     part.child = part.child.map_view_unseen(wrap);
+    part
+}
+
+/// `part` with a widget of the toolkit's round it that paints on its box and
+/// takes no room: as [`announced`], no frame is added, so the part has the size
+/// and the words that it has without it, and its edge is seen then.
+pub(super) fn painted_over<'a, Message: 'a>(
+    mut part: Part<'a, Message>,
+    paint: impl Fn(Element<'a, Message>) -> Element<'a, Message> + 'a,
+) -> Part<'a, Message> {
+    part.child = part.child.map_view(paint);
     part
 }
 

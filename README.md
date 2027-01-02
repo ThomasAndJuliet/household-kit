@@ -56,9 +56,9 @@ Each app keeps a thin layer in its `ui` module that turns crate results into its
 
 ### household-settings
 
-This is the reference that the apps copied, as it was on 15 Oct (it seeds the shared file, and Open makes it), with all its tests. Only its opening comment changed.
+Praetorium depends on this crate. Cerea and CosmicDiscord each still hold a copy (`src/household_settings.rs`) of an earlier version, made before the keys had limits: a change here does not reach them, and they can write a value that this crate refuses.
 
-**Drift between the copies (checked 16 Oct).** cosmic-term's `src/household_settings.rs`, Cerea's and the reference are byte-identical. No copy has drifted. Older branches (cosmic-term `shared-settings`, `ui-batch-3`, `fix-tiny-composer`, `perf-conversation-worker`, `shared-settings-watch-test`; Cerea `shared-settings`) hold the two earlier versions, from before the follow-up.
+**What a key allows** is part of the key (`Key::holds`). A write of anything else is refused before a file is opened, and such a value already in a file is a problem with its line that holds up that one setting.
 
 ### household-tones
 
