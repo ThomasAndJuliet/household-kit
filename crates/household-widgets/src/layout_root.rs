@@ -317,6 +317,9 @@ impl<'a, Message: 'a> Root<'a, Message> {
         if let Some(laid) = &mut shown.laid_out {
             laid.no_stop_items =
                 listed::check_one_stop_rows(&mut copy, &mut tree, Layout::new(&node), renderer);
+            let mut mistaken = crate::reading::passage::Mistaken::default();
+            copy.operate(&mut tree, Layout::new(&node), renderer, &mut mistaken);
+            laid.passage_mistakes = mistaken.mistakes();
         }
         shown
     }
@@ -538,6 +541,7 @@ impl<'a, Message: 'a> Root<'a, Message> {
                 position,
                 faults: faults.all(),
                 no_stop_items: Vec::new(),
+                passage_mistakes: Vec::new(),
             }),
             refused: refused(gave_way),
         };

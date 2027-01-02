@@ -235,6 +235,7 @@ mod request_card;
 mod row_action;
 pub use crate::press::RowSelect;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
+pub use crate::reading::passage::{Passage, Place};
 pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
 pub use crate::surface::Corners;

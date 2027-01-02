@@ -214,6 +214,18 @@ pub enum Mistake {
     /// thing, or [`IntoPart::opens`] on the control. A menu that is empty now
     /// is no mistake.
     OpensNothing,
+    /// What is selected in a part goes to the application ([`IntoPart::on_passage`]), and
+    /// a text in this part of it has no name of its own. So nothing is sent of a passage in
+    /// that text. Name the part that is the text alone; of a component with two texts only
+    /// the first has the name.
+    PassageInATextWithNoName,
+    /// What is selected in a part goes to the application ([`IntoPart::on_passage`]), and
+    /// several texts in it have the name of this one. So the application cannot know which
+    /// of them it was told of. Name each after what it says: `verse-2`, and not `words`.
+    PassageInTextsOfOneName {
+        /// How many texts have it.
+        texts: usize,
+    },
     /// The part has a menu of its own already, and [`IntoPart::menu`] was said
     /// on it again: a [`ListRow`](crate::view::ListRow) with a toggle, buttons
     /// or its own `.menu(..)` builds its menu itself, and a part told a menu
@@ -520,6 +532,16 @@ impl std::fmt::Display for Problem {
             Mistake::OpensNothing => write!(
                 formatter,
                 "{part} opens a menu, and neither it nor anything round it has one"
+            ),
+            Mistake::PassageInATextWithNoName => write!(
+                formatter,
+                "{part} is a text whose passages go to the application, and it has no name to be \
+                 known by there"
+            ),
+            Mistake::PassageInTextsOfOneName { texts } => write!(
+                formatter,
+                "{part} is a text whose passages go to the application, and {texts} texts have \
+                 that name"
             ),
             Mistake::MenuAlready => write!(
                 formatter,

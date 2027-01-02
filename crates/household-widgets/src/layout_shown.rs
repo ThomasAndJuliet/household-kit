@@ -75,6 +75,9 @@ pub(super) struct LaidOut<'a, Message> {
     pub(super) faults: Vec<Fault>,
     /// Built items of `.one_stop()` lists that held no focusable control.
     pub(super) no_stop_items: Vec<(u64, crate::said::Name)>,
+    /// What is wrong with the names of the texts that the application is told of
+    /// (`crate::reading::passage::Mistaken`).
+    pub(super) passage_mistakes: Vec<(Names, crate::problem::Mistake)>,
 }
 
 /// One named part of the stage a view showed ([`Shown::parts`]).
@@ -242,6 +245,12 @@ impl<'a, Message: 'a> Shown<'a, Message> {
         let laid = self.laid_out.as_ref();
         laid.map(|laid| laid.part.component_mistakes(laid.level, &laid.plan))
             .unwrap_or_default()
+    }
+
+    /// What is wrong with the names of the texts whose passages go to the application.
+    pub(crate) fn passage_mistakes(self) -> Vec<(Names, crate::problem::Mistake)> {
+        let laid = self.laid_out.map(|laid| laid.passage_mistakes);
+        laid.unwrap_or_default()
     }
 
     /// What the stage shown says wrongly of lists (`Child::list_mistakes`).

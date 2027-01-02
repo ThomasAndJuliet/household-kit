@@ -94,10 +94,12 @@ pub(crate) enum Around {
     Together,
     /// It lies over others, which are not seen where it is: a heading that stays in view
     Over,
+    /// An application is told what is selected in it ([`super::passage`])
+    Told,
 }
 
 /// What is said to an operation before the texts in such a thing, and after them
-enum Edge {
+pub(super) enum Edge {
     Begins(Around),
     Ends,
 }
@@ -621,6 +623,8 @@ pub(crate) struct Selecting {
     /// that is read
     offered: Option<String>,
     pub(crate) clock: Clock,
+    /// How often it has come to rest ([`Self::rests`])
+    rests: u64,
 }
 
 /// How far a scroller is moved in a frame, for each pixel that the pointer is past its
@@ -633,6 +637,25 @@ impl Selecting {
     pub(crate) fn in_text(&self, key: &Key) -> Option<Range<usize>> {
         let piece = self.selection.as_ref()?.pieces.of(key)?;
         Some(piece.passage.clone())
+    }
+
+    /// A number that is another once the button was let go after a press that selects, once
+    /// a key selected, and once what was selected is so no more. It is the same while the
+    /// pointer is down
+    pub(crate) fn rests(&self) -> u64 {
+        self.rests
+    }
+
+    /// The first and the last text in which something is selected, and what
+    pub(super) fn ends(&self) -> Option<[(Key, Range<usize>); 2]> {
+        let pieces = &self.selection.as_ref()?.pieces.in_order;
+        let end = |piece: &Piece| (piece.key.clone(), piece.passage.clone());
+        Some([end(pieces.first()?), end(pieces.last()?)])
+    }
+
+    fn drop_it(&mut self) {
+        self.selection = None;
+        self.rests += 1;
     }
 
     /// The view is laid out: a text can have gone, or say something else
@@ -671,7 +694,7 @@ impl Selecting {
             texts(&mut missing);
         }
         if is_changed || !missing.0.is_empty() {
-            self.selection = None;
+            self.drop_it();
         }
     }
 
@@ -726,6 +749,7 @@ impl Selecting {
             return None;
         };
         selection.hand = Hand::Up(press);
+        self.rests += 1;
         let is_a_click = press.unit == Unit::Letter;
         let is_empty = selection.pieces.in_order.is_empty();
         (is_a_click && is_empty).then_some(press.at)
@@ -813,7 +837,7 @@ impl Selecting {
             return true;
         }
         if crate::popup::is_escape(event) {
-            self.selection = None;
+            self.drop_it();
             frames::redraw(shell, frames::Kind::Change);
             return true;
         }
@@ -906,6 +930,7 @@ impl Selecting {
         let said = ask(selection.asked(&region, &all), texts);
         selection.take(&region, all, said.says);
         selection.region = Some(region);
+        self.rests += 1;
         !selection.pieces.in_order.is_empty()
     }
 
