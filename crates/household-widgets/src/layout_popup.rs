@@ -211,10 +211,13 @@ pub fn commit_attached<'a, Message: 'a>(
 /// A selected native widget object survives repeated overlay layout within a
 /// view generation. Native controls can keep redraw status on that object as
 /// well as durable state in Tree. A new view makes each panel anew, and this
-/// with it; a view that is laid out again keeps it, and a plan is used again
-/// only where the new one equals it.
+/// with it; a view that is laid out again keeps it, and what was rendered is
+/// used again only where the new plan of its stage equals the last.
 pub(crate) struct RetainedGeometry {
     plan: Option<AttachedPlan>,
+    /// What the pop-up is known by in its window, where its named parts keep what is theirs
+    /// under their names and its texts can be selected, as in a view (`Keys`)
+    known: Option<String>,
     /// The faults of the retained widgets, which share this list
     /// (`Faults`): it is emptied before each layout of them. A pop-up
     /// whose widgets are not as planned is refused.
@@ -224,11 +227,19 @@ impl Default for RetainedGeometry {
     fn default() -> Self {
         Self {
             plan: None,
+            known: None,
             faults: Faults::refusing(),
         }
     }
 }
 impl RetainedGeometry {
+    /// Of a pop-up whose parts are known by their names, and it by `name`, which has no `/`
+    pub(crate) fn known_by(name: String) -> Self {
+        Self {
+            known: Some(name),
+            ..Self::default()
+        }
+    }
     pub(crate) fn clear(&mut self) {
         self.plan = None;
     }
@@ -270,8 +281,10 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
     loop {
         let plan =
             choose_attached_inner(stages, renderer, window, attachment, &rejected, obstacles)?;
+        // Where it stands is no part of what was rendered: it can have moved with what it
+        // hangs from
         let result = if retained.plan.as_ref().is_some_and(|previous| {
-            previous == &plan
+            previous.stage == plan.stage
                 && previous
                     .stage
                     .geometry
@@ -283,7 +296,8 @@ pub(crate) fn commit_attached_retaining_avoiding<'a, Message: 'a>(
             // state wherever in them it now is, as when the runtime builds
             // a view.
             with_named_states(|named| named.extend(tree.take_all_named()));
-            plan.commit_recording(stages, renderer, content, tree, &retained.faults)
+            let known = retained.known.as_deref();
+            plan.commit_recording(stages, renderer, content, tree, &retained.faults, known)
         };
         match result {
             Ok(node) => {
@@ -309,11 +323,12 @@ impl AttachedPlan {
         content: &mut Element<'a, Message>,
         tree: &mut Tree,
     ) -> Result<layout::Node, NoFit> {
-        self.commit_recording(stages, renderer, content, tree, &Faults::refusing())
+        let faults = Faults::refusing();
+        self.commit_recording(stages, renderer, content, tree, &faults, None)
     }
     /// `commit`, with the list the rendered widgets record their faults
     /// in (`Faults`), which a caller that retains the widgets keeps with
-    /// them.
+    /// them, and what the pop-up is `known` by, if its parts are.
     fn commit_recording<'a, Message: 'a>(
         &self,
         stages: &[Stage<'a, Message>],
@@ -321,6 +336,7 @@ impl AttachedPlan {
         content: &mut Element<'a, Message>,
         tree: &mut Tree,
         faults: &Faults,
+        known: Option<&str>,
     ) -> Result<layout::Node, NoFit> {
         let failure = NoFit { attempted: 1 };
         let Some(stage) = stages.get(self.stage.stage_index) else {
@@ -329,9 +345,11 @@ impl AttachedPlan {
         if stage.level != self.stage.level {
             return Err(failure);
         }
-        *content = stage
-            .content
-            .render(stage.level, &self.stage.geometry, faults);
+        let (geometry, number) = (&self.stage.geometry, self.stage.stage_index);
+        let view = known.map(|key| OfAView { key, stage: number });
+        let corner = cosmic::iced::Point::ORIGIN;
+        *content =
+            (stage.content).render_in(stage.level, geometry, corner, geometry.size, faults, view);
         tree.diff(content.as_widget_mut());
         self.layout_committed(renderer, content, tree, faults)
     }
@@ -733,7 +751,8 @@ mod tests {
             let found = |faults: &Faults| -> Vec<Differs> {
                 faults.all().iter().map(|fault| fault.differs).collect()
             };
-            let first = plan.commit_recording(stages, &renderer, &mut content, &mut tree, &faults);
+            let first =
+                plan.commit_recording(stages, &renderer, &mut content, &mut tree, &faults, None);
             assert_eq!(first.err(), Some(NoFit { attempted: 1 }), "{what}");
             assert_eq!(found(&faults), differs, "{what}");
             for _ in 0..2 {
@@ -765,7 +784,7 @@ mod tests {
         let faults = Faults::refusing();
         let mut content: Element<'static, ()> = widget::space().into();
         let mut tree = Tree::empty();
-        let first = plan.commit_recording(&pads, &renderer, &mut content, &mut tree, &faults);
+        let first = plan.commit_recording(&pads, &renderer, &mut content, &mut tree, &faults, None);
         let again = plan.layout_committed(&renderer, &mut content, &mut tree, &faults);
         let size = |node: Result<layout::Node, NoFit>| node.map(|node| node.size());
         assert_eq!(size(first), Ok(Size::new(120.0, 40.0)));
@@ -813,6 +832,7 @@ mod tests {
                     &mut content,
                     &mut Tree::empty(),
                     &faults,
+                    None,
                 )
                 .map(|node| node.bounds());
             assert_eq!(committed, refused, "{wider} wider, {higher} higher");

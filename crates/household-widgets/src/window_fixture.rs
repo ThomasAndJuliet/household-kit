@@ -126,6 +126,8 @@ pub(crate) struct Mounted {
     theme: Theme,
     /// What stands over the view, an [`Over`] of the view's messages
     over: Box<dyn Any>,
+    /// What stands at a passage of the view, an [`OverPopUp`] of the view's messages
+    pop_up: Box<dyn Any>,
     /// The window's toasts, and the view's message for what becomes of them, a function to
     /// the type of the view's messages. There are none where that is another
     pub(crate) toasts: Toasts<&'static str>,
@@ -150,6 +152,8 @@ impl Clipboard for Clip {
 
 /// Makes the layer that covers a view, where there is one
 type Over<M> = Box<dyn Fn() -> Option<Layer<'static, M>>>;
+/// Makes the pop-up of a view, where there is one
+type OverPopUp<M> = Box<dyn Fn() -> Option<crate::view::PopUp<'static, M>>>;
 
 impl Mounted {
     /// A window `room` large, in front of the others, with the pointer outside it.
@@ -165,6 +169,7 @@ impl Mounted {
             room,
             theme: Theme::light(),
             over: Box::new(()),
+            pop_up: Box::new(()),
             toasts: Toasts::new(),
             heard: Box::new(()),
             copied: Clip::default(),
@@ -180,6 +185,17 @@ impl Mounted {
     ) -> Self {
         let over: Over<M> = Box::new(over);
         self.over = Box::new(over);
+        self
+    }
+
+    /// A window with the pop-up that `pop_up` makes, where it makes one. It is asked each
+    /// time that the view is
+    pub(crate) fn with_pop_up<M: 'static>(
+        mut self,
+        pop_up: impl Fn() -> Option<crate::view::PopUp<'static, M>> + 'static,
+    ) -> Self {
+        let pop_up: OverPopUp<M> = Box::new(pop_up);
+        self.pop_up = Box::new(pop_up);
         self
     }
 
@@ -235,6 +251,9 @@ impl Mounted {
             let root = self.window.mount(view(), Vec::new(), |message| message);
             let over = self.over.downcast_ref::<Over<M>>();
             let root = root.over(over.and_then(|over| over()));
+            let pop_up = self.pop_up.downcast_ref::<OverPopUp<M>>();
+            let pop_up = pop_up.and_then(|pop_up| pop_up());
+            let root = root.over(pop_up.map(|pop_up| pop_up.layer()));
             let root = root.protected_keys(self.is_protected);
             let root = match self.heard.downcast_ref::<fn(ToastEvent) -> M>() {
                 Some(heard) => root.toasts(&self.toasts, *heard),

@@ -30,6 +30,9 @@ enum Sent {
     Released,
     Scrolled,
     Passage(Option<crate::view::Passage>),
+    /// A pop-up was left
+    Left,
+    Comment,
 }
 
 type Parts = Vec<Part<'static, Sent>>;
@@ -950,3 +953,5 @@ fn a_drag_past_the_edge_of_a_scroller_scrolls_it() {
 
 #[path = "reading_passage_tests.rs"]
 mod passage;
+#[path = "view_pop_up_tests.rs"]
+mod pop_up;

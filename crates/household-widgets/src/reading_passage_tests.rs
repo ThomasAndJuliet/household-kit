@@ -60,7 +60,10 @@ fn it_is_told_that_a_selection_has_gone_and_once() {
     app.drag(from, to);
     app.send(&[key_down(Named::Escape)]);
     app.send(&[key_down(Named::Escape)]);
-    assert_eq!(sent(&mut app), [passage("verse", 4..9), Sent::Passage(None)]);
+    assert_eq!(
+        sent(&mut app),
+        [passage("verse", 4..9), Sent::Passage(None)]
+    );
 
     // A click selects nothing
     let beside = app.at(TITLE, 3);
@@ -68,14 +71,20 @@ fn it_is_told_that_a_selection_has_gone_and_once() {
     assert_eq!(sent(&mut app), []);
     app.drag(from, to);
     app.click(beside);
-    assert_eq!(sent(&mut app), [passage("verse", 4..9), Sent::Passage(None)]);
+    assert_eq!(
+        sent(&mut app),
+        [passage("verse", 4..9), Sent::Passage(None)]
+    );
 
     // What is selected elsewhere is not this part's
     app.drag(from, to);
     let (from, to) = (app.at(ROW, 0), app.at(ROW, 6));
     app.drag(from, to);
     assert_eq!(app.selected().as_deref(), Some("Willow"));
-    assert_eq!(sent(&mut app), [passage("verse", 4..9), Sent::Passage(None)]);
+    assert_eq!(
+        sent(&mut app),
+        [passage("verse", 4..9), Sent::Passage(None)]
+    );
 }
 
 #[test]

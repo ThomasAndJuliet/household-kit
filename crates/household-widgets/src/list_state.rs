@@ -258,6 +258,11 @@ impl ItemsOf {
         };
         item().is_some_and(|number| self.items.is_shown(number))
     }
+
+    /// Whether an item of this key is among those that the list shows, built or not
+    pub(crate) fn have(&self, key: &Name) -> bool {
+        (self.items.number(key)).is_some_and(|number| self.items.is_shown(number))
+    }
 }
 
 /// A list as its scroller knows it.

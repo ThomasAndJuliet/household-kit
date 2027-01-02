@@ -691,6 +691,25 @@ impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R
         let lift = self.lift.clone();
         self.over(dialog.map(|dialog| dialog.layer().map(move |message| lift(message))))
     }
+    /// `pop_up` stands at a passage of the view, where there is one. The view goes on as
+    /// ever under it ([`PopUp`](crate::view::PopUp)).
+    ///
+    /// The application says at each view which is open, as it does of a
+    /// [`dialog`](Self::dialog), and the kit closes nothing by itself. A dialog is over it,
+    /// and it is over the toasts.
+    ///
+    /// ```ignore
+    /// self.window
+    ///     .mount(self.view(), Vec::new(), Message::into_window)
+    ///     .pop_up(self.selected.as_ref().map(|passage| {
+    ///         let comment = ActionButton::secondary("Comment", Message::Comment);
+    ///         PopUp::offers("comment", comment).at(passage).left(Message::Left)
+    ///     }))
+    /// ```
+    pub fn pop_up(self, pop_up: Option<crate::view::PopUp<'a, V>>) -> Self {
+        let lift = self.lift.clone();
+        self.over(pop_up.map(|pop_up| pop_up.layer().map(move |message| lift(message))))
+    }
     /// The window's `toasts` stand over the view, at the top of its content, the newest
     /// first; a dialog is over them. What becomes of them goes to the application as
     /// `event`, for [`Toasts::update`](crate::toasts::Toasts::update).

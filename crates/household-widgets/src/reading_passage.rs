@@ -43,6 +43,10 @@ impl Place {
         self.text.as_str()
     }
 
+    pub(super) fn name(&self) -> &Name {
+        &self.text
+    }
+
     /// The byte of the text's source that it is before. It is on the boundary of a letter.
     pub fn at(&self) -> usize {
         self.at
@@ -220,9 +224,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Hears<'_, Message> {
             content.operate_in(&mut tree.children, layout, renderer, &mut is_in);
             is_in.found
         });
-        let passage = ends.and_then(|[(first, from), (last, to)]| {
-            Passage::between((&first, from), (&last, to))
-        });
+        let passage = ends
+            .and_then(|[(first, from), (last, to)]| Passage::between((&first, from), (&last, to)));
         let had_one = std::mem::replace(&mut state.has_one, passage.is_some());
         if had_one || passage.is_some() {
             shell.publish((self.told)(passage));

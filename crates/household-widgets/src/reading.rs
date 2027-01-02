@@ -480,6 +480,17 @@ fn fill(renderer: &mut Renderer, bounds: Rectangle, colour: Color) {
 }
 
 impl<Message, T: Reads> Read<'_, Message, T> {
+    /// What there is of `passage`, from letter to letter. An application can have kept one
+    /// of another text than this
+    fn within(&self, passage: Range<usize>) -> Range<usize> {
+        let source = self.text.source();
+        let is_one = |at: &usize| source.is_char_boundary(*at);
+        let end = source.len();
+        let from = (0..=passage.start.min(end)).rev().find(is_one);
+        let to = (passage.end.min(end)..=end).find(is_one);
+        from.unwrap_or(0)..to.unwrap_or(end)
+    }
+
     /// What the text, which has the state `tree` and is at `bounds`, answers
     fn says(&self, tree: &Tree, bounds: Rectangle, wants: Wants) -> Says {
         let source = self.text.source();
@@ -502,6 +513,11 @@ impl<Message, T: Reads> Read<'_, Message, T> {
             Wants::AsFarAs(point, unit, from) => {
                 let (_, passage) = near(point, unit);
                 from.start.min(passage.start)..from.end.min(end).max(passage.end)
+            }
+            Wants::Lines(passage) => {
+                let lines = lines(&self.text, tree, bounds.size(), &self.within(passage));
+                let corner = Vector::new(bounds.x, bounds.y);
+                return Says::Lines(lines.into_iter().map(|line| line + corner).collect());
             }
         };
         let passage = passage.start.min(end)..passage.end.min(end);

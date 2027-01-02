@@ -59,12 +59,14 @@
 //! a pointer that moves takes one operation through the view, which asks the text under it
 //! for its passage and its words, and those that it passed for theirs.
 
+use super::passage::{Passage, Place};
 use super::{Key, Unit};
 use crate::answering::{DOUBLE_CLICK_DISTANCE, DOUBLE_CLICK_TIME};
 use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames;
 use crate::list_state::ItemsOf;
+use crate::said::Name;
 use crate::scroll::SCROLLBAR_WIDTH;
 use cosmic::iced::advanced::widget::operation::{self, scrollable::AbsoluteOffset};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
@@ -163,6 +165,8 @@ pub(crate) enum Wants {
     /// What it says from this passage to the one of this unit nearest to a point, both of
     /// them whole
     AsFarAs(Point, Unit, Range<usize>),
+    /// The boxes of the letters of a passage, which may reach past its end
+    Lines(Range<usize>),
 }
 
 /// What a text answers
@@ -179,6 +183,8 @@ pub(crate) enum Says {
         /// Its source as far as the end of the passage
         until: String,
     },
+    /// A box for each line, where the text is laid out
+    Lines(Vec<Rectangle>),
 }
 
 /// A text hands this to every operation ([`Operation::custom`]), with its box, and one
@@ -465,7 +471,106 @@ fn place(text: &Seen, point: Point, unit: Unit, texts: Texts<'_>) -> Option<(Ran
             passage,
             on_letters,
         } => Some((passage, on_letters)),
-        Says::Words { .. } => None,
+        Says::Words { .. } | Says::Lines(_) => None,
+    }
+}
+
+// --- Where a passage is -----------------------------------------------------------
+
+/// Where a passage is in the window ([`find`])
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Found {
+    /// What is seen of it: from the left edge of its first line, as wide as that, and from
+    /// the top of the first to the bottom of the last
+    InSight(Rectangle),
+    /// It is scrolled away, and may not be built
+    OutOfSight,
+    /// It is in no text of the window
+    Gone,
+}
+
+/// Finds `passage` among the texts, as they are scrolled now, in what `window` shows
+pub(crate) fn find(passage: &Passage, window: Rectangle, texts: Texts<'_>) -> Found {
+    let look = look(texts);
+    let [begins, ends] = [passage.begins(), passage.ends()];
+    let number = |place: &Place| {
+        let mut seen = look.seen.iter();
+        seen.position(|text| text.key.name() == Some(place.name()))
+    };
+    // One that is not there can be a row that is not built
+    let (from, to, one) = match (number(begins), number(ends)) {
+        (Some(from), Some(to)) => (from, to.max(from), from),
+        (Some(from), None) => (from, look.seen.len(), from),
+        (None, Some(to)) => (0, to, to),
+        (None, None) => {
+            let mut listed = Listed {
+                names: [begins.name(), ends.name()],
+                are_there: false,
+            };
+            texts(&mut listed);
+            return match listed.are_there {
+                true => Found::OutOfSight,
+                false => Found::Gone,
+            };
+        }
+    };
+    let region = look.seen.get(one).map(|text| text.region);
+    let passages = look.seen.iter().enumerate().skip(from);
+    let passages = passages.take_while(|(number, _)| *number <= to);
+    let passages = passages.filter(|(_, text)| Some(text.region) == region);
+    let passages = passages.map(|(_, text)| {
+        let of = |place: &Place, otherwise| match text.key.name() == Some(place.name()) {
+            true => place.at(),
+            false => otherwise,
+        };
+        (text, of(begins, 0)..of(ends, usize::MAX))
+    });
+    let passages: Vec<_> = passages.collect();
+    let wants = passages.iter();
+    let wants = wants.map(|(text, its)| (text.key.clone(), Wants::Lines(its.clone())));
+    let mut said = ask(wants, texts).says;
+    let mut has_letters = false;
+    let mut seen: Option<Rectangle> = None;
+    for (text, _) in passages {
+        let Some(Says::Lines(lines)) = said.remove(&text.key) else {
+            continue;
+        };
+        for line in lines {
+            has_letters = true;
+            let line = line - text.at.moved;
+            let clip = text.at.clip.unwrap_or(window).intersection(&window);
+            let Some(line) = clip.and_then(|clip| line.intersection(&clip)) else {
+                continue;
+            };
+            let first = seen.unwrap_or(line);
+            let top = first.y.min(line.y);
+            let bottom = (first.y + first.height).max(line.y + line.height);
+            seen = Some(Rectangle {
+                y: top,
+                height: bottom - top,
+                ..first
+            });
+        }
+    }
+    match seen {
+        Some(seen) => Found::InSight(seen),
+        None if has_letters => Found::OutOfSight,
+        None => Found::Gone,
+    }
+}
+
+/// Asks the lists whether one of these is the name of an item that they show, built or not
+struct Listed<'n> {
+    names: [&'n Name; 2],
+    are_there: bool,
+}
+
+leaves_the_focus!(Listed<'_>);
+impl LeavesTheFocus for Listed<'_> {
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
+        if let Some(items) = state.downcast_ref::<ItemsOf>() {
+            self.are_there |= self.names.iter().any(|name| items.have(name));
+        }
     }
 }
 
@@ -1065,7 +1170,7 @@ impl Selection {
                     until,
                     beside: false,
                 }),
-                Some(Says::Place { .. }) | None => {
+                Some(Says::Place { .. } | Says::Lines(_)) | None => {
                     its.filter(|piece| piece.wanted.as_ref() == Some(&wants))
                 }
             };

@@ -223,6 +223,9 @@ mod part;
 #[path = "view_plan_steps.rs"]
 mod plan_steps;
 pub use plan_steps::{PlanStep, PlanSteps, StepState};
+#[path = "view_pop_up.rs"]
+pub(crate) mod pop_up;
+pub use pop_up::{PlacedPopUp, PopUp, UnplacedPopUp};
 #[path = "view_pressed.rs"]
 mod pressed;
 #[path = "view_preview.rs"]

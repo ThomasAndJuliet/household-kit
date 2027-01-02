@@ -2019,7 +2019,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
     ///
     /// None of the three has a view's key (`render_in`), so a scroller
     /// in what they render keeps its reading position by its place in
-    /// the tree of widgets.
+    /// the tree of widgets. A pop-up that is given a name has one
+    /// (`popup::RetainedGeometry::known_by`).
     fn render(&self, level: Level, plan: &GeometryPlan, faults: &Faults) -> Element<'a, Message> {
         self.render_in(
             level,
@@ -2391,7 +2392,9 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
                 let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned())
                     .within(rendering.field.cloned());
-                let texts = rendering.keys.map(|keys| keys.hold_a_leaf(note.name.as_ref(), at));
+                let texts = rendering
+                    .keys
+                    .map(|keys| keys.hold_a_leaf(note.name.as_ref(), at));
                 let view = leaf.content().build(level, &beside);
                 drop(texts);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
