@@ -569,6 +569,8 @@ struct OfAView<'r> {
 struct Keys<'r> {
     /// The key of the nearest named part round the part, or the view's.
     round: &'r str,
+    /// How many steps of a part's [`Path`] lead to that one.
+    round_at: usize,
     /// What the part round this one is itself known by, if by anything.
     holder: Option<&'r str>,
     stands: Stands,
@@ -599,6 +601,7 @@ impl<'r> Keys<'r> {
     fn of_a_view(view: OfAView<'r>, alike: &'r [Alike<'r>]) -> Self {
         Self {
             round: view.key,
+            round_at: 0,
             holder: None,
             stands: Stands::ByItself,
             stage: view.stage,
@@ -656,14 +659,29 @@ impl<'r> Keys<'r> {
         Some(known.to_owned())
     }
 
-    /// These, for what is in a part that is `known` by that, and in which the names `alike`
+    /// The leaf that stands `at` that place is being built while the answer lives: its
+    /// texts are known by where they are in the nearest part that is known
+    /// (`crate::reading::Key`). An item of a list has its own place left out, which
+    /// changes as the rows before it come and go.
+    fn hold_a_leaf(self, at: &Path) -> impl Drop {
+        let below = at.steps().get(self.round_at..).unwrap_or_default();
+        crate::reading::Key::of_a_leaf(self.round, below)
+    }
+
+    /// These, for what is in a part that is `known` by that, at that place, and in which the names `alike`
     /// are several parts', where it is a holder of names (`alike_in`).
-    fn within<'p>(self, known: Option<&'p str>, alike: Option<&'p [Alike<'p>]>) -> Keys<'p>
+    fn within<'p>(
+        self,
+        known: Option<&'p str>,
+        at: &Path,
+        alike: Option<&'p [Alike<'p>]>,
+    ) -> Keys<'p>
     where
         'r: 'p,
     {
         Keys {
             round: known.unwrap_or(self.round),
+            round_at: known.map_or(self.round_at, |_| at.steps().len()),
             // What a form shows alone has no name of the family's: the family keeps it
             holder: known.filter(|_| self.stands != Stands::AsTheForm),
             stands: Stands::ByItself,
@@ -688,6 +706,7 @@ impl<'r> Rendering<'r> {
         &'p self,
         note: &'p Note<'_, Message>,
         known: Option<&'p str>,
+        at: &Path,
         alike: Option<&'p [Alike<'p>]>,
     ) -> Rendering<'p>
     where
@@ -705,7 +724,7 @@ impl<'r> Rendering<'r> {
         Rendering {
             faults: self.faults,
             ground: (note.surface).map_or(self.ground, |s| crate::surface::Ground::of(s.fill)),
-            keys: self.keys.map(|keys| keys.within(known, alike)),
+            keys: self.keys.map(|keys| keys.within(known, at, alike)),
             #[cfg(feature = "a11y")]
             items: (self.keys).and(note.list.as_ref().map(|list| &list.items).or(self.items)),
             one_stop,
@@ -2353,7 +2372,7 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
         let alike = keys.zip(known).and_then(|(keys, known)| {
             keys.alike_in(note, || Alike::in_holder(self, level, plan, known))
         });
-        let rendering = &rendering.of_a_part(note, known, alike.as_deref());
+        let rendering = &rendering.of_a_part(note, known, at, alike.as_deref());
         let _ground = rendering.ground.hold();
         // 3. By structure. Inside a decoration the thing stands at the
         // corner, and the decoration stands at the position.
@@ -2371,7 +2390,9 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
                 let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned())
                     .within(rendering.field.cloned());
+                let texts = rendering.keys.map(|keys| keys.hold_a_leaf(at));
                 let view = leaf.content().build(level, &beside);
+                drop(texts);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)
             }
             Structure::Composition(composition) => {

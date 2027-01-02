@@ -320,6 +320,8 @@ pub(crate) struct BrokenLines<'a> {
     /// first non-blank character so it can be drawn as one ordinary
     /// single-line ellipsized text.
     pub(crate) lines: Vec<Cow<'a, str>>,
+    /// The byte of the string that each of them begins with.
+    pub(crate) starts: Vec<usize>,
     /// Whether the text exceeded `max_lines` (or overflowed a single line).
     pub(crate) cut: bool,
     /// Bounding box in the breaking style (`width` × `lines.len() * line()`).
@@ -544,6 +546,7 @@ impl TextStyle {
         if text.is_empty() {
             return BrokenLines {
                 lines: vec![Cow::Borrowed("")],
+                starts: vec![0],
                 cut: false,
                 size: Size::new(0.0, line_h),
             };
@@ -558,6 +561,7 @@ impl TextStyle {
             };
             return BrokenLines {
                 lines: vec![Cow::Borrowed(text)],
+                starts: vec![0],
                 cut,
                 size: Size::new(used, line_h),
             };
@@ -604,6 +608,7 @@ impl TextStyle {
         if runs.is_empty() {
             return BrokenLines {
                 lines: vec![Cow::Borrowed(text)],
+                starts: vec![0],
                 cut: false,
                 size: Size::new(0.0, line_h),
             };
@@ -612,12 +617,16 @@ impl TextStyle {
         let cut = runs.len() > limit;
         let shown = runs.len().min(limit);
         let mut lines = Vec::with_capacity(shown);
+        let mut starts = Vec::with_capacity(shown);
         let mut widest: f32 = 0.0;
         for (i, &(start, end, run_w)) in runs.iter().take(shown).enumerate() {
             if cut && i + 1 == shown {
                 let tail = text.get(start..).unwrap_or("").trim_start();
-                let tail = if tail.contains('\n') {
-                    Cow::Owned(tail.replace('\n', " "))
+                starts.push(text.len() - tail.len());
+                // One byte for one, so that each letter stays at its own place
+                const BREAKS: [char; 2] = ['\r', '\n'];
+                let tail = if tail.contains(BREAKS) {
+                    Cow::Owned(tail.replace(BREAKS, " "))
                 } else {
                     Cow::Borrowed(tail)
                 };
@@ -629,12 +638,13 @@ impl TextStyle {
                 };
             } else {
                 let raw = text.get(start..end).unwrap_or("");
-                let trimmed = raw.trim_end_matches(|c: char| c.is_whitespace());
+                let whole = raw.trim_end_matches(|c: char| c.is_whitespace());
                 let trimmed = if i > 0 {
-                    trimmed.trim_start_matches(' ')
+                    whole.trim_start_matches(' ')
                 } else {
-                    trimmed
+                    whole
                 };
+                starts.push(start + whole.len() - trimmed.len());
                 lines.push(Cow::Borrowed(trimmed));
                 widest = widest.max(run_w);
             }
@@ -644,6 +654,7 @@ impl TextStyle {
         }
         BrokenLines {
             lines,
+            starts,
             cut,
             size: Size::new(widest, shown as f32 * line_h),
         }
@@ -832,6 +843,11 @@ impl OneLine {
             ellipsize: text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)),
             ..style.plain(words)
         });
+    }
+
+    /// The line as it was shaped
+    pub(crate) fn buffer(&self) -> &cosmic_text::Buffer {
+        self.line.raw().buffer()
     }
 
     /// Draws the words with their line's top left at `at`, a line high, and

@@ -24,6 +24,7 @@ use super::{
 };
 use crate::forward::{InChild, untold};
 use crate::meaning;
+use crate::reading::read;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS};
 use crate::surface::Ground;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
@@ -287,11 +288,13 @@ impl<'a, Message: 'a> Leaf<'a, Message> for RingLeaf<'a> {
                 .symbolic(true),
         );
         let content: Element<'a, Message> = if self.show_value {
-            let label = untold(
+            let share = format!("{} %", self.percent);
+            let label = untold(read(
                 TextStyle::Interface
-                    .text(format!("{} %", self.percent))
+                    .text(share.clone())
                     .wrapping(Wrapping::None),
-            );
+                share,
+            ));
             widget::row::with_capacity(2)
                 .push(ring)
                 .push(label)

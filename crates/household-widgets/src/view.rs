@@ -191,6 +191,8 @@ pub use crate::menu::{Menu, MenuItem};
 pub use household_derive::Value;
 pub use label::Label;
 pub(crate) use label::Text;
+#[cfg(test)]
+pub(crate) use label::broken_for_tests;
 #[path = "view_marks.rs"]
 mod marks;
 pub use marks::SearchWords;

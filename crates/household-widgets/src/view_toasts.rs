@@ -40,6 +40,7 @@ use crate::forward::untold;
 use crate::frames;
 use crate::popup::{now, redraw_time};
 use crate::press::Pointer;
+use crate::reading::read;
 use crate::spacing::{SPACE_S, SPACE_XS, SPACE_XXS};
 use crate::surface::{Paint, Surface};
 use crate::toasts::{Did, Number, Says, Toast, ToastEvent, Toasts, Which};
@@ -271,7 +272,7 @@ impl<'a> Leaf<'a, ToastEvent> for Words<'a> {
             Some(_) => TextStyle::InterfaceEmphasised,
             None => TextStyle::Interface,
         };
-        let text = untold(style.text(self.words.clone()));
+        let text = untold(read(style.text(self.words.clone()), self.words.clone()));
         match self.meaning {
             Some(meaning) => crate::meaning::tinted(meaning, crate::surface::Ground::POPUP, text),
             None => text,

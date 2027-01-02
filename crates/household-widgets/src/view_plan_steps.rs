@@ -29,6 +29,7 @@ use crate::forward::{told_list, told_list_item, untold};
 use crate::meaning;
 use crate::menu_parts::{RowContour, row_paint};
 use crate::pressable::{Standing, State};
+use crate::reading::read;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS};
 use cosmic::iced::advanced::{Layout, Renderer as _, Widget, layout, mouse, renderer, svg};
 use cosmic::iced::widget::text::Wrapping;
@@ -298,12 +299,13 @@ struct SummaryLeaf(String);
 
 impl<'a, Message: 'a> Leaf<'a, Message> for SummaryLeaf {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        untold(
+        untold(read(
             TextStyle::Caption
                 .text(self.0.clone())
                 .wrapping(Wrapping::None)
                 .class(TextTone::Muted.class()),
-        )
+            self.0.clone(),
+        ))
     }
 }
 
@@ -398,7 +400,10 @@ impl<'a, Message: 'a> Leaf<'a, Message> for StepRowLeaf<'a> {
             StepState::UnderWay => TextStyle::InterfaceEmphasised,
             StepState::Done | StepState::Pending => TextStyle::Interface,
         };
-        let text = untold(text_style.text(self.words.clone()));
+        let text = untold(read(
+            text_style.text(self.words.clone()),
+            self.words.clone(),
+        ));
         let row = widget::row::with_capacity(2)
             .push(sign)
             .push(text)

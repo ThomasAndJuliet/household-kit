@@ -11,6 +11,7 @@ use crate::Undoable;
 use crate::forward::untold;
 use crate::layout::Level;
 use crate::look::{self, Look};
+use crate::reading::read;
 use crate::short_text_box::{Action, PasswordBox, Place, ShortTextBox};
 use crate::spacing::Kind;
 use crate::surface::Corners;
@@ -355,8 +356,9 @@ impl Under {
 impl<'a, Message: 'a> Leaf<'a, Message> for Under {
     fn view(&self, _: Level) -> Element<'a, Message> {
         let words = TextStyle::Caption.text(self.words.clone());
+        let words: Element<'a, Message> = read(words, self.words.clone());
         let words: Element<'a, Message> = match self.is_read {
-            true => words.into(),
+            true => words,
             false => untold(words),
         };
         match self.meaning {

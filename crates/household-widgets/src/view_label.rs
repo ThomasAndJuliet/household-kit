@@ -3,11 +3,11 @@
 //! A text label with an optional description under it: a setting row's
 //! label. One leaf to the engine.
 
-use super::marks::marked;
 use super::{
     Beside, Icon, Leaf, Mistake, SearchWords, TextStyle, TipText, Unmeasured, Value, Width,
 };
 use crate::layout::Level;
+use crate::reading::{self, Block, Reads, read_marking};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS};
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
 use cosmic::iced::widget::text::Wrapping;
@@ -160,7 +160,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Label<'a> {
             } else {
                 text
             };
-            marked(text, content, &self.words.0)
+            read_marking(text, content.clone(), &self.words.0)
         };
         let text = line(TextStyle::Interface, &self.text);
         let texts = match &self.description {
@@ -271,7 +271,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Text<'a> {
                 .width(Length::Fill)
                 .align_x(cosmic::iced::alignment::Horizontal::Center);
         }
-        marked(text, &self.text, &self.words.0)
+        read_marking(text, self.text.clone(), &self.words.0)
     }
 
     fn width(&self) -> Width {
@@ -393,14 +393,19 @@ impl<'a> Lines<'a> {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for Lines<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        Element::new(LinesWidget {
+        let drawn = Element::new(LinesWidget {
             text: self.text.clone(),
             style: self.style,
             measured_as: self.measured_as,
             max_lines: self.max_lines,
             tone: self.tone,
             untold: self.untold,
-        })
+        });
+        let text = BrokenText {
+            text: self.text.clone(),
+            line: self.style.line(),
+        };
+        reading::read_as(drawn, text, Vec::new())
     }
 
     fn tip(&self, _: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
@@ -441,9 +446,78 @@ struct LinesWidget<'a> {
     untold: bool,
 }
 
+/// The lines that were set, each with the byte of the text that it begins with
 #[derive(Default)]
 struct LinesState {
-    lines: Vec<crate::text_style::OneLine>,
+    lines: Vec<(crate::text_style::OneLine, usize)>,
+}
+
+impl LinesState {
+    fn of(tree: &cosmic::iced::advanced::widget::Tree) -> Option<&Self> {
+        match &tree.state {
+            cosmic::iced::advanced::widget::tree::State::Some(state) => state.downcast_ref(),
+            cosmic::iced::advanced::widget::tree::State::None => None,
+        }
+    }
+
+    /// Each line with its top left corner, in a box at `corner` with lines so high
+    fn placed(
+        &self,
+        corner: cosmic::iced::Point,
+        line: f32,
+    ) -> impl Iterator<Item = (&crate::text_style::OneLine, usize, cosmic::iced::Point)> {
+        self.lines
+            .iter()
+            .enumerate()
+            .map(move |(number, (it, from))| {
+                let top = corner.y + number as f32 * line;
+                (it, *from, cosmic::iced::Point::new(corner.x, top))
+            })
+    }
+}
+
+/// What a [`LinesWidget`] says
+struct BrokenText<'a> {
+    text: Cow<'a, str>,
+    /// How high each line is
+    line: f32,
+}
+
+impl Reads for BrokenText<'_> {
+    fn source(&self) -> &str {
+        &self.text
+    }
+
+    fn blocks<'t>(
+        &self,
+        tree: &'t cosmic::iced::advanced::widget::Tree,
+        _: cosmic::iced::Size,
+    ) -> Vec<Block<'t>> {
+        let lines = LinesState::of(tree).into_iter();
+        let lines = lines.flat_map(|it| it.placed(cosmic::iced::Point::ORIGIN, self.line));
+        lines
+            .map(|(line, from, at)| Block {
+                buffer: line.buffer(),
+                at,
+                from,
+            })
+            .collect()
+    }
+
+    fn letters(
+        &self,
+        tree: &cosmic::iced::advanced::widget::Tree,
+        renderer: &mut cosmic::Renderer,
+        bounds: cosmic::iced::Rectangle,
+        _: f32,
+        colour: cosmic::iced::Color,
+        within: cosmic::iced::Rectangle,
+    ) {
+        let lines = LinesState::of(tree).into_iter();
+        for (line, _, at) in lines.flat_map(|it| it.placed(bounds.position(), self.line)) {
+            line.draw(renderer, at, colour, within);
+        }
+    }
 }
 
 impl<Message> cosmic::iced::advanced::Widget<Message, cosmic::Theme, cosmic::Renderer>
@@ -474,9 +548,12 @@ impl<Message> cosmic::iced::advanced::Widget<Message, cosmic::Theme, cosmic::Ren
         let state = tree.state.downcast_mut::<LinesState>();
         state
             .lines
-            .resize_with(broken.lines.len(), crate::text_style::OneLine::default);
+            .resize_with(broken.lines.len(), Default::default);
         let last = broken.lines.len().saturating_sub(1);
-        for (i, (slot, line_text)) in state.lines.iter_mut().zip(&broken.lines).enumerate() {
+        let lines = broken.lines.iter().zip(&broken.starts);
+        for (i, ((slot, from), (line_text, start))) in state.lines.iter_mut().zip(lines).enumerate()
+        {
+            *from = *start;
             let room = if broken.cut && i == last {
                 max_width
             } else {
@@ -507,9 +584,7 @@ impl<Message> cosmic::iced::advanced::Widget<Message, cosmic::Theme, cosmic::Ren
         };
         let state = tree.state.downcast_ref::<LinesState>();
         let colour = self.tone.colour(theme, style.text_color);
-        let line_h = self.style.line();
-        for (i, line) in state.lines.iter().enumerate() {
-            let at = cosmic::iced::Point::new(bounds.x, bounds.y + i as f32 * line_h);
+        for (line, _, at) in state.placed(bounds.position(), self.style.line()) {
             line.draw(renderer, at, colour, visible);
         }
     }
@@ -537,6 +612,17 @@ impl<Message> cosmic::iced::advanced::Widget<Message, cosmic::Theme, cosmic::Ren
         node.set_label(self.text.as_ref());
         A11yTree::leaf(node, cosmic::iced::advanced::widget::Id::unique())
     }
+}
+
+/// A text that is broken into so many lines, with what it says
+#[cfg(test)]
+pub(crate) fn broken_for_tests(text: String, max_lines: u16) -> (Element<'static, ()>, impl Reads) {
+    let lines = Lines::new(text.clone(), TextStyle::Interface).max_lines(max_lines);
+    let says = BrokenText {
+        text: text.into(),
+        line: TextStyle::Interface.line(),
+    };
+    (lines.view(Level::Preferred), says)
 }
 
 #[cfg(test)]

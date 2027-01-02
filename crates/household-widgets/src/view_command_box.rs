@@ -16,6 +16,7 @@ use super::part::decorated;
 use super::{Extent, IntoPart, Kind, Leaf, Level, Menu, MenuItem, Part, TextStyle, Value, Width};
 use super::{leaf, scroller};
 use crate::forward::InChild;
+use crate::reading::read;
 use crate::surface;
 use cosmic::iced::advanced::widget::{Operation, Tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -116,7 +117,10 @@ struct CommandText<'a> {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for CommandText<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        TextStyle::Monospace.text(self.text.clone()).into()
+        read(
+            TextStyle::Monospace.text(self.text.clone()),
+            self.text.clone(),
+        )
     }
 
     fn width(&self) -> Width {

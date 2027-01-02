@@ -34,6 +34,7 @@ use crate::answering::{Decision, Frame, Guard};
 use crate::busy;
 use crate::focus::{FocusProbe, LeavesTheFocus, Wanted, leaves_the_focus};
 use crate::forward::{InChild, untold};
+use crate::reading::read;
 use crate::scroll::scroll_by_key;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use crate::surface;
@@ -760,16 +761,20 @@ struct HeaderText<'a> {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for HeaderText<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        let title = TextStyle::InterfaceEmphasised.text(self.title.clone());
+        let title = read(
+            TextStyle::InterfaceEmphasised.text(self.title.clone()),
+            self.title.clone(),
+        );
         match &self.subtitle {
-            None => title.into(),
+            None => title,
             Some(sub) => widget::column::with_capacity(2)
                 .push(title)
-                .push(
+                .push(read(
                     TextStyle::Caption
                         .text(sub.clone())
                         .class(TextTone::Muted.class()),
-                )
+                    sub.clone(),
+                ))
                 .spacing(SPACE_XXXS)
                 .into(),
         }
@@ -792,7 +797,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for SinceText<'a> {
             .text(self.since.clone())
             .wrapping(Wrapping::None)
             .class(TextTone::Muted.class());
-        widget::container(text)
+        widget::container(read(text, self.since.clone()))
             .height(Length::Fixed(TextStyle::InterfaceEmphasised.line()))
             .align_y(Alignment::Center)
             .into()
@@ -816,7 +821,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for SentLine<'a> {
             .align_y(Alignment::Center);
         widget::row::with_capacity(2)
             .push(mark)
-            .push(TextStyle::Interface.text(self.words.clone()))
+            .push(read(
+                TextStyle::Interface.text(self.words.clone()),
+                self.words.clone(),
+            ))
             .spacing(SPACE_XXS)
             .into()
     }
@@ -835,10 +843,8 @@ struct MutedText<'a> {
 
 impl<'a, Message: 'a> Leaf<'a, Message> for MutedText<'a> {
     fn view(&self, _: Level) -> Element<'a, Message> {
-        self.style
-            .text(self.text.clone())
-            .class(TextTone::Muted.class())
-            .into()
+        let text = self.style.text(self.text.clone());
+        read(text.class(TextTone::Muted.class()), self.text.clone())
     }
 
     fn width(&self) -> Width {

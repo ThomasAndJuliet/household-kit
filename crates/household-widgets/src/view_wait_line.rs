@@ -19,6 +19,7 @@ use super::{
 };
 use crate::busy;
 use crate::forward::untold;
+use crate::reading::read;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
@@ -170,12 +171,13 @@ impl Indicator {
 
 /// One line of `Interface` text that cuts with an ellipsis rather than wrapping.
 fn one_line<'a, Message: 'a>(text: String) -> Element<'a, Message> {
-    untold(
+    untold(read(
         TextStyle::Interface
-            .text(text)
+            .text(text.clone())
             .wrapping(Wrapping::None)
             .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
-    )
+        text,
+    ))
 }
 
 impl<'a, Message: Clone + 'a> Leaf<'a, Message> for Indicator {
@@ -205,7 +207,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for Indicator {
             }
             // A wait on a person has unchanging words, so it wraps rather than
             // cutting.
-            Tier::Person => untold(TextStyle::Interface.text(self.label.clone())),
+            Tier::Person => untold(read(
+                TextStyle::Interface.text(self.label.clone()),
+                self.label.clone(),
+            )),
         };
         Element::new(Announced {
             id: Id::unique(),
