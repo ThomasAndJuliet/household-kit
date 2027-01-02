@@ -11,7 +11,10 @@ name: CI
 # for pushes, manual runs and pull requests from this repository, which only
 # people with write access can open. Never trigger on pull_request_target.
 on:
+  # A branch is checked by its pull request. With every push as well, each
+  # change would be tested twice.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
