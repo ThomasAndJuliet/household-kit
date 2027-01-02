@@ -29,6 +29,14 @@ enum Sent {
     Chosen(RowSelect),
     Released,
     Scrolled,
+    Passage(Option<crate::view::Passage>),
+    /// A pop-up was left
+    Left,
+    Comment,
+    /// Something is written in a pop-up
+    Wrote(crate::short_text_box::Action),
+    /// As that, in a box of several lines
+    Lines(crate::text_box::Action),
 }
 
 type Parts = Vec<Part<'static, Sent>>;
@@ -946,3 +954,8 @@ fn a_drag_past_the_edge_of_a_scroller_scrolls_it() {
     assert!(selected.starts_with("number 2\n"), "{selected}");
     assert!(selected.ends_with("\nLamp number 34\nLamp"), "{selected}");
 }
+
+#[path = "reading_passage_tests.rs"]
+mod passage;
+#[path = "view_pop_up_tests.rs"]
+mod pop_up;

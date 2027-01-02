@@ -327,6 +327,7 @@ use crate::layout::{self, Child, OwnStage};
 use crate::list_state::{InList, ScrolledList};
 use crate::menu::Menu;
 use crate::problem::{Mistake, Problem, ShownInstead};
+use crate::reading::passage::{Passage, Told};
 use crate::said::{Arranged, Beside, InAField, Inside, Made, Name, TipText, Width, Words};
 use crate::surface::Corners;
 use crate::window::{AnswersTo, declare};
@@ -766,6 +767,41 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
     /// ```
     fn read_together(self) -> Part<'a, Message> {
         announced(self.into_part(), crate::reading::selecting::together)
+    }
+
+    /// This part, which sends `told` of what a person selects in it: a [`Passage`] once
+    /// the pointer is let go, or Ctrl+A has taken a text, and `None` when what was selected
+    /// is so no more. Nothing is sent while the pointer is still down.
+    ///
+    /// It is for what an application does with a passage: a comment on it, a part of it
+    /// sent on. What is selected is drawn and copied without this.
+    ///
+    /// **Each text in it that is read needs a name that no other text in the window has**:
+    /// by that the application knows which text it was told of. It is the name of the
+    /// text's own part ([`named`](Self::named)), or its key where it is an item of a list.
+    /// Of a passage in a text with no name nothing is sent, and
+    /// [`View::problems`](super::View::problems) reports the text. Round a list, say it on
+    /// the list and not on its items, which are not there while they are out of sight.
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Label, Part, Passage};
+    ///
+    /// #[derive(Clone)]
+    /// enum Message {
+    ///     Selected(Option<Passage>),
+    /// }
+    ///
+    /// fn verse<'a>(number: usize, words: &'a str) -> Part<'a, Message> {
+    ///     Label::new(words)
+    ///         .named(format!("verse-{number}"))
+    ///         .on_passage(Message::Selected)
+    /// }
+    /// ```
+    fn on_passage(self, told: impl Fn(Option<Passage>) -> Message + 'a) -> Part<'a, Message> {
+        let told: Told<'a, Message> = Rc::new(told);
+        announced(self.into_part(), move |content| {
+            crate::reading::passage::hears(content, told.clone())
+        })
     }
 
     /// This part, which keeps its room, and while `unseen` is nothing else:
@@ -1757,7 +1793,9 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// ([`Mistake::IconWithNoWords`]); a status whose words have nothing in them
     /// ([`Mistake::StatusWithNoWords`]); a text entry of which nothing is seen
     /// ([`Mistake::EmptyBoxNotSeen`]); a field of a form with two boxes in it
-    /// ([`Mistake::TwoEntriesInAField`]);
+    /// ([`Mistake::TwoEntriesInAField`]); a text with no name, or with another's, whose
+    /// passages go to the application ([`Mistake::PassageInATextWithNoName`],
+    /// [`Mistake::PassageInTextsOfOneName`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is
     /// the first with a plan in the room, or the last: nothing found when
@@ -1909,6 +1947,9 @@ impl<'a, Message: 'a> View<'a, Message> {
                     mistake: Mistake::NamePathUsedTwice { parts: same.len() },
                 })
             }));
+            // What an application would be told of no text, or of two.
+            let passages = shown.passage_mistakes().into_iter();
+            problems.extend(passages.map(|(names, it)| Problem::about(stage, names, it)));
         }
         problems
     }

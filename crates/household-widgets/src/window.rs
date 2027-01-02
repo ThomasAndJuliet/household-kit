@@ -691,6 +691,25 @@ impl<'a, R: Clone + 'static, V: Clone + 'static, M: Clone + 'static> Mount<'a, R
         let lift = self.lift.clone();
         self.over(dialog.map(|dialog| dialog.layer().map(move |message| lift(message))))
     }
+    /// `pop_up` stands at a passage of the view, where there is one. The view goes on as
+    /// ever under it ([`PopUp`](crate::view::PopUp)).
+    ///
+    /// The application says at each view which is open, as it does of a
+    /// [`dialog`](Self::dialog), and the kit closes nothing by itself. A dialog is over it,
+    /// and it is over the toasts.
+    ///
+    /// ```ignore
+    /// self.window
+    ///     .mount(self.view(), Vec::new(), Message::into_window)
+    ///     .pop_up(self.selected.as_ref().map(|passage| {
+    ///         let comment = ActionButton::secondary("Comment", Message::Comment);
+    ///         PopUp::offers("comment", comment).at(passage).left(Message::Left)
+    ///     }))
+    /// ```
+    pub fn pop_up(self, pop_up: Option<crate::view::PopUp<'a, V>>) -> Self {
+        let lift = self.lift.clone();
+        self.over(pop_up.map(|pop_up| pop_up.layer().map(move |message| lift(message))))
+    }
     /// The window's `toasts` stand over the view, at the top of its content, the newest
     /// first; a dialog is over them. What becomes of them goes to the application as
     /// `event`, for [`Toasts::update`](crate::toasts::Toasts::update).
@@ -808,6 +827,8 @@ pub(crate) enum Lent {
     #[default]
     No,
     ToAMenu,
+    /// A pop-up that stands at a passage of it, which covers nothing
+    ToAPopUp,
     /// A dialog covers it, which can have lent it on to a menu
     ToADialog,
 }
@@ -887,8 +908,8 @@ pub(crate) fn is_open(id: &Id) -> bool {
     current().is_some_and(|context| context.anchors.is_open(id))
 }
 
-/// Whether a menu or a dialog is open over what asks, in the current window. It has the
-/// focus then, on loan ([`FocusEffect`](crate::focus::FocusEffect)). What is in the dialog
+/// Whether a menu, a dialog or a pop-up is open over what asks, in the current window, and
+/// has the focus, on loan ([`FocusEffect`](crate::focus::FocusEffect)). What is in the dialog
 /// itself has lent it to no one but a menu of the dialog's. What remembers which of its controls
 /// has the focus asks this where it finds that none has: while the focus is lent nobody
 /// has gone away from the control it remembers. It is asked at each look and not kept,

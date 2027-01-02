@@ -59,12 +59,14 @@
 //! a pointer that moves takes one operation through the view, which asks the text under it
 //! for its passage and its words, and those that it passed for theirs.
 
+use super::passage::{Passage, Place};
 use super::{Key, Unit};
 use crate::answering::{DOUBLE_CLICK_DISTANCE, DOUBLE_CLICK_TIME};
-use crate::focus::{LeavesTheFocus, leaves_the_focus};
+use crate::focus::{LeavesTheFocus, RevealTarget, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames;
 use crate::list_state::ItemsOf;
+use crate::said::Name;
 use crate::scroll::SCROLLBAR_WIDTH;
 use cosmic::iced::advanced::widget::operation::{self, scrollable::AbsoluteOffset};
 use cosmic::iced::advanced::widget::{Id, Operation, Tree};
@@ -94,10 +96,12 @@ pub(crate) enum Around {
     Together,
     /// It lies over others, which are not seen where it is: a heading that stays in view
     Over,
+    /// An application is told what is selected in it ([`super::passage`])
+    Told,
 }
 
 /// What is said to an operation before the texts in such a thing, and after them
-enum Edge {
+pub(super) enum Edge {
     Begins(Around),
     Ends,
 }
@@ -161,6 +165,8 @@ pub(crate) enum Wants {
     /// What it says from this passage to the one of this unit nearest to a point, both of
     /// them whole
     AsFarAs(Point, Unit, Range<usize>),
+    /// The boxes of the letters of a passage, which may reach past its end
+    Lines(Range<usize>),
 }
 
 /// What a text answers
@@ -177,6 +183,8 @@ pub(crate) enum Says {
         /// Its source as far as the end of the passage
         until: String,
     },
+    /// A box for each line, where the text is laid out
+    Lines(Vec<Rectangle>),
 }
 
 /// A text hands this to every operation ([`Operation::custom`]), with its box, and one
@@ -463,7 +471,185 @@ fn place(text: &Seen, point: Point, unit: Unit, texts: Texts<'_>) -> Option<(Ran
             passage,
             on_letters,
         } => Some((passage, on_letters)),
-        Says::Words { .. } => None,
+        Says::Words { .. } | Says::Lines(_) => None,
+    }
+}
+
+// --- Where a passage is -----------------------------------------------------------
+
+/// Where a passage is in the window ([`find`])
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Found {
+    /// What is seen of it: from the left edge of its first line, as wide as that, and from
+    /// the top of the first to the bottom of the last
+    InSight(Rectangle),
+    /// It is scrolled away, and may not be built
+    OutOfSight,
+    /// It is in no text of the window
+    Gone,
+}
+
+/// What the texts of a passage are known by, as they were seen last: one of them can be in
+/// an item of a list that is not built any more
+#[derive(Default)]
+pub(crate) struct LastSeen(Vec<Key>);
+
+impl LastSeen {
+    /// The texts at the two ends of `passage`, where they are among those `seen`
+    fn take(&mut self, passage: &Passage, seen: &[Seen]) {
+        let ends = [passage.begins(), passage.ends()].map(Place::name);
+        self.0
+            .retain(|key| ends.iter().any(|end| key.name() == Some(end)));
+        for end in ends {
+            let of_it = |key: &Key| key.name() == Some(end);
+            if let Some(text) = seen.iter().find(|text| of_it(&text.key)) {
+                self.0.retain(|key| !of_it(key));
+                self.0.push(text.key.clone());
+            }
+        }
+    }
+}
+
+/// What there is of `passage` in the text of this `key`
+fn part_of(passage: &Passage, key: &Key) -> Range<usize> {
+    let of = |place: &Place, otherwise| match key.name() == Some(place.name()) {
+        true => place.at(),
+        false => otherwise,
+    };
+    of(passage.begins(), 0)..of(passage.ends(), usize::MAX)
+}
+
+/// Finds `passage` among the texts, as they are scrolled now, in what `window` shows
+pub(crate) fn find(
+    passage: &Passage,
+    last: &mut LastSeen,
+    window: Rectangle,
+    texts: Texts<'_>,
+) -> Found {
+    let look = look(texts);
+    last.take(passage, &look.seen);
+    let [begins, ends] = [passage.begins(), passage.ends()];
+    let number = |place: &Place| {
+        let mut seen = look.seen.iter();
+        seen.position(|text| text.key.name() == Some(place.name()))
+    };
+    // One that is not there can be in an item that is not built
+    let (from, to, one) = match (number(begins), number(ends)) {
+        (Some(from), Some(to)) => (from, to.max(from), from),
+        (Some(from), None) => (from, look.seen.len(), from),
+        (None, Some(to)) => (0, to, to),
+        (None, None) => {
+            let mut listed = Listed::new(passage, last, false);
+            texts(&mut listed);
+            return match listed.are_there {
+                true => Found::OutOfSight,
+                false => Found::Gone,
+            };
+        }
+    };
+    let region = look.seen.get(one).map(|text| text.region);
+    let passages = look.seen.iter().enumerate().skip(from);
+    let passages = passages.take_while(|(number, _)| *number <= to);
+    let passages = passages.filter(|(_, text)| Some(text.region) == region);
+    let passages: Vec<_> = passages.map(|(_, text)| text).collect();
+    let wants = passages.iter().map(|text| {
+        let wants = Wants::Lines(part_of(passage, &text.key));
+        (text.key.clone(), wants)
+    });
+    let mut said = ask(wants, texts).says;
+    let mut has_letters = false;
+    let mut seen: Option<Rectangle> = None;
+    for text in passages {
+        let Some(Says::Lines(lines)) = said.remove(&text.key) else {
+            continue;
+        };
+        for line in lines {
+            has_letters = true;
+            let line = line - text.at.moved;
+            let clip = text.at.clip.unwrap_or(window).intersection(&window);
+            let Some(line) = clip.and_then(|clip| line.intersection(&clip)) else {
+                continue;
+            };
+            let first = seen.unwrap_or(line);
+            let top = first.y.min(line.y);
+            let bottom = (first.y + first.height).max(line.y + line.height);
+            seen = Some(Rectangle {
+                y: top,
+                height: bottom - top,
+                ..first
+            });
+        }
+    }
+    match seen {
+        Some(seen) => Found::InSight(seen),
+        None if has_letters => Found::OutOfSight,
+        None => Found::Gone,
+    }
+}
+
+/// Scrolls what `passage` is in so far that it is seen. Where it is in an item of a list
+/// that is not built, the list goes to that in its next layout, and this is asked again
+/// after it
+pub(crate) fn bring_into_view(passage: &Passage, last: &LastSeen, texts: Texts<'_>) {
+    let look = look(texts);
+    let of = |place: &Place| {
+        let mut seen = look.seen.iter();
+        seen.find(|text| text.key.name() == Some(place.name()))
+    };
+    let Some(text) = of(passage.begins()).or_else(|| of(passage.ends())) else {
+        return texts(&mut Listed::new(passage, last, true));
+    };
+    let key = text.key.clone();
+    let wants = Wants::Lines(part_of(passage, &key));
+    let mut said = ask([(key.clone(), wants)], texts).says;
+    let Some(Says::Lines(lines)) = said.remove(&key) else {
+        return;
+    };
+    let all = lines.into_iter().reduce(|all, line| all.union(&line));
+    let is_it = move |handed: &dyn Any| {
+        let asked = handed.downcast_ref::<Asked>()?;
+        all.filter(|_| asked.key == key)
+    };
+    texts(&mut RevealTarget::known(is_it));
+}
+
+/// Asks the lists whether an item that they show, built or not, is one that `passage` is
+/// in: its text has the name of the item, or was seen in it. That item is revealed where
+/// this `reveals`
+struct Listed<'n> {
+    names: [&'n Name; 2],
+    last: &'n LastSeen,
+    reveals: bool,
+    are_there: bool,
+}
+
+impl<'n> Listed<'n> {
+    fn new(passage: &'n Passage, last: &'n LastSeen, reveals: bool) -> Self {
+        Self {
+            names: [passage.begins(), passage.ends()].map(Place::name),
+            last,
+            reveals,
+            are_there: false,
+        }
+    }
+}
+
+leaves_the_focus!(Listed<'_>);
+impl LeavesTheFocus for Listed<'_> {
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
+        let Some(items) = state.downcast_ref::<ItemsOf>() else {
+            return;
+        };
+        let mut seen = self.last.0.iter();
+        let item = seen.find_map(|key| items.item_round(key.as_str()));
+        let item = item.or_else(|| self.names.iter().find_map(|name| items.item(name)));
+        let Some(item) = item.filter(|_| !self.are_there) else {
+            return;
+        };
+        self.are_there = true;
+        if self.reveals {
+            items.reveal(item);
+        }
     }
 }
 
@@ -621,6 +807,8 @@ pub(crate) struct Selecting {
     /// that is read
     offered: Option<String>,
     pub(crate) clock: Clock,
+    /// How often it has come to rest ([`Self::rests`])
+    rests: u64,
 }
 
 /// How far a scroller is moved in a frame, for each pixel that the pointer is past its
@@ -633,6 +821,25 @@ impl Selecting {
     pub(crate) fn in_text(&self, key: &Key) -> Option<Range<usize>> {
         let piece = self.selection.as_ref()?.pieces.of(key)?;
         Some(piece.passage.clone())
+    }
+
+    /// A number that is another once the button was let go after a press that selects, once
+    /// a key selected, and once what was selected is so no more. It is the same while the
+    /// pointer is down
+    pub(crate) fn rests(&self) -> u64 {
+        self.rests
+    }
+
+    /// The first and the last text in which something is selected, and what
+    pub(super) fn ends(&self) -> Option<[(Key, Range<usize>); 2]> {
+        let pieces = &self.selection.as_ref()?.pieces.in_order;
+        let end = |piece: &Piece| (piece.key.clone(), piece.passage.clone());
+        Some([end(pieces.first()?), end(pieces.last()?)])
+    }
+
+    fn drop_it(&mut self) {
+        self.selection = None;
+        self.rests += 1;
     }
 
     /// The view is laid out: a text can have gone, or say something else
@@ -671,7 +878,7 @@ impl Selecting {
             texts(&mut missing);
         }
         if is_changed || !missing.0.is_empty() {
-            self.selection = None;
+            self.drop_it();
         }
     }
 
@@ -726,6 +933,7 @@ impl Selecting {
             return None;
         };
         selection.hand = Hand::Up(press);
+        self.rests += 1;
         let is_a_click = press.unit == Unit::Letter;
         let is_empty = selection.pieces.in_order.is_empty();
         (is_a_click && is_empty).then_some(press.at)
@@ -813,7 +1021,7 @@ impl Selecting {
             return true;
         }
         if crate::popup::is_escape(event) {
-            self.selection = None;
+            self.drop_it();
             frames::redraw(shell, frames::Kind::Change);
             return true;
         }
@@ -906,6 +1114,7 @@ impl Selecting {
         let said = ask(selection.asked(&region, &all), texts);
         selection.take(&region, all, said.says);
         selection.region = Some(region);
+        self.rests += 1;
         !selection.pieces.in_order.is_empty()
     }
 
@@ -1040,7 +1249,7 @@ impl Selection {
                     until,
                     beside: false,
                 }),
-                Some(Says::Place { .. }) | None => {
+                Some(Says::Place { .. } | Says::Lines(_)) | None => {
                     its.filter(|piece| piece.wanted.as_ref() == Some(&wants))
                 }
             };

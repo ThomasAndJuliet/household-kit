@@ -35,6 +35,9 @@
 //! no key, and such a text is drawn and not selected. What is selected is the window's
 //! ([`selecting`]), which asks the texts.
 //!
+//! An application that is told of a passage has no keys. It knows a text by the name of
+//! its leaf ([`passage`]).
+//!
 //! # A text that is cut
 //!
 //! Where a text ends in an ellipsis, or begins with one, the letters under it are
@@ -43,6 +46,7 @@
 
 use crate::forward::InChild;
 use crate::kept::kept_selection_colours;
+use crate::said::Name;
 use crate::surface::Ground;
 use crate::view::SearchWords;
 use cosmic::iced::advanced::graphics::text::cosmic_text::{Affinity, Buffer, Cursor, LayoutRun};
@@ -61,6 +65,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
+#[path = "reading_passage.rs"]
+pub(crate) mod passage;
 #[path = "reading_selecting.rs"]
 pub(crate) mod selecting;
 
@@ -380,11 +386,16 @@ pub(crate) fn read_as<'a, Message: 'a>(
 
 /// What a text is known by in its window (the module's documentation)
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Key(Arc<str>);
+pub(crate) struct Key {
+    known: Arc<str>,
+    /// What an application knows it by ([`passage::Passage`])
+    name: Option<Name>,
+}
 
 /// The leaf that is being built, and how many texts of it there are so far
 struct Leaf {
     known: String,
+    name: Option<Name>,
     texts: Cell<usize>,
 }
 
@@ -395,12 +406,23 @@ thread_local! {
 impl Key {
     /// It begins with what the nearest named part or item of a list is known by
     pub(crate) fn as_str(&self) -> &str {
-        &self.0
+        &self.known
+    }
+
+    /// The name path of what it stands in, in its view
+    fn holder(&self) -> &str {
+        let (round, _) = self.known.rsplit_once('[').unwrap_or_default();
+        round.split_once('/').unwrap_or_default().1
+    }
+
+    /// The name of its leaf, where that has one and this is the leaf's first text
+    pub(crate) fn name(&self) -> Option<&Name> {
+        self.name.as_ref()
     }
 
     /// What is built while the answer lives are the texts of the leaf that stands so
-    /// many `steps` below what is known by `round`
-    pub(crate) fn of_a_leaf(round: &str, steps: &[usize]) -> impl Drop {
+    /// many `steps` below what is known by `round`, and has this `name` itself
+    pub(crate) fn of_a_leaf(round: &str, steps: &[usize], name: Option<Name>) -> impl Drop {
         struct Held(Option<Leaf>);
         impl Drop for Held {
             fn drop(&mut self) {
@@ -411,6 +433,7 @@ impl Key {
         }
         let leaf = Leaf {
             known: format!("{round}{steps:?}"),
+            name,
             texts: Cell::new(0),
         };
         Held(LEAF.with(|held| held.replace(Some(leaf))))
@@ -422,7 +445,10 @@ impl Key {
             let leaf = leaf.as_ref()?;
             let number = leaf.texts.get();
             leaf.texts.set(number + 1);
-            Some(Self(format!("{}:{number}", leaf.known).into()))
+            Some(Self {
+                known: format!("{}:{number}", leaf.known).into(),
+                name: leaf.name.clone().filter(|_| number == 0),
+            })
         })
     }
 }
@@ -454,6 +480,17 @@ fn fill(renderer: &mut Renderer, bounds: Rectangle, colour: Color) {
 }
 
 impl<Message, T: Reads> Read<'_, Message, T> {
+    /// What there is of `passage`, from letter to letter. An application can have kept one
+    /// of another text than this
+    fn within(&self, passage: Range<usize>) -> Range<usize> {
+        let source = self.text.source();
+        let is_one = |at: &usize| source.is_char_boundary(*at);
+        let end = source.len();
+        let from = (0..=passage.start.min(end)).rev().find(is_one);
+        let to = (passage.end.min(end)..=end).find(is_one);
+        from.unwrap_or(0)..to.unwrap_or(end)
+    }
+
     /// What the text, which has the state `tree` and is at `bounds`, answers
     fn says(&self, tree: &Tree, bounds: Rectangle, wants: Wants) -> Says {
         let source = self.text.source();
@@ -476,6 +513,11 @@ impl<Message, T: Reads> Read<'_, Message, T> {
             Wants::AsFarAs(point, unit, from) => {
                 let (_, passage) = near(point, unit);
                 from.start.min(passage.start)..from.end.min(end).max(passage.end)
+            }
+            Wants::Lines(passage) => {
+                let lines = lines(&self.text, tree, bounds.size(), &self.within(passage));
+                let corner = Vector::new(bounds.x, bounds.y);
+                return Says::Lines(lines.into_iter().map(|line| line + corner).collect());
             }
         };
         let passage = passage.start.min(end)..passage.end.min(end);

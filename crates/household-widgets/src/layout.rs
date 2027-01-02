@@ -662,10 +662,11 @@ impl<'r> Keys<'r> {
     /// The leaf that stands `at` that place is being built while the answer lives: its
     /// texts are known by where they are in the nearest part that is known
     /// (`crate::reading::Key`). An item of a list has its own place left out, which
-    /// changes as the rows before it come and go.
-    fn hold_a_leaf(self, at: &Path) -> impl Drop {
+    /// changes as the rows before it come and go. An application knows them by the `name`
+    /// of the leaf itself.
+    fn hold_a_leaf(self, name: Option<&crate::said::Name>, at: &Path) -> impl Drop {
         let below = at.steps().get(self.round_at..).unwrap_or_default();
-        crate::reading::Key::of_a_leaf(self.round, below)
+        crate::reading::Key::of_a_leaf(self.round, below, name.cloned())
     }
 
     /// These, for what is in a part that is `known` by that, at that place, and in which the names `alike`
@@ -2018,7 +2019,8 @@ impl<'a, Message: 'a> Child<'a, Message> {
     ///
     /// None of the three has a view's key (`render_in`), so a scroller
     /// in what they render keeps its reading position by its place in
-    /// the tree of widgets.
+    /// the tree of widgets. A pop-up that is given a name has one
+    /// (`popup::RetainedGeometry::known_by`).
     fn render(&self, level: Level, plan: &GeometryPlan, faults: &Faults) -> Element<'a, Message> {
         self.render_in(
             level,
@@ -2390,7 +2392,9 @@ impl<'a, Message: 'a> Commit<'a, Message> for Part<'a, Message> {
                 let ranges = matches!(leaf.height(), LeafHeight::Range { .. });
                 let beside = Beside::new(rendering.called.cloned(), rendering.says.cloned())
                     .within(rendering.field.cloned());
-                let texts = rendering.keys.map(|keys| keys.hold_a_leaf(at));
+                let texts = rendering
+                    .keys
+                    .map(|keys| keys.hold_a_leaf(note.name.as_ref(), at));
                 let view = leaf.content().build(level, &beside);
                 drop(texts);
                 Held::view(view, within, plan.size, at.clone(), sizes, ranges)

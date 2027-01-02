@@ -85,6 +85,14 @@ fn view(thicken: bool) -> Element<'static, Message> {
   window is told at each view which is open,
   `WindowUi::mount(..).dialog(self.question.as_ref().map(Question::dialog))`, and
   sees itself to the focus, to Escape and to what is under it.
+- `PopUp` stands at a passage of what is read. A part tells the application which
+  passage is selected (`.on_passage(Message::Selected)`), and the application says at
+  each view what is open there:
+  `WindowUi::mount(..).pop_up(Some(PopUp::offers("comment", button).at(&passage).left(Message::Left)))`.
+  `PopUp::offers` is for something to press and leaves the keyboard where it is;
+  `PopUp::holds` is for what is read or written, such as a comment, has the keyboard
+  while it is open, and is given a name for assistive technology. It covers nothing and closes nothing by itself: a press beside it
+  goes on to the view, and `left` is told.
 - `toasts::Toasts` is a window's few words about what was done
   (`toasts.done("Felled the elm", Some(undo))`) and the end of what a person asked
   for (`toasts.ended(key, Meaning::Failure, words).details(report)`), which stays until

@@ -176,6 +176,8 @@ pub(crate) struct FocusProbe {
     /// The one that has it, where it has an id
     pub(crate) focused: Option<Id>,
     pub(crate) ids: Vec<Id>,
+    /// The first that is written in, where it has an id
+    pub(crate) written_in: Option<Id>,
     /// How many controls were met, with an id or without
     met: usize,
     /// The number of the one that has the focus among those, and its bounds
@@ -198,6 +200,9 @@ impl FocusProbe {
 }
 leaves_the_focus!(FocusProbe);
 impl LeavesTheFocus for FocusProbe {
+    fn text_input(&mut self, id: Option<&Id>, _: Rectangle) {
+        self.written_in = self.written_in.take().or_else(|| id.cloned());
+    }
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, has_focus: bool) {
         if let Some(id) = id {
             self.ids.push(id.clone());
@@ -572,12 +577,17 @@ pub(crate) struct RevealTarget {
     found: Option<Rectangle>,
     subtree: Option<Rectangle>,
 }
+/// Whether something that is handed to an operation is what is looked for, and where it is
+type IsIt = dyn Fn(&dyn Any) -> Option<Rectangle> + Send;
 /// What a [`RevealTarget`] reveals
 enum Target {
     /// The control that has the focus, wherever it is
     Focused,
     /// What is at this place of the one scroller that is asked
     At(Rectangle),
+    /// What is no control, and is known by what it hands to every operation: where it is
+    /// in the layout, if that is it
+    Known(Box<IsIt>),
 }
 impl RevealTarget {
     pub(crate) fn focused() -> Self {
@@ -587,6 +597,11 @@ impl RevealTarget {
     /// layout that the operation is handed with, which has one scroller
     pub(crate) fn at(place: Rectangle) -> Self {
         Self::of(Target::At(place))
+    }
+    /// For what `is` answers for, where it is in the layout, of all that is handed to an
+    /// operation ([`Operation::custom`])
+    pub(crate) fn known(is: impl Fn(&dyn Any) -> Option<Rectangle> + Send + 'static) -> Self {
+        Self::of(Target::Known(Box::new(is)))
     }
     fn of(target: Target) -> Self {
         Self {
@@ -601,7 +616,7 @@ impl LeavesTheFocus for RevealTarget {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let previous = self.found.take();
         match self.target {
-            Target::Focused => operate(self),
+            Target::Focused | Target::Known(_) => operate(self),
             Target::At(place) => self.found = Some(place),
         }
         self.subtree = self.found;
@@ -610,6 +625,11 @@ impl LeavesTheFocus for RevealTarget {
     fn focusable(&mut self, _: Option<&Id>, bounds: Rectangle, has_focus: bool) {
         if has_focus && matches!(self.target, Target::Focused) {
             self.found = Some(bounds);
+        }
+    }
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
+        if let Target::Known(is) = &self.target {
+            self.found = is(state).or(self.found);
         }
     }
     fn scrollable(
