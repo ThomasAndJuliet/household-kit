@@ -73,7 +73,7 @@ use cosmic::Element;
 use cosmic::iced::advanced::layout::{self, Layout};
 use cosmic::iced::advanced::renderer;
 use cosmic::iced::advanced::widget::operation::Focusable;
-use cosmic::iced::advanced::widget::{Operation, Tree, Widget, tree};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree, Widget, operation, tree};
 use cosmic::iced::advanced::{Clipboard, Shell, mouse, overlay};
 use cosmic::iced::keyboard::{self, Key, Modifiers, key::Named, key::Physical};
 use cosmic::iced::{Color, Event, Length, Point, Rectangle, Size, Vector};
@@ -788,8 +788,10 @@ struct Frame<'a, M> {
 /// iced's editor state, as libcosmic's text editor holds it
 type EditorState = text_editor::State<cosmic::iced::advanced::text::highlighter::PlainText>;
 
-#[derive(Default)]
 struct FrameState {
+    /// The box's for as long as it is there, where the application gave it none: so the
+    /// keyboard can be given to it
+    name: Id,
     /// The modifiers held, as the window last said
     held: Modifiers,
     /// Whether the editor has had the focus: a selection is only kept by a
@@ -798,6 +800,90 @@ struct FrameState {
     /// The content's tree with its editor focused, while the box is
     /// unfocused with a kept selection: what it is drawn from
     kept: Option<Tree>,
+}
+
+impl Default for FrameState {
+    fn default() -> Self {
+        Self {
+            name: Id::unique(),
+            held: Modifiers::default(),
+            had_focus: false,
+            kept: None,
+        }
+    }
+}
+
+/// An operation, as it goes through an editor: it meets a text box there, as it does in
+/// every other box that is typed into
+struct WrittenIn<'o> {
+    operation: &'o mut dyn Operation,
+    /// The box's, where its editor has none
+    name: &'o Id,
+}
+
+/// What an operation can do with the text of an editor: nothing. What is in it, and where
+/// its caret is, is the application's ([`TextBox`])
+struct ItsText;
+
+impl operation::TextInput for ItsText {
+    fn text(&self) -> &str {
+        ""
+    }
+    fn move_cursor_to_front(&mut self) {}
+    fn move_cursor_to_end(&mut self) {}
+    fn move_cursor_to(&mut self, _: usize) {}
+    fn select_all(&mut self) {}
+    fn select_range(&mut self, _: usize, _: usize) {}
+}
+
+impl Operation for WrittenIn<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let name = self.name;
+        (self.operation).traverse(&mut |operation| operate(&mut WrittenIn { operation, name }));
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let id = id.or(Some(self.name));
+        self.operation.text_input(id, bounds, &mut ItsText);
+        self.operation.focusable(id, bounds, state);
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.operation.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        (self.operation).scrollable(id, bounds, content, translation, state);
+    }
+    fn text_input(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::TextInput,
+    ) {
+        self.operation.text_input(id, bounds, state);
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.operation.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        self.operation.custom(id, bounds, state);
+    }
+    fn set_window_id(&mut self, id: cosmic::iced::window::Id) {
+        self.operation.set_window_id(id);
+    }
+    fn pre_operation(&mut self, id: Option<&Id>) {
+        self.operation.pre_operation(id);
+    }
 }
 
 impl<M> Frame<'_, M> {
@@ -838,7 +924,7 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
         tree::State::new(FrameState::default())
     }
 
-    forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, size, size_hint, operate, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(M, cosmic::Theme, cosmic::Renderer; children, size, size_hint, mouse_interaction, overlay, drag_destinations, a11y_nodes);
 
     fn diff(&mut self, tree: &mut Tree) {
         tree.diff_children(std::slice::from_mut(&mut self.content));
@@ -862,6 +948,20 @@ impl<M: Clone> Widget<M, cosmic::Theme, cosmic::Renderer> for Frame<'_, M> {
             .layout_in(&mut tree.children, renderer, limits);
         self.keep(tree);
         node
+    }
+
+    /// Libcosmic's editor says that it can have the focus, and not that it is written in
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &cosmic::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let name = &tree.state.downcast_ref::<FrameState>().name;
+        let mut written_in = WrittenIn { operation, name };
+        let content = self.content.as_widget_mut();
+        content.operate_in(&mut tree.children, layout, renderer, &mut written_in);
     }
 
     fn update(
