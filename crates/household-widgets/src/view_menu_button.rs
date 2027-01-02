@@ -11,6 +11,7 @@ use super::{
 use crate::button::ButtonLook;
 use crate::layout::Level;
 use crate::spacing::control_height;
+use crate::surface::Corners;
 use crate::window::{Toggle, menu_control};
 use cosmic::Element;
 use cosmic::widget::icon;
@@ -162,6 +163,10 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MenuButton {
 
     fn asks_for_a_menu(&self) -> bool {
         true
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(crate::button::CORNERS)
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {

@@ -328,6 +328,7 @@ use crate::list_state::{InList, ScrolledList};
 use crate::menu::Menu;
 use crate::problem::{Mistake, Problem, ShownInstead};
 use crate::said::{Arranged, Beside, InAField, Inside, Made, Name, TipText, Width, Words};
+use crate::surface::Corners;
 use crate::window::{AnswersTo, declare};
 use cosmic::iced::Size;
 use cosmic::{Element, Renderer};
@@ -436,6 +437,13 @@ impl<'a, Message: 'a> Part<'a, Message> {
     /// This part, called `name` where it has no name of its own.
     pub(super) fn named_if_not(mut self, name: impl Into<Name>) -> Self {
         self.child = self.child.named_if_not(name.into());
+        self
+    }
+
+    /// This part, whose box is drawn with `corners`
+    /// ([`Leaf::corners`](super::Leaf::corners) for one that is no leaf).
+    pub(super) fn with_corners(mut self, corners: Corners) -> Self {
+        self.child = self.child.with_corners(Some(corners));
         self
     }
 

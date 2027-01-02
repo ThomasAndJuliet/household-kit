@@ -15,6 +15,7 @@
 //! border, and the tint (rule 6). The colour maths is household-tones'
 //! (`rest_border`, `hovered_border`, `faded_accent`, `muted_accent`).
 
+use crate::surface::Corners;
 use cosmic::Theme;
 use cosmic::iced::{Background, Border, Color};
 use household_tones::{FixedRole, Mode, Srgb, faded_accent, hovered_border, rest_border};
@@ -30,6 +31,9 @@ pub struct Look {
     behind: bool,
     accent: Option<Color>,
 }
+
+/// The corners of every text box
+pub(crate) const CORNERS: Corners = Corners::Small;
 
 /// A box's state, as its border shows it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +121,7 @@ impl Look {
         Border {
             width,
             color,
-            radius: cosmic.corner_radii.radius_s.into(),
+            radius: CORNERS.radius(theme).into(),
         }
     }
 }

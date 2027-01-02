@@ -10,6 +10,7 @@
 
 use crate::button::{Ink, Paint, State};
 use crate::pressable::{Pressable, Said, Standing};
+use crate::surface::Corners;
 use cosmic::iced::{Alignment, Color, Length, Padding};
 use cosmic::{Element, Theme};
 
@@ -51,9 +52,12 @@ pub fn paint(prominence: Prominence, current: bool, state: State, theme: &Theme)
         text: Ink::Colour(ink),
         icon: Ink::Colour(ink),
         border: None,
-        corners: c.radius_s(),
+        corners: CORNERS.radius(theme),
     }
 }
+
+/// The corners of an entry
+pub(crate) const CORNERS: Corners = Corners::Small;
 
 /// The space round the content of an entry that is told no padding
 const PADDING: f32 = 5.0;

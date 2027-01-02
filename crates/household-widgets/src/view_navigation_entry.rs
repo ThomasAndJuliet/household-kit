@@ -11,6 +11,7 @@ use super::{
 use crate::layout::Level;
 use crate::navigation_style::{NavigationButton, Prominence};
 use crate::spacing::{SPACE_XS, SPACE_XXS, control_height, toggle_height};
+use crate::surface::Corners;
 use cosmic::Element;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
 use cosmic::iced::widget::text::Wrapping;
@@ -173,6 +174,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for NavigationEntry<'a, Message>
             said.as_ref().and_then(TipText::words),
             self.reason.words(),
         ]))
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(crate::navigation_style::CORNERS)
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {

@@ -10,8 +10,10 @@ use super::{
 use crate::Undoable;
 use crate::forward::untold;
 use crate::layout::Level;
+use crate::look;
 use crate::short_text_box::{Action, PasswordBox, Place, ShortTextBox};
 use crate::spacing::Kind;
+use crate::surface::Corners;
 use crate::text_entry::{self, Secrecy};
 use crate::text_menu::{TextMenuWords, text_menu};
 use cosmic::Element;
@@ -530,6 +532,10 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Entry<'a, Message> {
         })
         .asks_history(text_entry::TextEntry::history)
         .into()
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(look::CORNERS)
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {

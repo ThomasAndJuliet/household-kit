@@ -135,6 +135,7 @@ use crate::look::srgb;
 pub use crate::pressable::{Ink, Paint, State, Stroke};
 use crate::pressable::{Pressable, Said, ShownAs, Standing};
 use crate::spacing::{SPACE_S, SPACE_XXS, control_height};
+use crate::surface::Corners;
 use crate::text_style::TextStyle;
 use crate::tooltip::{Tip, tooltip_when_cut, tooltip_with};
 use std::cell::Cell;
@@ -272,6 +273,9 @@ pub struct FillColours {
     pub on: Color,
 }
 
+/// The corners of every button's box, whatever its look
+pub(crate) const CORNERS: Corners = Corners::Round;
+
 /// The paint of `look` in `state`, `selected` (an Icon's toggle that is
 /// on), with `fill` replacing a filled look's theme colours. Its corners are
 /// the pill's, for every look, washes too (rule 25d). For the Icon look
@@ -308,7 +312,7 @@ pub fn paint(
             text: style.text_color.map_or(Ink::HolderWords, Ink::Colour),
             icon: style.icon_color.map_or(Ink::HolderIcons, Ink::Colour),
             border: None,
-            corners: cosmic.radius_xl(),
+            corners: CORNERS.radius(theme),
         };
     }
     if look.filled() {
@@ -344,7 +348,7 @@ pub fn paint(
             text: Ink::Colour(text),
             icon: Ink::Colour(text),
             border: None,
-            corners: cosmic.radius_xl(),
+            corners: CORNERS.radius(theme),
         };
     }
     // Secondary and the Tertiary looks: no fill, COSMIC's button washes
@@ -371,7 +375,7 @@ pub fn paint(
             color: text,
             width: SECONDARY_BORDER,
         }),
-        corners: cosmic.radius_xl(),
+        corners: CORNERS.radius(theme),
     }
 }
 
@@ -396,7 +400,7 @@ fn muted_paint(state: State, theme: &Theme) -> Paint {
         text: Ink::Colour(on),
         icon: Ink::Colour(on),
         border: None,
-        corners: cosmic.radius_xl(),
+        corners: CORNERS.radius(theme),
     }
 }
 
@@ -860,12 +864,17 @@ impl<'a, M: Clone + 'a> Button<'a, M> {
         Option<(Rc<Cell<bool>>, Tip<'a, M>)>,
     ) {
         let square = control_height();
-        let (width, inset) = if self.is_compact() {
-            (Length::Fixed(square), 0.0)
-        } else {
-            (self.width, self.look.inset())
-        };
+        let is_compact = self.is_compact();
         let (content, cut) = self.content();
+        let (content, width, inset) = match (is_compact, self.width) {
+            // The square in the middle of the width that it fills
+            (true, Length::Fill) => {
+                let content = widget::container(content).center_x(square);
+                (content.into(), Length::Fill, 0.0)
+            }
+            (true, _) => (content, Length::Fixed(square), 0.0),
+            (false, width) => (content, width, self.look.inset()),
+        };
         let look = self.look;
         let chosen = self.selected.unwrap_or(false);
         let (fill, corners) = (self.fill, self.corners);

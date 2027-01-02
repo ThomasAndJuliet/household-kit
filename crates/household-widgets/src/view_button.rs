@@ -14,7 +14,9 @@ use crate::Tip;
 use crate::button::{Button, ButtonLook, action_icon, label_width};
 use crate::layout::Level;
 use crate::spacing::{control_height, toggle_height};
+use crate::surface::Corners;
 use cosmic::Element;
+use cosmic::iced::Length;
 use cosmic::iced::advanced::widget::Id;
 use cosmic::widget::{self, icon, tooltip::Position};
 
@@ -257,6 +259,8 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
     fn view_beside(&self, form: Level, beside: &Beside) -> Element<'a, Message> {
         let press = self.press.get().filter(|_| self.can_be_pressed());
         let mut button = Button::new(self.look, self.label.clone())
+            // As wide as its words, unless the view gives it more
+            .width(Length::Fill)
             .under_way(self.under_way)
             .other_labels(self.other_labels.clone())
             .compact(self.is_the_icon_alone(form))
@@ -287,6 +291,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for ActionButton<Message> {
             said.as_ref().and_then(TipText::words),
             self.reason.words(),
         ]))
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(crate::button::CORNERS)
     }
 
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
@@ -446,6 +454,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconButton<Message> {
         Some(self.says(said.as_ref()))
     }
 
+    fn corners(&self) -> Option<Corners> {
+        Some(crate::button::CORNERS)
+    }
+
     fn mistakes(&self, _: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(Some(&self.name));
         mistakes.extend(self.reason.mistake());
@@ -530,6 +542,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for IconToggle<Message> {
 
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         Some(self.button.says(said.as_ref()))
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(crate::button::CORNERS)
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {

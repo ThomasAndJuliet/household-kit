@@ -4,6 +4,13 @@
 //! the toolkit's containers: a pop-up's surface ([`Surface::POPUP`]), which says
 //! its colours, its border, its shadow and the shadow's room, as the toolkit has
 //! such things. Nothing of its look is decided here.
+//!
+//! **A pop-up is a space in front of other things**, and what it holds decides its shape
+//! ([`holding`]). Several things together stand on a card: the pop-up's inset, small
+//! corners and a border. One thing that has a box of its own fills the pop-up and gives it
+//! its corners: a button in a pop-up is the button, with a shadow.
+use crate::layout::{Child, inset_child};
+use crate::spacing::Kind;
 use crate::surface::{Raised, Surface};
 
 /// Transparent space reserved by fit negotiation for the shared shadow.
@@ -20,6 +27,58 @@ pub fn reserve_shadow<'a, Message: 'a>(
     crate::layout::framed_child(content, padding, move |content| {
         cosmic::widget::container(content).padding(padding).into()
     })
+}
+
+/// `content` on a pop-up's surface, with the room of its shadow round that: what a stage of a
+/// [`Panel`](crate::popup::Panel) shows.
+///
+/// Where `content` says what corners its own box has
+/// ([`Leaf::corners`](crate::view::Leaf::corners)) it is one thing, and the pop-up has its
+/// size and its corners and adds the shadow alone; and not that, where it is a raised
+/// surface already, such as a card of [`Kind::Popup`]. Anything else is a composition, on a
+/// card with the inset of [`Kind::Popup`]. Nobody says which: a button with a margin and a
+/// border round it is a button in a container.
+///
+/// Two that look like one thing are compositions. A [`TextEntry`](crate::view::TextEntry) is
+/// a box and the line that can come under it, and nothing moves as the line comes; a
+/// [`SearchBox`](crate::view::SearchBox) has no such line and is one thing. What is
+/// [`centred`](crate::view::IntoPart::centred) has room at its sides.
+///
+/// ```
+/// use household_widgets::layout::{Level, Stage};
+/// use household_widgets::popup_surface::holding;
+/// use household_widgets::view::{ActionButton, Part};
+///
+/// fn add<'a>() -> Stage<'a, ()> {
+///     let button: Part<'a, ()> = ActionButton::secondary("Add a note", ()).into();
+///     Stage::new(Level::Preferred, holding(button))
+/// }
+/// ```
+pub fn holding<'a, Message: 'a>(content: impl Into<Child<'a, Message>>) -> Child<'a, Message> {
+    on_a_surface(content.into(), |content| {
+        inset_child(
+            content,
+            Kind::Popup.inset(),
+            Kind::Popup.least_height(),
+            Kind::Popup.surface(),
+        )
+    })
+}
+
+/// [`holding`], where a composition stands on the card that `composed` makes.
+pub(crate) fn on_a_surface<'a, Message: 'a>(
+    content: Child<'a, Message>,
+    composed: impl FnOnce(Child<'a, Message>) -> Child<'a, Message>,
+) -> Child<'a, Message> {
+    let surface = match content.corners() {
+        Some(_) if content.is_raised() => content,
+        Some(corners) => {
+            let surface = Surface::of_one_thing(corners);
+            inset_child(content, 0.0, None, Some(surface))
+        }
+        None => composed(content),
+    };
+    reserve_shadow(surface)
 }
 
 /// The surface's border, drawn inside its edge: it takes no layout room, and

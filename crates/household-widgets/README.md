@@ -441,6 +441,13 @@ separate shared shortcut column. `groups` and `expandable` accept arbitrary
 elements, so a heading or text field is ordinary content. Expansion state and
 the consequences of an action remain explicit application state.
 
+`popup_surface::holding` puts what a panel's stage shows on a pop-up's surface. Several
+things stand on a card, with its inset, corners and border. One thing that has a box of its
+own, a button or a picture, fills the pop-up and gives it its corners, which it says itself
+(`view::Leaf::corners`); the pop-up adds its ground and its shadow alone. A `TextEntry` is a
+box and the line that can come under it, so it always stands on the card, as does what is
+centred; a `SearchBox` is one thing.
+
 `ActionRow` is a row that does something: a button of the kit's, as wide as its
 list, which is a stop for the keyboard also while it is disabled and acts on its
 own Enter and Space. `with_tooltip` adds a tip to a row through the toolkit's

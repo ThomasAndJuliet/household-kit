@@ -75,10 +75,13 @@ use crate::muted_colours;
 use crate::one_stop::{Keys, OneStop};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State};
 use crate::spacing::{SPACE_S, SPACE_XXS, toggle_height};
+use crate::surface::Corners;
 use crate::text_style::{OneLine, TextStyle};
 
 /// A part's label
 const LABEL: TextStyle = TextStyle::Interface;
+/// The corners of the bar
+pub(crate) const CORNERS: Corners = Corners::Round;
 /// The chosen part's label
 const CHOSEN: TextStyle = TextStyle::InterfaceEmphasised;
 /// The stroke round the bar, inside its edge: a line, not a layout size
@@ -195,7 +198,7 @@ fn paint(n: usize, count: usize, chosen: bool, state: State, theme: &Theme) -> P
         text: Ink::Colour(on),
         icon: Ink::Colour(on),
         border: None,
-        corners: part_corners(n, count, cosmic.corner_radii.radius_xl),
+        corners: part_corners(n, count, CORNERS.radius(theme)),
     }
 }
 
@@ -512,7 +515,7 @@ impl<M: Clone + 'static> Widget<M, Theme, Renderer> for Bar<'_, M> {
         let Some(clip) = bounds.intersection(viewport) else {
             return;
         };
-        let radius = theme.cosmic().corner_radii.radius_xl;
+        let radius = CORNERS.radius(theme);
         let filled = |renderer: &mut Renderer, bounds, radius: [f32; 4], colour: Color| {
             let quad = renderer::Quad {
                 bounds,

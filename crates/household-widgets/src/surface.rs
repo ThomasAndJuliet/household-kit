@@ -106,6 +106,13 @@ impl Raised {
         down: 2.0,
     };
 
+    /// A pop-up's that holds one thing: the same shadow, and no border, as the thing's own
+    /// edge is the pop-up's.
+    const ONE_THING: Self = Self {
+        border: 0.0,
+        ..Self::POPUP
+    };
+
     /// The room round the box that the shadow is drawn in. It is outside the
     /// surface: what places the box keeps it free.
     pub fn room(self) -> Padding {
@@ -118,13 +125,37 @@ impl Raised {
     const BORDER_STRENGTH: f32 = 0.12;
 }
 
-/// The corners of a surface's box.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The corners of a box, by which of the theme's radii they have. Whatever has a box of
+/// its own draws it by this value and says the same of itself
+/// ([`Leaf::corners`](crate::view::Leaf::corners)), so a pop-up that holds it alone has
+/// its shape ([`popup_surface::holding`](crate::popup_surface::holding)).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Corners {
     /// Square: a page, which fills what it is in.
     Square,
     /// The theme's small radius, as COSMIC's own cards and lists have.
     Small,
+    /// The theme's middle radius, as a dropdown has.
+    Medium,
+    /// The theme's largest, which makes a pill of what is a control high: a button's.
+    Round,
+    /// Of these radii, from the top left clockwise: those of a thing that is content and
+    /// not the interface's.
+    Of([f32; 4]),
+}
+
+impl Corners {
+    /// The radius of each corner in `theme`, from the top left clockwise.
+    pub fn radius(self, theme: &Theme) -> [f32; 4] {
+        let cosmic = theme.cosmic();
+        match self {
+            Self::Square => [0.0; 4],
+            Self::Small => cosmic.radius_s(),
+            Self::Medium => cosmic.radius_m(),
+            Self::Round => cosmic.radius_xl(),
+            Self::Of(radius) => radius,
+        }
+    }
 }
 
 /// A surface's colours in one theme ([`Surface::paint`]).
@@ -181,8 +212,14 @@ pub(crate) fn shade(theme: &Theme) -> Color {
     theme.cosmic().shade.into()
 }
 
+/// The corners of a neutral surface with an optional contour ([`contoured`]).
+pub(crate) const CONTOURED_CORNERS: Corners = Corners::Small;
+
+/// The corners of a meaning's surface ([`of_meaning`]).
+pub(crate) const MEANING_CORNERS: Corners = Corners::Small;
+
 /// The colours of a neutral surface `tone` with an optional meaning `contour`
-/// (in logical pixels, drawn inside the box's edge) and small corners: used by
+/// (in logical pixels, drawn inside the box's edge) and [`CONTOURED_CORNERS`]: used by
 /// request cards (elevated surface with a warning contour) and command boxes
 /// (inset code well with no contour).
 pub(crate) fn contoured(
@@ -200,7 +237,7 @@ pub(crate) fn contoured(
     });
     Paint {
         fill,
-        radius: cosmic.radius_s(),
+        radius: CONTOURED_CORNERS.radius(theme),
         line: None,
         border,
         shadow: Shadow::default(),
@@ -226,7 +263,7 @@ pub fn of_meaning(meaning: Meaning, ground: Color, theme: &Theme) -> Paint {
     highlight.a = HIGHLIGHT;
     Paint {
         fill: tones.fill,
-        radius: cosmic.radius_s(),
+        radius: MEANING_CORNERS.radius(theme),
         line: None,
         border: Some((tones.contour, Raised::POPUP.border)),
         shadow: Shadow::default(),
@@ -340,6 +377,17 @@ impl Surface {
         raised: Some(Raised::POPUP),
     };
 
+    /// A pop-up's that holds one thing, which fills it and has these `corners`: the
+    /// pop-up's ground in the shape of the thing, so that nothing behind shows through what
+    /// has no fill of its own, and the shadow. The thing is all else that is seen.
+    pub(crate) const fn of_one_thing(corners: Corners) -> Self {
+        Self {
+            corners,
+            raised: Some(Raised::ONE_THING),
+            ..Self::POPUP
+        }
+    }
+
     /// This surface's colours in `theme`.
     ///
     /// The fill, and the colour of the text and the icons inside the
@@ -356,7 +404,8 @@ impl Surface {
         let Filled { fill, on } = filled(self.fill, theme);
         let mut highlight: Color = cosmic.palette.neutral_5.into();
         highlight.a = HIGHLIGHT;
-        let border = self.raised.map(|raised| {
+        let bordered = self.raised.filter(|raised| raised.border > 0.0);
+        let border = bordered.map(|raised| {
             let text: Color = cosmic.on_bg_color().into();
             let a = Raised::BORDER_STRENGTH;
             (Color { a, ..text }, raised.border)
@@ -368,10 +417,7 @@ impl Surface {
         });
         Paint {
             fill,
-            radius: match self.corners {
-                Corners::Square => [0.0; 4],
-                Corners::Small => cosmic.radius_s(),
-            },
+            radius: self.corners.radius(theme),
             line: self
                 .lines
                 .then(|| cosmic.background(theme.transparent).divider.into()),

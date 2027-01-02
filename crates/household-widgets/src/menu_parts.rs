@@ -6,6 +6,7 @@
 use crate::button::{Ink, Paint, State};
 use crate::pressable::{Pressable, Said, Standing};
 use crate::spacing::Kind;
+use crate::surface::Corners;
 use cosmic::iced::advanced::widget::Id;
 use cosmic::iced::widget::{self, tooltip::Position};
 use cosmic::iced::{Alignment, Background, Color, Length, Padding};
@@ -24,10 +25,13 @@ pub enum RowContour {
 }
 
 impl RowContour {
+    /// The corners of a row that is rounded all round
+    pub(crate) const CORNERS: Corners = Corners::Small;
+
     /// The radii of the row's corners: top left, top right, bottom right,
     /// bottom left
     pub fn corners(self, theme: &Theme) -> [f32; 4] {
-        let [tl, tr, br, bl] = theme.cosmic().corner_radii.radius_s;
+        let [tl, tr, br, bl] = Self::CORNERS.radius(theme);
         match self {
             Self::Rounded => [tl, tr, br, bl],
             Self::OpenTitle => [tl, tr, 0.0, 0.0],

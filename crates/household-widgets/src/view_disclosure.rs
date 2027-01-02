@@ -4,6 +4,7 @@
 
 use super::{Beside, IconButton, Leaf, Mistake, Reason, SeenWithin, TipText, Value};
 use crate::layout::Level;
+use crate::surface::Corners;
 use cosmic::Element;
 use cosmic::widget::icon;
 
@@ -97,6 +98,10 @@ impl<'a, Message: Clone + 'a> Leaf<'a, Message> for Disclosure<Message> {
 
     fn tip(&self, form: Level, width: f32, said: Option<TipText>) -> Option<TipText> {
         self.button.tip(form, width, said)
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(crate::button::CORNERS)
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {

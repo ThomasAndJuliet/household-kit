@@ -152,7 +152,7 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for Notice<'a, Message> {
             })
         };
         let part = match emphasised {
-            true => decorated(Kind::Notice, inner, wrap),
+            true => decorated(Kind::Notice, inner, wrap).with_corners(surface::MEANING_CORNERS),
             false => announced(inner, wrap),
         };
         part.mistaken(mistake)
