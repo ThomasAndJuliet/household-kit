@@ -21,7 +21,7 @@ use std::time::Instant;
 const ROOM: Size = Size::new(240.0, 120.0);
 const STATUS: &str = "a field's status";
 
-type Made = fn() -> Part<'static, ()>;
+pub(super) type Made = fn() -> Part<'static, ()>;
 
 static STEPS: LazyLock<[PlanStep<'static>; 1]> = LazyLock::new(|| [PlanStep::done("Dig the bed")]);
 
@@ -29,7 +29,7 @@ fn full(percent: f64) -> Share {
     Share::of(percent, 100.0).expect("a share")
 }
 
-const PARTS: [(&str, Meaning, Made); 6] = [
+pub(super) const PARTS: [(&str, Meaning, Made); 6] = [
     ("a quiet notice", Meaning::Warning, || {
         Notice::new(Meaning::Warning, "Frost tonight").into_part()
     }),

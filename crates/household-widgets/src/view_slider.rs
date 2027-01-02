@@ -7,10 +7,15 @@ use super::{
     Beside, IntoPart, Leaf, Mistake, Part, Reason, TextStyle, TipText, Unmeasured, Value, Width,
     measures, row, unnamed,
 };
+use crate::forward::untold;
 use crate::layout::Level;
+use crate::reading::read;
 use crate::slider::{self, OnValue, Steps};
 use crate::spacing::Kind;
 use cosmic::Element;
+use cosmic::iced::Length;
+use cosmic::iced::alignment::Horizontal::Right;
+use cosmic::iced::widget::text::{self, Wrapping};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -204,11 +209,19 @@ impl<'a, Message: 'a> Leaf<'a, Message> for Said {
         let widest = (self.all.iter())
             .map(|words| style.width_of(words))
             .fold(0.0, f32::max);
-        Element::new(slider::Words {
-            said: self.now.0.clone(),
-            room: widest.ceil(),
-            is_enabled: self.is_enabled.0,
-        })
+        let said = self.now.0.clone();
+        // At the right of its room, so that nothing moves as the value changes
+        let text = style.text(said.clone()).wrapping(Wrapping::None);
+        let text = text.width(Length::Fixed(widest.ceil())).align_x(Right);
+        let text = match self.is_enabled.0 {
+            true => text,
+            false => text.class(cosmic::theme::Text::Custom(|theme| text::Style {
+                color: Some(crate::look::disabled_text(theme)),
+                ..text::Style::default()
+            })),
+        };
+        // The words are the value of the slider's own node, and would be told twice
+        untold(read(text, said))
     }
 }
 

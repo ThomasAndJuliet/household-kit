@@ -55,6 +55,7 @@ use crate::popup::{
     Anchors, ChainState, Open, OpenChain, Panel, PanelState, is_escape, is_leaving_key,
     is_navigation_event, is_opening_event,
 };
+use crate::reading::selecting::{self, Selecting};
 use crate::view::toasts::{are_under, takes_room};
 use crate::window::Lent;
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
@@ -64,7 +65,7 @@ use cosmic::iced::advanced::{
     Clipboard, Layout, Shell, Widget, input_method, layout, mouse, overlay, renderer,
 };
 use cosmic::iced::clipboard::dnd::{DndEvent, OfferEvent, SourceEvent};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard, touch, window};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, touch, window};
 use cosmic::{Element, Renderer, Theme};
 use std::collections::VecDeque;
 
@@ -624,6 +625,12 @@ impl<Message> Laid<'_, '_, Message> {
     }
 }
 
+/// Whether the pointer is on a toast
+fn is_on_toasts<Message>(layers: &[Laid<'_, '_, Message>], cursor: mouse::Cursor) -> bool {
+    let mut toasts = layers.iter().filter(|layer| layer.are_toasts);
+    toasts.any(|toasts| are_under(toasts.layout, cursor))
+}
+
 /// Whether `operation` is one that a person or the application moves the focus by
 fn may_move_the_focus(operation: &mut dyn Operation, bounds: Rectangle) -> bool {
     let mut effect = FocusEffect::default();
@@ -989,13 +996,15 @@ impl<'a, Message: 'a> Host<'a, Message> {
         self.open.is_some() || !self.open_sources.is_empty()
     }
     /// The root's own handling of an event, inside its window's frame
-    /// policy (`Widget::update`)
+    /// policy (`Widget::update`). One that `is_given_back` was held for a selection, and
+    /// nothing came of it
     #[allow(clippy::too_many_arguments)]
     fn update_window(
         &mut self,
         tree: &mut Tree,
         event: &Event,
         heard: &Heard,
+        is_given_back: bool,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
@@ -1068,7 +1077,33 @@ impl<'a, Message: 'a> Host<'a, Message> {
         if keys && self.anchors.dismiss_keyboard_card(event, shell) {
             return;
         }
-        if heard.is_for(kind) {
+        // A press that may select what is read, and a key that is for it, are for nobody else
+        // (`crate::reading`)
+        let for_reading = match event {
+            Event::Keyboard(_) => keys && heard.is_for(kind),
+            _ => !is_given_back,
+        };
+        let is_press = matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)));
+        let on_toasts = is_press && is_on_toasts(active, cursor);
+        crate::window::reading(|it| {
+            it.looks_again(&mut |operation| {
+                for layer in active.iter_mut() {
+                    layer.operate(renderer, operation);
+                }
+            });
+        });
+        let texts = &mut |operation: &mut dyn Operation| {
+            let shown = active.iter_mut();
+            for layer in shown.filter(|layer| !on_toasts || layer.are_toasts) {
+                layer.operate(renderer, operation);
+            }
+        };
+        let held = crate::window::modifiers();
+        let selects = |it: &mut Selecting| it.hears(event, cursor, held, texts, shell);
+        let is_taken = for_reading && crate::window::reading(selects) == Some(true);
+        if is_taken {
+            shell.capture_event();
+        } else if heard.is_for(kind) {
             let mut cursor = cursor;
             for layer in active.iter_mut().rev() {
                 layer.content.as_widget_mut().update(
@@ -1099,8 +1134,7 @@ impl<'a, Message: 'a> Host<'a, Message> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(_))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
-                let mut toasts = active.iter().filter(|layer| layer.are_toasts);
-                state.is_pressed = !toasts.any(|toasts| are_under(toasts.layout, cursor));
+                state.is_pressed = !is_on_toasts(active, cursor);
             }
             Event::Mouse(mouse::Event::ButtonReleased(_))
             | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
@@ -1168,6 +1202,23 @@ impl<'a, Message: 'a> Host<'a, Message> {
                 .as_ref()
                 .is_some_and(crate::window::Binding::open_first_menu)
         {
+            shell.capture_event();
+        }
+        if keys && heard.is_for(kind) && !native_escape && !shell.is_event_captured() {
+            let hears = |it: &mut Selecting| it.heard(event, clipboard, shell);
+            if crate::window::reading(hears) == Some(true) {
+                shell.capture_event();
+            }
+        }
+        // Nobody has a menu there of their own
+        let is_right_press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+        if *event == is_right_press
+            && !shell.is_event_captured()
+            && let (Some(window), Some(at)) = (&self.window, cursor.position())
+            && crate::window::reading(|it| it.offers()) == Some(true)
+        {
+            let corner = layout.bounds().position();
+            window.open_reading_menu(Point::ORIGIN + (at - corner));
             shell.capture_event();
         }
         // After all that is the dialog's own: no key and no press goes on from here to
@@ -1485,9 +1536,31 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             return;
         }
         let begun = frames.as_ref().map(|frames| frames.begin(event, shell));
-        self.update_window(
-            tree, event, &heard, layout, cursor, renderer, clipboard, shell, viewport,
-        );
+        let button = mouse::Button::Left;
+        let released = Event::Mouse(mouse::Event::ButtonReleased(button));
+        // A press on letters is held until the button is let go. If it was a click and no
+        // more, the view hears both now (`crate::reading::selecting`)
+        let click = (*event == released)
+            .then(|| crate::window::reading(Selecting::lets_go))
+            .and_then(Option::flatten);
+        if let Some(at) = click {
+            let cursor = mouse::Cursor::Available(at);
+            let pressed = Event::Mouse(mouse::Event::ButtonPressed(button));
+            for event in [pressed, released] {
+                // Each is an event by itself: who takes the one has not taken the other
+                let mut sent = Vec::new();
+                let mut own = Shell::new(&mut sent);
+                self.update_window(
+                    tree, &event, &heard, true, layout, cursor, renderer, clipboard, &mut own,
+                    viewport,
+                );
+                shell.merge(own, |message| message);
+            }
+        } else {
+            self.update_window(
+                tree, event, &heard, false, layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
         if let (Some(frames), Some(begun)) = (frames, begun) {
             frames.end(begun, shell);
         }
@@ -1499,6 +1572,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         limits: &layout::Limits,
     ) -> layout::Node {
         let _window = self.enter();
+        crate::window::reading(Selecting::laid_out);
         // What stands over the view has the room that the view was given, and the toasts
         // that of its content
         let mut layers = self.layers.iter_mut().zip(&mut tree.children);
@@ -1604,7 +1678,13 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             window.begin();
         }
         lending(self.window.as_ref(), has_menus)(false);
+        let mut asked = self.open.asked().into_iter();
+        let reads = selecting::source();
+        let is_reading_menu = asked.any(|asked| asked.source.as_ref() == Some(&reads));
         anchors.begin(opened);
+        if is_reading_menu {
+            anchors.record_menu(&reads, layout.bounds() + translation, viewport, false);
+        }
         // A host given a tree that was not made for it has no layer to show anything
         // over: no overlay
         if layers.len() <= covered {

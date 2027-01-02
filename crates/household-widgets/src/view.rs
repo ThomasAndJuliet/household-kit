@@ -191,6 +191,8 @@ pub use crate::menu::{Menu, MenuItem};
 pub use household_derive::Value;
 pub use label::Label;
 pub(crate) use label::Text;
+#[cfg(test)]
+pub(crate) use label::broken_for_tests;
 #[path = "view_marks.rs"]
 mod marks;
 pub use marks::SearchWords;
@@ -684,6 +686,9 @@ pub(crate) mod part_tests;
 #[cfg(test)]
 #[path = "view_popup_shape_tests.rs"]
 mod popup_shape_tests;
+#[cfg(test)]
+#[path = "view_reading_tests.rs"]
+mod reading_tests;
 #[cfg(test)]
 #[path = "view_reason_tests.rs"]
 mod reason_tests;

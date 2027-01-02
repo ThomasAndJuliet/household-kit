@@ -27,6 +27,13 @@ pub struct InlineRun {
     pub link: Option<String>,
 }
 
+impl InlineRun {
+    /// Whether it shows its source byte by byte: no formula, and no entity
+    fn is_as_written(&self) -> bool {
+        self.object.is_none() && self.src.len() == self.shown.len()
+    }
+}
+
 /// A short text as it shows
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InlineContent {
@@ -88,6 +95,70 @@ impl InlineContent {
         &self.runs
     }
 
+    /// Where the place `src` of the source shows. Source that is hidden shows where the
+    /// next run starts, as [`crate::display::Shown::to_shown`] has it.
+    pub fn to_shown(&self, src: usize) -> usize {
+        for run in &self.runs {
+            if src < run.src.start {
+                return run.shown.start;
+            }
+            if src <= run.src.end {
+                return match run.is_as_written() {
+                    true => run.shown.start + (src - run.src.start),
+                    false if src == run.src.end => run.shown.end,
+                    false => run.shown.start,
+                };
+            }
+        }
+        self.shown.len()
+    }
+
+    /// The place of the source that is shown at `shown`. Where two runs meet, the start
+    /// of the later if `after`, else the end of the earlier. A place in what is shown for
+    /// other source, a formula or an entity, is the start of that.
+    pub fn to_source(&self, shown: usize, after: bool) -> usize {
+        let mut found = 0;
+        for run in &self.runs {
+            if shown < run.shown.start {
+                break;
+            }
+            found = match run.is_as_written() {
+                _ if shown >= run.shown.end => run.src.end,
+                true => run.src.start + (shown - run.shown.start),
+                false => run.src.start,
+            };
+            if shown < run.shown.end || (!after && shown == run.shown.end) {
+                break;
+            }
+        }
+        found
+    }
+
+    /// The words of `passage`, a range of the source, as they are copied: as they show,
+    /// and a formula that the passage has any of as its LaTeX, whole.
+    pub fn words(&self, passage: Range<usize>) -> String {
+        let mut words = String::new();
+        for run in &self.runs {
+            let (start, end) = (
+                passage.start.max(run.src.start),
+                passage.end.min(run.src.end),
+            );
+            if start >= end {
+                continue;
+            }
+            if let Some(Object::Math(latex)) = &run.object {
+                words.extend(["$", latex, "$"]);
+                continue;
+            }
+            let shown = match run.is_as_written() {
+                true => self.source.get(start..end),
+                false => self.shown.get(run.shown.clone()),
+            };
+            words.push_str(shown.unwrap_or_default());
+        }
+        words
+    }
+
     #[cfg_attr(
         not(test),
         expect(
@@ -113,7 +184,7 @@ impl InlineContent {
         let shown = start..self.shown.len();
         if object.is_none()
             && let Some(last) = self.runs.last_mut()
-            && last.object.is_none()
+            && last.is_as_written()
             && last.look == look
             && last.link == link
             && last.src.end == src.start
@@ -241,6 +312,31 @@ mod tests {
             .iter()
             .map(|r| (c.shown()[r.shown.clone()].to_string(), r.look))
             .collect()
+    }
+
+    /// Every shown place comes from a place of the source that shows there, and the words
+    /// of two passages end to end are the words of both, but inside a formula
+    #[test]
+    fn a_place_goes_to_the_source_and_back() {
+        let text = "Fix `$PATH` for $x^2$ &amp; **speed** now";
+        let c = InlineContent::parse(text);
+        for shown in 0..=c.shown().len() {
+            for after in [false, true] {
+                let source = c.to_source(shown, after);
+                let back = c.to_shown(source);
+                let atomic = c.runs().iter().any(|run| {
+                    !run.is_as_written() && run.shown.start <= back && shown <= run.shown.end
+                });
+                assert!(back == shown || atomic, "{shown} {source} {back}");
+            }
+        }
+        assert_eq!(c.words(0..text.len()), "Fix $PATH for $x^2$ & speed now");
+        let formula = text.find("$x").expect("a formula");
+        for at in (0..text.len()).filter(|at| !(formula..formula + 11).contains(at)) {
+            let both = c.words(0..at) + &c.words(at..text.len());
+            assert_eq!(both, c.words(0..text.len()), "{at}");
+        }
+        assert_eq!(c.words(formula + 1..formula + 2), "$x^2$");
     }
 
     /// D2's example: maths and code spans are read, as is `**speed**`, as

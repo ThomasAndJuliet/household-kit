@@ -87,6 +87,7 @@ use crate::forward::InChild;
 use crate::frames::{self, Kind};
 use crate::keyboard_target;
 use crate::press::{Can, Heard, IsControl, Pointer, Press, RowSelect};
+use crate::reading::selecting::{Around, within};
 
 /// A button's state as its paint shows it. None of these changes its size
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -933,10 +934,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Pressable<'_, M> {
             let is = IsControl::that(self.is_enabled());
             kept.press.operate(is, stop, &self.id, bounds, operation);
         }
+        let around = match self.passive {
+            false => Some(Around::Pressed),
+            true => self.can_select().then_some(Around::Chosen),
+        };
         if let Some(inside) = content_in(layout) {
-            operation.traverse(&mut |operation| {
-                let content = self.content.as_widget_mut();
-                content.operate_in(&mut tree.children, inside, renderer, operation);
+            within(around, bounds, operation, |operation| {
+                operation.traverse(&mut |operation| {
+                    let content = self.content.as_widget_mut();
+                    content.operate_in(&mut tree.children, inside, renderer, operation);
+                });
             });
         }
     }

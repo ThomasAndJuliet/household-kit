@@ -17,12 +17,13 @@
 
 use super::*;
 use crate::layout::{self, InformationLoss, LossKind, MeasuredSize, SourceId};
+use crate::reading::{self, Block, Reads, Unit};
 use cosmic::iced::advanced::graphics::text::Raw;
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Layout, Widget, layout as native, mouse, renderer};
 use cosmic::iced::core::renderer::Renderer as _;
 use cosmic::iced::core::text::Renderer as _;
-use cosmic::iced::{Background, Length, Point, Vector};
+use cosmic::iced::{Background, Color, Length, Point, Vector};
 use cosmic::{Element, Theme};
 use cosmic_text::{AttrsOwned, Weight, Wrap};
 use household_content::display::{Look, Object};
@@ -292,7 +293,7 @@ impl<'a> InlineText<'a> {
                                         attrs.metrics(Metrics::new(ty.size(), ty.line() + extra));
                                 }
                             }
-                            assembly.push_formula(formula, attrs, run.src.start);
+                            assembly.push_formula(formula, attrs, run.src.clone());
                         }
                         // Its source as written, in the error tone
                         Err(_) => assembly.push_text(
@@ -302,7 +303,7 @@ impl<'a> InlineText<'a> {
                                 .color(cosmic::iced::advanced::graphics::text::to_color(
                                     error_color(),
                                 )),
-                            run.src.start,
+                            run.src.clone(),
                             true,
                             one_line,
                         ),
@@ -311,7 +312,7 @@ impl<'a> InlineText<'a> {
                 _ => {
                     let text = &shown[run.shown.clone()];
                     let linear = text == &source[run.src.clone()];
-                    assembly.push_text(text, look_attrs, run.src.start, linear, one_line);
+                    assembly.push_text(text, look_attrs, run.src.clone(), linear, one_line);
                 }
             }
         }
@@ -436,6 +437,8 @@ struct Span {
     text: Range<usize>,
     /// Where its source starts
     src: usize,
+    /// Where its source ends
+    src_end: usize,
     /// Its text goes with its source byte by byte, up to the start of its
     /// last character: a separator there can be longer in the source
     linear: bool,
@@ -461,7 +464,7 @@ impl Assembly {
         &mut self,
         text: &str,
         attrs: Attrs<'static>,
-        mut src: usize,
+        mut src: Range<usize>,
         linear: bool,
         one_line: bool,
     ) {
@@ -486,24 +489,29 @@ impl Assembly {
             }
             self.spans.push(Span {
                 text: start..self.text.len(),
-                src,
+                src: src.start,
+                src_end: match linear {
+                    true => src.start + part.len(),
+                    false => src.end,
+                },
                 linear,
                 attrs: attrs.clone(),
             });
             if linear {
-                src += part.len();
+                src.start += part.len();
             }
         }
     }
 
-    fn push_formula(&mut self, formula: Arc<Set>, attrs: Attrs<'static>, src: usize) {
+    fn push_formula(&mut self, formula: Arc<Set>, attrs: Attrs<'static>, src: Range<usize>) {
         self.formulas.push(formula);
         self.formula_slots.push(self.slots - 1);
         let start = self.text.len();
         self.text.push_str(PLACEHOLDER);
         self.spans.push(Span {
             text: start..self.text.len(),
-            src,
+            src: src.start,
+            src_end: src.end,
             linear: false,
             attrs: attrs.metadata(self.formulas.len()),
         });
@@ -651,6 +659,7 @@ impl Assembly {
             short.spans.push(Span {
                 text: start..short.text.len(),
                 src,
+                src_end: self.source_end,
                 linear: false,
                 attrs: attrs.metadata(0),
             });
@@ -719,6 +728,11 @@ impl Assembly {
             out.spans.push(Span {
                 text: at..out.text.len(),
                 src,
+                src_end: if span.linear {
+                    span.src + (end - span.text.start)
+                } else {
+                    span.src_end
+                },
                 linear: span.linear,
                 attrs: span.attrs.clone(),
             });
@@ -754,6 +768,7 @@ pub(crate) struct Shaped {
     formulas: Vec<(Arc<Set>, Rectangle)>,
     struck: Vec<Rectangle>,
     shown: String,
+    spans: Vec<Span>,
 }
 
 impl std::fmt::Debug for Shaped {
@@ -829,7 +844,132 @@ impl Shaped {
             formulas,
             struck,
             shown: assembly.text,
+            spans: assembly.spans,
         }
+    }
+
+    /// The place in the source of a byte of the text that was shaped. A place at the
+    /// ellipsis, or past it, is the end of the source
+    fn to_source(&self, shown: usize) -> usize {
+        let ends = self.spans.last().map_or(0, |span| span.src_end);
+        let found = self.spans.iter().find(|span| shown < span.text.end);
+        let place = found.map_or(ends, |span| match span.linear {
+            true => span.src + shown.saturating_sub(span.text.start),
+            false => span.src,
+        });
+        match &self.metrics.lost {
+            Some(lost) if place >= lost.start => lost.end,
+            _ => place,
+        }
+    }
+
+    /// Where a place in the source was shaped
+    fn to_shown(&self, place: usize) -> usize {
+        let found = self.spans.iter().find(|span| place < span.src_end);
+        found.map_or(self.shown.len(), |span| match span.linear {
+            true => span.text.start + place.saturating_sub(span.src),
+            false if place <= span.src => span.text.start,
+            false => span.text.end,
+        })
+    }
+
+    /// Draws it with its top left corner at `origin`, in `color`, and nothing of it
+    /// outside `clip`
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        origin: Point,
+        scale: f32,
+        color: Color,
+        clip: Rectangle,
+    ) {
+        renderer.fill_raw(Raw {
+            buffer: Arc::downgrade(&self.buffer),
+            position: origin,
+            color,
+            clip_bounds: clip,
+        });
+        let offset = Vector::new(origin.x, origin.y);
+        for stroke in &self.struck {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: *stroke + offset,
+                    snap: true,
+                    ..renderer::Quad::default()
+                },
+                Background::Color(color),
+            );
+        }
+        for (formula, rect) in &self.formulas {
+            draw_formula(renderer, formula, *rect + offset, clip, scale, color);
+        }
+    }
+}
+
+/// What an inline text says: its source, with what is hidden of it left out as it is
+/// copied
+struct InlineWords<'a>(Held<'a>);
+
+#[cfg(test)]
+pub(crate) fn inline_words_for_tests(content: std::rc::Rc<InlineContent>) -> impl Reads {
+    InlineWords(Held::Shared(content))
+}
+
+fn shaped_in(tree: &Tree) -> Option<&Shaped> {
+    match &tree.state {
+        tree::State::Some(state) => state.downcast_ref::<State>()?.shaped.as_deref(),
+        tree::State::None => None,
+    }
+}
+
+impl Reads for InlineWords<'_> {
+    fn source(&self) -> &str {
+        self.0.source()
+    }
+
+    fn words(&self, passage: Range<usize>) -> String {
+        self.0.words(passage)
+    }
+
+    fn around(&self, at: usize, unit: Unit) -> Range<usize> {
+        let shown = reading::around(self.0.shown(), self.0.to_shown(at), unit);
+        match unit {
+            Unit::Letter => at..at,
+            Unit::Word => self.0.to_source(shown.start, true)..self.0.to_source(shown.end, false),
+            Unit::Whole => 0..self.source().len(),
+        }
+    }
+
+    fn blocks<'t>(&self, tree: &'t Tree, _: Size) -> Vec<Block<'t>> {
+        let block = shaped_in(tree).map(|shaped| Block {
+            buffer: &shaped.buffer,
+            at: Point::ORIGIN,
+            from: 0,
+        });
+        block.into_iter().collect()
+    }
+
+    fn letters(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        scale: f32,
+        colour: Color,
+        within: Rectangle,
+    ) {
+        if let Some(shaped) = shaped_in(tree) {
+            let origin = Point::new(on_pixel(bounds.x, scale), on_pixel(bounds.y, scale));
+            shaped.draw(renderer, origin, scale, colour, within);
+        }
+    }
+
+    fn in_source(&self, tree: &Tree, drawn: usize) -> usize {
+        shaped_in(tree).map_or(0, |shaped| shaped.to_source(drawn))
+    }
+
+    fn in_drawn(&self, tree: &Tree, place: usize) -> usize {
+        shaped_in(tree).map_or(0, |shaped| shaped.to_shown(place))
     }
 }
 
@@ -855,11 +995,13 @@ struct InlineTextWidget<'a> {
 
 impl<'a, Message: 'a> From<InlineText<'a>> for Element<'a, Message> {
     fn from(text: InlineText<'a>) -> Self {
-        Element::new(InlineTextWidget {
+        let words = InlineWords(text.content.clone());
+        let drawn = Element::new(InlineTextWidget {
             text,
             #[cfg(feature = "a11y")]
             id: cosmic::iced::advanced::widget::Id::unique(),
-        })
+        });
+        reading::read_as(drawn, words, Vec::new())
     }
 }
 
@@ -913,27 +1055,7 @@ impl<Message> Widget<Message, Theme, Renderer> for InlineTextWidget<'_> {
         }
         let scale = style.scale_factor as f32;
         let origin = Point::new(on_pixel(bounds.x, scale), on_pixel(bounds.y, scale));
-        let color = style.text_color;
-        renderer.fill_raw(Raw {
-            buffer: Arc::downgrade(&shaped.buffer),
-            position: origin,
-            color,
-            clip_bounds: *viewport,
-        });
-        let offset = Vector::new(origin.x, origin.y);
-        for stroke in &shaped.struck {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: *stroke + offset,
-                    snap: true,
-                    ..renderer::Quad::default()
-                },
-                Background::Color(color),
-            );
-        }
-        for (formula, rect) in &shaped.formulas {
-            draw_formula(renderer, formula, *rect + offset, *viewport, scale, color);
-        }
+        shaped.draw(renderer, origin, scale, style.text_color, *viewport);
     }
 
     /// The text as written, all of it: a shortened title is read whole

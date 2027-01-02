@@ -844,6 +844,7 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Listed<'a, Message> {
         use crate::forward::InChild;
         let (last, children) = Last::of(tree);
         let mut last = last.and_then(|last| last.0.as_mut());
+        operation.custom(None, layout.bounds(), &mut self.list.items_of());
 
         if !self.list.one_stop {
             let look = last.as_mut().map_or(Look::No, |last| {

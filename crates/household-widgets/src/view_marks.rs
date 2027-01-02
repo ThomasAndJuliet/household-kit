@@ -15,22 +15,10 @@
 //!
 //! # A mark changes no box
 //!
-//! The text is laid out and drawn by the toolkit's own text widget, as it is
-//! where nothing is marked. A mark is a box behind it ([`Marked`]): once the
-//! text has been laid out, its own paragraph is asked where the letters
-//! stand. Nothing about the text is said to the toolkit differently, so its
-//! size, its breaks and its letters' places cannot be others.
+//! A mark is a box behind a passage of a text that is read, as a selection is one
+//! ([`crate::reading`]).
 
 use super::Value;
-use crate::forward::InChild;
-use cosmic::iced::advanced::renderer::{self, Quad};
-use cosmic::iced::advanced::text::{Affinity, Paragraph as _, Renderer as TextRenderer};
-use cosmic::iced::advanced::widget::{Operation, Tree, text::State, tree};
-use cosmic::iced::advanced::{
-    Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay,
-};
-use cosmic::iced::{Background, Color, Event, Length, Rectangle, Size, Vector};
-use cosmic::{Element, Renderer, Theme, widget};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -129,121 +117,4 @@ fn folded(text: &str) -> impl Iterator<Item = (char, Range<usize>)> + '_ {
             .flat_map(char::to_lowercase)
             .map(move |folded| (folded, from.clone()))
     })
-}
-
-/// How strong a mark is over what is behind the text: the design library's
-/// highlight (`colouring/highlight`), of the accent.
-const MARK: f32 = 0.32;
-
-/// `text`, which reads `content`, with `words` marked in it.
-pub(super) fn marked<'a, Message: 'a>(
-    text: widget::Text<'a, Theme, Renderer>,
-    content: &str,
-    words: &SearchWords,
-) -> Element<'a, Message> {
-    Element::new(Marked {
-        content: text.into(),
-        places: by_line(content, &words.places_in(content)),
-    })
-}
-
-/// `places` in `content` as a paragraph takes them: each with the number of
-/// its line, where a line is what stands between two line breaks that are
-/// written in the text, and with its bytes counted from the line's start. No
-/// word has a break in it, so each place is in one line.
-fn by_line(content: &str, places: &[Range<usize>]) -> Vec<(usize, Range<usize>)> {
-    let mut start = 0;
-    let mut of_lines = Vec::with_capacity(places.len());
-    for (number, line) in content.split('\n').enumerate() {
-        let end = start + line.len();
-        of_lines.extend(
-            places
-                .iter()
-                .filter(|place| place.start >= start && place.end <= end)
-                .map(|place| (number, place.start - start..place.end - start)),
-        );
-        start = end + 1;
-    }
-    of_lines
-}
-
-/// A text with a mark behind some of its letters (the module's
-/// documentation). It is the text widget in every other way.
-struct Marked<'a, Message> {
-    content: Element<'a, Message>,
-    /// The marked places, by line.
-    places: Vec<(usize, Range<usize>)>,
-}
-
-impl<Message> Marked<'_, Message> {
-    /// The boxes of the marks, each a full line high, where the text is laid
-    /// out in `bounds`; none reaches out of it, where the text is cut. There
-    /// are none where `text` does not hold the state of a text widget.
-    fn boxes(&self, text: &Tree, bounds: Rectangle) -> Vec<Rectangle> {
-        type Paragraph = <Renderer as TextRenderer>::Paragraph;
-        let state = match &text.state {
-            tree::State::Some(state) => state.downcast_ref::<State<Paragraph>>(),
-            tree::State::None => None,
-        };
-        let Some(state) = state else {
-            return Vec::new();
-        };
-        let paragraph = state.paragraph.raw();
-        // Where the text widget draws the paragraph
-        let anchor = bounds.anchor(
-            paragraph.min_bounds(),
-            paragraph.align_x(),
-            paragraph.align_y(),
-        );
-        self.places
-            .iter()
-            .flat_map(|(line, place)| {
-                paragraph.highlight(
-                    *line,
-                    (place.start, Affinity::After),
-                    (place.end, Affinity::Before),
-                )
-            })
-            .filter_map(|mark| (mark + Vector::new(anchor.x, anchor.y)).intersection(&bounds))
-            .collect()
-    }
-}
-
-impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Marked<'a, Message> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, layout, operate, update, mouse_interaction, overlay, drag_destinations, a11y_nodes);
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        if let (false, Some(text)) = (self.places.is_empty(), tree.children.first()) {
-            let mut colour = Color::from(theme.cosmic().accent_color());
-            colour.a = MARK;
-            for mark in self.boxes(text, layout.bounds()) {
-                renderer.fill_quad(
-                    Quad {
-                        bounds: mark,
-                        snap: true,
-                        ..Quad::default()
-                    },
-                    Background::Color(colour),
-                );
-            }
-        }
-        self.content.as_widget().draw_in(
-            &tree.children,
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
-    }
 }

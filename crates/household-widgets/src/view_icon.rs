@@ -8,6 +8,7 @@ use super::{Beside, Leaf, Mistake, TextStyle, TipText, Value};
 use crate::forward::untold;
 use crate::layout::Level;
 use crate::mark::{self, Mark, Sign};
+use crate::reading::read;
 use crate::spacing::HAIRLINE;
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, ContentFit, Length};
@@ -219,7 +220,10 @@ fn with_beside<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     let beside: Element<'a, Message> = match beside {
         None => return picture,
-        Some(MarkBeside::Times(times)) => untold(TIMES.text(times).wrapping(Wrapping::None)),
+        Some(MarkBeside::Times(times)) => untold(read(
+            TIMES.text(times.clone()).wrapping(Wrapping::None),
+            times,
+        )),
         Some(MarkBeside::Mark(mark)) => untold(
             icon::icon(mark)
                 .width(Length::Fixed(mark::width_beside(size)))

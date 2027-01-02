@@ -68,6 +68,8 @@ mod formula_box;
 mod inline_box;
 
 pub use formula_box::{Formula, FormulaMetrics, display_formula, formula};
+#[cfg(test)]
+pub(crate) use inline_box::inline_words_for_tests;
 pub use inline_box::{InlineMetrics, InlineText, LineMetrics, inline_text, inline_text_shared};
 
 /// The information a shortened inline text loses, in its source reports

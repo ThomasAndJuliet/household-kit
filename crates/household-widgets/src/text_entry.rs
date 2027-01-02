@@ -536,7 +536,10 @@ impl<'a, M> TextEntry<'a, M> {
                 frames::redraw(with.shell, Kind::Change);
             }
             Asked::Copy => {
-                self.copy(field_ref(with.field), with.clipboard);
+                // Where it has nothing to copy, the key is for whoever has. One that hides
+                // what it holds says so by keeping the key
+                let is_copied = self.copy(field_ref(with.field), with.clipboard);
+                return is_copied || self.secrecy.is_hidden();
             }
             Asked::Cut => {
                 self.cut(with.own, field_mut(with.field), with.clipboard, with.shell);

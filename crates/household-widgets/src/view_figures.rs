@@ -13,6 +13,7 @@ use super::{
 };
 use crate::forward::untold;
 use crate::meaning;
+use crate::reading::read;
 use crate::spacing::{SPACE_XXS, SPACE_XXXS};
 use crate::surface::Ground;
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
@@ -120,7 +121,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for MeaningLine<'a> {
         };
         let content: Element<'a, Message> = widget::row::with_capacity(2)
             .push(icon)
-            .push(untold(text))
+            .push(untold(read(text, self.words.clone())))
             .spacing(self.gap())
             .into();
         if self.tinted {
@@ -337,7 +338,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for FiguresLeaf<'a> {
             .text(self.upper.clone())
             .wrapping(Wrapping::None)
             .class(upper_tone.class());
-        let upper: Element<'a, Message> = untold(upper_text);
+        let upper: Element<'a, Message> = untold(read(upper_text, self.upper.clone()));
         match &self.lower {
             None => upper,
             Some(lower) => {
@@ -352,7 +353,7 @@ impl<'a, Message: 'a> Leaf<'a, Message> for FiguresLeaf<'a> {
                     .class(lower_tone.class());
                 widget::column::with_capacity(2)
                     .push(upper)
-                    .push(untold(lower_text))
+                    .push(untold(read(lower_text, lower.clone())))
                     .align_x(Alignment::End)
                     .into()
             }
@@ -447,19 +448,20 @@ impl<'a, Message: 'a> Leaf<'a, Message> for TallyLeaf {
             TallyLook::Heading => (TextStyle::InterfaceEmphasised, TextTone::Inherit),
             TallyLook::Disabled => (TextStyle::Caption, TextTone::Inherit),
         };
+        let count = self.tally.count.to_string();
         let count_text = style
-            .text(self.tally.count.to_string())
+            .text(count.clone())
             .wrapping(Wrapping::None)
             .class(count_tone.class());
-        let count: Element<'a, Message> = untold(count_text);
+        let count: Element<'a, Message> = untold(read(count_text, count));
         if self.tally.failed == 0 {
             return count;
         }
-        let failed_text = untold(
-            style
-                .text(format!("{} failed", self.tally.failed))
-                .wrapping(Wrapping::None),
-        );
+        let failed = format!("{} failed", self.tally.failed);
+        let failed_text = untold(read(
+            style.text(failed.clone()).wrapping(Wrapping::None),
+            failed,
+        ));
         let failed = if matches!(self.look, TallyLook::Disabled) {
             failed_text
         } else {
