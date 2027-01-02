@@ -6,6 +6,7 @@
 use super::*;
 use crate::view::pop_up::box_of;
 use crate::view::{Dialog, MenuButton, Passage, PopUp};
+use cosmic::Theme;
 use std::cell::Cell;
 
 const LONG: &str = "The lamps are lit at dusk, one after the other, from the end of the \
@@ -35,6 +36,13 @@ fn offer(at: &Passage) -> PopUp<'static, Sent> {
     PopUp::offers("comment", comment).at(at).left(Sent::Left)
 }
 
+/// How wide the words of a comment are
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the width of a card that is made here, for these tests"
+)]
+const WIDTH: Measure = Measure::named("WIDTH", 280.0);
+
 /// The card of a comment: who and when, its words, and what can be done with it
 fn card(at: &Passage, comment: &ShortTextBox) -> PopUp<'static, Sent> {
     let comment: &'static ShortTextBox = Box::leak(Box::new(comment.as_it_is()));
@@ -45,9 +53,12 @@ fn card(at: &Passage, comment: &ShortTextBox) -> PopUp<'static, Sent> {
         [words("A. Reader"), words("3 May"), more.opens(menu)],
     );
     let entry = TextEntry::new(comment, Sent::Wrote).borderless_at_rest();
-    let entry = entry.placeholder("Write a comment").called("Comment");
+    let entry = entry
+        .placeholder("Write a comment")
+        .called("Comment")
+        .wide(WIDTH);
     let parts = [who.named("who"), entry.named("words")];
-    let card = crate::view::frame(Kind::Card, column(Kind::GroupRelated, parts));
+    let card = crate::view::frame(Kind::Dialog, column(Kind::GroupRelated, parts));
     PopUp::holds(7, card).at(at).left(Sent::Left)
 }
 
@@ -69,6 +80,14 @@ impl Reading {
         parts: impl Fn() -> Parts + 'static,
         pop_up: impl Fn(&Passage) -> PopUp<'static, Sent> + 'static,
     ) -> Self {
+        Self::within(Mounted::new(Size::new(400.0, 320.0)), parts, pop_up)
+    }
+
+    fn within(
+        window: Mounted,
+        parts: impl Fn() -> Parts + 'static,
+        pop_up: impl Fn(&Passage) -> PopUp<'static, Sent> + 'static,
+    ) -> Self {
         let open = Rc::new(RefCell::new(None));
         let asks = Rc::new(Cell::new(false));
         let comment = Rc::new(RefCell::new(ShortTextBox::new()));
@@ -80,12 +99,13 @@ impl Reading {
             false => pop_up(at),
         };
         let mut app = App::new(parts);
-        app.window = Mounted::new(Size::new(400.0, 320.0))
+        app.window = window
             .with_pop_up(move || at.borrow().as_ref().map(&pop_up))
             .covered_by(move || {
                 let dialog = || Dialog::tells(("tide", ()), "The tide is high", Sent::Released);
                 is_asked.get().then(|| dialog().layer())
             });
+        app.window.hold_the_clock();
         let mut reading = Self {
             app,
             open,
@@ -242,6 +262,92 @@ fn it_is_not_there_while_its_text_is_out_of_sight() {
     it.scroll(over, 2_000.0);
     assert!(it.drawn(OFFERED).is_some(), "it is back");
     assert_eq!(it.left, 0);
+}
+
+/// Scrolls all that is in it with every second frame, and asks for no new layout. The
+/// kit's scroller asks for one in the frame after
+struct Drifts {
+    content: Element<'static, Sent>,
+    frames: Rc<Cell<usize>>,
+}
+
+struct Drift;
+crate::focus::leaves_the_focus!(Drift);
+impl crate::focus::LeavesTheFocus for Drift {
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        _: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        state.scroll_by(AbsoluteOffset { x: 0.0, y: 6.0 }, bounds, content);
+    }
+}
+
+impl Widget<Sent, Theme, Renderer> for Drifts {
+    forward_widget!(Sent, Theme, Renderer; children, diff, size, layout, operate, draw, mouse_interaction, overlay);
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Sent>,
+        viewport: &Rectangle,
+    ) {
+        let content = self.content.as_widget_mut();
+        let trees = &mut tree.children;
+        content.update_in(
+            trees, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+        if matches!(
+            event,
+            Event::Window(cosmic::iced::window::Event::RedrawRequested(_))
+        ) {
+            self.frames.set(self.frames.get() + 1);
+            if self.frames.get().is_multiple_of(2) {
+                content.operate_in(trees, layout, renderer, &mut Drift);
+            }
+        }
+    }
+}
+
+// A view scrolls in a frame too, as it does of itself after the wheel. The pop-up is drawn
+// in its new place in that same frame.
+#[test]
+fn it_goes_with_a_text_that_a_frame_scrolls() {
+    let page = App::new(told_lamps).view();
+    let count = Rc::new(Cell::new(0));
+    let view = move || {
+        let (content, frames) = (page(), count.clone());
+        Element::new(Drifts { content, frames })
+    };
+    let passage = Passage::within("Lamp number 5", 5..11);
+    let mut window =
+        Mounted::new(Size::new(400.0, 480.0)).with_pop_up(move || passage.as_ref().map(offer));
+    let mut frames = Vec::new();
+    for _ in 0..12 {
+        let drawn = window.words_drawn(&view);
+        let at = |words: &str| {
+            drawn
+                .iter()
+                .find(|(_, said)| said == words)
+                .map(|it| it.0.y)
+        };
+        let text = at("Lamp number 5").expect("the text");
+        frames.push((text, at(OFFERED).expect("it is open") - text));
+    }
+    let moves = frames
+        .array_windows()
+        .filter(|[one, next]| next.0 < one.0 - 5.0);
+    assert!(moves.count() > 4, "{frames:?}");
+    let is_by_it = |(_, under): &(f32, f32)| (under - frames[0].1).abs() < 0.6;
+    assert!(frames.iter().all(is_by_it), "{frames:?}");
 }
 
 // A passage over several lines, at each edge of the window. It is never on it.
@@ -606,6 +712,80 @@ fn what_has_no_room_is_scrolled() {
     assert_eq!(it.pop_up(), pop_up);
 }
 
+// --- In a list ---
+
+/// Rows that each hold a name and a text, which has a name of its own
+fn letters(state: &'static crate::view::ListState, without: Option<usize>) -> Parts {
+    let numbers = (0..200).filter(|number| Some(*number) != without);
+    let numbers: &'static imbl::Vector<usize> = Box::leak(Box::new(numbers.collect()));
+    let group = Group::new(Kind::GroupSeparate, "letters").rows(
+        crate::view::Rows::of(numbers, |number| format!("row-{number}")),
+        |number| {
+            let text = words(format!("Letter number {number}")).named(format!("text-{number}"));
+            column(Kind::GroupRelated, [words("From the harbour"), text])
+        },
+    );
+    let list = crate::view::list(state, |_| Sent::Scrolled).groups([group]);
+    let width = ColumnWidth::between(WIDE, WIDE);
+    let list = list.in_one_column(width).grows().named("letters");
+    vec![list.on_passage(Sent::Passage)]
+}
+
+const OVER: Point = Point::new(60.0, 300.0);
+
+// The row is not built any more, and the text in it has another name than the row
+#[test]
+fn it_goes_with_its_row_and_comes_back_with_it() {
+    let state = a_list_state();
+    let mut it = Reading::new(move || letters(state, None), offer);
+    it.select("Letter number 2", 0..6);
+    assert!(it.drawn(OFFERED).is_some());
+    it.scroll(OVER, -4_000.0);
+    assert!(it.drawn("Letter number 2").is_none());
+    assert_eq!((it.left, it.drawn(OFFERED)), (0, None));
+    it.scroll(OVER, 9_000.0);
+    assert!(it.drawn(OFFERED).is_some());
+
+    it.scroll(OVER, -4_000.0);
+    it.app.shows(move || letters(state, Some(2)));
+    it.frame();
+    assert!(it.open.borrow().is_none());
+}
+
+#[test]
+fn typing_brings_its_row_back() {
+    for down in [-500.0, -4_000.0] {
+        let state = a_list_state();
+        let mut it = Reading::new(move || letters(state, None), offer);
+        it.hold(Passage::within("text-2", 0..6));
+        it.types("eb");
+        it.scroll(OVER, down);
+        // It is not on the screen, and no press or key but those of a text brings it back
+        assert_eq!(it.drawn("A. Reader"), None);
+        it.app.send(&[key_down(Named::Shift)]);
+        it.frame();
+        assert_eq!(it.drawn("A. Reader"), None);
+        it.types("b");
+        it.frame();
+        assert!(it.drawn("Letter number 2").is_some(), "{down}");
+        assert!(it.drawn("A. Reader").is_some() && it.is_in_it());
+        assert_eq!((it.left, it.written().as_str()), (0, "ebb"));
+        // It was brought back once, and the person can go away again
+        it.scroll(OVER, down);
+        assert_eq!(it.drawn("A. Reader"), None);
+    }
+}
+
+#[test]
+fn typing_brings_its_text_back_in_a_scroller() {
+    let mut it = Reading::new(told_lamps, offer);
+    it.hold(Passage::within("Lamp number 2", 5..11));
+    it.scroll(OVER, -700.0);
+    assert_eq!(it.drawn("A. Reader"), None);
+    it.types("e");
+    assert!(it.drawn("Lamp number 2").is_some() && it.drawn("A. Reader").is_some());
+}
+
 // --- With the other layers ---
 
 /// Assistive technology is told of it where it is drawn and pressed
@@ -718,4 +898,69 @@ fn each_window_has_its_own() {
     one.key(Named::Escape);
     assert_eq!((one.left, other.left), (1, 0));
     assert!(one.drawn(OFFERED).is_none() && other.drawn(OFFERED).is_some());
+}
+
+// --- For a person to look at ---
+
+/// Draws pop-ups at passages of a text, light and dark, as
+/// `popup-at-passage-{light,dark}.ppm` in `HOUSEHOLD_EVIDENCE_DIR`: what is offered; a
+/// comment being written, and the same at rest; what is offered at the lower edge.
+#[test]
+#[ignore = "writes pictures for a person to look at"]
+fn render_pop_ups_at_passages() {
+    const WIDE: f32 = 560.0;
+    const HIGH: f32 = 250.0;
+    const TEXT: &str = "The harbour lies open to the west, and a boat that comes in after dark \
+        keeps the two lights in one line until the mole is behind it. The pilot's notes say \
+        that the sand moves each winter, so the depths on the older chart are not to be \
+        trusted within a cable of the bar. At low water the channel is narrow and turns twice.";
+    let dir = std::env::var_os("HOUSEHOLD_EVIDENCE_DIR").expect("HOUSEHOLD_EVIDENCE_DIR");
+    let page = || {
+        let text = crate::view::leaf(crate::view::Text::new(TextStyle::Interface, TEXT));
+        vec![crate::view::frame(Kind::Page, text.named("text")).on_passage(Sent::Passage)]
+    };
+    let low = move || {
+        let mut lines: Parts = (0..3)
+            .map(|it| words(format!("Lamp number {it}")))
+            .collect();
+        lines.extend(page());
+        lines
+    };
+    for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+        let mut pixels = Vec::new();
+        for is_low in [false, true] {
+            let window = Mounted::new(Size::new(WIDE, HIGH)).under(theme.clone());
+            let parts: Box<dyn Fn() -> Parts> = match is_low {
+                true => Box::new(low),
+                false => Box::new(page),
+            };
+            let mut it = Reading::within(window, parts, offer);
+            let text = it.app.text(TEXT).at.bounds();
+            let line = |number: f32| text.y + 20.0 * number + 10.0;
+            let first = if is_low { 3.0 } else { 1.0 };
+            let from = Point::new(text.x + 150.0, line(first));
+            it.app
+                .drag(from, Point::new(text.x + 30.0, line(first + 1.0)));
+            it.app.point(Point::new(2.0, 2.0));
+            it.frame();
+            pixels.push(it.app.drawn());
+            if !is_low {
+                *it.comment.borrow_mut() =
+                    ShortTextBox::starting_with("Is the older chart still sold?");
+                it.closes = false;
+                it.is_written.set(true);
+                it.frame();
+                pixels.push(it.app.drawn());
+                it.click(Point::new(2.0, 2.0));
+                pixels.push(it.app.drawn());
+            }
+        }
+        let high = HIGH * pixels.len() as f32;
+        let mut ppm = format!("P6\n{WIDE} {high}\n255\n").into_bytes();
+        for pixel in pixels.concat().as_chunks::<4>().0 {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+        let file = std::path::Path::new(&dir).join(format!("popup-at-passage-{name}.ppm"));
+        std::fs::write(file, ppm).expect("write the picture");
+    }
 }

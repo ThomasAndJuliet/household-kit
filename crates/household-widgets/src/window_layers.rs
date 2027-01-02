@@ -735,12 +735,34 @@ fn stand<Message>(layers: &mut [Laid<'_, '_, Message>], renderer: &Renderer, win
         return;
     };
     for layer in over {
-        if let Is::APopUp { at, .. } = layer.is {
+        if let Is::APopUp { at, .. } = layer.is
+            && let Some(stood) = Stood::kept_in_mut(layer.tree)
+        {
             let texts = &mut |operation: &mut dyn Operation| view.operate(renderer, operation);
-            let at = selecting::find(at, window, texts);
+            let at = selecting::find(at, &mut stood.texts, window, texts);
             layer.operate(renderer, &mut Stands { at, window });
         }
     }
+}
+
+/// Brings the passage into view of a pop-up that is typed in, where that is out of sight.
+/// Whether it did something for it, and the next frame is to look at it again
+fn bring<Message>(layers: &mut [Laid<'_, '_, Message>], renderer: &Renderer) -> bool {
+    let Some((view, over)) = layers.split_first_mut() else {
+        return false;
+    };
+    let mut has_moved = false;
+    for layer in over {
+        if let Is::APopUp { at, .. } = layer.is
+            && let Some(stood) = Stood::kept_in_mut(layer.tree)
+            && stood.is_to_be_brought()
+        {
+            let texts = &mut |operation: &mut dyn Operation| view.operate(renderer, operation);
+            selecting::bring_into_view(at, &stood.texts, texts);
+            has_moved = true;
+        }
+    }
+    has_moved
 }
 
 /// Whether `operation` is one that a person or the application moves the focus by
@@ -1262,6 +1284,18 @@ impl<'a, Message: 'a> Host<'a, Message> {
                             window.keys().keep();
                         }
                     }
+                    let types = matches!(
+                        event,
+                        Event::Keyboard(keyboard::Event::KeyPressed { .. }) | Event::InputMethod(_)
+                    );
+                    if types
+                        && has_the_focus
+                        && shell.is_event_captured()
+                        && let Some(stood) = Stood::kept_in_mut(layer.tree)
+                    {
+                        stood.is_typed_in();
+                        crate::frames::redraw(shell, crate::frames::Kind::Change);
+                    }
                     if layer.is_a_pop_up_with_the_focus(renderer) {
                         lend(Lent::ToAPopUp);
                     }
@@ -1381,6 +1415,14 @@ impl<'a, Message: 'a> Host<'a, Message> {
         self.anchors.update_timer(event, shell);
         if let Some(window) = &self.window {
             window.flush(shell);
+        }
+        // What was scrolled in this frame is drawn in it
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+            if bring(&mut layers, renderer) {
+                shell.invalidate_layout();
+                crate::frames::redraw(shell, crate::frames::Kind::Change);
+            }
+            stand(&mut layers, renderer, *viewport);
         }
     }
 }

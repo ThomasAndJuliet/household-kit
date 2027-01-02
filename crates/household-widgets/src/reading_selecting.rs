@@ -62,7 +62,7 @@
 use super::passage::{Passage, Place};
 use super::{Key, Unit};
 use crate::answering::{DOUBLE_CLICK_DISTANCE, DOUBLE_CLICK_TIME};
-use crate::focus::{LeavesTheFocus, leaves_the_focus};
+use crate::focus::{LeavesTheFocus, RevealTarget, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames;
 use crate::list_state::ItemsOf;
@@ -489,24 +489,57 @@ pub(crate) enum Found {
     Gone,
 }
 
+/// What the texts of a passage are known by, as they were seen last: one of them can be in
+/// an item of a list that is not built any more
+#[derive(Default)]
+pub(crate) struct LastSeen(Vec<Key>);
+
+impl LastSeen {
+    /// The texts at the two ends of `passage`, where they are among those `seen`
+    fn take(&mut self, passage: &Passage, seen: &[Seen]) {
+        let ends = [passage.begins(), passage.ends()].map(Place::name);
+        self.0
+            .retain(|key| ends.iter().any(|end| key.name() == Some(end)));
+        for end in ends {
+            let of_it = |key: &Key| key.name() == Some(end);
+            if let Some(text) = seen.iter().find(|text| of_it(&text.key)) {
+                self.0.retain(|key| !of_it(key));
+                self.0.push(text.key.clone());
+            }
+        }
+    }
+}
+
+/// What there is of `passage` in the text of this `key`
+fn part_of(passage: &Passage, key: &Key) -> Range<usize> {
+    let of = |place: &Place, otherwise| match key.name() == Some(place.name()) {
+        true => place.at(),
+        false => otherwise,
+    };
+    of(passage.begins(), 0)..of(passage.ends(), usize::MAX)
+}
+
 /// Finds `passage` among the texts, as they are scrolled now, in what `window` shows
-pub(crate) fn find(passage: &Passage, window: Rectangle, texts: Texts<'_>) -> Found {
+pub(crate) fn find(
+    passage: &Passage,
+    last: &mut LastSeen,
+    window: Rectangle,
+    texts: Texts<'_>,
+) -> Found {
     let look = look(texts);
+    last.take(passage, &look.seen);
     let [begins, ends] = [passage.begins(), passage.ends()];
     let number = |place: &Place| {
         let mut seen = look.seen.iter();
         seen.position(|text| text.key.name() == Some(place.name()))
     };
-    // One that is not there can be a row that is not built
+    // One that is not there can be in an item that is not built
     let (from, to, one) = match (number(begins), number(ends)) {
         (Some(from), Some(to)) => (from, to.max(from), from),
         (Some(from), None) => (from, look.seen.len(), from),
         (None, Some(to)) => (0, to, to),
         (None, None) => {
-            let mut listed = Listed {
-                names: [begins.name(), ends.name()],
-                are_there: false,
-            };
+            let mut listed = Listed::new(passage, last, false);
             texts(&mut listed);
             return match listed.are_there {
                 true => Found::OutOfSight,
@@ -518,20 +551,15 @@ pub(crate) fn find(passage: &Passage, window: Rectangle, texts: Texts<'_>) -> Fo
     let passages = look.seen.iter().enumerate().skip(from);
     let passages = passages.take_while(|(number, _)| *number <= to);
     let passages = passages.filter(|(_, text)| Some(text.region) == region);
-    let passages = passages.map(|(_, text)| {
-        let of = |place: &Place, otherwise| match text.key.name() == Some(place.name()) {
-            true => place.at(),
-            false => otherwise,
-        };
-        (text, of(begins, 0)..of(ends, usize::MAX))
+    let passages: Vec<_> = passages.map(|(_, text)| text).collect();
+    let wants = passages.iter().map(|text| {
+        let wants = Wants::Lines(part_of(passage, &text.key));
+        (text.key.clone(), wants)
     });
-    let passages: Vec<_> = passages.collect();
-    let wants = passages.iter();
-    let wants = wants.map(|(text, its)| (text.key.clone(), Wants::Lines(its.clone())));
     let mut said = ask(wants, texts).says;
     let mut has_letters = false;
     let mut seen: Option<Rectangle> = None;
-    for (text, _) in passages {
+    for text in passages {
         let Some(Says::Lines(lines)) = said.remove(&text.key) else {
             continue;
         };
@@ -559,17 +587,68 @@ pub(crate) fn find(passage: &Passage, window: Rectangle, texts: Texts<'_>) -> Fo
     }
 }
 
-/// Asks the lists whether one of these is the name of an item that they show, built or not
+/// Scrolls what `passage` is in so far that it is seen. Where it is in an item of a list
+/// that is not built, the list goes to that in its next layout, and this is asked again
+/// after it
+pub(crate) fn bring_into_view(passage: &Passage, last: &LastSeen, texts: Texts<'_>) {
+    let look = look(texts);
+    let of = |place: &Place| {
+        let mut seen = look.seen.iter();
+        seen.find(|text| text.key.name() == Some(place.name()))
+    };
+    let Some(text) = of(passage.begins()).or_else(|| of(passage.ends())) else {
+        return texts(&mut Listed::new(passage, last, true));
+    };
+    let key = text.key.clone();
+    let wants = Wants::Lines(part_of(passage, &key));
+    let mut said = ask([(key.clone(), wants)], texts).says;
+    let Some(Says::Lines(lines)) = said.remove(&key) else {
+        return;
+    };
+    let all = lines.into_iter().reduce(|all, line| all.union(&line));
+    let is_it = move |handed: &dyn Any| {
+        let asked = handed.downcast_ref::<Asked>()?;
+        all.filter(|_| asked.key == key)
+    };
+    texts(&mut RevealTarget::known(is_it));
+}
+
+/// Asks the lists whether an item that they show, built or not, is one that `passage` is
+/// in: its text has the name of the item, or was seen in it. That item is revealed where
+/// this `reveals`
 struct Listed<'n> {
     names: [&'n Name; 2],
+    last: &'n LastSeen,
+    reveals: bool,
     are_there: bool,
+}
+
+impl<'n> Listed<'n> {
+    fn new(passage: &'n Passage, last: &'n LastSeen, reveals: bool) -> Self {
+        Self {
+            names: [passage.begins(), passage.ends()].map(Place::name),
+            last,
+            reveals,
+            are_there: false,
+        }
+    }
 }
 
 leaves_the_focus!(Listed<'_>);
 impl LeavesTheFocus for Listed<'_> {
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
-        if let Some(items) = state.downcast_ref::<ItemsOf>() {
-            self.are_there |= self.names.iter().any(|name| items.have(name));
+        let Some(items) = state.downcast_ref::<ItemsOf>() else {
+            return;
+        };
+        let mut seen = self.last.0.iter();
+        let item = seen.find_map(|key| items.item_round(key.as_str()));
+        let item = item.or_else(|| self.names.iter().find_map(|name| items.item(name)));
+        let Some(item) = item.filter(|_| !self.are_there) else {
+            return;
+        };
+        self.are_there = true;
+        if self.reveals {
+            items.reveal(item);
         }
     }
 }

@@ -26,6 +26,11 @@
 //! What it holds is rendered then too. So its widgets' state is kept in the pop-up's own
 //! state, as a menu's panel keeps it (`crate::popup`), and not among the children of its
 //! tree, where the runtime would look for it while the view is being built.
+//!
+//! **Out of sight it is not drawn, and it is there still.** Its passage can be in an item
+//! of a list that is not built any more, and which the list knows
+//! ([`LastSeen`]). Who types in it then has the passage brought back into view, as with a
+//! caret ([`Stood::is_typed_in`]).
 
 use super::{Extent, IntoPart, Part, scroller};
 use crate::focus::{LeavesTheFocus, leaves_the_focus};
@@ -35,7 +40,7 @@ use crate::layout::{
 };
 use crate::popup_surface::{holding, shadow_padding};
 use crate::reading::passage::Passage;
-use crate::reading::selecting::Found;
+use crate::reading::selecting::{Found, LastSeen};
 use crate::window_layers::Layer;
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
@@ -145,7 +150,7 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
     /// Where its text goes, it stays where it stood last.
     ///
     /// ```
-    /// use household_widgets::view::{Kind, Part, Passage, PopUp, column};
+    /// use household_widgets::view::{Kind, Part, Passage, PopUp, column, frame};
     ///
     /// struct Comment {
     ///     id: u64,
@@ -157,7 +162,8 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
     ///     parts: Vec<Part<'a, Message>>,
     ///     left: Message,
     /// ) -> PopUp<'a, Message> {
-    ///     PopUp::holds(comment.id, column(Kind::Card, parts))
+    ///     let card = frame(Kind::Dialog, column(Kind::GroupRelated, parts));
+    ///     PopUp::holds(comment.id, card)
     ///         .at(&comment.passage)
     ///         .left(left)
     /// }
@@ -259,8 +265,16 @@ pub(crate) struct Stood {
     is_seen: bool,
     /// Where its passage was seen last
     last: Option<Rectangle>,
+    /// The texts of its passage, as they were seen last
+    pub(crate) texts: LastSeen,
+    /// In so many frames more its passage is brought into view, where it is not by then
+    brings: u8,
     gone: Gone,
 }
+
+/// In how many frames a passage is brought into view: a list goes to its item in one and
+/// has built it in the next, which can be longer than the view
+const BRINGS: u8 = 4;
 
 /// Whether the passage has gone of a pop-up that goes with it
 #[derive(Clone, Copy, PartialEq)]
@@ -279,6 +293,8 @@ impl Stood {
             node: layout::Node::new(Size::ZERO),
             is_seen: false,
             last: None,
+            texts: LastSeen::default(),
+            brings: 0,
             gone: Gone::No,
         }
     }
@@ -295,6 +311,24 @@ impl Stood {
     /// It is drawn: what it stands at is in sight
     pub(crate) fn is_seen(&self) -> bool {
         self.is_seen
+    }
+
+    /// The person types in it. Out of sight, it is to be seen again
+    pub(crate) fn is_typed_in(&mut self) {
+        if !self.is_seen {
+            self.brings = BRINGS;
+        }
+    }
+
+    /// Whether its passage is to be brought into view in this frame
+    pub(crate) fn is_to_be_brought(&mut self) -> bool {
+        self.brings = match self.is_seen {
+            true => 0,
+            false => self.brings,
+        };
+        let is_due = self.brings > 0;
+        self.brings = self.brings.saturating_sub(1);
+        is_due
     }
 
     /// The pointer is on it, and not on its shadow

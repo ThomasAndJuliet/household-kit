@@ -243,25 +243,36 @@ fn kept_under(list: u64) -> String {
 pub(crate) struct ItemsOf {
     list: u64,
     items: Rc<Items>,
+    reader: Rc<RefCell<Reader>>,
 }
 
 impl ItemsOf {
     /// Whether what is known by `key` is in an item that the list shows, built or not
     pub(crate) fn show(&self, key: &str) -> bool {
-        let item = || {
-            let item = key
-                .strip_prefix(&kept_under(self.list))?
-                .strip_prefix('/')?;
-            let (length, rest) = item.split_once(':')?;
-            let item = rest.get(..length.parse().ok()?)?;
-            self.items.number(&item.to_owned().into())
-        };
-        item().is_some_and(|number| self.items.is_shown(number))
+        self.item_round(key).is_some()
     }
 
-    /// Whether an item of this key is among those that the list shows, built or not
-    pub(crate) fn have(&self, key: &Name) -> bool {
-        (self.items.number(key)).is_some_and(|number| self.items.is_shown(number))
+    /// The item that the list shows, built or not, which what is known by `key` is in
+    pub(crate) fn item_round(&self, key: &str) -> Option<&Name> {
+        let item = key
+            .strip_prefix(&kept_under(self.list))?
+            .strip_prefix('/')?;
+        let (length, rest) = item.split_once(':')?;
+        let item = rest.get(..length.parse().ok()?)?;
+        self.item(&item.to_owned().into())
+    }
+
+    /// The item of this key, where it is among those that the list shows, built or not
+    pub(crate) fn item(&self, key: &Name) -> Option<&Name> {
+        let number = self.items.number(key)?;
+        let key = self.items.key(number)?;
+        self.items.is_shown(number).then_some(key)
+    }
+
+    /// The next layout of the list brings this item just into view
+    pub(crate) fn reveal(&self, key: &Name) {
+        let jump = Jump::Item(key.clone(), Reveal::Nearest);
+        self.reader.borrow_mut().go_to(jump);
     }
 }
 
@@ -345,6 +356,7 @@ impl<Message> ScrolledList<'_, Message> {
         ItemsOf {
             list: self.number,
             items: self.items.clone(),
+            reader: self.reader.clone(),
         }
     }
 
