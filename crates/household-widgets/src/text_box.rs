@@ -681,8 +681,8 @@ pub fn styled<'a, M: Clone + 'static>(
         .selected_text_color(selected_text)
 }
 
-/// The editor in `look`: libcosmic's, on the page's colour, with the
-/// border of its kind and state. A kept selection is drawn with the
+/// The editor in `look`: libcosmic's, with the fill and the border of its
+/// kind and state. A kept selection is drawn with the
 /// unfocused border, the editor's own status being unfocused then
 fn editor_style(
     theme: &cosmic::Theme,
@@ -691,12 +691,12 @@ fn editor_style(
 ) -> text_editor::Style {
     use cosmic::iced::widget::text_editor::Catalog;
     let mut style = Catalog::style(theme, &<cosmic::Theme as Catalog>::default(), status);
-    style.background = crate::look::background(theme);
     let state = match status {
         text_editor::Status::Focused { .. } => State::Focused,
         text_editor::Status::Hovered => State::Hovered,
         text_editor::Status::Active | text_editor::Status::Disabled => State::Rest,
     };
+    style.background = look.fill(theme, state).into();
     style.border = look.border(theme, state);
     style
 }

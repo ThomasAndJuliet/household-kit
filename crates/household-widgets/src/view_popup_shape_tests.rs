@@ -16,7 +16,8 @@ use crate::popup_surface::{holding, reserve_shadow, shadow_padding};
 use crate::spacing::control_height;
 use crate::surface::Surface;
 use crate::test_renderer::renderer;
-use cosmic::iced::{Background, Border, Color, Length, Point, Rectangle, Size};
+use crate::window::fixture::Mounted;
+use cosmic::iced::{Background, Border, Color, Length, Point, Rectangle, Size, mouse};
 use cosmic::{Element, Theme, widget};
 
 /// A picture of an application's own: its leaf says its corners and draws them
@@ -324,5 +325,218 @@ fn what_is_raised_by_itself_has_one_shadow() {
         let bare = reserve_shadow(raised());
         let frames = |child: Child<'static, ()>| child.frames(Level::Preferred);
         assert_eq!(frames(holding(raised())), frames(bare), "{kind:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The text box without a border at rest
+// ---------------------------------------------------------------------------
+
+/// A box of one line and a box of several, in the look that is asked for
+fn boxes(borderless: bool) -> [Box<dyn Fn() -> Element<'static, ()>>; 2] {
+    use crate::text_box::{self, Caret, Look, TextBox};
+    const WORDS: &str = "The tide turns at noon";
+    let typed: &'static ShortTextBox = Box::leak(Box::new(ShortTextBox::starting_with(WORDS)));
+    let held: TextBox = TextBox::starting_with(WORDS, Caret::End);
+    let held: &'static TextBox = Box::leak(Box::new(held));
+    let line = move || {
+        let entry = TextEntry::new(typed, |_| ());
+        let entry = match borderless {
+            true => entry.borderless_at_rest(),
+            false => entry,
+        };
+        stages(Vec::<Part<()>>::new(), entry.called("Comment")).into()
+    };
+    let lines = move || {
+        let look = match borderless {
+            true => Look::borderless_at_rest(),
+            false => Look::normal(),
+        };
+        let editor = text_box::editor(held, look, |_| ()).height(Length::Fixed(80.0));
+        let words = crate::text_menu::TextMenuWords::default();
+        let menu = crate::text_menu::text_menu(editor, &words, crate::window::fixture::icon);
+        text_box::wrap(menu, held, |_| ())
+    };
+    [Box::new(line), Box::new(lines)]
+}
+
+const BOX_ROOM: Size = Size::new(260.0, 80.0);
+const IN_BOX: Point = Point::new(200.0, 16.0);
+
+/// What a person does to the box before it is drawn
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Does {
+    Nothing,
+    Points,
+    Presses,
+    OpensItsMenu,
+    GivesItsMenuTheKeyboard,
+}
+
+fn box_drawn(view: &dyn Fn() -> Element<'static, ()>, does: Does, theme: &Theme) -> Vec<u8> {
+    let mut window = Mounted::new(BOX_ROOM).under(theme.clone());
+    window.frame(&view, std::time::Instant::now());
+    match does {
+        Does::Nothing => {}
+        Does::Points => drop(window.point(&view, IN_BOX)),
+        Does::Presses => drop(window.press(&view, IN_BOX, mouse::Button::Left)),
+        Does::OpensItsMenu => drop(window.press(&view, IN_BOX, mouse::Button::Right)),
+        Does::GivesItsMenuTheKeyboard => {
+            window.press(&view, IN_BOX, mouse::Button::Right);
+            window.point(&view, Point::new(255.0, 75.0));
+            let unfocused = cosmic::iced::window::Event::Unfocused;
+            window.send(&view, &[cosmic::iced::Event::Window(unfocused)]);
+        }
+    }
+    window.drawn(&view)
+}
+
+// Pointed at or typed into, the box is the ordinary one to the last pixel. At rest its
+// letters are where the ordinary one has them, and round them is what is behind the box.
+#[test]
+fn a_box_without_a_border_at_rest_differs_there_alone() {
+    // The fonts are there before anything is made with them
+    let _ = renderer();
+    for theme in [Theme::light(), Theme::dark()] {
+        let page = crate::look::page(&theme).into_rgba8();
+        let behind = Color::from(theme.cosmic().bg_color()).into_rgba8();
+        for (ordinary, borderless) in boxes(false).iter().zip(&boxes(true)) {
+            for does in [Does::Points, Does::Presses] {
+                let was = box_drawn(ordinary, does, &theme);
+                assert!(was == box_drawn(borderless, does, &theme), "{does:?}");
+            }
+            let was = box_drawn(ordinary, Does::Nothing, &theme);
+            let is = box_drawn(borderless, Does::Nothing, &theme);
+            assert!(was != is);
+            let width = BOX_ROOM.width as usize;
+            let mut letters = 0;
+            for (at, (was, is)) in was.chunks(4).zip(is.chunks(4)).enumerate() {
+                let (x, y) = (at % width, at / width);
+                let is_edge = x < 4 || y < 4 || x >= width - 4 || y >= 28;
+                let colour = |pixel: &[u8]| [pixel[0], pixel[1], pixel[2], 255];
+                if is_edge {
+                    assert!(same(colour(is), behind), "at {x}, {y}: {is:?}");
+                    continue;
+                }
+                let (was, is) = (!same(colour(was), page), !same(colour(is), behind));
+                assert_eq!(was, is, "a letter at {x}, {y}");
+                letters += usize::from(is);
+            }
+            assert!(letters > 100, "{letters}");
+        }
+    }
+}
+
+// Its own menu leaves it the focus, also where the menu is a window that takes the keyboard:
+// what the menu is about is seen all the while, as in the ordinary box.
+#[test]
+fn a_box_without_a_border_at_rest_is_seen_under_its_menu() {
+    let _ = renderer();
+    for theme in [Theme::light(), Theme::dark()] {
+        for (ordinary, borderless) in boxes(false).iter().zip(&boxes(true)) {
+            for does in [Does::OpensItsMenu, Does::GivesItsMenuTheKeyboard] {
+                let [was, is] = [ordinary, borderless].map(|view| {
+                    let menu = box_drawn(view, does, &theme);
+                    assert!(menu != box_drawn(view, Does::Presses, &theme));
+                    menu
+                });
+                assert!(was == is, "{does:?}");
+            }
+        }
+    }
+}
+
+// What is wrong with what is typed is seen without the pointer
+#[test]
+fn a_box_without_a_border_at_rest_shows_its_status() {
+    let typed: &'static ShortTextBox = Box::leak(Box::new(ShortTextBox::starting_with("elm")));
+    let view = |borderless: bool| {
+        move || -> Element<'static, ()> {
+            let entry = TextEntry::new(typed, |_| ()).status(Status::failure("No such tree"));
+            let entry = match borderless {
+                true => entry.borderless_at_rest(),
+                false => entry,
+            };
+            stages(Vec::<Part<()>>::new(), entry.called("Tree")).into()
+        }
+    };
+    let drawn = |borderless| box_drawn(&view(borderless), Does::Nothing, &Theme::light());
+    assert!(drawn(true) == drawn(false));
+}
+
+// ---------------------------------------------------------------------------
+// For a person to look at
+// ---------------------------------------------------------------------------
+
+/// Draws pop-ups over a text, and the text box in its states, light and dark, as
+/// `popup-shape-{light,dark}.ppm` in `HOUSEHOLD_EVIDENCE_DIR`.
+#[test]
+#[ignore = "writes pictures for a person to look at"]
+fn render_the_shape_of_a_pop_up() {
+    const WIDE: f32 = 520.0;
+    const TEXT: &str = "The harbour lies open to the west, and a boat that comes in after dark \
+        keeps the two lights in one line until the mole is behind it. The pilot's notes say \
+        that the sand moves each winter, so the depths on the older chart are not to be \
+        trusted within a cable of the bar. At low water the channel is narrow and turns twice.";
+    let dir = std::env::var_os("HOUSEHOLD_EVIDENCE_DIR").expect("HOUSEHOLD_EVIDENCE_DIR");
+    let over_text = |part: Part<'static, ()>| {
+        move || -> Element<'static, ()> {
+            let text = TextStyle::Interface.text(TEXT);
+            let text = widget::container(text).padding(16).width(Length::Fill);
+            let pop_up = stages(Vec::<Part<()>>::new(), unconverted(holding(part.clone())));
+            let pop_up = widget::container(Element::from(pop_up)).padding([26, 0, 0, 160]);
+            cosmic::iced::widget::stack![text, pop_up].into()
+        }
+    };
+    let button = || ActionButton::secondary("Add a note", ()).into_part();
+    let at_button = Point::new(210.0, 48.0);
+    let picture = || leaf(Harbour(Unmeasured(Corners::Small)));
+    let menu = || -> Element<'static, ()> {
+        let menu = Menu::new()
+            .item(MenuItem::new("Copy the passage", ()))
+            .item(MenuItem::new("Add a note", ()))
+            .item(MenuItem::new("Show on the chart", ()));
+        let text = frame(Kind::Page, Label::new(TEXT)).named("text").menu(menu);
+        stages(Vec::<Part<()>>::new(), text).into()
+    };
+    let comment: &'static ShortTextBox = Box::leak(Box::new(ShortTextBox::starting_with(
+        "Is the older chart still sold?",
+    )));
+    let entry = move || -> Element<'static, ()> {
+        let entry = TextEntry::new(comment, |_| ()).borderless_at_rest();
+        let card = frame(Kind::Card, entry.called("Comment"));
+        stages(Vec::<Part<()>>::new(), frame(Kind::Page, card)).into()
+    };
+    for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+        let mut pixels = Vec::new();
+        let mut shoot = |view: &dyn Fn() -> Element<'static, ()>, high, does, at| {
+            let mut window = Mounted::new(Size::new(WIDE, high)).under(theme.clone());
+            window.frame(view, std::time::Instant::now());
+            match does {
+                Does::Nothing => {}
+                Does::Points => drop(window.point(view, at)),
+                Does::Presses => drop(window.press(view, at, mouse::Button::Left)),
+                Does::OpensItsMenu | Does::GivesItsMenuTheKeyboard => {}
+            }
+            pixels.extend(window.drawn(view));
+        };
+        shoot(&over_text(button()), 110.0, Does::Nothing, at_button);
+        shoot(&over_text(button()), 110.0, Does::Points, at_button);
+        shoot(&over_text(picture()), 130.0, Does::Nothing, at_button);
+        let in_entry = Point::new(300.0, 40.0);
+        for does in [Does::Nothing, Does::Points, Does::Presses] {
+            shoot(&entry, 64.0, does, in_entry);
+        }
+        let mut window = Mounted::new(Size::new(WIDE, 160.0)).under(theme.clone());
+        window.frame(&menu, std::time::Instant::now());
+        window.press(&menu, Point::new(160.0, 34.0), mouse::Button::Right);
+        pixels.extend(window.drawn(&menu));
+        let high = pixels.len() / 4 / WIDE as usize;
+        let mut ppm = format!("P6\n{WIDE} {high}\n255\n").into_bytes();
+        for pixel in pixels.as_chunks::<4>().0 {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+        let file = std::path::Path::new(&dir).join(format!("popup-shape-{name}.ppm"));
+        std::fs::write(file, ppm).expect("write the picture");
     }
 }

@@ -1735,7 +1735,8 @@ impl<'a, Message: 'a> View<'a, Message> {
     /// ([`Mistake::DisabledWithNoReason`]);
     /// an icon, or a mark on one, whose words have nothing in them
     /// ([`Mistake::IconWithNoWords`]); a status whose words have nothing in them
-    /// ([`Mistake::StatusWithNoWords`]); a field of a form with two boxes in it
+    /// ([`Mistake::StatusWithNoWords`]); a text entry of which nothing is seen
+    /// ([`Mistake::EmptyBoxNotSeen`]); a field of a form with two boxes in it
     /// ([`Mistake::TwoEntriesInAField`]);
     /// and each part that came out, when the stage was laid out, as its
     /// plan does not say ([`Mistake::NotAsPlanned`]). The stage shown is

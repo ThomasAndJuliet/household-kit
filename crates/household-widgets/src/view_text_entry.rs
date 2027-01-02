@@ -10,7 +10,7 @@ use super::{
 use crate::Undoable;
 use crate::forward::untold;
 use crate::layout::Level;
-use crate::look;
+use crate::look::{self, Look};
 use crate::short_text_box::{Action, PasswordBox, Place, ShortTextBox};
 use crate::spacing::Kind;
 use crate::surface::Corners;
@@ -241,6 +241,19 @@ impl<'a, Message, Held> TextEntry<'a, Message, Held> {
         self
     }
 
+    /// Nothing but its words is seen while it is at rest, for what is mostly read and is
+    /// edited where it stands: the words of a comment. Pointed at, with the focus, or with a
+    /// [`status`](Self::status), it is as any other box; its size and the place of its words
+    /// are the same throughout, and so is what the keyboard and assistive technology meet.
+    /// It has a [`placeholder`](Self::placeholder), as nothing of it is seen while it is
+    /// empty otherwise ([`Mistake::EmptyBoxNotSeen`]).
+    /// A box of several lines has it by
+    /// [`Look::borderless_at_rest`](crate::text_box::Look::borderless_at_rest).
+    pub fn borderless_at_rest(mut self) -> Self {
+        self.entry.look = Unmeasured(Look::borderless_at_rest());
+        self
+    }
+
     /// An icon before what is typed.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.entry.icon = Unmeasured(Some(icon));
@@ -401,6 +414,7 @@ pub(super) struct Entry<'a, Message> {
     placeholder: Unmeasured<Cow<'a, str>>,
     reason: Unmeasured<Reason>,
     meaning: Unmeasured<Option<Meaning>>,
+    look: Unmeasured<Look>,
     /// What stands under the box
     under: Unmeasured<Option<String>>,
     accepts: Unmeasured<Option<Accepts>>,
@@ -449,6 +463,7 @@ impl<'a, Message> Entry<'a, Message> {
             placeholder: Unmeasured(Cow::Borrowed("")),
             reason: Unmeasured(Reason::default()),
             meaning: Unmeasured(None),
+            look: Unmeasured(Look::normal()),
             under: Unmeasured(None),
             accepts: Unmeasured(None),
             id: Unmeasured(None),
@@ -519,6 +534,7 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Entry<'a, Message> {
             true => Some(Meaning::Failure),
             false => self.meaning.0,
         };
+        entry.look = self.look.0;
         entry.accepts = self.accepts.0;
         entry.on_submit.clone_from(&sends.on_submit);
         entry.is_emptied = self.searches;
@@ -544,6 +560,10 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Entry<'a, Message> {
         mistakes.extend(self.icon.0.as_ref().and_then(Icon::mistake));
         if let Some(button) = &self.button.0 {
             mistakes.extend(button.mistakes(&Beside::default()));
+        }
+        let has_no_words = self.held.0.value.is_empty() && self.placeholder.0.trim().is_empty();
+        if has_no_words && self.look.0 == Look::borderless_at_rest() {
+            mistakes.push(Mistake::EmptyBoxNotSeen);
         }
         mistakes
     }

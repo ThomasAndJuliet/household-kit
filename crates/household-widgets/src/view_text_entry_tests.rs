@@ -796,6 +796,15 @@ fn a_box_is_called_something_and_its_words_say_something() {
     assert_eq!(problems(disabled), [Mistake::DisabledWithNoReason]);
     let search = SearchBox::new(typed, "Search the tides", Sent::Did);
     assert_eq!(problems(search), []);
+    let unseen = || entry().borderless_at_rest();
+    let not_seen = [Mistake::EmptyBoxNotSeen];
+    assert_eq!(problems(unseen().called("Comment")), not_seen);
+    let blank = unseen().placeholder(" ").called("Comment");
+    assert_eq!(problems(blank), not_seen);
+    let placed = unseen().placeholder("Add a comment").called("Comment");
+    assert_eq!(problems(placed), []);
+    let words = TextEntry::new(kept(ShortTextBox::starting_with("elm")), Sent::Did);
+    assert_eq!(problems(words.borderless_at_rest().called("Comment")), []);
 }
 
 // Nothing that the leaf holds beside its size changes that.
