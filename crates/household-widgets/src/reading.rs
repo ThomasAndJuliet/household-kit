@@ -32,7 +32,8 @@
 //! rendered ([`Key::of_a_leaf`]): what the nearest named part or item of a list is
 //! known by, the way from there to the leaf, and the number of the text in the leaf,
 //! as a label has two. An application writes nothing for it. Outside a view there is
-//! no key, and such a text is drawn and not selected.
+//! no key, and such a text is drawn and not selected. What is selected is the window's
+//! ([`selecting`]), which asks the texts.
 //!
 //! # A text that is cut
 //!
@@ -41,6 +42,7 @@
 //! it: who selects a shortened line to its end copies the whole.
 
 use crate::forward::InChild;
+use crate::kept::kept_selection_colours;
 use crate::surface::Ground;
 use crate::view::SearchWords;
 use cosmic::iced::advanced::graphics::text::cosmic_text::{Affinity, Buffer, Cursor, LayoutRun};
@@ -52,11 +54,15 @@ use cosmic::iced::advanced::{
 };
 use cosmic::iced::{Background, Color, Event, Length, Point, Rectangle, Size, Vector};
 use cosmic::{Element, Renderer, Theme, widget};
+use selecting::{Answer, Asked, Says, Wants};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
+
+#[path = "reading_selecting.rs"]
+pub(crate) mod selecting;
 
 type Paragraph = <Renderer as TextRenderer>::Paragraph;
 
@@ -374,7 +380,7 @@ pub(crate) fn read_as<'a, Message: 'a>(
 
 /// What a text is known by in its window (the module's documentation)
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Key(Rc<str>);
+pub(crate) struct Key(Arc<str>);
 
 /// The leaf that is being built, and how many texts of it there are so far
 struct Leaf {
@@ -387,6 +393,11 @@ thread_local! {
 }
 
 impl Key {
+    /// It begins with what the nearest named part or item of a list is known by
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// What is built while the answer lives are the texts of the leaf that stands so
     /// many `steps` below what is known by `round`
     pub(crate) fn of_a_leaf(round: &str, steps: &[usize]) -> impl Drop {
@@ -442,8 +453,66 @@ fn fill(renderer: &mut Renderer, bounds: Rectangle, colour: Color) {
     renderer.fill_quad(quad, Background::Color(colour));
 }
 
+impl<Message, T: Reads> Read<'_, Message, T> {
+    /// What the text, which has the state `tree` and is at `bounds`, answers
+    fn says(&self, tree: &Tree, bounds: Rectangle, wants: Wants) -> Says {
+        let source = self.text.source();
+        let end = source.len();
+        let near = |point: Point, unit| {
+            let point = Point::ORIGIN + (point - bounds.position());
+            let place = place(&self.text, tree, bounds.size(), point, unit);
+            (point, self.text.around(place, unit))
+        };
+        let passage = match wants {
+            Wants::Place(point, unit) => {
+                let (point, passage) = near(point, unit);
+                let letters = lines(&self.text, tree, bounds.size(), &(0..end));
+                return Says::Place {
+                    passage,
+                    on_letters: letters.iter().any(|line| line.contains(point)),
+                };
+            }
+            Wants::Words(passage) => passage,
+            Wants::AsFarAs(point, unit, from) => {
+                let (_, passage) = near(point, unit);
+                from.start.min(passage.start)..from.end.min(end).max(passage.end)
+            }
+        };
+        let passage = passage.start.min(end)..passage.end.min(end);
+        Says::Words {
+            words: self.text.words(passage.clone()),
+            until: source.get(..passage.end).unwrap_or_default().into(),
+            passage,
+        }
+    }
+}
+
 impl<'a, Message: 'a, T: Reads> Widget<Message, Theme, Renderer> for Read<'a, Message, T> {
-    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, layout, operate, update, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, layout, update, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let content = self.content.as_widget_mut();
+        content.operate_in(&mut tree.children, layout, renderer, operation);
+        let (Some(key), Some(text)) = (&self.key, tree.children.first()) else {
+            return;
+        };
+        let bounds = layout.bounds();
+        let mut asked = Asked {
+            key: key.clone(),
+            wants: None,
+        };
+        operation.custom(None, bounds, &mut asked);
+        if let Some(wants) = asked.wants {
+            let mut answer = Answer(Some(self.says(text, bounds, wants)));
+            operation.custom(None, bounds, &mut answer);
+        }
+    }
 
     fn draw(
         &self,
@@ -476,6 +545,23 @@ impl<'a, Message: 'a, T: Reads> Widget<Message, Theme, Renderer> for Read<'a, Me
             cursor,
             viewport,
         );
+        let key = self.key.as_ref();
+        let passage = key.and_then(|key| crate::window::reading(|it| it.in_text(key)).flatten());
+        if let (Some(passage), Some(text)) = (passage, text) {
+            let ground = self.ground.colour(theme);
+            let (tint, letters) = kept_selection_colours(theme, style.text_color, ground);
+            for line in lines(&self.text, text, bounds.size(), &passage) {
+                let Some(line) = (line + corner).intersection(viewport) else {
+                    continue;
+                };
+                // A layer's fills are under all of its letters, so this is one of its own
+                renderer.with_layer(line, |renderer| {
+                    fill(renderer, line, tint);
+                    let scale = style.scale_factor as f32;
+                    (self.text).letters(text, renderer, bounds, scale, letters, line);
+                });
+            }
+        }
     }
 }
 

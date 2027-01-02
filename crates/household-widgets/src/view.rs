@@ -687,6 +687,9 @@ pub(crate) mod part_tests;
 #[path = "view_popup_shape_tests.rs"]
 mod popup_shape_tests;
 #[cfg(test)]
+#[path = "view_reading_tests.rs"]
+mod reading_tests;
+#[cfg(test)]
 #[path = "view_reason_tests.rs"]
 mod reason_tests;
 #[cfg(test)]

@@ -238,6 +238,28 @@ fn kept_under(list: u64) -> String {
     format!("list-{list:016x}")
 }
 
+/// The items of a list, as its widget hands them to every operation: what is known by a key
+/// that begins with an item's (`ItemOf::kept_under`) can be there and not built
+pub(crate) struct ItemsOf {
+    list: u64,
+    items: Rc<Items>,
+}
+
+impl ItemsOf {
+    /// Whether what is known by `key` is in an item that the list shows, built or not
+    pub(crate) fn show(&self, key: &str) -> bool {
+        let item = || {
+            let item = key
+                .strip_prefix(&kept_under(self.list))?
+                .strip_prefix('/')?;
+            let (length, rest) = item.split_once(':')?;
+            let item = rest.get(..length.parse().ok()?)?;
+            self.items.number(&item.to_owned().into())
+        };
+        item().is_some_and(|number| self.items.is_shown(number))
+    }
+}
+
 /// A list as its scroller knows it.
 pub(crate) struct ScrolledList<'a, Message> {
     pub(crate) number: u64,
@@ -311,6 +333,14 @@ impl<Message> ScrolledList<'_, Message> {
     /// Which list it is.
     pub(crate) fn number(&self) -> u64 {
         self.number
+    }
+
+    /// Its items, for an operation
+    pub(crate) fn items_of(&self) -> ItemsOf {
+        ItemsOf {
+            list: self.number,
+            items: self.items.clone(),
+        }
     }
 
     /// What the scroller keeps how far it is scrolled under.

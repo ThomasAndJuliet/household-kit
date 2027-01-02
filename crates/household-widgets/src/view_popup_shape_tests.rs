@@ -60,7 +60,7 @@ fn save() -> Icon {
 }
 
 /// Each thing that has a box of its own
-fn things() -> Vec<(&'static str, Part<'static, ()>)> {
+pub(super) fn things() -> Vec<(&'static str, Part<'static, ()>)> {
     let typed: &'static ShortTextBox = Box::leak(Box::new(ShortTextBox::starting_with("elm")));
     let pages = || [Choice::new(1_u8, "Paper"), Choice::new(2, "Text")];
     let label = || Label::new("High water").into_part();

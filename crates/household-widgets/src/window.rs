@@ -30,6 +30,7 @@ use crate::layout::{Alignment, AnchorCandidate, Side};
 use crate::menu::{FindIcon, Menu};
 use crate::menu_surface::MenuSurface;
 use crate::popup::{Anchors, Ident, Panel, Told};
+use crate::reading::selecting::Selecting;
 use crate::window_layers::Heard;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -775,6 +776,8 @@ pub(crate) struct Context {
     lent: Rc<Cell<Lent>>,
     /// The keys that are down in the window
     keys: Rc<RefCell<crate::window_layers::Keys>>,
+    /// What is selected of what is read
+    reading: Rc<RefCell<Selecting>>,
     /// The keyboard modifiers last reported for this window, cleared when the
     /// window loses focus
     modifiers: Rc<Cell<keyboard::Modifiers>>,
@@ -841,6 +844,14 @@ fn window() -> Option<Context> {
 /// The current window's frame state, for `crate::frames`
 pub(crate) fn current_frames() -> Option<Rc<crate::frames::Frames>> {
     CURRENT.with(|stack| stack.borrow().last().map(|context| context.frames.clone()))
+}
+
+/// `with` what is selected to be read in the current window. None outside a window root,
+/// and while that is in use
+pub(crate) fn reading<T>(with: impl FnOnce(&mut Selecting) -> T) -> Option<T> {
+    let reading = CURRENT.with(|stack| Some(stack.borrow().last()?.reading.clone()))?;
+    let mut reading = reading.try_borrow_mut().ok()?;
+    Some(with(&mut reading))
 }
 
 /// The keyboard modifiers currently held in the window being traversed, or

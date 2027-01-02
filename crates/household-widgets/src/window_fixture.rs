@@ -443,6 +443,11 @@ impl Mounted {
         sent
     }
 
+    /// What is selected to be read, as it is copied.
+    pub(crate) fn selected(&self) -> Option<String> {
+        self.window.context.reading.borrow().words()
+    }
+
     /// The source of the menu that is open, where a part declares it.
     pub(crate) fn open_menu(&self) -> Option<Id> {
         let declared = self.window.declared()?;
@@ -568,6 +573,55 @@ impl Mounted {
         view: &dyn Fn() -> Element<'static, M>,
     ) -> Vec<u8> {
         let size = Size::new(self.room.width as u32, self.room.height as u32);
+        self.drawing(view, |renderer, theme| {
+            renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
+        })
+    }
+
+    /// The words that the window draws, each text with what is seen of its box.
+    pub(crate) fn words_drawn<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+    ) -> Vec<(Rectangle, String)> {
+        use cosmic::iced::advanced::graphics::Text;
+        use cosmic::iced::advanced::graphics::text::cosmic_text;
+        self.drawing(view, |renderer, _| {
+            #[cfg(feature = "spinner-gpu")]
+            let Renderer::Secondary(renderer) = renderer else {
+                panic!("the tests draw without a GPU");
+            };
+            let texts = renderer.layers().iter().flat_map(|layer| &layer.text);
+            let said = |buffer: &cosmic_text::Buffer| {
+                let lines = buffer.lines.iter().map(|line| line.text());
+                lines.collect::<Vec<_>>().join(" ")
+            };
+            let texts = texts.flat_map(|item| item.as_slice()).filter_map(|text| {
+                let (bounds, words) = match text {
+                    Text::Paragraph { paragraph, .. } => {
+                        (text.visible_bounds()?, said(paragraph.upgrade()?.buffer()))
+                    }
+                    Text::Cached { content, .. } => (text.visible_bounds()?, content.clone()),
+                    Text::Editor { .. } => (text.visible_bounds()?, String::from("an editor's")),
+                    // It tells its clip alone
+                    Text::Raw { raw, .. } => {
+                        let buffer = raw.buffer.upgrade()?;
+                        let run = buffer.layout_runs().next()?;
+                        let line = Size::new(run.line_w, run.line_height);
+                        (Rectangle::new(raw.position, line), said(&buffer))
+                    }
+                };
+                (!words.trim().is_empty()).then_some((bounds, words))
+            });
+            texts.collect()
+        })
+    }
+
+    /// The window drawn, and `then` run on what it was drawn with.
+    fn drawing<M: Clone + 'static, T>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        then: impl FnOnce(&mut Renderer, &Theme) -> T,
+    ) -> T {
         let theme = self.theme.clone();
         self.mounted(view, |ui, renderer, cursor, published| {
             let colour = theme.cosmic().on_bg_color().into();
@@ -586,7 +640,7 @@ impl Mounted {
                 published,
             );
             ui.draw(renderer, &theme, &style, cursor);
-            renderer.screenshot(size, 1.0, theme.cosmic().bg_color().into())
+            then(renderer, &theme)
         })
         .0
     }

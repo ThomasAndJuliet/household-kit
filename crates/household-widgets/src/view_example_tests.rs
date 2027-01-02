@@ -45,7 +45,7 @@ use controls::{Did, Harbour};
 
 /// What the page sends.
 #[derive(Clone, Debug, PartialEq)]
-enum Message {
+pub(super) enum Message {
     /// A switch that is pressed asks for its setting, by the setting's number
     /// on the page, to be on or off.
     Set(usize, bool),
@@ -152,7 +152,7 @@ struct Section {
     rows: Vec<Setting>,
 }
 
-struct App {
+pub(super) struct App {
     state: State,
     words: PageWords,
     /// The page's title, as drawn.
@@ -323,7 +323,7 @@ impl App {
 impl App {
     /// The page, as an application writes it. Its second column begins at the
     /// section the first stage draws at the top of it.
-    fn settings(&self) -> View<'_, Message> {
+    pub(super) fn settings(&self) -> View<'_, Message> {
         let second = self.sections.iter().find(|section| section.column == 2);
         let second = second.expect("a second column is drawn").name.clone();
         SettingsPage::new(&self.state, Message::Settings, &self.words)
@@ -389,7 +389,7 @@ fn linked() -> App {
 }
 
 /// The page with a last section that has one of each control.
-fn with_controls() -> App {
+pub(super) fn with_controls() -> App {
     App {
         harbour: Some(Harbour::new()),
         ..app()
@@ -1246,8 +1246,12 @@ fn the_settings_page_is_rendered_as_its_plan_says_in_nine_rooms() {
     // what no part here knows: the 10 entries are buttons of the kit's, and
     // each hands over its place for whether the menu it opens is open; each of
     // the 12 switches, the search box and the 10 entries says that it is a control; and each of
-    // the 21 scrollers asks whether the focus is lent to a menu.
-    let unknown = 10 * 18 + 23 * 18 + 2 * 21;
+    // the 21 scrollers asks whether the focus is lent to a menu. Each text that is read,
+    // all but the names of the entries, can be asked what it says; and each entry says
+    // before its name and after it that it is pressed (`crate::reading`). The page's list
+    // says which items it shows, built or not.
+    let read = 50 * 18 + 2 * 10 * 18 + 18;
+    let unknown = 10 * 18 + 23 * 18 + 2 * 21 + read;
     assert_eq!(tally.native, [23 * 18, 18, 60 * 18, unknown]);
     // At 666 points nothing answers the pointer, and two are on a
     // scrollbar. At 358 the pointer is over a leaf, which

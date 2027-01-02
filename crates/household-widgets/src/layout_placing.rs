@@ -98,6 +98,7 @@
 //! that the toolkit never hands its children to a widget of another kind
 //! that is built in its place.
 use super::*;
+use crate::reading::selecting::{Around, within};
 use cosmic::iced::Point;
 use cosmic::iced::advanced::widget::tree;
 
@@ -838,7 +839,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
                 operation.custom(None, heading.cover(layout.bounds()), &mut said);
             }
             let heading = self.heading.as_deref().filter(|_| !said.as_laid_out);
-            for ((held, tree), (child, _, _)) in self
+            for ((held, tree), (child, is_moved, _)) in self
                 .held
                 .iter_mut()
                 .zip(&mut tree.children)
@@ -869,12 +870,17 @@ impl<Message> Widget<Message, Theme, Renderer> for Placing<'_, Message> {
                         operation.custom(None, bounds, &mut accepted);
                     }
                 }
-                held.element.as_widget_mut().operate(
-                    tree,
-                    child.with_virtual_offset(offset),
-                    renderer,
-                    operation,
-                );
+                let covers = heading.filter(|_| is_moved);
+                let covers = covers.map(|heading| heading.cover(layout.bounds()));
+                let over = covers.map(|_| Around::Over);
+                within(over, covers.unwrap_or(bounds), operation, |operation| {
+                    held.element.as_widget_mut().operate(
+                        tree,
+                        child.with_virtual_offset(offset),
+                        renderer,
+                        operation,
+                    );
+                });
             }
         });
     }
