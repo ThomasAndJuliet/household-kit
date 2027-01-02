@@ -4,9 +4,11 @@
 //! where a passage is selected, and none once that was left.
 
 use super::*;
+use crate::text_box::{self, Look, TextBox};
 use crate::view::pop_up::box_of;
 use crate::view::{Dialog, MenuButton, Passage, PopUp};
 use cosmic::Theme;
+use cosmic::iced::Length;
 use std::cell::Cell;
 
 const LONG: &str = "The lamps are lit at dusk, one after the other, from the end of the \
@@ -228,19 +230,22 @@ fn it_goes_with_its_text_as_that_is_scrolled() {
     assert_eq!(it.sent, [Sent::Comment]);
 }
 
-// A batch of events that came while the window was busy
+// Events that came together while the window was busy have one place of the pointer, and
+// the pop-up is where the person saw it for all of them
 #[test]
-fn a_press_after_the_wheel_is_for_it_where_it_is_then() {
+fn a_press_after_the_wheel_is_for_it_where_it_was_drawn_last() {
     let mut it = Reading::new(told_lamps, offer);
     it.select("Lamp number 2", 5..11);
     let was = it.drawn(OFFERED).expect("it is open").center();
-    let text = it.app.text("Lamp number 2").at.bounds();
-    it.app.point(text.center());
+    it.app.point(was);
     let delta = mouse::ScrollDelta::Pixels { x: 0.0, y: -40.0 };
-    it.app
-        .send(&[Event::Mouse(mouse::Event::WheelScrolled { delta })]);
-    let scrolled = it.app.text("Lamp number 2").at.moved.y;
-    it.app.click(Point::new(was.x, was.y - scrolled));
+    let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+    let left = mouse::Button::Left;
+    let down = Event::Mouse(mouse::Event::ButtonPressed(left));
+    let up = Event::Mouse(mouse::Event::ButtonReleased(left));
+    let view = it.app.view();
+    let sent = it.app.window.send_at_once(&view, &[wheel, down, up]);
+    it.app.sent.extend(sent);
     it.frame();
     assert_eq!(it.sent, [Sent::Comment]);
 }
@@ -522,6 +527,15 @@ fn kept_page() -> Parts {
     page
 }
 
+/// As [`kept_page`], with its box over the verse, where the pop-up does not lie
+fn box_first() -> Parts {
+    let mut page = kept_page();
+    page.truncate(5);
+    let entry = page.pop();
+    page.truncate(2);
+    entry.into_iter().chain(page).collect()
+}
+
 fn lamps_of_the_verse() -> Option<Passage> {
     Passage::within("verse", 4..9)
 }
@@ -630,15 +644,7 @@ fn a_press_beside_it_leaves_it_and_then_does_what_it_does() {
 
 #[test]
 fn who_presses_in_the_view_goes_on_there() {
-    // The box is over the verse, where the pop-up does not lie
-    let page = || {
-        let mut page = kept_page();
-        page.truncate(5);
-        let entry = page.pop();
-        page.truncate(2);
-        entry.into_iter().chain(page).collect()
-    };
-    let mut it = Reading::new(page, offer);
+    let mut it = Reading::new(box_first, offer);
     let in_the_box = it.tab().expect("the box");
     it.click(Point::new(1.0, 1.0));
     it.hold(lamps_of_the_verse());
@@ -655,6 +661,230 @@ fn who_presses_in_the_view_goes_on_there() {
     it.frame();
     assert_eq!(it.focused(), Some(in_the_box));
 }
+
+// Escape leaves it, and the application has a reason to show it still
+#[test]
+fn after_escape_who_writes_goes_on_where_it_stays_open() {
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    it.closes = false;
+    it.types("eb");
+    let words = it.focused();
+    it.key(Named::Escape);
+    assert_eq!((it.left, it.focused()), (1, words));
+    it.types("b");
+    assert_eq!(it.written(), "ebb");
+}
+
+// It was left by the press, and Escape is for what is used now
+#[test]
+fn escape_in_the_view_is_not_for_one_that_stays_open() {
+    let mut it = Reading::new(box_first, offer);
+    let in_the_box = it.tab().expect("the box").center();
+    it.hold(lamps_of_the_verse());
+    it.closes = false;
+    it.click(in_the_box);
+    it.key(Named::Escape);
+    assert_eq!(it.left, 1);
+}
+
+impl Reading {
+    /// The application gives the keyboard to the control of this name. The runtime tells
+    /// an operation which window it goes through, and it then looks for its target in one
+    /// pass and gives it the focus in the next; otherwise it does both in one
+    fn give(&mut self, name: &Id, is_told: bool) {
+        let view = self.app.view();
+        let target = name.clone();
+        let mut step: Box<dyn Operation> = Box::new(operation::focusable::focus::<()>(target));
+        let window = cosmic::iced::window::Id::unique();
+        loop {
+            if is_told {
+                step.set_window_id(window);
+            }
+            self.app.window.operate(&view, &mut *step);
+            match step.finish() {
+                operation::Outcome::Chain(next) => step = next,
+                operation::Outcome::None | operation::Outcome::Some(()) => break,
+            }
+        }
+        self.frame();
+    }
+
+    /// The name of what has the keyboard
+    fn named(&mut self) -> Id {
+        let mut probe = crate::focus::FocusProbe::default();
+        self.app.through(&mut probe);
+        probe.focused.expect("it has a name")
+    }
+}
+
+// A shortcut for the search box, as somebody writes
+#[test]
+fn what_the_application_gives_the_keyboard_to_has_it() {
+    for is_told in [false, true] {
+        let mut it = Reading::new(box_first, offer);
+        let search = it.tab();
+        let name = it.named();
+        it.hold(lamps_of_the_verse());
+        it.closes = false;
+        it.types("eb");
+        it.give(&name, is_told);
+        assert_eq!((it.left, it.focused()), (1, search), "told: {is_told}");
+        it.types("s");
+        assert_eq!(it.sent, [Sent::Typed]);
+        assert_eq!((it.left, it.written().as_str()), (1, "eb"));
+        // One that is not there takes it from nobody
+        it.hold(None);
+        it.hold(lamps_of_the_verse());
+        assert!(it.is_in_it());
+        it.give(&Id::new("nowhere"), is_told);
+        assert!(it.is_in_it());
+        assert_eq!(it.left, 1);
+    }
+}
+
+#[test]
+fn tab_stays_in_one_with_a_single_control() {
+    let reply = |at: &Passage| {
+        let reply = ActionButton::secondary("Reply", Sent::Comment);
+        held(reply, at)
+    };
+    let mut it = Reading::new(box_first, reply);
+    *it.open.borrow_mut() = lamps_of_the_verse();
+    it.frame();
+    for _ in 0..3 {
+        assert!(it.is_in_it());
+        it.tab();
+    }
+    assert_eq!(it.left, 0);
+}
+
+/// A pop-up that holds this
+fn held(content: impl IntoPart<'static, Sent>, at: &Passage) -> PopUp<'static, Sent> {
+    PopUp::holds(9, content).at(at).left(Sent::Left)
+}
+
+/// A text box of several lines, as an application draws it that gives it no name. It is as
+/// high as its text
+struct SeveralLines(&'static TextBox);
+
+impl std::hash::Hash for SeveralLines {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.text().hash(state);
+    }
+}
+
+impl crate::view::Leaf<'static, Sent> for SeveralLines {
+    fn view(&self, _: crate::view::Level) -> Element<'static, Sent> {
+        let lines = self.0.text().split('\n').count() as f32;
+        let editor = text_box::editor(self.0, Look::normal(), Sent::Lines);
+        let editor = editor.height(Length::Fixed(24.0 * lines + 16.0));
+        text_box::wrap(editor, self.0, Sent::Lines)
+    }
+}
+
+/// A comment of several lines under a button
+fn of_several_lines(written: Rc<RefCell<String>>) -> Reading {
+    let pop_up = move |at: &Passage| {
+        let lines = TextBox::starting_with(&written.borrow(), text_box::Caret::End);
+        let lines: &'static TextBox = Box::leak(Box::new(lines));
+        let resolve = ActionButton::secondary("Resolve", Sent::Comment);
+        let lines = crate::view::leaf(SeveralLines(lines)).wide(WIDTH);
+        let parts = [resolve.named("resolve"), lines.named("lines")];
+        held(
+            crate::view::frame(Kind::Dialog, column(Kind::GroupRelated, parts)),
+            at,
+        )
+    };
+    let mut it = Reading::new(kept_page, pop_up);
+    *it.open.borrow_mut() = lamps_of_the_verse();
+    it.frame();
+    it
+}
+
+impl Reading {
+    /// What was typed into the box of several lines, put at the end of `written`
+    fn writes(&mut self, event: Event, written: &RefCell<String>) {
+        self.app.send(&[event]);
+        for sent in std::mem::take(&mut self.app.sent) {
+            let Sent::Lines(action) = sent else {
+                panic!("the box has the keyboard, and not what sent {sent:?}");
+            };
+            let now = written.borrow().clone();
+            let mut lines = TextBox::<()>::starting_with(&now, text_box::Caret::End);
+            let _ = lines.perform(action);
+            *written.borrow_mut() = lines.text();
+        }
+        self.frame();
+    }
+}
+
+#[test]
+fn the_keyboard_goes_into_a_box_of_several_lines() {
+    let written = Rc::new(RefCell::new(String::new()));
+    let mut it = of_several_lines(written.clone());
+    assert!(it.is_in_it());
+    it.writes(typing('e'), &written);
+    assert_eq!(written.borrow().as_str(), "e");
+}
+
+// --- Out of sight ---
+
+/// As [`told_lamps`], with a button over them
+fn lamps_and_a_button() -> Parts {
+    let mut parts = told_lamps();
+    parts.insert(
+        1,
+        ActionButton::secondary(BUTTON, Sent::Pressed).named("light"),
+    );
+    parts
+}
+
+#[test]
+fn tab_does_not_come_to_it_out_of_sight() {
+    let at = || Passage::within("Lamp number 2", 5..11);
+    for is_held in [false, true] {
+        let mut it = Reading::new(lamps_and_a_button, offer);
+        let button = it.tab().expect("the button");
+        it.closes = false;
+        it.is_written.set(is_held);
+        *it.open.borrow_mut() = at();
+        it.frame();
+        if is_held {
+            it.click(Point::new(1.0, 1.0));
+            assert!(!it.is_in_it());
+        }
+        it.scroll(OVER, -700.0);
+        for _ in 0..3 {
+            assert_eq!(it.tab(), Some(button), "held: {is_held}");
+        }
+        it.scroll(OVER, 2_000.0);
+        it.tab();
+        assert!(it.is_in_it(), "held: {is_held}");
+    }
+}
+
+// Its button is not pressed by somebody who does not see it
+#[test]
+fn an_offer_that_goes_out_of_sight_gives_the_keyboard_back() {
+    let mut it = Reading::new(lamps_and_a_button, offer);
+    let button = it.tab();
+    *it.open.borrow_mut() = Passage::within("Lamp number 2", 5..11);
+    it.frame();
+    it.tab();
+    assert!(it.is_in_it());
+    it.scroll(OVER, -700.0);
+    assert_eq!(it.focused(), button);
+
+    // And where nothing had it before, nothing has it
+    let mut it = Reading::new(told_lamps, offer);
+    it.select("Lamp number 2", 5..11);
+    it.tab();
+    assert!(it.is_in_it());
+    it.scroll(OVER, -700.0);
+    assert_eq!(it.focused(), None);
+}
+
+// --- Its passage goes ---
 
 #[test]
 fn what_is_half_written_stays_where_it_was_as_its_text_goes() {

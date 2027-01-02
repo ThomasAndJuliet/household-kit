@@ -24,13 +24,16 @@
 //!
 //! **A pop-up stands at a passage of the view**, which is scrolled without a new layout. So
 //! its place is looked for in each overlay pass ([`stand`]), and it keeps that itself. A
-//! press on it is for it alone, and Escape is for it before it is for the view, as it is
-//! uppermost.
+//! press on it is for it alone. Escape is for one that offers something before it is for
+//! the view, and for one that holds something only while that has the focus: who has gone on
+//! in the view has left it already. Out of sight, Tab does not come to it.
 //!
 //! **To take the focus and to cover what is below are two things** ([`Is::takes`],
 //! [`Is::covers`]). A dialog does both. A pop-up that holds something takes the focus as it
 //! opens, and Tab goes round in it; but a person who presses in the view has the focus there
-//! from then on, and the pop-up stays until the application shows none.
+//! from then on, and the pop-up stays until the application shows none. It is the same where
+//! the application gives the focus to something of the view by its name, as a shortcut for
+//! a search box does ([`operate_around`]).
 //!
 //! **A dialog covers what is under it**, the view and the toasts: that gets no
 //! pointer and no key, shows nothing over itself, and is not in the tree for
@@ -80,6 +83,7 @@ use cosmic::iced::advanced::{
 use cosmic::iced::clipboard::dnd::{DndEvent, OfferEvent, SourceEvent};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, touch, window};
 use cosmic::{Element, Renderer, Theme};
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 // --- The first rule: a place to return to --------------------------------------
@@ -108,6 +112,8 @@ struct Taking {
     begins_at: Option<Id>,
     /// What asked for it, where a key goes back to that
     asked: Asked,
+    /// Those under it are not to be used while it is open
+    covers: bool,
 }
 
 impl Taking {
@@ -576,7 +582,7 @@ impl<Message> Is<Message> {
     }
     /// Those under it are not to be used
     fn covers(&self) -> bool {
-        matches!(self, Self::ADialog(_))
+        self.takes().is_some_and(|takes| takes.covers)
     }
     /// It stands over a part of the view and takes the focus from nobody, but has a
     /// control that Tab can come to
@@ -621,6 +627,7 @@ impl<'a, Message: 'a> Layer<'a, Message> {
             name: Some(name),
             begins_at: Some(begins_at),
             asked: Asked::default(),
+            covers: true,
         };
         Self {
             content,
@@ -648,6 +655,7 @@ impl<'a, Message: 'a> Layer<'a, Message> {
             name: Some(name),
             begins_at: None,
             asked: Asked::default(),
+            covers: false,
         });
         Self {
             content,
@@ -721,10 +729,185 @@ impl<Message> Laid<'_, '_, Message> {
         }
         let before = self.probe(renderer).focused;
         self.operate(renderer, operation);
+        self.give_back(renderer, before);
+    }
+
+    /// What had the focus in here `before` has it again, where nothing here has it now
+    fn give_back(&mut self, renderer: &Renderer, before: Option<Id>) {
         // One without a name can have it now
         if before.is_some() && self.probe(renderer).focused_bounds().is_none() {
             self.operate(renderer, &mut give_focus(before, FocusEffect::GivesBack));
         }
+    }
+
+    /// It is a pop-up whose passage is out of sight
+    fn is_out_of_sight(&self) -> bool {
+        matches!(self.is, Is::APopUp { .. })
+            && Stood::kept_in(self.tree).is_some_and(|stood| !stood.is_seen())
+    }
+}
+
+/// `operation`, which may move the focus, goes through `layers`, of which the pop-up `at`
+/// that place has it. Out of that the focus goes only where the application gives it to
+/// something else by its name, and the pop-up is left then, as by a press beside it.
+///
+/// Tab and a name to give the focus to both come as an operation through the window, and do
+/// not say which they are. But they differ in what they do with the controls that they
+/// meet, and so the pop-up's are the first ([`Did`]):
+///
+/// - Tab asks each whether it has the focus. In a second pass it takes it from one and
+///   gives it to the next, or does nothing where there is only one.
+/// - What looks for a name may ask nothing of any, and only note that it is there. Then, or
+///   at once, it takes the focus from all but the one that it means.
+fn operate_around<Message>(
+    layers: &mut [Laid<'_, '_, Message>],
+    at: usize,
+    renderer: &Renderer,
+    operation: &mut dyn Operation,
+    lend: &dyn Fn(Lent),
+) {
+    let Some(pop_up) = layers.get_mut(at) else {
+        return;
+    };
+    let before = pop_up.probe(renderer).focused;
+    let mut did = Did::default();
+    lend(Lent::No);
+    pop_up.operate(
+        renderer,
+        &mut Watched {
+            operation,
+            did: &mut did,
+        },
+    );
+    let is_for_another = did.takes && !did.gives;
+    if !is_for_another {
+        lend(Lent::ToAPopUp);
+    }
+    let mut is_elsewhere = false;
+    for (other, layer) in layers.iter_mut().enumerate() {
+        if other == at {
+            continue;
+        }
+        if is_for_another {
+            layer.operate(renderer, operation);
+            is_elsewhere |= layer.probe(renderer).focused_bounds().is_some();
+        } else if did == Did::default() {
+            // It sees the names, and the focus stays. Tab can be it too, which goes on from
+            // the only control there is
+            layer.operate(renderer, &mut Covered::shows_names(operation));
+        } else {
+            layer.operate(renderer, &mut Covered::shows_nothing(operation));
+        }
+    }
+    lend(Lent::No);
+    if let Some(pop_up) = layers.get_mut(at) {
+        match Stood::kept_in_mut(pop_up.tree).filter(|_| is_elsewhere) {
+            Some(stood) => stood.leave(),
+            None => pop_up.give_back(renderer, before),
+        }
+    }
+    if did.takes || did.gives {
+        for (other, layer) in layers.iter_mut().enumerate() {
+            if other == at || is_elsewhere {
+                layer.operate(renderer, &mut NotifyFocusChanged);
+            }
+        }
+    }
+}
+
+/// What an operation did with the controls that it met
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Did {
+    asks: bool,
+    takes: bool,
+    gives: bool,
+}
+
+/// An operation that is watched in what it does with the controls that it meets
+struct Watched<'o> {
+    operation: &'o mut dyn Operation,
+    did: &'o mut Did,
+}
+
+/// A control, as an operation has it that is [`Watched`]
+struct WatchedControl<'c> {
+    control: &'c mut dyn operation::Focusable,
+    did: &'c mut Did,
+    asks: Cell<bool>,
+}
+
+impl operation::Focusable for WatchedControl<'_> {
+    fn is_focused(&self) -> bool {
+        self.asks.set(true);
+        self.control.is_focused()
+    }
+    fn focus(&mut self) {
+        self.did.gives = true;
+        self.control.focus();
+    }
+    fn unfocus(&mut self) {
+        self.did.takes = true;
+        self.control.unfocus();
+    }
+}
+
+impl Operation for Watched<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let did = &mut *self.did;
+        (self.operation).traverse(&mut |operation| {
+            operate(&mut Watched {
+                operation,
+                did: &mut *did,
+            });
+        });
+    }
+    fn focusable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        control: &mut dyn operation::Focusable,
+    ) {
+        let mut watched = WatchedControl {
+            control,
+            did: &mut *self.did,
+            asks: Cell::default(),
+        };
+        self.operation.focusable(id, bounds, &mut watched);
+        let asks = watched.asks.get();
+        self.did.asks |= asks;
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.operation.container(id, bounds);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        (self.operation).scrollable(id, bounds, content, translation, state);
+    }
+    fn text_input(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::TextInput,
+    ) {
+        self.operation.text_input(id, bounds, state);
+    }
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.operation.text(id, bounds, text);
+    }
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        self.operation.custom(id, bounds, state);
+    }
+    fn set_window_id(&mut self, id: window::Id) {
+        self.operation.set_window_id(id);
+    }
+    fn pre_operation(&mut self, id: Option<&Id>) {
+        self.operation.pre_operation(id);
     }
 }
 
@@ -766,7 +949,7 @@ fn bring<Message>(layers: &mut [Laid<'_, '_, Message>], renderer: &Renderer) -> 
 }
 
 /// Whether `operation` is one that a person or the application moves the focus by
-fn may_move_the_focus(operation: &mut dyn Operation, bounds: Rectangle) -> bool {
+pub(crate) fn may_move_the_focus(operation: &mut dyn Operation, bounds: Rectangle) -> bool {
     let mut effect = FocusEffect::default();
     operation.custom(None, bounds, &mut effect);
     effect == FocusEffect::MayMove
@@ -802,13 +985,47 @@ impl LeavesTheFocus for Content {
 }
 
 /// An operation, as it goes through a layer that is covered: all of it but what asks for
-/// the focus or moves it. What can have the focus there is not shown to it, and what
-/// follows the focus is told that it stays where it is
-struct Covered<'o>(&'o mut dyn Operation);
+/// the focus or moves it. What can have the focus there is not shown to it, or by its name
+/// alone, and what follows the focus is told that it stays where it is
+pub(crate) struct Covered<'o>(&'o mut dyn Operation, Shows);
+
+/// What an operation sees of the controls of a layer that is [`Covered`]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    Nothing,
+    /// That one of this name is there. It seems not to have the focus, and takes none
+    Names,
+}
+
+impl<'o> Covered<'o> {
+    pub(crate) fn shows_nothing(operation: &'o mut dyn Operation) -> Self {
+        Self(operation, Shows::Nothing)
+    }
+    fn shows_names(operation: &'o mut dyn Operation) -> Self {
+        Self(operation, Shows::Names)
+    }
+}
+
+/// A control of which only the name is shown
+struct NameAlone;
+
+impl operation::Focusable for NameAlone {
+    fn is_focused(&self) -> bool {
+        false
+    }
+    fn focus(&mut self) {}
+    fn unfocus(&mut self) {}
+}
 
 impl Operation for Covered<'_> {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-        (self.0).traverse(&mut |operation| operate(&mut Covered(operation)));
+        let shows = self.1;
+        (self.0).traverse(&mut |operation| operate(&mut Covered(operation, shows)));
+    }
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn operation::Focusable) {
+        if self.1 == Shows::Names && id.is_some() {
+            self.0.focusable(id, bounds, &mut NameAlone);
+        }
     }
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
         self.0.container(id, bounds);
@@ -1228,19 +1445,23 @@ impl<'a, Message: 'a> Host<'a, Message> {
         let pressed = active.iter().rposition(on_it).filter(|_| is_press);
         // The pop-up is told of a press beside it before that does something else, and once
         let is_new = is_press && !is_given_back && cursor.position().is_some();
-        // It had the focus before this key
-        let mut has_the_focus = false;
+        // What had the focus in it before this key
+        let (mut has_the_focus, mut had_it) = (false, None);
         for (at, layer) in active.iter_mut().enumerate() {
             let Is::APopUp { left, takes, .. } = layer.is else {
                 continue;
             };
-            // Its passage has gone since the application said that it is open
-            let has_gone = Stood::kept_in_mut(layer.tree).is_some_and(Stood::has_gone);
+            // Since the application said that it is open its passage has gone, or the
+            // application has given the focus to something else
+            let is_left = Stood::kept_in_mut(layer.tree).is_some_and(Stood::is_left);
             let is_beside = takes.is_some() && is_new && pressed != Some(at);
-            if has_gone || is_beside {
+            if is_left || is_beside {
                 shell.publish(left.clone());
             }
-            has_the_focus = layer.is_a_pop_up_with_the_focus(renderer);
+            if takes.is_some() {
+                let probe = layer.probe(renderer);
+                (has_the_focus, had_it) = (probe.focused_bounds().is_some(), probe.focused);
+            }
         }
         crate::window::reading(|it| {
             it.looks_again(&mut |operation| {
@@ -1273,12 +1494,15 @@ impl<'a, Message: 'a> Host<'a, Message> {
                     shell,
                     viewport,
                 );
-                if let Is::APopUp { left, .. } = layer.is {
+                if let Is::APopUp { left, takes, .. } = layer.is {
                     let is_seen = Stood::kept_in(layer.tree).is_some_and(Stood::is_seen);
-                    let hears = has_the_focus || is_seen && keys;
+                    let hears = has_the_focus || takes.is_none() && is_seen && keys;
                     if hears && is_escape(event) && !shell.is_event_captured() {
                         shell.publish(left.clone());
                         shell.capture_event();
+                        // A text box lets go of the focus with this key. Where the
+                        // pop-up stays open, who writes in it goes on there
+                        layer.give_back(renderer, had_it.take());
                         // Held, it is for nobody after
                         if let Some(window) = &self.window {
                             window.keys().keep();
@@ -1504,6 +1728,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             name: None,
             begins_at: None,
             asked: asked.clone(),
+            covers: true,
         });
         let layers = self
             .layers
@@ -1514,7 +1739,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         if let Some(window) = &self.window {
             // Who uses a pop-up uses the view with it, and both hear the keys
             let open = state.places.open.iter();
-            let open = open.filter(|layer| layer.kind != Kind::PopUp);
+            let open = open.filter(|layer| layer.covers);
             window.keys().meet(open, has_changed);
         }
         if !self.open.is_some() {
@@ -1605,7 +1830,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         let (covered, active) = layers.split_at_mut(covered);
         lend(Lent::ToADialog);
         for layer in covered.iter_mut() {
-            layer.operate(renderer, &mut Covered(operation));
+            layer.operate(renderer, &mut Covered::shows_nothing(operation));
         }
         let may_move = may_move_the_focus(operation, layout.bounds());
         // Out of this one the focus does not go
@@ -1620,6 +1845,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             layers.find_map(|layer| layer.probe(renderer).focused)
         };
         let before = has_asides.then(|| has_it(active, false)).flatten();
+        let is_a_pop_up = |at: &usize| active.get(*at).is_some_and(|it| !it.is.covers());
+        let pop_up = keeps.filter(|_| may_move).filter(is_a_pop_up);
         let mut through = |operation: &mut dyn Operation| {
             for (at, layer) in active.iter_mut().enumerate() {
                 lend(Lent::No);
@@ -1630,7 +1857,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                     Some(_) => {
                         lend(Lent::ToAPopUp);
                         match may_move {
-                            true => layer.operate(renderer, &mut Covered(operation)),
+                            true => {
+                                layer.operate(renderer, &mut Covered::shows_nothing(operation));
+                            }
                             // What is asked is answered, and who has the focus too
                             false => layer.operate(renderer, operation),
                         }
@@ -1639,7 +1868,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
                 }
             }
         };
-        if may_move {
+        if let Some(at) = pop_up {
+            operate_around(active, at, renderer, operation, &lend);
+        } else if may_move {
             let mut watch = TrackFocusMutated {
                 inner: operation,
                 mutated: false,
@@ -1817,10 +2048,18 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
         opened.extend_from_slice(&self.open_sources);
         // One that had the focus has gone, and nobody has gone away from what had it before.
         // What opens in its place has that to return to
-        let asides = layers.iter_mut().filter(|layer| layer.is.is_aside());
-        let mut probes = asides.map(|layer| layer.probe(renderer));
+        let mut asides: Vec<_> = (layers.iter_mut())
+            .filter(|layer| layer.is.is_aside())
+            .collect();
+        // Out of sight, what is offered is as good as gone, and nobody is to press it
+        for layer in asides.extract_if(.., |layer| layer.is_out_of_sight()) {
+            if layer.probe(renderer).focused_bounds().is_some() {
+                layer.operate(renderer, &mut operation::focusable::unfocus::<()>());
+            }
+        }
+        let mut probes = asides.into_iter().map(|layer| layer.probe(renderer));
         let mut held = state.places.held.iter();
-        if held.all(|held| held.layer.kind == Kind::PopUp)
+        if held.all(|held| !held.layer.covers)
             && let Some(aside) = &state.aside
             && !probes.any(|probe| probe.ids.contains(&aside.control))
         {

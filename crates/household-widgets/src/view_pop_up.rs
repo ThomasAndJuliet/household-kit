@@ -15,8 +15,8 @@
 //! holds scrolls, on the side with more room. Only where that is not room for one line does
 //! it lie on the passage.
 //!
-//! **The place is worked out anew in each overlay pass** of the window, which comes before
-//! each of its events and before each frame, and not by its layout, which comes only when
+//! **The place is worked out anew in each overlay pass** of the window, which comes once
+//! before each batch of its events and before each frame, and not by its layout, which comes only when
 //! something has another size. So the pop-up goes with its text when that is scrolled.
 //! The window looks where the passage is ([`find`](crate::reading::selecting::find)) and
 //! sends that through the pop-up ([`Stands`]); the pop-up keeps its box ([`Stood`]), and is
@@ -33,7 +33,7 @@
 //! caret ([`Stood::is_typed_in`]).
 
 use super::{Extent, IntoPart, Part, scroller};
-use crate::focus::{LeavesTheFocus, leaves_the_focus};
+use crate::focus::{FocusProbe, LeavesTheFocus, leaves_the_focus};
 use crate::layout::{
     Alignment, AnchorCandidate, Attachment, Child, Level, RetainedGeometry, Stage,
     commit_attached_retaining, isolate_named_state,
@@ -41,7 +41,7 @@ use crate::layout::{
 use crate::popup_surface::{holding, shadow_padding};
 use crate::reading::passage::Passage;
 use crate::reading::selecting::{Found, LastSeen};
-use crate::window_layers::Layer;
+use crate::window_layers::{Covered, Layer, may_move_the_focus};
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
 use cosmic::iced::advanced::widget::{Id, Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -270,6 +270,9 @@ pub(crate) struct Stood {
     /// In so many frames more its passage is brought into view, where it is not by then
     brings: u8,
     gone: Gone,
+    /// The application has given the keyboard to something of the view, and was not told
+    /// yet that the pop-up is left so
+    is_left: bool,
 }
 
 /// In how many frames a passage is brought into view: a list goes to its item in one and
@@ -296,6 +299,7 @@ impl Stood {
             texts: LastSeen::default(),
             brings: 0,
             gone: Gone::No,
+            is_left: false,
         }
     }
 
@@ -337,13 +341,19 @@ impl Stood {
         self.is_seen && cursor.is_over(self.node.bounds().shrink(room))
     }
 
-    /// Whether what it stands at has gone and that was not asked yet
-    pub(crate) fn has_gone(&mut self) -> bool {
-        let gone = self.gone == Gone::Yes;
-        if gone {
+    /// It is left, as by a press beside it
+    pub(crate) fn leave(&mut self) {
+        self.is_left = true;
+    }
+
+    /// Whether it was left ([`Self::leave`]), or what it stands at has gone, and that was
+    /// not asked yet
+    pub(crate) fn is_left(&mut self) -> bool {
+        let has_gone = self.gone == Gone::Yes;
+        if has_gone {
             self.gone = Gone::Told;
         }
-        gone
+        std::mem::take(&mut self.is_left) || has_gone
     }
 }
 
@@ -476,6 +486,15 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Standing<'a, Message>
         }
         let content = self.content.as_widget_mut();
         let layout = Layout::new(&stood.node);
+        // What has the focus out of sight keeps it, and nobody comes to it there by Tab
+        if !stood.is_seen && may_move_the_focus(operation, layout.bounds()) {
+            let mut probe = FocusProbe::default();
+            content.operate(&mut stood.tree, layout, renderer, &mut probe);
+            if probe.focused_bounds().is_none() {
+                let operation = &mut Covered::shows_nothing(operation);
+                return content.operate(&mut stood.tree, layout, renderer, operation);
+            }
+        }
         content.operate(&mut stood.tree, layout, renderer, operation);
     }
 
