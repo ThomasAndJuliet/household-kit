@@ -32,6 +32,13 @@
 //! place, as if no letters were there. A row takes it, or an application's own area for
 //! the pointer, and the keys go where a press beside the letters sends them.
 //!
+//! # Copying
+//!
+//! Ctrl+C copies it where nobody in the view takes that key: a text box does that has
+//! something selected itself, and so does a terminal. A menu that a right press on a text
+//! that is read opens has *Copy*, whoever's menu it is; where nobody has one there, the
+//! window's own opens with that alone ([`source`]).
+//!
 //! # When it goes
 //!
 //! With a press on any text that is read; with Escape, where nothing else takes it; and
@@ -53,7 +60,7 @@ use crate::frames;
 use crate::list_state::ItemsOf;
 use crate::scroll::SCROLLBAR_WIDTH;
 use cosmic::iced::advanced::widget::{Id, Operation, operation};
-use cosmic::iced::advanced::{Shell, mouse};
+use cosmic::iced::advanced::{Clipboard, Shell, clipboard, mouse};
 use cosmic::iced::{Event, Point, Rectangle, Vector, keyboard, window};
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
@@ -403,6 +410,11 @@ fn place(text: &Seen, point: Point, unit: Unit, texts: Texts<'_>) -> Option<(Ran
     }
 }
 
+/// What the window's own menu for what is read opens from: the window
+pub(crate) fn source() -> Id {
+    Id::new("household-widgets-what-is-read")
+}
+
 // --- The selection --------------------------------------------------------------
 
 /// What is selected in one text
@@ -456,7 +468,8 @@ struct Region {
 enum Hand {
     /// The button is down since, and the pointer was here last
     Down(mouse::Click, Point),
-    /// It was let go, and nothing was done since: one more press makes it a double click
+    /// It was let go, and nothing was done since: one more press makes it a double click,
+    /// and Ctrl+A takes the whole text
     Up(mouse::Click),
     /// Something else was done since
     Away,
@@ -482,6 +495,9 @@ pub(crate) struct Selecting {
     selection: Option<Selection>,
     /// There was a layout since the texts were looked at
     is_laid_out_anew: bool,
+    /// What the menu that this press opens copies: it was the right button's, on a text
+    /// that is read
+    offered: Option<String>,
 }
 
 impl Selecting {
@@ -547,6 +563,15 @@ impl Selecting {
         (!pieces.is_empty()).then_some(words)
     }
 
+    /// The menu that this press opens copies what is selected
+    pub(crate) fn offers(&self) -> bool {
+        self.offered.is_some()
+    }
+
+    pub(crate) fn take_offered(&mut self) -> Option<String> {
+        self.offered.take()
+    }
+
     /// The text whose letters are at `point`, where a press there is for reading
     fn under(
         look: &Look,
@@ -589,7 +614,16 @@ impl Selecting {
         shell: &mut Shell<'_, M>,
     ) -> bool {
         match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                let held = keyboard::Modifiers::empty();
+                let on_a_text = (cursor.position())
+                    .filter(|_| self.words().is_some())
+                    .and_then(|at| Self::under(&look(texts), at, held, Unit::Letter, texts));
+                self.offered = on_a_text.and_then(|_| self.words());
+                false
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                self.offered = None;
                 let pressed = cursor.position();
                 let taken = pressed.is_some_and(|point| self.press(point, held, texts));
                 if taken {
@@ -610,6 +644,11 @@ impl Selecting {
                 false
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if !is_modifier(key) => {
+                self.offered = None;
+                if letter(event) == Some('a') && self.select_all(texts) {
+                    frames::redraw(shell, frames::Kind::Change);
+                    return true;
+                }
                 if let Some(selection) = &mut self.selection
                     && let Hand::Up(_) = selection.hand
                 {
@@ -623,8 +662,20 @@ impl Selecting {
 
     /// Hears an `event` that nobody in the view took, and answers whether it was for the
     /// selection
-    pub(crate) fn heard<M>(&mut self, event: &Event, shell: &mut Shell<'_, M>) -> bool {
-        if self.words().is_some() && crate::popup::is_escape(event) {
+    pub(crate) fn heard<M>(
+        &mut self,
+        event: &Event,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) -> bool {
+        let Some(words) = self.words() else {
+            return false;
+        };
+        if letter(event) == Some('c') {
+            clipboard.write(clipboard::Kind::Standard, words);
+            return true;
+        }
+        if crate::popup::is_escape(event) {
             self.selection = None;
             frames::redraw(shell, frames::Kind::Change);
             return true;
@@ -700,6 +751,29 @@ impl Selecting {
             region = selection.region_in(&look(texts));
         }
         selection.region = Some(region);
+    }
+
+    /// Ctrl+A after a press on a text: all of its region. It answers whether that is
+    /// anything
+    fn select_all(&mut self, texts: Texts<'_>) -> bool {
+        let Some(selection) = &mut self.selection else {
+            return false;
+        };
+        if let Hand::Away = selection.hand {
+            return false;
+        }
+        let region = selection.region_in(&look(texts));
+        let Some(first) = region.texts.first() else {
+            return false;
+        };
+        (selection.from, selection.at) = (first.key.clone(), 0..0);
+        selection.unit = Unit::Letter;
+        let all = (0..region.texts.len()).map(|number| (number, WHOLE));
+        let all: Vec<_> = all.collect();
+        let said = ask(selection.asked(&region, &all), texts);
+        selection.take(&region, all, said.says);
+        selection.region = Some(region);
+        !selection.pieces.in_order.is_empty()
     }
 }
 
@@ -843,6 +917,22 @@ fn is_modifier(key: &keyboard::Key) -> bool {
         named,
         Named::Alt | Named::AltGraph | Named::Control | Named::Meta | Named::Shift | Named::Super
     )
+}
+
+/// The letter that `event` is with Ctrl alone, wherever the keyboard has it
+fn letter(event: &Event) -> Option<char> {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        physical_key,
+        modifiers,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    (*modifiers == keyboard::Modifiers::COMMAND)
+        .then(|| key.to_latin(*physical_key))
+        .flatten()
 }
 
 /// The boxes of the texts that can be asked and of what is pressed, for a test of what is

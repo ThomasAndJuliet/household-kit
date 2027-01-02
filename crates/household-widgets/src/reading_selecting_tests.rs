@@ -6,14 +6,17 @@
 use super::*;
 use crate::short_text_box::ShortTextBox;
 use crate::view::{
-    ActionButton, ColumnWidth, Group, IntoPart, Kind, ListRow, Measure, Part, RowSelect, Rows,
-    TextEntry, TextStyle, column, row, scroller, stages,
+    ActionButton, ColumnWidth, Group, IntoPart, Kind, ListRow, Measure, Menu, MenuItem, Part,
+    RowSelect, Rows, TextEntry, TextStyle, column, row, scroller, stages,
 };
 use crate::window::fixture::{Mounted, key_down, typing};
 use cosmic::Element;
-use cosmic::iced::Size;
+use cosmic::iced::advanced::widget::Tree;
+use cosmic::iced::advanced::{Layout, Widget, layout, renderer};
 use cosmic::iced::keyboard::Modifiers;
 use cosmic::iced::keyboard::key::Named;
+use cosmic::iced::{Length, Size};
+use cosmic::{Renderer, Theme};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -182,6 +185,33 @@ impl App {
         self.send(&[Event::Keyboard(changed)]);
     }
 
+    /// The key of `letter` goes down with Ctrl; what is on the clipboard after
+    fn ctrl(&mut self, letter: char) -> Option<String> {
+        let mut event = typing(letter);
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            modifiers, text, ..
+        }) = &mut event
+        {
+            (*modifiers, *text) = (Modifiers::CTRL, None);
+        }
+        self.window.copied.0 = None;
+        self.send(&[event]);
+        self.window.copied.0.clone()
+    }
+
+    fn press(&mut self, at: Point, button: mouse::Button) {
+        let view = self.view();
+        self.sent.extend(self.window.press(&view, at, button));
+    }
+
+    /// Chooses the row `label` of the menu that is open
+    fn choose(&mut self, label: &str) -> Option<String> {
+        self.window.copied.0 = None;
+        let row = self.window.menu_row(label)?;
+        self.press(row.center(), mouse::Button::Left);
+        self.window.copied.0.clone()
+    }
+
     /// The text box has the keyboard, as after a press in it
     fn in_the_box(&mut self) -> Option<Rectangle> {
         let view = self.view();
@@ -314,15 +344,123 @@ fn a_text_that_grows_at_its_end_keeps_it_and_one_that_changes_before_does_not() 
     assert_eq!(app.selected(), None);
 }
 
-// What nobody sees is not selected: not a text that has gone, and not one that a dialog
-// covers.
 #[test]
-fn what_is_not_shown_any_more_is_not_selected() {
+fn ctrl_c_copies_what_is_selected_and_ctrl_a_takes_the_whole_text() {
+    let mut app = App::new(a_page);
+    assert_eq!(app.ctrl('c'), None);
+    let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+    app.drag(from, to);
+    assert_eq!(app.ctrl('c').as_deref(), Some("lamps"));
+    app.click(from);
+    app.ctrl('a');
+    assert_eq!(app.ctrl('c').as_deref(), Some(PARAGRAPH));
+}
+
+// Ctrl+A is for a text only while the press on it is the last that was done, and only
+// where that selects something. Else the box that has the keyboard has it.
+#[test]
+fn ctrl_a_is_the_boxs_again_once_something_else_was_done() {
+    let typed: fn(&mut App) = |app| app.send(&[typing('s')]);
+    let gone: fn(&mut App) = |app| app.shows(|| a_page().into_iter().skip(2).collect());
+    for (what, does) in [("typed", typed), ("gone", gone)] {
+        let mut app = App::new(a_page);
+        let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+        app.in_the_box();
+        app.drag(from, to);
+        does(&mut app);
+        if what == "gone" {
+            // The box stands elsewhere now and is another
+            app.in_the_box();
+        }
+        app.ctrl('a');
+        assert_eq!(app.ctrl('c').as_deref(), Some("tide"), "{what}");
+    }
+}
+
+/// Takes every key, as a terminal does
+#[derive(Clone, crate::view::Value)]
+struct Terminal;
+
+struct Takes;
+
+impl<M> Widget<M, Theme, Renderer> for Takes {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(20.0), Length::Fixed(20.0))
+    }
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+        layout::Node::new(Size::new(20.0, 20.0))
+    }
+    fn draw(
+        &self,
+        _: &Tree,
+        _: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+    }
+    fn update(
+        &mut self,
+        _: &mut Tree,
+        event: &Event,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        if matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { .. })) {
+            shell.capture_event();
+        }
+    }
+}
+
+impl<'a, M: 'a> crate::view::Leaf<'a, M> for Terminal {
+    fn view(&self, _: crate::view::Level) -> Element<'a, M> {
+        Element::new(Takes)
+    }
+}
+
+// Ctrl+C that somebody took was not for what is read: a terminal's is an interrupt, and a
+// box that hides what it holds refuses to copy it.
+#[test]
+fn ctrl_c_that_somebody_took_copies_nothing() {
+    let mut app = App::new(|| vec![words(PARAGRAPH), crate::view::leaf(Terminal)]);
+    let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+    app.drag(from, to);
+    assert_eq!(app.selected().as_deref(), Some("lamps"));
+    assert_eq!(app.ctrl('c'), None);
+
+    let mut app = App::new(|| {
+        thread_local! {
+            static SECRET: &'static crate::PasswordBox = {
+                let mut secret = crate::PasswordBox::new();
+                secret.set("willow at low tide", crate::short_text_box::Caret::End);
+                Box::leak(Box::new(secret))
+            };
+        }
+        let secret = TextEntry::secret(SECRET.with(|it| *it), |_| Sent::Typed);
+        vec![words(PARAGRAPH), secret.called("Phrase")]
+    });
+    app.in_the_box();
+    app.drag(from, to);
+    assert_eq!(app.selected().as_deref(), Some("lamps"));
+    assert_eq!(app.ctrl('c'), None);
+}
+
+// What nobody sees selected is not copied: not a text that has gone, and not one that a
+// dialog covers.
+#[test]
+fn what_is_not_shown_any_more_is_not_copied() {
     let mut app = App::new(a_page);
     let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
     app.drag(from, to);
     app.shows(|| vec![words(TITLE)]);
     assert_eq!(app.selected(), None);
+    assert_eq!(app.ctrl('c'), None);
 
     let is_open = Rc::new(std::cell::Cell::new(false));
     let mut app = App::new(a_page);
@@ -512,6 +650,106 @@ fn a_click_on_letters_moves_the_keys_as_one_beside_them() {
     assert_eq!(wanted.as_deref(), Some("tree-3"));
     assert_ne!(in_hand(&mut app, other), wanted);
     assert_eq!(in_hand(&mut app, on_it), wanted);
+}
+
+/// A hand on `app`, whose [`Selecting`] is not the window's
+fn hears(app: &mut App, it: &mut Selecting, event: &Event, at: Point, walks: &mut usize) -> bool {
+    let (mut sent, held) = (Vec::<()>::new(), Modifiers::empty());
+    let shell = &mut Shell::new(&mut sent);
+    let texts = &mut |operation: &mut dyn Operation| {
+        *walks += 1;
+        app.through(operation);
+    };
+    it.hears(event, mouse::Cursor::Available(at), held, texts, shell)
+}
+
+// *Copy* is offered to the menu that the press opens, and to none that a key opens later.
+#[test]
+fn a_menu_that_a_key_opens_later_does_not_copy() {
+    let mut app = App::new(a_page);
+    let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+    let (mut it, mut walks) = (Selecting::default(), 0);
+    let button = |button| Event::Mouse(mouse::Event::ButtonPressed(button));
+    hears(
+        &mut app,
+        &mut it,
+        &button(mouse::Button::Left),
+        from,
+        &mut walks,
+    );
+    let moved = Event::Mouse(mouse::Event::CursorMoved { position: to });
+    hears(&mut app, &mut it, &moved, to, &mut walks);
+    hears(
+        &mut app,
+        &mut it,
+        &button(mouse::Button::Right),
+        from,
+        &mut walks,
+    );
+    assert!(it.offers());
+    hears(&mut app, &mut it, &key_down(Named::F10), from, &mut walks);
+    assert!(!it.offers());
+}
+
+// The box that has the keyboard copies what is selected in it; where nothing is, the key
+// is for what is read.
+#[test]
+fn a_text_box_copies_its_own_first() {
+    let mut app = App::new(a_page);
+    let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+    app.drag(from, to);
+    let view = app.view();
+    let focused = app.in_the_box();
+    assert_eq!(app.ctrl('c').as_deref(), Some("lamps"));
+    app.ctrl('a');
+    assert_eq!(app.ctrl('c').as_deref(), Some("tide"));
+    assert_eq!(app.selected().as_deref(), Some("lamps"));
+    assert_eq!(app.window.focused(&view), focused);
+}
+
+#[test]
+fn the_right_click_menu_of_a_text_copies_what_is_selected() {
+    let menu = || Menu::new().item(MenuItem::new("Put out", Sent::Pressed));
+    let mut app =
+        App::new(move || vec![words(TITLE), words(PARAGRAPH).named("lamps").menu(menu())]);
+    let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+    let title = app.at(TITLE, 3);
+    // Without a selection there is the menu that was there, or none
+    app.press(title, mouse::Button::Right);
+    assert_eq!(app.window.open_menu(), None);
+    app.press(to, mouse::Button::Right);
+    assert!(app.window.menu_row("Put out").is_some());
+    assert!(app.window.menu_row("Copy").is_none());
+    app.press(Point::new(390.0, 310.0), mouse::Button::Left);
+    assert_eq!(app.window.open_menu(), None);
+    // With one, the menu of the text begins with it, and the window has one
+    app.drag(from, to);
+    app.press(to, mouse::Button::Right);
+    assert!(app.window.menu_row("Put out").is_some());
+    assert_eq!(app.choose("Copy").as_deref(), Some("lamps"));
+    assert_eq!(app.window.open_menu(), None);
+    app.press(title, mouse::Button::Right);
+    assert!(app.window.menu_row("Put out").is_none());
+    assert_eq!(app.choose("Copy").as_deref(), Some("lamps"));
+    assert_eq!(app.window.open_menu(), None);
+    assert_eq!(app.selected().as_deref(), Some("lamps"));
+    assert_eq!(app.sent, []);
+}
+
+// A menu that copies the whole has one *Copy*, which copies what is selected where
+// something is.
+#[test]
+fn a_menu_that_copies_the_whole_copies_what_is_selected() {
+    let copy = || MenuItem::new("Copy", Sent::Pressed).copies(PARAGRAPH);
+    let menu = move || Menu::new().item(copy());
+    let mut app = App::new(move || vec![words(PARAGRAPH).named("lamps").menu(menu())]);
+    let (from, to) = (app.at(PARAGRAPH, 4), app.at(PARAGRAPH, 9));
+    app.press(to, mouse::Button::Right);
+    assert_eq!(app.choose("Copy").as_deref(), Some(PARAGRAPH));
+    app.drag(from, to);
+    app.press(to, mouse::Button::Right);
+    assert_eq!(app.choose("Copy").as_deref(), Some("lamps"));
+    assert_eq!(app.sent, [Sent::Pressed, Sent::Pressed]);
 }
 
 // What is scrolled is found where it is seen, and where it is scrolled out of sight a

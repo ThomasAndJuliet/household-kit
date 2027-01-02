@@ -55,7 +55,7 @@ use crate::popup::{
     Anchors, ChainState, Open, OpenChain, Panel, PanelState, is_escape, is_leaving_key,
     is_navigation_event, is_opening_event,
 };
-use crate::reading::selecting::Selecting;
+use crate::reading::selecting::{self, Selecting};
 use crate::view::toasts::{are_under, takes_room};
 use crate::window::Lent;
 use cosmic::iced::advanced::clipboard::DndDestinationRectangles;
@@ -65,7 +65,7 @@ use cosmic::iced::advanced::{
     Clipboard, Layout, Shell, Widget, input_method, layout, mouse, overlay, renderer,
 };
 use cosmic::iced::clipboard::dnd::{DndEvent, OfferEvent, SourceEvent};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, keyboard, touch, window};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, touch, window};
 use cosmic::{Element, Renderer, Theme};
 use std::collections::VecDeque;
 
@@ -1205,10 +1205,21 @@ impl<'a, Message: 'a> Host<'a, Message> {
             shell.capture_event();
         }
         if keys && heard.is_for(kind) && !native_escape && !shell.is_event_captured() {
-            let hears = |it: &mut Selecting| it.heard(event, shell);
+            let hears = |it: &mut Selecting| it.heard(event, clipboard, shell);
             if crate::window::reading(hears) == Some(true) {
                 shell.capture_event();
             }
+        }
+        // Nobody has a menu there of their own
+        let is_right_press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+        if *event == is_right_press
+            && !shell.is_event_captured()
+            && let (Some(window), Some(at)) = (&self.window, cursor.position())
+            && crate::window::reading(|it| it.offers()) == Some(true)
+        {
+            let corner = layout.bounds().position();
+            window.open_reading_menu(Point::ORIGIN + (at - corner));
+            shell.capture_event();
         }
         // After all that is the dialog's own: no key and no press goes on from here to
         // what it covers, or to what the application does for those that nobody took
@@ -1667,7 +1678,13 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Host<'a, Mess
             window.begin();
         }
         lending(self.window.as_ref(), has_menus)(false);
+        let mut asked = self.open.asked().into_iter();
+        let reads = selecting::source();
+        let is_reading_menu = asked.any(|asked| asked.source.as_ref() == Some(&reads));
         anchors.begin(opened);
+        if is_reading_menu {
+            anchors.record_menu(&reads, layout.bounds() + translation, viewport, false);
+        }
         // A host given a tree that was not made for it has no layer to show anything
         // over: no overlay
         if layers.len() <= covered {

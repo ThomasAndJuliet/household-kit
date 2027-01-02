@@ -4,12 +4,15 @@
 //! Application actions, bindings and icon tables are resolved by the caller.
 
 use cosmic::iced::Length;
-use cosmic::widget::{self, icon, menu::key_bind::KeyBind};
+use cosmic::iced::keyboard::Key;
+use cosmic::widget::menu::key_bind::{KeyBind, Modifier};
+use cosmic::widget::{self, icon};
 use cosmic::{Element, theme};
 
 use crate::problem::Mistake;
 use crate::reason::Reason;
 use crate::spacing::{Kind, SPACE_L};
+use crate::text_menu::TextMenuWords;
 use crate::text_style::TextStyle;
 use household_tones::Meaning;
 
@@ -379,6 +382,27 @@ impl<M> Menu<M> {
             self.rows.extend(other.rows);
         }
         self
+    }
+    /// This menu where something is selected to be read: it copies those `words`. A row
+    /// that copies all of what the menu is for copies them in place of that; else the
+    /// menu begins with *Copy*, which sends `closes`
+    pub(crate) fn copies(mut self, words: &str, closes: M, find_icon: FindIcon) -> Self {
+        let mut all = self.rows.iter_mut().filter_map(|row| match row {
+            Row::Item(item) => item.copy.as_mut(),
+            Row::Divider | Row::Folder(..) | Row::More(..) => None,
+        });
+        if let Some(all) = all.next() {
+            words.clone_into(all);
+            return self;
+        }
+        let mut copy = MenuItem::new(TextMenuWords::default().copy, closes)
+            .icon(find_icon("edit-copy-symbolic"))
+            .copies(words);
+        copy.shortcut = Some(KeyBind {
+            modifiers: vec![Modifier::Ctrl],
+            key: Key::Character("c".into()),
+        });
+        Self::new().item(copy).append(self)
     }
     pub fn is_empty(&self) -> bool {
         !self.rows.iter().any(|r| !matches!(r, Row::Divider))

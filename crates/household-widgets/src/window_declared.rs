@@ -302,6 +302,19 @@ pub(super) struct Asked {
 }
 
 impl Asked {
+    /// The menu of `source`, where the pointer is at `at` in it
+    pub(super) fn at_the_pointer(source: Id, at: Point) -> Self {
+        Self {
+            opened: Opened {
+                source,
+                place: MenuPlace::At(SourceRegion::Pointer(at)),
+                control: None,
+            },
+            entry: Entry::Pointer,
+            toggle: false,
+        }
+    }
+
     /// What it asks, as an action of a window whose own roots are `R`
     pub(super) fn into_action<R>(self) -> Internal<R> {
         let (root, entry) = (Root::Declared(self.opened), self.entry);
