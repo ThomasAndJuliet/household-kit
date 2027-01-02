@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 /// How long a replaced or shifted target ignores pointer presses at that spot.
 pub(crate) const SETTLES: Duration = Duration::from_millis(200);
 
-/// The toolkit's double-click time window (`mouse::Click` is not public).
+/// The toolkit's double-click time window (`mouse::Click` does not say it).
 pub(crate) const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(300);
 
 /// The toolkit's double-click pointer distance threshold in logical pixels.

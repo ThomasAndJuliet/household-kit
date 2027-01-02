@@ -28,6 +28,7 @@ use cosmic::iced::advanced::widget::operation;
 use cosmic::iced::runtime::{UserInterface, user_interface};
 use cosmic::iced::window as native_window;
 use cosmic::iced::{Point, touch};
+use std::sync::LazyLock;
 use std::time::Instant;
 
 /// The icons of a menu's marks, which an application gives its window's
@@ -469,6 +470,14 @@ impl Mounted {
             times.collect()
         });
         timed.0
+    }
+
+    /// Presses on what is read are all at one time from now on, however slow the machine is:
+    /// one at the place of the press before it is always a double click.
+    pub(crate) fn hold_the_clock(&self) {
+        static THEN: LazyLock<Instant> = LazyLock::new(Instant::now);
+        let clock = crate::reading::selecting::Clock(|| *THEN);
+        self.window.context.reading.borrow_mut().clock = clock;
     }
 
     /// What is selected to be read, as it is copied.

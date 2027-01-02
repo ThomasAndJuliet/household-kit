@@ -60,6 +60,7 @@
 //! for its passage and its words, and those that it passed for theirs.
 
 use super::{Key, Unit};
+use crate::answering::{DOUBLE_CLICK_DISTANCE, DOUBLE_CLICK_TIME};
 use crate::focus::{LeavesTheFocus, leaves_the_focus};
 use crate::forward::InChild;
 use crate::frames;
@@ -75,6 +76,7 @@ use cosmic::{Element, Renderer, Theme};
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::time::Instant;
 
 /// Takes an operation through everything that is shown
 pub(crate) type Texts<'t> = &'t mut dyn FnMut(&mut dyn Operation);
@@ -548,14 +550,49 @@ struct Region {
     scrolled: Vec<Vector>,
 }
 
+/// A press, which the toolkit's `mouse::Click` cannot be: that reads the clock itself, and
+/// so a test on a slow machine would count its presses otherwise
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Press {
+    at: Point,
+    when: Instant,
+    /// What it selects by: a press soon after another at its place goes on to the next
+    unit: Unit,
+}
+
+impl Press {
+    fn after(before: Option<Press>, at: Point, when: Instant) -> Self {
+        let soon = before.filter(|before| {
+            before.at.distance(at) < DOUBLE_CLICK_DISTANCE
+                && when.saturating_duration_since(before.when) <= DOUBLE_CLICK_TIME
+        });
+        let unit = match soon.map(|before| before.unit) {
+            None => Unit::Letter,
+            Some(Unit::Letter | Unit::Whole) => Unit::Word,
+            Some(Unit::Word) => Unit::Whole,
+        };
+        Self { at, when, unit }
+    }
+}
+
+/// What says the time of a press: the computer's clock, except in a test
+#[derive(Clone, Copy)]
+pub(crate) struct Clock(pub(crate) fn() -> Instant);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Instant::now)
+    }
+}
+
 /// The press that a selection began or went on with, and what came of it
 #[derive(Clone, Copy, Debug)]
 enum Hand {
     /// The button is down since, and the pointer was here last
-    Down(mouse::Click, Point),
+    Down(Press, Point),
     /// It was let go, and nothing was done since: one more press makes it a double click,
     /// and Ctrl+A takes the whole text
-    Up(mouse::Click),
+    Up(Press),
     /// Something else was done since
     Away,
 }
@@ -583,6 +620,7 @@ pub(crate) struct Selecting {
     /// What the menu that this press opens copies: it was the right button's, on a text
     /// that is read
     offered: Option<String>,
+    pub(crate) clock: Clock,
 }
 
 /// How far a scroller is moved in a frame, for each pixel that the pointer is past its
@@ -684,13 +722,13 @@ impl Selecting {
     /// view is to have it after all: the answer is where it was
     pub(crate) fn lets_go(&mut self) -> Option<Point> {
         let selection = self.selection.as_mut()?;
-        let Hand::Down(click, _) = selection.hand else {
+        let Hand::Down(press, _) = selection.hand else {
             return None;
         };
-        selection.hand = Hand::Up(click);
-        let is_a_click = click.kind() == mouse::click::Kind::Single;
+        selection.hand = Hand::Up(press);
+        let is_a_click = press.unit == Unit::Letter;
         let is_empty = selection.pieces.in_order.is_empty();
-        (is_a_click && is_empty).then(|| click.position())
+        (is_a_click && is_empty).then_some(press.at)
     }
 
     /// Hears `event` before the view does, and answers whether it is for the selection
@@ -792,17 +830,13 @@ impl Selecting {
 
     fn press(&mut self, point: Point, held: keyboard::Modifiers, texts: Texts<'_>) -> bool {
         let before = match self.selection.as_ref().map(|it| it.hand) {
-            Some(Hand::Up(click) | Hand::Down(click, _)) => Some(click),
+            Some(Hand::Up(press) | Hand::Down(press, _)) => Some(press),
             Some(Hand::Away) | None => None,
         };
-        let click = mouse::Click::new(point, mouse::Button::Left, before);
-        let unit = match click.kind() {
-            mouse::click::Kind::Single => Unit::Letter,
-            mouse::click::Kind::Double => Unit::Word,
-            mouse::click::Kind::Triple => Unit::Whole,
-        };
+        let press = Press::after(before, point, (self.clock.0)());
+        let unit = press.unit;
         let look = look(texts);
-        let hand = Hand::Down(click, point);
+        let hand = Hand::Down(press, point);
         let Some((text, at)) = Self::under(&look, point, held, unit, texts) else {
             if let Some(selection) = &mut self.selection {
                 selection.hand = Hand::Away;

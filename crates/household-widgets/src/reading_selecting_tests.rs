@@ -15,7 +15,7 @@ use cosmic::iced::keyboard::Modifiers;
 use cosmic::iced::keyboard::key::Named;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TITLE: &str = "Harbour at night";
 const PARAGRAPH: &str = "The lamps are lit at dusk.";
@@ -74,6 +74,7 @@ impl App {
             parts: Rc::new(RefCell::new(Box::new(parts))),
             sent: Vec::new(),
         };
+        app.window.hold_the_clock();
         app.send(&[]);
         app
     }
@@ -263,6 +264,24 @@ fn two_clicks_take_a_word_three_the_text_and_shift_goes_on_from_there() {
     app.hold(Modifiers::SHIFT);
     app.click(lit);
     assert_eq!(app.selected().as_deref(), Some("lamps are lit"));
+}
+
+// A press goes on from the one before only soon after it and near it, as the toolkit has it.
+#[test]
+fn a_press_soon_after_another_at_its_place_takes_more() {
+    let (at, when) = (Point::new(20.0, 30.0), Instant::now());
+    let soon = when + Duration::from_millis(300);
+    let first = Press::after(None, at, when);
+    assert_eq!(first.unit, Unit::Letter);
+    let units = std::iter::successors(Some(first), |it| Some(Press::after(Some(*it), at, when)));
+    let units: Vec<_> = units.take(5).map(|press| press.unit).collect();
+    let (word, whole) = (Unit::Word, Unit::Whole);
+    assert_eq!(units, [Unit::Letter, word, whole, word, whole]);
+    assert_eq!(Press::after(Some(first), at, soon).unit, word);
+    let late = soon + Duration::from_millis(1);
+    assert_eq!(Press::after(Some(first), at, late).unit, Unit::Letter);
+    let beside = at + Vector::new(6.0, 0.0);
+    assert_eq!(Press::after(Some(first), beside, when).unit, Unit::Letter);
 }
 
 // Without a selection a text takes nothing for itself that it did not before, and what
