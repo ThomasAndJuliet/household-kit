@@ -3,7 +3,7 @@
 //! How the box is drawn (`text_entry.rs`). Iced's field draws the words and the caret where
 //! nothing is selected, and the box draws all else.
 
-use super::{Look, State, TextEntry, field_ref, parts, words_box};
+use super::{State, TextEntry, field_ref, parts, words_box};
 use crate::short_text_box::Span;
 use crate::{kept, look};
 use cosmic::iced::advanced::text::{Affinity, Paragraph as _, Renderer as _};
@@ -102,12 +102,14 @@ impl<M> TextEntry<'_, M> {
             (false, false) => look::State::Rest,
         };
         let is_behind = Self::is_behind(own);
-        let look = Look::normal().behind(is_behind);
-        let (mut border, mut fill) = (look.border(theme, is), look::page(theme));
+        let look = self.look.behind(is_behind);
+        let (mut border, mut fill) = (look.border(theme, is), look.fill(theme, is));
+        // What the words stand on, also where that is not the box's own
+        let mut ground = look::page(theme);
         if let Some(meaning) = self.meaning.filter(|_| self.is_enabled) {
-            let tones = crate::meaning::tones(meaning, fill, theme);
+            let tones = crate::meaning::tones(meaning, ground, theme);
             border.width = look.border(theme, look::State::Focused).width;
-            (border.color, fill) = (tones.contour, tones.fill);
+            (border.color, fill, ground) = (tones.contour, tones.fill, tones.fill);
         }
         renderer.fill_quad(
             renderer::Quad {
@@ -162,7 +164,7 @@ impl<M> TextEntry<'_, M> {
         }
         let (selected_fill, selected) = match is_focused && !is_behind {
             true => kept::selection_colours(theme, words),
-            false => kept::kept_selection_colours(theme, words, fill),
+            false => kept::kept_selection_colours(theme, words, ground),
         };
         for part in self.selected_boxes(own, span, within) {
             // Over the words in their own colour

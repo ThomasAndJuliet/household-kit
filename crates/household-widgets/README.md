@@ -215,6 +215,8 @@ Household rule 25a (8 Nov 2026): a prominent text box, such as the composer, has
 | **Prominent** (a window's main input; the text box only) | 4 px rest colour | as at rest | 4 px accent | 4 px accent faded halfway |
 | **Normal** (every other box and field) | 1 px rest colour | 1 px, the rest colour a 0.35 step towards the text | 2 px muted accent | 2 px rest colour |
 
+A normal box can be one of which only the words are seen at rest (`Look::borderless_at_rest()`, and `borderless_at_rest()` on `view::TextEntry`), for words that are mostly read and are edited where they stand: the border and the fill come when the box is pointed at, has the focus or has a status, and nothing in it moves. It needs a placeholder, as nothing of it is seen while it is empty otherwise.
+
 Selected text on the solid accent is the text's own colour moved as far as reading needs, a grey going to the accent's on colour (rule 6, "What is drawn on a fill"). Both are rounded at libcosmic's `radius_s` and filled with the page's colour (rule 25d's light tone). A kept selection keeps the unfocused border. The rest colour is #5c5c5c on a dark theme and libcosmic's divider on a light one. The colour maths (`rest_border`, `hovered_border`, `faded_accent`, `muted_accent`) is household-tones'.
 
 Whether a window is behind others is the app's to say for an editor, as it builds that window's view: `Look::behind(bool)`. A one-line box knows it from its window (`WindowUi`), so nothing is said of it; in a window that is not the kit's it goes by the window's own events. A theme-level value would not do: libcosmic draws every window with the theme of the window in front, which is also why an app whose windows have accents of their own (the terminal's tab colours) gives a prominent box its window's own with `Look::accent(colour)`.
@@ -440,6 +442,13 @@ label on the left and optional trailing content on the right. There is no
 separate shared shortcut column. `groups` and `expandable` accept arbitrary
 elements, so a heading or text field is ordinary content. Expansion state and
 the consequences of an action remain explicit application state.
+
+`popup_surface::holding` puts what a panel's stage shows on a pop-up's surface. Several
+things stand on a card, with its inset, corners and border. One thing that has a box of its
+own, a button or a picture, fills the pop-up and gives it its corners, which it says itself
+(`view::Leaf::corners`); the pop-up adds its ground and its shadow alone. A `TextEntry` is a
+box and the line that can come under it, so it always stands on the card, as does what is
+centred; a `SearchBox` is one thing.
 
 `ActionRow` is a row that does something: a button of the kit's, as wide as its
 list, which is a stop for the keyboard also while it is disabled and acts on its

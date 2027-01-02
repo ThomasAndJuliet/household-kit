@@ -56,6 +56,7 @@
 use crate::menu::{Menu, MenuItem, MenuMark};
 use crate::pressable::{Ink, Paint, Pressable, Said, Standing, State, Stroke};
 use crate::spacing::{SPACE_XXS, SPACE_XXXS, control_height};
+use crate::surface::Corners;
 use crate::text_style::{OneLine, TextStyle};
 use crate::view::choice::{Offer, Offers, Wrong};
 use crate::view::{
@@ -74,6 +75,8 @@ use std::rc::Rc;
 
 /// The style of the closed dropdown's text: the design's for a dropdown.
 const TEXT: TextStyle = TextStyle::Interface;
+/// The corners of the trigger, which are libcosmic's dropdown's
+const CORNERS: Corners = Corners::Medium;
 
 /// The size of the face's two icons, the caret and a choice's own: each is
 /// letter-sized beside the face's text
@@ -395,6 +398,10 @@ impl<'a, M: Clone + 'a> Leaf<'a, M> for Closed<'a> {
         self.opens
     }
 
+    fn corners(&self) -> Option<Corners> {
+        Some(CORNERS)
+    }
+
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {
         let mut mistakes = unnamed(beside.name().as_deref());
         mistakes.extend(self.reason.mistake());
@@ -464,7 +471,7 @@ fn paint(state: State, theme: &Theme) -> Paint {
             color: style.border.color,
             width: style.border.width,
         }),
-        corners: style.border.radius.into(),
+        corners: CORNERS.radius(theme),
     }
 }
 

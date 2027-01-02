@@ -87,6 +87,7 @@ impl<'a, Message: Clone + 'static> IntoPart<'a, Message> for CommandBox<'a, Mess
             Element::new(CommandSurface { content })
         })
         .grows()
+        .with_corners(surface::CONTOURED_CORNERS)
         .marking_own_scroller();
         match (copy, full_text) {
             (Some(message), Some(full)) => {

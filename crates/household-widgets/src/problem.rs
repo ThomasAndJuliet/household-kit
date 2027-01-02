@@ -321,6 +321,10 @@ pub enum Mistake {
     /// The part is a text entry with a [`Status`](crate::view::Status), or a field of a form
     /// with a problem, whose words have nothing in them: its colour says that something is so, and nobody what.
     StatusWithNoWords,
+    /// The part is a [`TextEntry`](crate::view::TextEntry) whose border is not seen at rest
+    /// ([`borderless_at_rest`](crate::view::TextEntry::borderless_at_rest)), and it is empty
+    /// and has no placeholder: nobody sees that there is a box. Give it a placeholder.
+    EmptyBoxNotSeen,
     /// The part is a wait line (`view::WaitLine`) for a cancellable wait that
     /// was given no `.cancel(..)` message, so no Cancel button can be shown.
     WaitWithNoCancel,
@@ -597,6 +601,11 @@ impl std::fmt::Display for Problem {
             Mistake::StatusWithNoWords => write!(
                 formatter,
                 "{part} has a status whose words have nothing in them: say what is so, or `None`"
+            ),
+            Mistake::EmptyBoxNotSeen => write!(
+                formatter,
+                "{part} is a text entry with nothing in it, no placeholder and no border at rest, \
+                 so it is not seen: give it a placeholder"
             ),
             Mistake::WaitWithNoCancel => write!(
                 formatter,

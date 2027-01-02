@@ -7,6 +7,7 @@ use super::choice::{Offer, Offers};
 use super::{Beside, Choice, Leaf, Mistake, Reason, TipText, Unmeasured, Value, unnamed};
 use crate::layout::Level;
 use crate::segmented_control;
+use crate::surface::Corners;
 use cosmic::Element;
 use cosmic::widget::icon;
 
@@ -111,6 +112,10 @@ impl<'a, Message: Clone + 'static> Leaf<'a, Message> for Segments<'a, Message> {
     fn tip(&self, _: Level, _: f32, said: Option<TipText>) -> Option<TipText> {
         let said = said.as_ref().and_then(TipText::words);
         Some(TipText::lines([said, self.reason.0.words()]))
+    }
+
+    fn corners(&self) -> Option<Corners> {
+        Some(segmented_control::CORNERS)
     }
 
     fn mistakes(&self, beside: &Beside) -> Vec<Mistake> {

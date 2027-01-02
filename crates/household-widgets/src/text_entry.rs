@@ -139,6 +139,8 @@ pub(crate) struct TextEntry<'a, M> {
     /// technology alone
     pub(crate) description: Option<String>,
     pub(crate) meaning: Option<Meaning>,
+    /// A normal box's, or one's that is not seen at rest
+    pub(crate) look: Look,
     pub(crate) accepts: Option<fn(char) -> bool>,
     pub(crate) on_submit: Option<M>,
     /// Escape empties it, while something is typed
@@ -263,6 +265,7 @@ impl<'a, M> TextEntry<'a, M> {
             called: None,
             description: None,
             meaning: None,
+            look: Look::normal(),
             accepts: None,
             on_submit: None,
             is_emptied: false,

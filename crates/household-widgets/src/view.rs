@@ -235,6 +235,7 @@ pub use crate::press::RowSelect;
 pub use crate::problem::{Differs, Mistake, Problem, ShownInstead};
 pub use crate::reason::Reason;
 pub use crate::said::{Arranged, Beside, Inside, Made, Name, TipText, Width, Words};
+pub use crate::surface::Corners;
 pub use preview::{Ground, Swatches, on_ground};
 pub use radio::Radio;
 pub use request_card::{OpenRequest, ReadyRequest, RequestCard, RequestPlace};
@@ -356,6 +357,17 @@ pub trait Leaf<'a, Message>: Hash {
     fn seen_within(&self, form: Level) -> SeenWithin {
         let _ = form;
         SeenWithin::default()
+    }
+
+    /// The corners of its box, where it draws one to its edge: a button, a picture. It
+    /// draws them by the same value ([`Corners::radius`]), and its box over all the width it
+    /// is given, where the view gives it more than it asks for
+    /// ([`grows`](IntoPart::grows), [`wide`](IntoPart::wide)). A pop-up that holds it alone
+    /// has its shape ([`popup_surface::holding`](crate::popup_surface::holding)).
+    ///
+    /// The default is none, for what is only words or has other things beside its box.
+    fn corners(&self) -> Option<Corners> {
+        None
     }
 
     /// Whether a press on it asks for a menu, so that something round it must
@@ -513,12 +525,14 @@ fn value_of<'a, Message, L: Leaf<'a, Message>>(leaf: &L) -> layout::Value {
 pub fn leaf<'a, Message: 'a, L: Leaf<'a, Message> + 'a>(value: L) -> Part<'a, Message> {
     let kept_under = value_of(&value);
     let (width, asks) = (value.width(), value.asks_for_a_menu());
+    let corners = value.corners();
     let value = Rc::new(value);
     let (tells, mistaken, seen) = (value.clone(), value.clone(), value.clone());
     let draw = move |form, beside: &Beside| value.view_beside(form, beside);
     Part::of_leaf(
         layout::value_child(draw, kept_under)
             .seen_within(move |level| seen.seen_within(kept_under.form(level)).0)
+            .with_corners(corners)
             .telling(move |level, width, said| tells.tip(kept_under.form(level), width, said))
             .asking(asks)
             .mistaking(move |beside| mistaken.mistakes(beside)),
@@ -667,6 +681,9 @@ mod page_header_tests;
 #[cfg(test)]
 #[path = "view_part_tests.rs"]
 pub(crate) mod part_tests;
+#[cfg(test)]
+#[path = "view_popup_shape_tests.rs"]
+mod popup_shape_tests;
 #[cfg(test)]
 #[path = "view_reason_tests.rs"]
 mod reason_tests;

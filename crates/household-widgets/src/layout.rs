@@ -1007,6 +1007,10 @@ struct Note<'a, Message> {
     /// it: a wash takes no room. It is read where the surface is painted
     /// (`Child::held`), and a name that no part in it has highlights nothing.
     highlighted: Option<crate::said::Name>,
+    /// The corners of the part's own box, where something draws one to its edge
+    /// (`Child::with_corners`). Planning never reads it. What holds the part alone has
+    /// its shape from it (`popup_surface::holding`).
+    corners: Option<crate::surface::Corners>,
 }
 
 /// A child's note before anything is declared: a fresh preparation
@@ -1041,6 +1045,7 @@ impl<Message> Default for Note<'_, Message> {
             words: crate::said::Words::default(),
             surface: None,
             highlighted: None,
+            corners: None,
         }
     }
 }
@@ -1075,6 +1080,7 @@ impl<Message> Clone for Note<'_, Message> {
             words: self.words,
             surface: self.surface,
             highlighted: self.highlighted.clone(),
+            corners: self.corners,
         }
     }
 }
@@ -1414,7 +1420,25 @@ impl<'a, Message: 'a> Child<'a, Message> {
             self = self.with_a_seen_edge();
         }
         self.part.note_mut().surface = surface;
+        self.with_corners(surface.map(|surface| surface.corners))
+    }
+
+    /// Say what corners this part's own box is drawn with, by the value that it is drawn
+    /// by, or that it has no such box (`Note::corners`)
+    pub(crate) fn with_corners(mut self, corners: Option<crate::surface::Corners>) -> Self {
+        self.part.note_mut().corners = corners;
         self
+    }
+
+    /// Whether this part's own surface is raised: it draws its shadow itself
+    pub(crate) fn is_raised(&self) -> bool {
+        let surface = self.part.note().surface;
+        surface.is_some_and(|surface| surface.raised.is_some())
+    }
+
+    /// The corners of this part's own box ([`Self::with_corners`])
+    pub(crate) fn corners(&self) -> Option<crate::surface::Corners> {
+        self.part.note().corners
     }
 
     /// Say that something paints this part's box
@@ -1481,9 +1505,11 @@ impl<'a, Message: 'a> Child<'a, Message> {
     }
 
     /// In the middle of the width its holder has left over
-    /// (`household_layout::Child::centre_width`).
+    /// (`household_layout::Child::centre_width`). With the room at its sides it is no
+    /// longer one box with corners, whatever it is by itself (`Note::corners`).
     pub(crate) fn centre_width(self) -> Self {
         self.redeclared(household_layout::Child::centre_width)
+            .with_corners(None)
     }
 
     /// What the part at `path` in this child's tree at `level` is called

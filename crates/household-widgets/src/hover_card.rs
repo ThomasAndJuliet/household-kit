@@ -100,10 +100,11 @@ pub fn normal_text_box_with<'a, Message: 'a>(
 fn surface_box<'a, Message: 'a>(
     content: crate::layout::Child<'a, Message>,
 ) -> crate::layout::Child<'a, Message> {
-    let surface = crate::layout::framed_child(content, crate::tip_padding(), |content| {
-        card(content).into()
-    });
-    crate::popup_surface::reserve_shadow(surface)
+    crate::popup_surface::on_a_surface(content, |content| {
+        crate::layout::framed_child(content, crate::tip_padding(), |content| {
+            card(content).into()
+        })
+    })
 }
 
 /// Attach a single prepared box, measuring the common surface together with it.

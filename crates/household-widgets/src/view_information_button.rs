@@ -436,29 +436,31 @@ impl<'a, Message: Clone + 'a> IntoPart<'a, Message> for InformationButton<'a, Me
         };
         let own_tip = self.tip;
         let reason = self.reason;
-        wrapped.telling_in(move |_, _, said| {
-            let recorded = std::mem::take(&mut *button_tip.borrow_mut());
-            let mut lines: Vec<&str> = Vec::new();
-            if let Some(tip) = own_tip.as_deref() {
-                lines.push(tip);
-            }
-            if let Some(said) = said.as_ref().and_then(TipText::words)
-                && !lines.contains(&said)
-            {
-                lines.push(said);
-            }
-            for hidden in &recorded.hidden {
-                if !lines.contains(&hidden.as_str()) {
-                    lines.push(hidden.as_str());
+        wrapped
+            .with_corners(RowContour::CORNERS)
+            .telling_in(move |_, _, said| {
+                let recorded = std::mem::take(&mut *button_tip.borrow_mut());
+                let mut lines: Vec<&str> = Vec::new();
+                if let Some(tip) = own_tip.as_deref() {
+                    lines.push(tip);
                 }
-            }
-            if let Some(why) = reason.words()
-                && !lines.contains(&why)
-            {
-                lines.push(why);
-            }
-            Some(TipText::lines(lines.into_iter().map(Some)))
-        })
+                if let Some(said) = said.as_ref().and_then(TipText::words)
+                    && !lines.contains(&said)
+                {
+                    lines.push(said);
+                }
+                for hidden in &recorded.hidden {
+                    if !lines.contains(&hidden.as_str()) {
+                        lines.push(hidden.as_str());
+                    }
+                }
+                if let Some(why) = reason.words()
+                    && !lines.contains(&why)
+                {
+                    lines.push(why);
+                }
+                Some(TipText::lines(lines.into_iter().map(Some)))
+            })
     }
 }
 

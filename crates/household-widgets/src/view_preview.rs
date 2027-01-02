@@ -9,6 +9,7 @@ use super::{IntoPart, Leaf, Part, Unmeasured, Value};
 use crate::layout::Level;
 use crate::look::{Look, State};
 use crate::spacing::{Kind, SPACE_XXXS};
+use crate::surface::Corners;
 use cosmic::iced::Color;
 use cosmic::iced::border::Radius;
 use cosmic::{Element, theme, widget};
@@ -45,7 +46,7 @@ pub fn on_ground<'a, Message: 'a>(
 /// A part on a ground of its own ([`on_ground`]).
 pub struct Ground<'a, Message> {
     colour: Color,
-    corners: Option<Radius>,
+    corners: Option<Corners>,
     part: Part<'a, Message>,
 }
 
@@ -53,7 +54,7 @@ impl<Message> Ground<'_, Message> {
     /// With corners of this radius, where what it shows is a thing with corners
     /// of its own, as a control is.
     pub fn corners(mut self, radius: impl Into<Radius>) -> Self {
-        self.corners = Some(radius.into());
+        self.corners = Some(Corners::Of(radius.into().into()));
         self
     }
 }
@@ -65,9 +66,10 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Ground<'a, Message> {
             corners,
             part,
         } = self;
+        let corners = corners.unwrap_or(crate::look::CORNERS);
         let look = move |theme: &cosmic::Theme| {
             let mut border = Look::normal().border(theme, State::Rest);
-            border.radius = corners.unwrap_or(border.radius);
+            border.radius = corners.radius(theme).into();
             widget::container::Style {
                 background: Some(colour.into()),
                 border,
@@ -79,6 +81,7 @@ impl<'a, Message: 'a> IntoPart<'a, Message> for Ground<'a, Message> {
                 .class(theme::Container::custom(look))
                 .into()
         })
+        .with_corners(corners)
     }
 }
 
