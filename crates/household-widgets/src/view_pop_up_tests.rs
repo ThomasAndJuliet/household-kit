@@ -61,7 +61,9 @@ fn card(at: &Passage, comment: &ShortTextBox) -> PopUp<'static, Sent> {
         .wide(WIDTH);
     let parts = [who.named("who"), entry.named("words")];
     let card = crate::view::frame(Kind::Dialog, column(Kind::GroupRelated, parts));
-    PopUp::holds(7, card).at(at).left(Sent::Left)
+    PopUp::holds(7, "Comment by A. Reader", card)
+        .at(at)
+        .left(Sent::Left)
 }
 
 impl Reading {
@@ -760,7 +762,7 @@ fn tab_stays_in_one_with_a_single_control() {
 
 /// A pop-up that holds this
 fn held(content: impl IntoPart<'static, Sent>, at: &Passage) -> PopUp<'static, Sent> {
-    PopUp::holds(9, content).at(at).left(Sent::Left)
+    PopUp::holds(9, "Comment", content).at(at).left(Sent::Left)
 }
 
 /// A text box of several lines, as an application draws it that gives it no name. It is as
@@ -783,13 +785,17 @@ impl crate::view::Leaf<'static, Sent> for SeveralLines {
 }
 
 /// A comment of several lines under a button
-fn of_several_lines(written: Rc<RefCell<String>>) -> Reading {
+fn of_several_lines(written: Rc<RefCell<String>>, is_named: bool) -> Reading {
     let pop_up = move |at: &Passage| {
         let lines = TextBox::starting_with(&written.borrow(), text_box::Caret::End);
         let lines: &'static TextBox = Box::leak(Box::new(lines));
         let resolve = ActionButton::secondary("Resolve", Sent::Comment);
         let lines = crate::view::leaf(SeveralLines(lines)).wide(WIDTH);
-        let parts = [resolve.named("resolve"), lines.named("lines")];
+        let lines = match is_named {
+            true => lines.named("lines"),
+            false => lines,
+        };
+        let parts = [resolve.named("resolve"), lines];
         held(
             crate::view::frame(Kind::Dialog, column(Kind::GroupRelated, parts)),
             at,
@@ -821,10 +827,39 @@ impl Reading {
 #[test]
 fn the_keyboard_goes_into_a_box_of_several_lines() {
     let written = Rc::new(RefCell::new(String::new()));
-    let mut it = of_several_lines(written.clone());
+    let mut it = of_several_lines(written.clone(), true);
     assert!(it.is_in_it());
     it.writes(typing('e'), &written);
     assert_eq!(written.borrow().as_str(), "e");
+}
+
+// The comment grows until it has to scroll, and is made shorter again
+#[test]
+fn who_writes_goes_on_as_it_begins_to_scroll_and_ends() {
+    for is_named in [true, false] {
+        let written = Rc::new(RefCell::new(String::from("e")));
+        let mut it = of_several_lines(written.clone(), is_named);
+        let high = it.pop_up().height;
+        for lines in 1..=20 {
+            it.writes(key_down(Named::Enter), &written);
+            assert_eq!(written.borrow().matches('\n').count(), lines);
+            assert!(
+                it.focused().is_some(),
+                "after {lines} lines, named: {is_named}"
+            );
+        }
+        let scrolled = it.pop_up().height;
+        assert!(scrolled > high && scrolled < 320.0, "{scrolled}");
+        for lines in (0..20).rev() {
+            it.writes(key_down(Named::Backspace), &written);
+            assert_eq!(written.borrow().matches('\n').count(), lines);
+            assert!(
+                it.focused().is_some(),
+                "down to {lines} lines, named: {is_named}"
+            );
+        }
+        assert_eq!(it.pop_up().height, high);
+    }
 }
 
 // --- Out of sight ---
@@ -907,7 +942,7 @@ fn another_in_its_place_gives_back_to_where_the_first_would_have() {
     let other = |at: &Passage| {
         let reply: &'static ShortTextBox = Box::leak(Box::new(ShortTextBox::new()));
         let entry = TextEntry::new(reply, Sent::Wrote);
-        PopUp::holds(8, entry.called("Reply"))
+        PopUp::holds(8, "Reply", entry.called("Reply"))
             .at(at)
             .left(Sent::Left)
     };
@@ -927,7 +962,7 @@ fn what_has_no_room_is_scrolled() {
     let tall = |at: &Passage| {
         let lines = (0..30).map(|it| words(format!("Reply {it}")));
         let card = crate::view::frame(Kind::Card, column(Kind::GroupRelated, lines));
-        PopUp::holds(9, card).at(at).left(Sent::Left)
+        PopUp::holds(9, "Replies", card).at(at).left(Sent::Left)
     };
     let mut it = Reading::new(kept_page, tall);
     *it.open.borrow_mut() = lamps_of_the_verse();
@@ -1047,7 +1082,9 @@ fn assistive_technology_is_told_where_it_stands() {
         let told = (root.as_widget()).a11y_nodes(Layout::new(&node), &tree, cursor);
         let nodes = told.root().iter().chain(told.children());
         let mut its = nodes.map(|node| node.node()).filter(|it| it.role() == role);
-        let bounds = its.next().and_then(|it| it.bounds()).expect("its box");
+        let its = its.next().expect("it is told of");
+        let bounds = its.bounds().expect("its box");
+        assert_eq!(its.label(), is.then_some("Comment by A. Reader"));
         if is {
             assert_eq!((bounds.x0 as f32, bounds.y0 as f32), (pop_up.x, pop_up.y));
             assert_eq!((bounds.x1 - bounds.x0) as f32, pop_up.width);

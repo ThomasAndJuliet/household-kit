@@ -96,6 +96,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub struct PopUp<'a, Message> {
     is: For,
     which: String,
+    called: Option<String>,
     content: Part<'a, Message>,
     at: Passage,
     left: Message,
@@ -113,6 +114,8 @@ enum For {
 pub struct UnplacedPopUp<'a, Message> {
     is: For,
     which: String,
+    /// What assistive technology calls it, where it holds something
+    called: Option<String>,
     content: Part<'a, Message>,
 }
 
@@ -141,6 +144,9 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
     /// another that takes its place: that one starts afresh. It is known by this from one
     /// view to the next, and not by its passage, whose bytes can change under it.
     ///
+    /// `called` is its name for assistive technology, which says it as the keyboard goes
+    /// into it: whose comment it is, say. It is not shown.
+    ///
     /// The keyboard goes into it as it opens: to the text box in it, or to its first
     /// control. Tab goes round in it. As it closes, the keyboard goes back to where it was.
     ///
@@ -149,11 +155,15 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
     /// there until a view has none: **one that is half written is not lost by a press.**
     /// Where its text goes, it stays where it stood last.
     ///
+    /// Where the application gives the keyboard to something of the view by its name, as a
+    /// shortcut for a search box does, that has it, and the pop-up is left as by a press.
+    ///
     /// ```
     /// use household_widgets::view::{Kind, Part, Passage, PopUp, column, frame};
     ///
     /// struct Comment {
     ///     id: u64,
+    ///     by: String,
     ///     passage: Passage,
     /// }
     ///
@@ -163,16 +173,20 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
     ///     left: Message,
     /// ) -> PopUp<'a, Message> {
     ///     let card = frame(Kind::Dialog, column(Kind::GroupRelated, parts));
-    ///     PopUp::holds(comment.id, card)
+    ///     PopUp::holds(comment.id, format!("Comment by {}", comment.by), card)
     ///         .at(&comment.passage)
     ///         .left(left)
     /// }
     /// ```
     pub fn holds(
         which: impl Hash,
+        called: impl Into<String>,
         content: impl IntoPart<'a, Message>,
     ) -> UnplacedPopUp<'a, Message> {
-        UnplacedPopUp::new(For::Holding, which, content)
+        UnplacedPopUp {
+            called: Some(called.into()),
+            ..UnplacedPopUp::new(For::Holding, which, content)
+        }
     }
 
     /// The layer of a window that this is
@@ -183,6 +197,7 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
         let standing = Standing {
             is: self.is,
             name: Id::from(self.which.clone()),
+            called: self.called,
             stages: [stage(holding(self.content)), stage(holding(scrolled))],
             content: nothing(),
             retained: RetainedGeometry::known_by(self.which),
@@ -203,7 +218,10 @@ impl<'a, Message: 'a> UnplacedPopUp<'a, Message> {
         Self {
             is,
             which: format!("{kind}-{:016x}", hash.finish()),
-            content: content.into_part(),
+            called: None,
+            // The same part whether it is scrolled or not: who types in a box of it that has
+            // no name goes on typing as it begins to scroll
+            content: content.into_part().named_if_not("held"),
         }
     }
 
@@ -221,10 +239,16 @@ impl<'a, Message> PlacedPopUp<'a, Message> {
     /// `message` is sent when the person leaves it. What becomes of it then is for the
     /// application to say.
     pub fn left(self, message: Message) -> PopUp<'a, Message> {
-        let UnplacedPopUp { is, which, content } = self.unplaced;
+        let UnplacedPopUp {
+            is,
+            which,
+            called,
+            content,
+        } = self.unplaced;
         PopUp {
             is,
             which,
+            called,
             content,
             at: self.at,
             left: message,
@@ -361,6 +385,7 @@ impl Stood {
 struct Standing<'a, Message> {
     is: For,
     name: Id,
+    called: Option<String>,
     /// What it holds, as it is and in a scroller
     stages: [Stage<'a, Message>; 2],
     /// The one of them that is shown
@@ -624,6 +649,9 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Standing<'a, Message>
             For::Offering => Role::Group,
             For::Holding => Role::Dialog,
         });
+        if let Some(called) = &self.called {
+            node.set_label(called.clone());
+        }
         node.set_bounds(Rect::new(
             f64::from(bounds.x),
             f64::from(bounds.y),

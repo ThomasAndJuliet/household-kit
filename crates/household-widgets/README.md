@@ -90,8 +90,8 @@ fn view(thicken: bool) -> Element<'static, Message> {
   each view what is open there:
   `WindowUi::mount(..).pop_up(Some(PopUp::offers("comment", button).at(&passage).left(Message::Left)))`.
   `PopUp::offers` is for something to press and leaves the keyboard where it is;
-  `PopUp::holds` is for what is read or written, such as a comment, and has the keyboard
-  while it is open. It covers nothing and closes nothing by itself: a press beside it
+  `PopUp::holds` is for what is read or written, such as a comment, has the keyboard
+  while it is open, and is given a name for assistive technology. It covers nothing and closes nothing by itself: a press beside it
   goes on to the view, and `left` is told.
 - `toasts::Toasts` is a window's few words about what was done
   (`toasts.done("Felled the elm", Some(undo))`) and the end of what a person asked
