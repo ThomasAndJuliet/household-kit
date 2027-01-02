@@ -9,7 +9,7 @@
 //! out as it is without one. Either way the part is measured once, and the bar
 //! is drawn down the whole of the box that comes of that.
 
-use super::part::{Insets, decorated, painted_over};
+use super::part::{announced, padded, painted_over};
 use super::{IntoPart, Meaning, Part};
 use crate::forward::InChild;
 use crate::look::{Look, State, opaque, srgb};
@@ -53,9 +53,14 @@ impl From<Meaning> for SideBarColour {
 /// technology is told of those words and not of the bar. The bar is not
 /// pressed, and everything in the part works as it does without it.
 ///
+/// A bar that changes its colour or its tone leaves everything in the part as
+/// it was. One that comes and goes is another level round the part: name what
+/// is inside, and not the bar, so that what has the keys there keeps them.
+///
 /// ```
+/// use cosmic::iced::Color;
 /// use household_widgets::view::{
-///     Kind, Label, Meaning, Part, SideBar, SideBarColour, column, frame,
+///     Kind, Label, Meaning, Part, SideBar, SideBarColour, column, on_ground,
 /// };
 ///
 /// fn answer<'a>() -> Part<'a, ()> {
@@ -71,7 +76,8 @@ impl From<Meaning> for SideBarColour {
 /// }
 ///
 /// fn checked<'a>(selected: bool) -> Part<'a, ()> {
-///     let card = frame(Kind::Card, Label::new("Checked: the sum is even"));
+///     let words = Label::new("Checked: the sum is even");
+///     let card = on_ground(Color::TRANSPARENT, words).corners(0.0);
 ///     SideBar::edge_of_card(Meaning::Success, card)
 ///         .at_rest(!selected)
 ///         .into()
@@ -103,8 +109,9 @@ impl<'a, Message: 'a> SideBar<'a, Message> {
         Self::new(Place::BesideText, colour.into(), text.into())
     }
 
-    /// As the left edge of `card`, over the border that it has there: the bar
-    /// is square and takes no room, so the card's own inset keeps its content
+    /// As the left edge of `card`, over the border that it has there. The card
+    /// is a square one, or the bar's ends stand outside its corners. The bar
+    /// is square too and takes no room, so the card's own inset keeps its content
     /// clear of it.
     pub fn edge_of_card(
         colour: impl Into<SideBarColour>,
@@ -205,10 +212,7 @@ fn barred<'a, Message: 'a>(part: Part<'a, Message>, place: Place, tone: Tone) ->
         })
     };
     match place {
-        Place::BesideText => {
-            let insets = Insets::new(Padding::ZERO.left(WIDTH + SPACE_S), None);
-            decorated(insets, part, bar)
-        }
+        Place::BesideText => announced(padded(Padding::ZERO.left(WIDTH + SPACE_S), part), bar),
         Place::EdgeOfCard => painted_over(part, bar),
     }
 }

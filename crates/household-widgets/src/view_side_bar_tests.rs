@@ -15,6 +15,11 @@ fn words() -> Part<'static, ()> {
     Label::new(LONG).named("words")
 }
 
+/// A square card, as one with a bar for its edge is.
+fn square<'a, Message: 'a>(part: impl Into<Part<'a, Message>>) -> Part<'a, Message> {
+    on_ground(Color::TRANSPARENT, part).corners(0.0).into()
+}
+
 // The bar is drawn from the top of the part to its end at whatever width the
 // words wrap, and the part stands where its place says.
 #[test]
@@ -24,7 +29,7 @@ fn the_bar_is_as_tall_as_what_it_stands_beside_at_every_width() {
     let ink = (Color::BLACK, Color::BLACK);
     let mut heights = Vec::new();
     for width in [220, 320, 700] {
-        let card = frame(Kind::Card, words());
+        let card = square(words());
         for (part, left) in [
             (
                 SideBar::beside_text(SideBarColour::Accent, words()).named("bar"),
@@ -33,7 +38,7 @@ fn the_bar_is_as_tall_as_what_it_stands_beside_at_every_width() {
             (SideBar::quoted(words()).named("bar"), 20.0),
             (
                 SideBar::edge_of_card(Meaning::Success, card).named("bar"),
-                16.0,
+                Kind::Sample.inset().left,
             ),
         ] {
             let boxes = boxes_in(&part, width as f32, 400.0);
@@ -103,8 +108,7 @@ fn a_bar_has_its_themes_colour_and_a_muted_one_at_rest() {
             let (is, wanted) = (at(part), bytes(colour));
             assert!(same(is, wanted), "{is:?}, not {wanted:?}");
         }
-        let failed =
-            SideBar::edge_of_card(Meaning::Failure, frame(Kind::Card, Label::new("Words")));
+        let failed = SideBar::edge_of_card(Meaning::Failure, square(Label::new("Words")));
         let tone = meaning::tones(Meaning::Failure, Ground::here().colour(&theme), &theme);
         assert!(same(at(failed.into()), bytes(tone.contour)));
     }
@@ -116,17 +120,21 @@ fn a_press_reaches_the_part_and_the_bar_hears_none() {
         let view = move || -> Element<'static, u8> {
             let button = ActionButton::primary("Open", 7_u8);
             let part = match edge {
-                true => SideBar::edge_of_card(SideBarColour::Accent, frame(Kind::Card, button)),
+                true => SideBar::edge_of_card(SideBarColour::Accent, square(button)),
                 false => SideBar::beside_text(SideBarColour::Accent, button),
             };
             stages(Vec::<Part<'static, u8>>::new(), part.into_part()).into()
         };
         let mut window = Mounted::new(Size::new(300.0, 100.0));
         window.frame(&view, Instant::now());
-        let inset = if edge { Kind::Card.inset().left } else { 0.0 };
-        let on_button = Point::new(left + inset + 12.0, inset + 12.0);
+        let inset = if edge {
+            Kind::Sample.inset()
+        } else {
+            Padding::ZERO
+        };
+        let on_button = Point::new(left + inset.left + 12.0, inset.top + 12.0);
         assert_eq!(window.press(&view, on_button, mouse::Button::Left), [7]);
-        let on_bar = Point::new(2.0, inset + 12.0);
+        let on_bar = Point::new(2.0, inset.top + 12.0);
         assert!(window.press(&view, on_bar, mouse::Button::Left).is_empty());
     }
 }
