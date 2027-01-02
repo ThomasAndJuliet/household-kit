@@ -748,6 +748,26 @@ pub trait IntoPart<'a, Message: 'a>: Sized {
         self.into_part().declaring(menu, AnswersTo::ItsControl)
     }
 
+    /// This part, whose texts are read together: a selection that is dragged in it goes on
+    /// from one text to the next, in the order in which the part has them, and so does
+    /// Ctrl+A after a press on one. They are copied with a line for each, and with a tab
+    /// between two that stand side by side. In a part of this one it says nothing more.
+    ///
+    /// Every text that is read can be selected, each by itself, and nobody says so. This
+    /// is for what a person copies as one piece: a card, a message, the rows of a table.
+    ///
+    /// ```
+    /// use household_widgets::view::{IntoPart, Kind, Label, Part, column};
+    ///
+    /// fn lamp<'a, Message: 'a>(place: &'a str, seen: &'a str) -> Part<'a, Message> {
+    ///     let lines = [Label::new(place).into(), Label::new(seen).into()];
+    ///     column(Kind::GroupRelated, lines).read_together()
+    /// }
+    /// ```
+    fn read_together(self) -> Part<'a, Message> {
+        announced(self.into_part(), crate::reading::selecting::together)
+    }
+
     /// This part, which keeps its room, and while `unseen` is nothing else:
     /// it is laid out as ever, and is not drawn and not reached by the
     /// pointer, the keyboard or assistive technology. Its tip and its menu are

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! What is selected to be read: one selection in a window, in one text.
+//! What is selected to be read: one selection in a window, in one text or through
+//! several that are read together.
 //!
 //! # Whose it is
 //!
@@ -17,8 +18,12 @@
 //!
 //! Every text that is read, and nobody says so of one. What is round a text says what it
 //! is for the texts in it ([`Around`]): something that is pressed or dragged has the
-//! name of a control in it, which is not read; and in a row that can be chosen Ctrl and
-//! Shift choose rows. What a selection can go through is a **region**: each text is one.
+//! name of a control in it, which is not read; in a row that can be chosen Ctrl and Shift
+//! choose rows; and texts that are read together are one **region**, in which a drag goes
+//! from one to the next. Else each text is a region by itself.
+//!
+//! A drag past the edge of the scroller that it began in scrolls that, for as long as the
+//! pointer is there.
 //!
 //! # A press on letters is held
 //!
@@ -56,12 +61,17 @@
 
 use super::{Key, Unit};
 use crate::focus::{LeavesTheFocus, leaves_the_focus};
+use crate::forward::InChild;
 use crate::frames;
 use crate::list_state::ItemsOf;
 use crate::scroll::SCROLLBAR_WIDTH;
-use cosmic::iced::advanced::widget::{Id, Operation, operation};
-use cosmic::iced::advanced::{Clipboard, Shell, clipboard, mouse};
-use cosmic::iced::{Event, Point, Rectangle, Vector, keyboard, window};
+use cosmic::iced::advanced::widget::operation::{self, scrollable::AbsoluteOffset};
+use cosmic::iced::advanced::widget::{Id, Operation, Tree};
+use cosmic::iced::advanced::{
+    Clipboard, Layout, Shell, Widget, clipboard, layout, mouse, overlay, renderer,
+};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, keyboard, window};
+use cosmic::{Element, Renderer, Theme};
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -78,6 +88,8 @@ pub(crate) enum Around {
     Pressed,
     /// It is a row that Ctrl and Shift with a click choose
     Chosen,
+    /// They are read together ([`together`])
+    Together,
     /// It lies over others, which are not seen where it is: a heading that stays in view
     Over,
 }
@@ -102,6 +114,39 @@ pub(crate) fn within(
     operation.custom(None, bounds, &mut Edge::Begins(around));
     inside(operation);
     operation.custom(None, bounds, &mut Edge::Ends);
+}
+
+/// `content`, whose texts are read together
+struct Together<'a, Message> {
+    content: Element<'a, Message>,
+}
+
+/// `content` as one region: a selection in it goes from one text to the next
+/// (`crate::view::IntoPart::read_together`)
+pub(crate) fn together<'a, Message: 'a>(content: Element<'a, Message>) -> Element<'a, Message> {
+    Element::new(Together { content })
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Together<'_, Message> {
+    forward_widget!(Message, Theme, Renderer; children, diff, size, size_hint, layout, update, draw, mouse_interaction, overlay, drag_destinations, a11y_nodes);
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        within(
+            Some(Around::Together),
+            layout.bounds(),
+            operation,
+            |operation| {
+                let content = self.content.as_widget_mut();
+                content.operate_in(&mut tree.children, layout, renderer, operation);
+            },
+        );
+    }
 }
 
 /// What a text is asked
@@ -153,6 +198,9 @@ struct Placed {
     moved: Vector,
     /// What of the window the scrollers round it leave it, where there are any
     clip: Option<Rectangle>,
+    /// The scroller that it is in, the innermost, where that has a name, and where it is
+    /// in the window
+    scroller: Option<(Id, Rectangle)>,
 }
 
 impl Placed {
@@ -161,6 +209,7 @@ impl Placed {
             laid: bounds,
             moved: Vector::ZERO,
             clip: None,
+            scroller: None,
         }
     }
 
@@ -233,9 +282,11 @@ struct Look {
 }
 
 impl Look {
-    /// What comes next is read with nothing before it
+    /// What comes next is read with nothing before it, unless all of it is read together
     fn begins_a_region(&mut self) {
-        self.regions += 1;
+        if !self.is_in(Around::Together) {
+            self.regions += 1;
+        }
     }
 
     fn is_in(&self, what: Around) -> bool {
@@ -300,7 +351,7 @@ impl LeavesTheFocus for Look {
     // first.
     fn scrollable(
         &mut self,
-        _: Option<&Id>,
+        id: Option<&Id>,
         bounds: Rectangle,
         content: Rectangle,
         translation: Vector,
@@ -317,6 +368,10 @@ impl LeavesTheFocus for Look {
                 (clip - translation).intersection(&bounds)
             });
             it.clip = Some(clip.unwrap_or_default());
+            it.scroller = match it.scroller.take() {
+                Some((inner, at)) => Some((inner, at - translation)),
+                None => id.map(|id| (id.clone(), bounds)),
+            };
         }
         // Its bar can lie over what is in it
         if content.height > bounds.height {
@@ -410,6 +465,36 @@ fn place(text: &Seen, point: Point, unit: Unit, texts: Texts<'_>) -> Option<(Ran
     }
 }
 
+/// Moves one scroller, as far as it goes
+struct ScrollBy {
+    id: Id,
+    by: f32,
+    has_moved: bool,
+}
+
+leaves_the_focus!(ScrollBy);
+impl LeavesTheFocus for ScrollBy {
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        let most = (content.height - bounds.height).max(0.0);
+        let to = (translation.y + self.by).clamp(0.0, most);
+        if id == Some(&self.id) && to != translation.y {
+            let by = AbsoluteOffset {
+                x: 0.0,
+                y: to - translation.y,
+            };
+            state.scroll_by(by, bounds, content);
+            self.has_moved = true;
+        }
+    }
+}
+
 /// What the window's own menu for what is read opens from: the window
 pub(crate) fn source() -> Id {
     Id::new("household-widgets-what-is-read")
@@ -499,6 +584,11 @@ pub(crate) struct Selecting {
     /// that is read
     offered: Option<String>,
 }
+
+/// How far a scroller is moved in a frame, for each pixel that the pointer is past its
+/// edge, and at the most
+const PULL: f32 = 0.2;
+const FASTEST: f32 = 24.0;
 
 impl Selecting {
     /// What of the text `key` is selected
@@ -643,6 +733,15 @@ impl Selecting {
                 }
                 false
             }
+            Event::Window(window::Event::RedrawRequested(_)) => {
+                if let Some(point) = self.pointer().copied()
+                    && self.pull(point, texts)
+                {
+                    self.reach(point, texts);
+                    frames::redraw(shell, frames::Kind::Change);
+                }
+                false
+            }
             Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if !is_modifier(key) => {
                 self.offered = None;
                 if letter(event) == Some('a') && self.select_all(texts) {
@@ -774,6 +873,34 @@ impl Selecting {
         selection.take(&region, all, said.says);
         selection.region = Some(region);
         !selection.pieces.in_order.is_empty()
+    }
+
+    /// Moves the scroller that the selection began in, where the pointer is past its edge,
+    /// and answers whether it moved
+    fn pull(&mut self, point: Point, texts: Texts<'_>) -> bool {
+        let Some(selection) = &mut self.selection else {
+            return false;
+        };
+        let region = (selection.region.take()).unwrap_or_else(|| selection.region_in(&look(texts)));
+        let began = region.texts.iter().find(|it| it.key == selection.from);
+        // Out of sight it can be not there, and then it is where the others are
+        let text = began.or(region.texts.first());
+        let scroller = text.and_then(|text| text.at.scroller.clone());
+        selection.region = Some(region);
+        let Some((id, at)) = scroller else {
+            return false;
+        };
+        let past = (point.y - at.y - at.height).max(0.0) - (at.y - point.y).max(0.0);
+        if past == 0.0 {
+            return false;
+        }
+        let mut scroll = ScrollBy {
+            id,
+            by: (past * PULL).clamp(-FASTEST, FASTEST),
+            has_moved: false,
+        };
+        texts(&mut scroll);
+        scroll.has_moved
     }
 }
 

@@ -233,6 +233,37 @@ impl Shown {
     }
 }
 
+/// Selects the whole of a text that is read: three clicks at each of these places, until
+/// one is on its letters and there is something to copy
+fn select(shown: &mut Shown) {
+    // Ctrl+C is for the window in front
+    shown.owner.set_focused_for_tests(true);
+    let copied = shown.with_view(|ui, renderer, sent| {
+        let mut clip = crate::window::fixture::Clip::default();
+        let mut copy = crate::window::fixture::typing('c');
+        if let Event::Keyboard(keyboard::Event::KeyPressed { modifiers, .. }) = &mut copy {
+            *modifiers = keyboard::Modifiers::CTRL;
+        }
+        let button = mouse::Button::Left;
+        let click = [
+            Event::Mouse(mouse::Event::ButtonPressed(button)),
+            Event::Mouse(mouse::Event::ButtonReleased(button)),
+        ];
+        for down in 4..80 {
+            let pointer = mouse::Cursor::Available(Point::new(130.0, down as f32 * 10.0));
+            for event in click.iter().cycle().take(6).chain([&copy]) {
+                let event = std::slice::from_ref(event);
+                let _ = ui.update(event, pointer, renderer, &mut clip, sent);
+            }
+            if clip.0.is_some() {
+                break;
+            }
+        }
+        clip.0
+    });
+    assert!(copied.1.is_some(), "a text is selected");
+}
+
 // Run in release mode with `--ignored --nocapture`, with nothing else running.
 #[test]
 #[ignore = "a measurement: run it in release mode with --nocapture"]
@@ -298,6 +329,12 @@ fn the_cost_of_a_pass_over_long_lists() {
         });
         let frame = Event::Window(window::Event::RedrawRequested(Instant::now()));
         time("a frame with a busy mark", &mut |shown, _| {
+            shown.event(&frame)
+        });
+        time("the same, with a text selected", &mut |shown, at| {
+            if at == 0 {
+                select(shown);
+            }
             shown.event(&frame)
         });
         let turned = Event::Mouse(mouse::Event::WheelScrolled {

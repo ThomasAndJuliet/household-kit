@@ -443,6 +443,34 @@ impl Mounted {
         sent
     }
 
+    /// How long each of `events` takes in the view as it is laid out, with the pointer
+    /// where it was moved last.
+    pub(crate) fn times<M: Clone + 'static>(
+        &mut self,
+        view: &dyn Fn() -> Element<'static, M>,
+        events: &[Event],
+    ) -> Vec<std::time::Duration> {
+        let timed = self.mounted(view, |ui, renderer, mut cursor, published| {
+            let clipboard = &mut cosmic::iced::advanced::clipboard::Null;
+            let times = events.iter().map(|event| {
+                if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
+                    cursor = mouse::Cursor::Available(*position);
+                }
+                let began = Instant::now();
+                let _ = ui.update(
+                    std::slice::from_ref(event),
+                    cursor,
+                    renderer,
+                    clipboard,
+                    published,
+                );
+                began.elapsed()
+            });
+            times.collect()
+        });
+        timed.0
+    }
+
     /// What is selected to be read, as it is copied.
     pub(crate) fn selected(&self) -> Option<String> {
         self.window.context.reading.borrow().words()

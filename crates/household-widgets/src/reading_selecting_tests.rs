@@ -11,12 +11,8 @@ use crate::view::{
 };
 use crate::window::fixture::{Mounted, key_down, typing};
 use cosmic::Element;
-use cosmic::iced::advanced::widget::Tree;
-use cosmic::iced::advanced::{Layout, Widget, layout, renderer};
 use cosmic::iced::keyboard::Modifiers;
 use cosmic::iced::keyboard::key::Named;
-use cosmic::iced::{Length, Size};
-use cosmic::{Renderer, Theme};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -663,6 +659,34 @@ fn hears(app: &mut App, it: &mut Selecting, event: &Event, at: Point, walks: &mu
     it.hears(event, mouse::Cursor::Available(at), held, texts, shell)
 }
 
+fn all_lamps(lamps: usize) -> Parts {
+    let lines = (0..lamps).map(|number| words(format!("Lamp number {number}")));
+    vec![column(Kind::GroupSeparate, lines).read_together()]
+}
+
+// A pointer that moves takes one operation through the view.
+#[test]
+fn a_move_goes_through_the_view_once() {
+    let mut app = App::new(|| all_lamps(8));
+    let (from, to) = (app.at("Lamp number 1", 5), app.at("Lamp number 6", 4));
+    let (mut it, mut walks) = (Selecting::default(), 0);
+    let pressed = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    assert!(hears(&mut app, &mut it, &pressed, from, &mut walks));
+    for step in 1..=10_u8 {
+        let at = from + (to - from) * (f32::from(step) / 10.0);
+        let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+        walks = 0;
+        hears(&mut app, &mut it, &moved, at, &mut walks);
+        assert_eq!(walks, 1, "{step}");
+    }
+    let selected = it.words().expect("a selection");
+    assert!(
+        selected.starts_with("number 1\nLamp number 2\n"),
+        "{selected}"
+    );
+    assert!(selected.ends_with("\nLamp number 5\nLamp"), "{selected}");
+}
+
 // *Copy* is offered to the menu that the press opens, and to none that a key opens later.
 #[test]
 fn a_menu_that_a_key_opens_later_does_not_copy() {
@@ -689,6 +713,33 @@ fn a_menu_that_a_key_opens_later_does_not_copy() {
     assert!(it.offers());
     hears(&mut app, &mut it, &key_down(Named::F10), from, &mut walks);
     assert!(!it.offers());
+}
+
+// Run in release mode with `--ignored --nocapture`, with nothing else running.
+#[test]
+#[ignore = "a measurement: run it in release mode with --nocapture"]
+fn the_cost_of_a_drag_through_many_texts() {
+    println!("| texts | the median move, ms | 95th |");
+    for lamps in [1_000, 4_000] {
+        let mut app = App::new(move || all_lamps(lamps));
+        app.window.resize(Size::new(400.0, 100.0 * lamps as f32));
+        app.send(&[]);
+        let seen = look(&mut |operation| app.through(operation)).seen;
+        let ends = [seen.first(), seen.last()].map(|it| it.expect("a lamp").at.bounds());
+        let [from, to] = ends.map(|it| Point::new(it.x + 20.0, it.center_y()));
+        app.down(from);
+        let moves = (1..=100_u8).map(|step| {
+            let position = from + (to - from) * (f32::from(step) / 100.0);
+            Event::Mouse(mouse::Event::CursorMoved { position })
+        });
+        let view = app.view();
+        let times = app.window.times(&view, &moves.collect::<Vec<_>>());
+        let selected = app.selected().expect("a selection");
+        assert_eq!(selected.lines().count(), lamps);
+        let mut times: Vec<_> = times.iter().map(|it| it.as_secs_f64() * 1e3).collect();
+        times.sort_by(f64::total_cmp);
+        println!("| {lamps} | {:.2} | {:.2} |", times[50], times[95]);
+    }
 }
 
 // The box that has the keyboard copies what is selected in it; where nothing is, the key
@@ -793,9 +844,86 @@ fn a_selection_is_drawn_behind_its_letters_alone() {
     }
 }
 
+fn a_card() -> Parts {
+    let times = row(Kind::GroupRelated, [words("Lit"), words("at dusk")]);
+    let card = column(
+        Kind::GroupRelated,
+        [words("The old lamp"), times, words("by the willow")],
+    );
+    vec![words(TITLE), card.read_together(), words(PARAGRAPH)]
+}
+
+#[test]
+fn what_is_read_together_is_selected_through() {
+    let mut app = App::new(a_card);
+    let (from, to) = (app.at("The old lamp", 4), app.at("by the willow", 2));
+    for (from, to) in [(from, to), (to, from)] {
+        app.drag(from, to);
+        let copied = app.ctrl('c');
+        assert_eq!(copied.as_deref(), Some("old lamp\nLit\tat dusk\nby"));
+    }
+    // Two clicks and a drag go on by words
+    let old = app.at("The old lamp", 5);
+    app.click(old);
+    let lit = app.at("Lit", 1);
+    app.drag(old, lit);
+    assert_eq!(app.selected().as_deref(), Some("old lamp\nLit"));
+    // No further than the card, though the pointer goes on over what is round it
+    let (title, paragraph) = (app.at(TITLE, 3), app.at(PARAGRAPH, 3));
+    app.drag(from, paragraph);
+    let all_below = "old lamp\nLit\tat dusk\nby the willow";
+    assert_eq!(app.selected().as_deref(), Some(all_below));
+    app.drag(to, title);
+    let all_above = "The old lamp\nLit\tat dusk\nby";
+    assert_eq!(app.selected().as_deref(), Some(all_above));
+    app.click(from);
+    app.hold(Modifiers::SHIFT);
+    app.click(to);
+    assert_eq!(
+        app.selected().as_deref(),
+        Some("old lamp\nLit\tat dusk\nby")
+    );
+    app.hold(Modifiers::empty());
+    app.click(from);
+    app.ctrl('a');
+    let all = "The old lamp\nLit\tat dusk\nby the willow";
+    assert_eq!(app.ctrl('c').as_deref(), Some(all));
+}
+
 fn lamps() -> Parts {
     let lines = (0..40).map(|number| words(format!("Lamp number {number}")));
     let listed = column(Kind::GroupSeparate, lines);
     let lamps = scroller(listed).named("lamps");
-    vec![words(TITLE), lamps]
+    vec![words(TITLE), lamps.read_together()]
+}
+
+// The pointer held under the edge scrolls to the end, with no event but the frames.
+#[test]
+fn a_drag_past_the_edge_of_a_scroller_scrolls_it() {
+    let mut app = App::new(lamps);
+    let view = app.view();
+    let began = app.at("Lamp number 2", 5);
+    app.down(began);
+    app.point(Point::new(380.0, 380.0));
+    let moved = |app: &mut App| app.text("Lamp number 39").at.moved.y;
+    let (mut before, mut frames) = (-1.0, 0);
+    while moved(&mut app) > before {
+        before = moved(&mut app);
+        app.window.frame(&view, Instant::now());
+        frames += 1;
+    }
+    assert!(before > 400.0 && frames > 20, "{before} in {frames}");
+    app.up();
+    let selected = app.selected().expect("a selection");
+    let lines: Vec<_> = selected.lines().collect();
+    assert_eq!(lines.first(), Some(&"number 2"));
+    assert_eq!(lines.last(), Some(&"Lamp number 39"));
+    assert_eq!(lines.len(), 38);
+    // What is scrolled out of sight is still selected, and can be gone back from
+    app.hold(Modifiers::SHIFT);
+    let back = app.at("Lamp number 35", 4);
+    app.click(back);
+    let selected = app.selected().expect("a selection");
+    assert!(selected.starts_with("number 2\n"), "{selected}");
+    assert!(selected.ends_with("\nLamp number 34\nLamp"), "{selected}");
 }
