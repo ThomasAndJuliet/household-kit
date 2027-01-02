@@ -33,6 +33,8 @@ enum Sent {
     /// A pop-up was left
     Left,
     Comment,
+    /// Something is written in a pop-up
+    Wrote(crate::short_text_box::Action),
 }
 
 type Parts = Vec<Part<'static, Sent>>;

@@ -827,6 +827,8 @@ pub(crate) enum Lent {
     #[default]
     No,
     ToAMenu,
+    /// A pop-up that stands at a passage of it, which covers nothing
+    ToAPopUp,
     /// A dialog covers it, which can have lent it on to a menu
     ToADialog,
 }
@@ -906,8 +908,8 @@ pub(crate) fn is_open(id: &Id) -> bool {
     current().is_some_and(|context| context.anchors.is_open(id))
 }
 
-/// Whether a menu or a dialog is open over what asks, in the current window. It has the
-/// focus then, on loan ([`FocusEffect`](crate::focus::FocusEffect)). What is in the dialog
+/// Whether a menu, a dialog or a pop-up is open over what asks, in the current window, and
+/// has the focus, on loan ([`FocusEffect`](crate::focus::FocusEffect)). What is in the dialog
 /// itself has lent it to no one but a menu of the dialog's. What remembers which of its controls
 /// has the focus asks this where it finds that none has: while the focus is lent nobody
 /// has gone away from the control it remembers. It is asked at each look and not kept,

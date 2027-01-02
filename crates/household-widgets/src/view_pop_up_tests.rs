@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::view::pop_up::box_of;
-use crate::view::{Dialog, Passage, PopUp};
+use crate::view::{Dialog, MenuButton, Passage, PopUp};
 use std::cell::Cell;
 
 const LONG: &str = "The lamps are lit at dusk, one after the other, from the end of the \
@@ -18,6 +18,12 @@ struct Reading {
     open: Rc<RefCell<Option<Passage>>>,
     /// A dialog is open
     asks: Rc<Cell<bool>>,
+    /// The comment in the pop-up, where that holds one
+    comment: Rc<RefCell<ShortTextBox>>,
+    /// The comment is written in now, and not only offered
+    is_written: Rc<Cell<bool>>,
+    /// It closes the pop-up when that is left
+    closes: bool,
     /// What it was sent that opens and closes nothing
     sent: Vec<Sent>,
     /// How often it was told that the pop-up was left
@@ -29,14 +35,50 @@ fn offer(at: &Passage) -> PopUp<'static, Sent> {
     PopUp::offers("comment", comment).at(at).left(Sent::Left)
 }
 
+/// The card of a comment: who and when, its words, and what can be done with it
+fn card(at: &Passage, comment: &ShortTextBox) -> PopUp<'static, Sent> {
+    let comment: &'static ShortTextBox = Box::leak(Box::new(comment.as_it_is()));
+    let menu = Menu::new().item(MenuItem::new("Delete", Sent::Chosen(RowSelect::Toggle)));
+    let more = MenuButton::more("More about the comment").named("more");
+    let who = row(
+        Kind::GroupRelated,
+        [words("A. Reader"), words("3 May"), more.opens(menu)],
+    );
+    let entry = TextEntry::new(comment, Sent::Wrote).borderless_at_rest();
+    let entry = entry.placeholder("Write a comment").called("Comment");
+    let parts = [who.named("who"), entry.named("words")];
+    let card = crate::view::frame(Kind::Card, column(Kind::GroupRelated, parts));
+    PopUp::holds(7, card).at(at).left(Sent::Left)
+}
+
 impl Reading {
+    /// The comment at a passage is open from the start
+    fn holding(parts: impl Fn() -> Parts + 'static, passage: Option<Passage>) -> Self {
+        let mut reading = Self::new(parts, offer);
+        reading.hold(passage);
+        reading
+    }
+
+    fn hold(&mut self, passage: Option<Passage>) {
+        self.is_written.set(true);
+        *self.open.borrow_mut() = passage;
+        self.frame();
+    }
+
     fn new(
         parts: impl Fn() -> Parts + 'static,
         pop_up: impl Fn(&Passage) -> PopUp<'static, Sent> + 'static,
     ) -> Self {
         let open = Rc::new(RefCell::new(None));
         let asks = Rc::new(Cell::new(false));
+        let comment = Rc::new(RefCell::new(ShortTextBox::new()));
+        let is_written = Rc::new(Cell::new(false));
         let (at, is_asked) = (open.clone(), asks.clone());
+        let (written, is_held) = (comment.clone(), is_written.clone());
+        let pop_up = move |at: &Passage| match is_held.get() {
+            true => card(at, &written.borrow()),
+            false => pop_up(at),
+        };
         let mut app = App::new(parts);
         app.window = Mounted::new(Size::new(400.0, 320.0))
             .with_pop_up(move || at.borrow().as_ref().map(&pop_up))
@@ -48,6 +90,9 @@ impl Reading {
             app,
             open,
             asks,
+            comment,
+            is_written,
+            closes: true,
             sent: Vec::new(),
             left: 0,
         };
@@ -63,8 +108,11 @@ impl Reading {
                     Sent::Passage(passage) => *self.open.borrow_mut() = passage,
                     Sent::Left => {
                         self.left += 1;
-                        *self.open.borrow_mut() = None;
+                        if self.closes {
+                            *self.open.borrow_mut() = None;
+                        }
                     }
+                    Sent::Wrote(action) => drop(self.comment.borrow_mut().perform(action)),
                     Sent::Scrolled => {}
                     sent => self.sent.push(sent),
                 }
@@ -359,7 +407,286 @@ fn it_is_left_once_as_its_passage_goes_and_stays_where_the_text_changes_before_i
     assert_eq!(it.left, 1);
 }
 
+// --- What is held ---
+
+/// As [`told_page`], where the application does not follow what is selected
+fn kept_page() -> Parts {
+    let mut page = a_page();
+    page[1] = words(PARAGRAPH).named("verse");
+    page
+}
+
+fn lamps_of_the_verse() -> Option<Passage> {
+    Passage::within("verse", 4..9)
+}
+
+impl Reading {
+    fn types(&mut self, letters: &str) {
+        for letter in letters.chars() {
+            self.app.send(&[typing(letter)]);
+            self.frame();
+        }
+    }
+
+    fn written(&self) -> String {
+        self.comment.borrow().value().to_owned()
+    }
+
+    fn is_in_it(&mut self) -> bool {
+        let pop_up = self.pop_up();
+        self.focused().is_some_and(|it| it.is_within(&pop_up))
+    }
+}
+
+#[test]
+fn the_keyboard_goes_into_it_and_back_to_where_it_was() {
+    let mut it = Reading::new(kept_page, offer);
+    let before = it.app.in_the_box();
+    it.hold(lamps_of_the_verse());
+    assert!(it.is_in_it());
+    it.types("ebb");
+    assert_eq!(
+        (it.written().as_str(), it.sent.as_slice()),
+        ("ebb", &[][..])
+    );
+    it.key(Named::Escape);
+    assert_eq!((it.left, it.focused()), (1, before));
+    it.types("s");
+    assert_eq!(it.sent, [Sent::Typed]);
+}
+
+// What is offered gives way to what it asked for, by a press and by a key
+#[test]
+fn from_an_offer_the_keyboard_goes_back_to_where_it_was_before_that() {
+    for by_key in [false, true] {
+        let mut it = Reading::new(told_page, offer);
+        let before = it.app.in_the_box();
+        it.select(PARAGRAPH, 4..9);
+        let at = it.drawn(OFFERED).expect("it is open").center();
+        match by_key {
+            true => {
+                it.tab();
+                it.key(Named::Enter);
+            }
+            false => it.click(at),
+        }
+        assert_eq!(it.sent, [Sent::Comment]);
+        let passage = it.open.borrow().clone();
+        it.hold(passage);
+        assert!(it.is_in_it());
+        it.app.send(&[keyboard_up(Named::Enter)]);
+        it.types("ebb");
+        assert_eq!(it.written(), "ebb");
+        it.key(Named::Escape);
+        assert_eq!(it.focused(), before, "by key: {by_key}");
+    }
+}
+
+#[test]
+fn tab_goes_round_in_it() {
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    let first = it.focused();
+    let mut stops = Vec::new();
+    while stops.last() != Some(&first) && stops.len() < 9 {
+        stops.push(it.tab());
+        assert!(it.is_in_it(), "{stops:?}");
+    }
+    assert_eq!(stops.len(), 2, "the menu's button and the box: {stops:?}");
+}
+
+#[test]
+fn a_press_beside_it_leaves_it_and_then_does_what_it_does() {
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    it.closes = false;
+    it.types("eb");
+    let pop_up = it.pop_up();
+    let button = it.drawn(BUTTON);
+    // The card can lie over the button, and so the title is pressed then
+    let at = it.app.at(TITLE, 3);
+    assert!(!pop_up.contains(at));
+    it.app.down(at);
+    assert_eq!(it.app.sent.first(), Some(&Sent::Left));
+    it.app.up();
+    it.frame();
+    // What was written is there, and it is gone on with
+    assert_eq!((it.left, it.written().as_str()), (1, "eb"));
+    assert_eq!(it.pop_up(), pop_up);
+    assert!(button.is_some() && !it.is_in_it());
+    it.tab();
+    while !it.is_in_it() {
+        it.tab();
+    }
+    let in_it = it.focused().expect("a control").center();
+    it.click(Point::new(in_it.x, pop_up.y + pop_up.height - 20.0));
+    it.types("b");
+    assert_eq!((it.left, it.written().as_str()), (1, "ebb"));
+}
+
+#[test]
+fn who_presses_in_the_view_goes_on_there() {
+    // The box is over the verse, where the pop-up does not lie
+    let page = || {
+        let mut page = kept_page();
+        page.truncate(5);
+        let entry = page.pop();
+        page.truncate(2);
+        entry.into_iter().chain(page).collect()
+    };
+    let mut it = Reading::new(page, offer);
+    let in_the_box = it.tab().expect("the box");
+    it.click(Point::new(1.0, 1.0));
+    it.hold(lamps_of_the_verse());
+    it.closes = false;
+    assert!(!it.pop_up().contains(in_the_box.center()));
+    it.click(in_the_box.center());
+    assert_eq!((it.left, it.focused()), (1, Some(in_the_box)));
+    it.types("s");
+    assert_eq!(
+        (it.sent.as_slice(), it.written().as_str()),
+        (&[Sent::Typed][..], "")
+    );
+    *it.open.borrow_mut() = None;
+    it.frame();
+    assert_eq!(it.focused(), Some(in_the_box));
+}
+
+#[test]
+fn what_is_half_written_stays_where_it_was_as_its_text_goes() {
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    it.types("eb");
+    let pop_up = it.pop_up();
+    it.app.shows(|| vec![words(TITLE)]);
+    it.types("b");
+    assert_eq!((it.left, it.written().as_str()), (0, "ebb"));
+    assert_eq!(it.pop_up(), pop_up);
+    assert!(it.drawn("A. Reader").is_some());
+
+    // And where its text was never there
+    let mut it = Reading::holding(kept_page, Passage::within("gone", 4..9));
+    assert!(it.drawn("A. Reader").is_some() && it.is_in_it());
+}
+
+#[test]
+fn another_in_its_place_gives_back_to_where_the_first_would_have() {
+    let other = |at: &Passage| {
+        let reply: &'static ShortTextBox = Box::leak(Box::new(ShortTextBox::new()));
+        let entry = TextEntry::new(reply, Sent::Wrote);
+        PopUp::holds(8, entry.called("Reply"))
+            .at(at)
+            .left(Sent::Left)
+    };
+    let mut it = Reading::new(kept_page, other);
+    let before = it.app.in_the_box();
+    it.hold(lamps_of_the_verse());
+    let first = it.focused();
+    it.is_written.set(false);
+    it.frame();
+    assert!(it.is_in_it() && it.focused() != first);
+    it.key(Named::Escape);
+    assert_eq!(it.focused(), before);
+}
+
+#[test]
+fn what_has_no_room_is_scrolled() {
+    let tall = |at: &Passage| {
+        let lines = (0..30).map(|it| words(format!("Reply {it}")));
+        let card = crate::view::frame(Kind::Card, column(Kind::GroupRelated, lines));
+        PopUp::holds(9, card).at(at).left(Sent::Left)
+    };
+    let mut it = Reading::new(kept_page, tall);
+    *it.open.borrow_mut() = lamps_of_the_verse();
+    it.frame();
+    let pop_up = it.pop_up();
+    let text = it.app.text(PARAGRAPH).at.bounds();
+    assert!(pop_up.y >= text.y + text.height, "{pop_up:?} at {text:?}");
+    assert!(pop_up.y + pop_up.height <= 320.0, "{pop_up:?}");
+    assert!(it.drawn("Reply 0").is_some());
+    it.scroll(pop_up.center(), -5_000.0);
+    assert!(it.drawn("Reply 29").is_some());
+    assert_eq!(it.pop_up(), pop_up);
+}
+
 // --- With the other layers ---
+
+/// Assistive technology is told of it where it is drawn and pressed
+#[cfg(feature = "a11y")]
+#[test]
+fn assistive_technology_is_told_where_it_stands() {
+    use cosmic::iced::advanced::layout::Limits;
+    use iced_accessibility::accesskit::Role;
+    let size = Size::new(400.0, 320.0);
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    let pop_up = it.pop_up();
+    let window = crate::window::WindowUi::<crate::window::fixture::NoMenus>::new(
+        crate::window::fixture::icon,
+    );
+    for (is, role) in [(true, Role::Dialog), (false, Role::Group)] {
+        let at = lamps_of_the_verse().expect("a passage");
+        let shown = match is {
+            true => card(&at, &ShortTextBox::new()),
+            false => offer(&at),
+        };
+        let mount = window.mount((it.app.view())(), Vec::new(), |message| message);
+        let mut root = Element::from(mount.over(Some(shown.layer())));
+        let mut tree = Tree::new(&root);
+        tree.diff(&mut root);
+        let renderer = crate::test_renderer::renderer();
+        let limits = Limits::new(Size::ZERO, size);
+        let node = root.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let cursor = mouse::Cursor::Unavailable;
+        let told = (root.as_widget()).a11y_nodes(Layout::new(&node), &tree, cursor);
+        let nodes = told.root().iter().chain(told.children());
+        let mut its = nodes.map(|node| node.node()).filter(|it| it.role() == role);
+        let bounds = its.next().and_then(|it| it.bounds()).expect("its box");
+        if is {
+            assert_eq!((bounds.x0 as f32, bounds.y0 as f32), (pop_up.x, pop_up.y));
+            assert_eq!((bounds.x1 - bounds.x0) as f32, pop_up.width);
+        }
+        assert!(bounds.y0 > 0.0);
+    }
+}
+
+#[test]
+fn a_menu_inside_it_is_the_windows_ordinary_menu() {
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    let words = it.focused();
+    let more = it.tab().expect("the menu's button");
+    it.key(Named::Enter);
+    assert!(it.app.window.menu_row("Delete").is_some());
+    it.app.send(&[keyboard_up(Named::Enter)]);
+    it.key(Named::Escape);
+    it.app.send(&[keyboard_up(Named::Escape)]);
+    assert!(it.app.window.menu_row("Delete").is_none());
+    assert_eq!((it.left, it.focused()), (0, Some(more)));
+
+    it.click(more.center());
+    let row = it
+        .app
+        .window
+        .menu_row("Delete")
+        .expect("it is open")
+        .center();
+    it.click(row);
+    assert_eq!((it.left, it.sent.len()), (0, 1), "{:?}", it.sent);
+    assert!(it.drawn("A. Reader").is_some() && words.is_some());
+}
+
+#[test]
+fn a_dialog_over_it_gives_the_keyboard_back_to_it() {
+    let mut it = Reading::holding(kept_page, lamps_of_the_verse());
+    let before = it.focused();
+    it.asks.set(true);
+    it.frame();
+    assert_ne!(it.focused(), before);
+    it.key(Named::Escape);
+    assert_eq!((it.sent.as_slice(), it.left), (&[Sent::Released][..], 0));
+    it.asks.set(false);
+    it.frame();
+    assert_eq!(it.focused(), before);
+    it.app.send(&[keyboard_up(Named::Escape)]);
+    it.types("ebb");
+    assert_eq!(it.written(), "ebb");
+}
 
 #[test]
 fn a_dialog_is_over_it() {

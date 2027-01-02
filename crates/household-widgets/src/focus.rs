@@ -176,6 +176,8 @@ pub(crate) struct FocusProbe {
     /// The one that has it, where it has an id
     pub(crate) focused: Option<Id>,
     pub(crate) ids: Vec<Id>,
+    /// The first that is written in, where it has an id
+    pub(crate) written_in: Option<Id>,
     /// How many controls were met, with an id or without
     met: usize,
     /// The number of the one that has the focus among those, and its bounds
@@ -198,6 +200,9 @@ impl FocusProbe {
 }
 leaves_the_focus!(FocusProbe);
 impl LeavesTheFocus for FocusProbe {
+    fn text_input(&mut self, id: Option<&Id>, _: Rectangle) {
+        self.written_in = self.written_in.take().or_else(|| id.cloned());
+    }
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, has_focus: bool) {
         if let Some(id) = id {
             self.ids.push(id.clone());

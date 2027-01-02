@@ -49,8 +49,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 /// A pop-up at a passage of what is read, which a window shows where its root is told of
 /// one ([`Mount::pop_up`](crate::window::Mount::pop_up)).
 ///
-/// [`offers`](Self::offers) is for something to press about a passage that was selected. It
-/// takes no keys from the person: these stay where they are. It goes with its passage.
+/// | | [`offers`](Self::offers) | [`holds`](Self::holds) |
+/// |---|---|---|
+/// | For | something to press about the passage | what is read or written about it |
+/// | The keyboard | stays where it is | goes into it, and back to where it was |
+/// | A press beside it | goes on to the view | goes on to the view, and it is left |
+/// | Escape | it is left | it is left |
+/// | Its passage has gone | it is left | it stays where it stood last |
 ///
 /// **It closes when the application shows none**, and never by itself. What it is
 /// [`left`](PlacedPopUp::left) with is a message, which the application answers by a view
@@ -84,15 +89,24 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 /// let offer: PopUp<'_, ()> = PopUp::offers("comment", ActionButton::secondary("Comment", ()));
 /// ```
 pub struct PopUp<'a, Message> {
+    is: For,
     which: String,
     content: Part<'a, Message>,
     at: Passage,
     left: Message,
 }
 
+/// What a pop-up is for, which says all that the two do differently
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    Offering,
+    Holding,
+}
+
 /// A [`PopUp`] that was not told yet where it stands
 #[must_use]
 pub struct UnplacedPopUp<'a, Message> {
+    is: For,
     which: String,
     content: Part<'a, Message>,
 }
@@ -115,12 +129,44 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
         which: impl Hash,
         content: impl IntoPart<'a, Message>,
     ) -> UnplacedPopUp<'a, Message> {
-        let mut hash = DefaultHasher::new();
-        which.hash(&mut hash);
-        UnplacedPopUp {
-            which: format!("offer-{:016x}", hash.finish()),
-            content: content.into_part(),
-        }
+        UnplacedPopUp::new(For::Offering, which, content)
+    }
+
+    /// What is read or written about a passage, such as a comment. `which` tells it from
+    /// another that takes its place: that one starts afresh. It is known by this from one
+    /// view to the next, and not by its passage, whose bytes can change under it.
+    ///
+    /// The keyboard goes into it as it opens: to the text box in it, or to its first
+    /// control. Tab goes round in it. As it closes, the keyboard goes back to where it was.
+    ///
+    /// A press beside it goes on to what is there, and leaves it. So does Escape. What was
+    /// written in it is the application's, as that of any text box is, and the pop-up is
+    /// there until a view has none: **one that is half written is not lost by a press.**
+    /// Where its text goes, it stays where it stood last.
+    ///
+    /// ```
+    /// use household_widgets::view::{Kind, Part, Passage, PopUp, column};
+    ///
+    /// struct Comment {
+    ///     id: u64,
+    ///     passage: Passage,
+    /// }
+    ///
+    /// fn card<'a, Message: 'a>(
+    ///     comment: &Comment,
+    ///     parts: Vec<Part<'a, Message>>,
+    ///     left: Message,
+    /// ) -> PopUp<'a, Message> {
+    ///     PopUp::holds(comment.id, column(Kind::Card, parts))
+    ///         .at(&comment.passage)
+    ///         .left(left)
+    /// }
+    /// ```
+    pub fn holds(
+        which: impl Hash,
+        content: impl IntoPart<'a, Message>,
+    ) -> UnplacedPopUp<'a, Message> {
+        UnplacedPopUp::new(For::Holding, which, content)
     }
 
     /// The layer of a window that this is
@@ -129,16 +175,32 @@ impl<'a, Message: 'a> PopUp<'a, Message> {
         let scrolled = scroller(self.content.clone()).ranges_from(Extent::lines(1));
         let scrolled = Part::from(scrolled);
         let standing = Standing {
+            is: self.is,
             name: Id::from(self.which.clone()),
             stages: [stage(holding(self.content)), stage(holding(scrolled))],
             content: nothing(),
             retained: RetainedGeometry::known_by(self.which),
         };
-        Layer::pop_up(Element::new(standing), self.at, self.left)
+        let holds = (self.is == For::Holding).then(|| standing.name.clone());
+        Layer::pop_up(Element::new(standing), self.at, self.left, holds)
     }
 }
 
-impl<'a, Message> UnplacedPopUp<'a, Message> {
+impl<'a, Message: 'a> UnplacedPopUp<'a, Message> {
+    fn new(is: For, which: impl Hash, content: impl IntoPart<'a, Message>) -> Self {
+        let mut hash = DefaultHasher::new();
+        which.hash(&mut hash);
+        let kind = match is {
+            For::Offering => "offer",
+            For::Holding => "held",
+        };
+        Self {
+            is,
+            which: format!("{kind}-{:016x}", hash.finish()),
+            content: content.into_part(),
+        }
+    }
+
     /// It stands at this passage: as [`on_passage`](crate::view::IntoPart::on_passage) told
     /// it, or as the application has kept it.
     pub fn at(self, passage: &Passage) -> PlacedPopUp<'a, Message> {
@@ -153,8 +215,9 @@ impl<'a, Message> PlacedPopUp<'a, Message> {
     /// `message` is sent when the person leaves it. What becomes of it then is for the
     /// application to say.
     pub fn left(self, message: Message) -> PopUp<'a, Message> {
-        let UnplacedPopUp { which, content } = self.unplaced;
+        let UnplacedPopUp { is, which, content } = self.unplaced;
         PopUp {
+            is,
             which,
             content,
             at: self.at,
@@ -194,10 +257,12 @@ pub(crate) struct Stood {
     /// What it holds, laid out where it stands
     node: layout::Node,
     is_seen: bool,
+    /// Where its passage was seen last
+    last: Option<Rectangle>,
     gone: Gone,
 }
 
-/// Whether the passage has gone that a pop-up stands at
+/// Whether the passage has gone of a pop-up that goes with it
 #[derive(Clone, Copy, PartialEq)]
 enum Gone {
     No,
@@ -213,6 +278,7 @@ impl Stood {
             tree: Tree::empty(),
             node: layout::Node::new(Size::ZERO),
             is_seen: false,
+            last: None,
             gone: Gone::No,
         }
     }
@@ -249,6 +315,7 @@ impl Stood {
 
 /// The pop-up as a widget, which stands where it was told last ([`Stands`])
 struct Standing<'a, Message> {
+    is: For,
     name: Id,
     /// What it holds, as it is and in a scroller
     stages: [Stage<'a, Message>; 2],
@@ -263,15 +330,20 @@ fn nothing<'a, Message: 'a>() -> Element<'a, Message> {
 
 impl<'a, Message: 'a> Standing<'a, Message> {
     fn stand(&mut self, stood: &mut Stood, at: Found, window: Rectangle, renderer: &Renderer) {
-        let anchor = match at {
-            Found::InSight(anchor) => Some(anchor),
-            Found::OutOfSight | Found::Gone => None,
+        let has_gone = at == Found::Gone;
+        stood.gone = match stood.gone {
+            _ if !has_gone || self.is == For::Holding => Gone::No,
+            Gone::No => Gone::Yes,
+            known => known,
         };
-        stood.gone = match (at, stood.gone) {
-            (Found::Gone, Gone::No) => Gone::Yes,
-            (Found::Gone, known) => known,
-            _ => Gone::No,
+        let anchor = match (at, self.is) {
+            (Found::InSight(anchor), _) => Some(anchor),
+            (Found::OutOfSight, _) | (Found::Gone, For::Offering) => None,
+            // What is written in it is not lost. One that never stood anywhere is in the
+            // window's corner
+            (Found::Gone, For::Holding) => Some(stood.last.unwrap_or_default()),
         };
+        stood.last = anchor.or(stood.last);
         // Out of sight it is laid out all the same: what it holds is there still
         let node = self.lay_out(stood, anchor.unwrap_or_default(), window, renderer);
         stood.is_seen = anchor.is_some() && node.is_some();
@@ -495,7 +567,10 @@ impl<'a, Message: 'a> Widget<Message, Theme, Renderer> for Standing<'a, Message>
         }
         let layout = Layout::new(&stood.node);
         let bounds = layout.bounds().shrink(shadow_padding());
-        let mut node = Node::new(Role::Group);
+        let mut node = Node::new(match self.is {
+            For::Offering => Role::Group,
+            For::Holding => Role::Dialog,
+        });
         node.set_bounds(Rect::new(
             f64::from(bounds.x),
             f64::from(bounds.y),
